@@ -154,6 +154,18 @@ struct PermissionForm {
     fields: Vec<Entity<TextInput>>,
 }
 
+/// The paths of the images a SendUserFile call sent to be shown, not offered as files.
+fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let files = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
+        _ => &[],
+    };
+    files
+        .iter()
+        .filter(|f| f.kind == SentFileKind::Image)
+        .map(|f| f.path.as_str())
+}
+
 fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
     match warning {
         Some(warning) => format!("{done}（{warning}）").into(),
@@ -201,8 +213,9 @@ struct Detail {
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
 enum MediaEntry {
-    Loading,
-    Loaded(Arc<gpui::Image>),
+    /// Asked for, by the ask of this generation: an answer of another is dropped.
+    Loading(u64),
+    Loaded(Arc<gpui::RenderImage>),
     /// Read, in a type GPUI does not draw.
     Unsupported(String),
     Failed(String),
@@ -263,6 +276,32 @@ impl Live {
         let detail = self.detail.as_ref()?;
         self.machines
             .session(&detail.transcript.machine, &detail.transcript.session_id)
+    }
+
+    /// The images already read that new entries of `message` send again, perhaps changed under the same path.
+    fn resent_images(&self, message: &HubToClient) -> Vec<String> {
+        let (
+            Some(detail),
+            HubToClient::TranscriptAppend {
+                machine,
+                session_id,
+                entries,
+            },
+        ) = (&self.detail, message)
+        else {
+            return vec![];
+        };
+        if !detail.transcript.is_for(machine, session_id) {
+            return vec![];
+        }
+        let new = entries
+            .iter()
+            .filter(|e| e.uuid.is_empty() || !detail.transcript.entries.iter().any(|known| known.uuid == e.uuid));
+        new.flat_map(|e| &e.blocks)
+            .flat_map(shown_images)
+            .filter(|path| detail.media.contains_key(*path))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn connection_lost(&mut self) {
@@ -438,6 +477,10 @@ pub struct Root {
     task: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
+    /// For the generation of the next image asked for.
+    next_media: u64,
+    /// The images read and drawn, until [`Self::release_images`] drops them.
+    images: Vec<Arc<gpui::RenderImage>>,
 }
 
 impl Root {
@@ -469,6 +512,8 @@ impl Root {
             message: None,
             task: None,
             next_request: 0,
+            next_media: 0,
+            images: vec![],
         };
         root.connect(cx);
         root
@@ -700,6 +745,7 @@ impl Root {
                 {
                     remove_failed = Some(failed("セッションを削除できませんでした", result));
                 }
+                let resent = live.resent_images(&message);
                 let sent = live.message_for_detail(message);
                 live.follow_open_session();
                 if let Some(error) = remove_failed {
@@ -712,6 +758,11 @@ impl Root {
                     }
                 }
                 self.sync_forms(cx);
+                if let Some(detail) = self.detail_mut() {
+                    for path in resent {
+                        detail.media.remove(&path);
+                    }
+                }
                 self.fetch_media(cx);
                 if let Some(sent) = sent {
                     self.inputs[INPUT].update(cx, |input, cx| {
@@ -865,17 +916,9 @@ impl Root {
         };
         let mut wanted = Vec::new();
         for block in detail.transcript.entries.iter().flat_map(|e| &e.blocks) {
-            let TranscriptBlock::ToolUse { sent: Some(sent), .. } = block else {
-                continue;
-            };
-            if sent.attach {
-                continue;
-            }
-            for file in sent.files.iter().filter(|f| f.kind == SentFileKind::Image) {
-                if !detail.media.contains_key(&file.path) {
-                    // Marked before it is asked for, so that the same path is asked for once.
-                    detail.media.insert(file.path.clone(), MediaEntry::Loading);
-                    wanted.push(file.path.clone());
+            for path in shown_images(block) {
+                if !detail.media.contains_key(path) && !wanted.iter().any(|w| w == path) {
+                    wanted.push(path.to_owned());
                 }
             }
         }
@@ -889,66 +932,104 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        if matches!(detail.media.get(path), Some(MediaEntry::Loading)) {
+        if matches!(detail.media.get(path), Some(MediaEntry::Loading(_))) {
             return;
         }
-        detail.media.insert(path.to_owned(), MediaEntry::Loading);
         self.spawn_media(path.to_owned(), cx);
         cx.notify();
     }
 
+    /// Asks for the image at `path` of the open session, marked as asked for first, so that the same path is asked for
+    /// once. The answer is decoded off the window's thread, so that a broken image is said as one.
     fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let Some(detail) = &live.detail else {
-            return;
-        };
+        self.next_media += 1;
+        let generation = self.next_media;
         let agent = self.agent.clone();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        detail.media.insert(path.clone(), MediaEntry::Loading(generation));
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let machine = detail.transcript.machine.clone();
         let session_id = detail.transcript.session_id.clone();
-        let work = {
-            let (machine, session_id, path) = (machine.clone(), session_id.clone(), path.clone());
-            cx.background_executor()
-                .spawn(async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &path) })
-        };
+        let svg_renderer = cx.svg_renderer();
+        let work = cx.background_executor().spawn(async move {
+            let media = match hub::fetch_media(&agent, &server, &device, &machine, &session_id, &path) {
+                Ok(media) => media,
+                Err(e) => return (path, MediaEntry::Failed(e.to_string())),
+            };
+            let entry = match gpui::ImageFormat::from_mime_type(&media.mime) {
+                None => MediaEntry::Unsupported(media.mime),
+                Some(format) => match gpui::Image::from_bytes(format, media.bytes).to_image_data(svg_renderer) {
+                    Ok(image) => MediaEntry::Loaded(image),
+                    Err(e) => MediaEntry::Failed(format!("画像をデコードできませんでした: {e}")),
+                },
+            };
+            (path, entry)
+        });
         cx.spawn(async move |this, cx| {
-            let result = work.await;
-            this.update(cx, |this, cx| this.media_done(&machine, &session_id, &path, result, cx))
+            let (path, entry) = work.await;
+            this.update(cx, |this, cx| this.media_done(&path, generation, entry, cx))
                 .ok();
         })
         .detach();
     }
 
-    /// Keeps what was read, unless another session was opened meanwhile. A 401 is said on the image, not by leaving
-    /// the screen: the connection, which would hear it too, is what sends back to pairing.
-    fn media_done(
-        &mut self,
-        machine: &str,
-        session_id: &str,
-        path: &str,
-        result: Result<hub::Media, Error>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Keeps what was read, unless it was asked for again since or for another session (whose ask has another
+    /// generation). A 401 is said on the image, not by leaving the screen: the connection, which would hear it too, is
+    /// what sends back to pairing. An image not kept was never drawn, and goes with its last `Arc`.
+    fn media_done(&mut self, path: &str, generation: u64, entry: MediaEntry, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        if !detail.transcript.is_for(machine, session_id) {
+        let Some(slot) = detail
+            .media
+            .get_mut(path)
+            .filter(|e| matches!(e, MediaEntry::Loading(g) if *g == generation))
+        else {
             return;
+        };
+        let loaded = match &entry {
+            MediaEntry::Loaded(image) => Some(image.clone()),
+            _ => None,
+        };
+        *slot = entry;
+        // The image pushes what is below it down: the latest entries stay in view when they were.
+        let scroll = &detail.scroll;
+        if loaded.is_some() && scroll.offset().y <= -scroll.max_offset().height + px(24.) {
+            scroll.scroll_to_bottom();
         }
-        let Some(entry @ MediaEntry::Loading) = detail.media.get_mut(path) else {
-            return;
-        };
-        *entry = match result {
-            Ok(media) => match gpui::ImageFormat::from_mime_type(&media.mime) {
-                Some(format) => MediaEntry::Loaded(Arc::new(gpui::Image::from_bytes(format, media.bytes))),
-                None => MediaEntry::Unsupported(media.mime),
-            },
-            Err(e) => MediaEntry::Failed(e.to_string()),
-        };
+        self.images.extend(loaded);
         cx.notify();
+    }
+
+    /// Frees, in every window, the images no longer held by the open session (closed, switched, logged out of, read
+    /// again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
+    fn release_images(&mut self, cx: &mut Context<Self>) {
+        let held: HashSet<*const gpui::RenderImage> = match &self.screen {
+            Screen::Connected(live) => live
+                .detail
+                .iter()
+                .flat_map(|d| d.media.values())
+                .filter_map(|e| match e {
+                    MediaEntry::Loaded(image) => Some(Arc::as_ptr(image)),
+                    _ => None,
+                })
+                .collect(),
+            _ => HashSet::new(),
+        };
+        let (kept, released): (Vec<_>, Vec<_>) = std::mem::take(&mut self.images)
+            .into_iter()
+            .partition(|image| held.contains(&Arc::as_ptr(image)));
+        self.images = kept;
+        for image in released {
+            // Deferred, so that the window being updated now is among those it is dropped from.
+            cx.defer(move |cx| cx.drop_image(image, None));
+        }
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
@@ -1061,6 +1142,7 @@ fn default_name() -> String {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.release_images(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields();
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))

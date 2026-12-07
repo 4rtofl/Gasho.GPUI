@@ -253,7 +253,11 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
         .flex_col()
         .gap_3()
         .child(top)
-        .children(transcript.entries.iter().map(|entry| render_entry(entry, detail, cx)))
+        .children(
+            (transcript.start..)
+                .zip(&transcript.entries)
+                .map(|(number, entry)| render_entry(number, entry, detail, cx)),
+        )
 }
 
 fn render_footer(
@@ -345,7 +349,8 @@ fn render_footer(
     }
 }
 
-fn render_entry(entry: &TranscriptEntry, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// `number`: the entry's index among all entries of the transcript, which the older pages read do not change.
+fn render_entry(number: u64, entry: &TranscriptEntry, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
     let (who, color, ground) = match entry.role {
         TranscriptRole::User => ("あなた", ACCENT, ACCENT_SOFT),
         TranscriptRole::Assistant => ("Claude", SECONDARY, SURFACE),
@@ -375,31 +380,24 @@ fn render_entry(entry: &TranscriptEntry, detail: &Detail, cx: &Context<Root>) ->
                 .blocks
                 .iter()
                 .enumerate()
-                .filter_map(|(index, block)| render_block(entry, index, block, detail, cx)),
+                .filter_map(|(index, block)| render_block(number, index, block, detail, cx)),
         )
 }
 
-/// What a tool call or result is known by among the folds the user opened or closed: its call's id, else its place.
-pub(super) fn fold_key(entry: &TranscriptEntry, index: usize, block: &TranscriptBlock) -> String {
-    let (kind, id) = match block {
-        TranscriptBlock::ToolUse { id, .. } => ("use", id),
-        TranscriptBlock::ToolResult { tool_use_id, .. } => ("result", tool_use_id),
-        _ => ("block", &None),
-    };
-    match id {
-        Some(id) if !id.is_empty() => format!("{kind}:{id}"),
-        _ => format!("{kind}:{}:{index}", entry.uuid),
-    }
+/// What a block is known by among the folds the user opened or closed: its place in the whole transcript, which
+/// tells apart even the entries with no `uuid` and the results with no `toolUseId`.
+pub(super) fn fold_key(number: u64, index: usize) -> String {
+    format!("{number}-{index}")
 }
 
 fn render_block(
-    entry: &TranscriptEntry,
+    number: u64,
     index: usize,
     block: &TranscriptBlock,
     detail: &Detail,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let key = fold_key(entry, index, block);
+    let key = fold_key(number, index);
     let element = match block {
         TranscriptBlock::Text { text } => render_markdown(text).into_any_element(),
         TranscriptBlock::ToolUse { sent: Some(sent), .. } => render_sent(&key, sent, detail, cx).into_any_element(),
@@ -663,7 +661,7 @@ fn render_sent(key: &str, sent: &SentFiles, detail: &Detail, cx: &Context<Root>)
 
 fn render_image(id: &str, path: &str, entry: Option<&MediaEntry>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let body = match entry {
-        None | Some(MediaEntry::Loading) => div()
+        None | Some(MediaEntry::Loading(_)) => div()
             .text_xs()
             .text_color(rgb(MUTED))
             .child("画像を読み込み中…")

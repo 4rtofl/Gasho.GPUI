@@ -110,7 +110,8 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
         } else {
             let mut paragraph = Vec::new();
             while at < lines.len() && !lines[at].trim().is_empty() && !starts_block(lines[at]) {
-                paragraph.push(lines[at].trim());
+                // Its indent kept: code pasted without a fence keeps its shape.
+                paragraph.push(lines[at].trim_end());
                 at += 1;
             }
             blocks.push(Block::Paragraph(inlines(&paragraph.join("\n"))));

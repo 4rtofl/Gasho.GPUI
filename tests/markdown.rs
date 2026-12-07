@@ -290,3 +290,11 @@ fn reads_japanese_and_emoji_without_breaking_characters() {
         parse(odd);
     }
 }
+
+#[test]
+fn keeps_the_indent_of_lines_in_a_paragraph() {
+    assert_eq!(
+        parse("def f(x):\n    if x:\n        return 1  \n    return 0"),
+        vec![paragraph("def f(x):\n    if x:\n        return 1\n    return 0")]
+    );
+}
