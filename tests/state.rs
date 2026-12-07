@@ -393,6 +393,7 @@ fn reads_command_results() {
         CommandResult {
             ok: false,
             error: Some("not managed".into()),
+            warning: Some("w".into()),
             ..CommandResult::default()
         }
     );
@@ -823,4 +824,30 @@ fn permission_answer_carries_answers_a_mode_or_a_message() {
         sent(&answer(PermissionDecision::Deny, None, None, None)),
         with(json!({"decision":"deny"}))
     );
+}
+
+#[test]
+fn reads_the_warning_of_a_result_and_a_blank_or_null_one_as_none() {
+    let result = |json: &str| match read(&format!(
+        r#"{{"type":"command.result","requestId":"r1","machine":"m1","result":{json}}}"#
+    )) {
+        HubToClient::CommandResult { result, .. } => result,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        result(r#"{"ok":true,"sessionId":"s1","warning":"the model could not be switched"}"#),
+        CommandResult {
+            ok: true,
+            session_id: Some("s1".into()),
+            warning: Some("the model could not be switched".into()),
+            ..CommandResult::default()
+        }
+    );
+    for none in [
+        r#"{"ok":true}"#,
+        r#"{"ok":true,"warning":null}"#,
+        r#"{"ok":true,"warning":"  "}"#,
+    ] {
+        assert_eq!(result(none).warning, None, "{none}");
+    }
 }

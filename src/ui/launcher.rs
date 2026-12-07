@@ -60,12 +60,14 @@ pub fn render(
         });
     let body = match (machine, &launcher.flow) {
         (None, _) => body.child(div().text_color(rgb(MUTED)).child("このマシンは一覧から外れました")),
-        (Some(_), LaunchFlow::NeedsTrust { launch, warnings }) => body.child(render_trust(&launch.cwd, warnings, cx)),
+        (Some(_), LaunchFlow::NeedsTrust { launch, warnings }) => {
+            body.child(render_trust(&launch.cwd, warnings, !launcher.busy(), cx))
+        }
         (Some(machine), flow) => {
             let folder = inputs[FOLDER].clone();
             let composing = [FOLDER, LAUNCH_NAME].iter().any(|&i| inputs[i].read(cx).is_composing());
             let sending = flow.is_sending();
-            let ready = !sending && !composing;
+            let ready = !launcher.busy() && !composing;
             let offline = !machine.connected;
             body.when(offline, |b| {
                 b.child(
@@ -137,7 +139,7 @@ fn section(label: &'static str) -> gpui::Div {
 }
 
 /// Claude Code asks whether to trust the folder: the launch is sent again with `trust` only when the person agrees.
-fn render_trust(cwd: &str, warnings: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_col()
@@ -161,8 +163,8 @@ fn render_trust(cwd: &str, warnings: &[String], cx: &Context<Root>) -> impl Into
                 .flex()
                 .gap_2()
                 .child(
-                    button("trust", "このフォルダーを信頼して起動する", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.trust_launch(cx))),
+                    button("trust", "このフォルダーを信頼して起動する", enabled)
+                        .when(enabled, |b| b.on_click(cx.listener(|this, _, _, cx| this.trust_launch(cx)))),
                 )
                 .child(
                     quiet_button("trust-cancel", "キャンセル", true)
@@ -174,7 +176,7 @@ fn render_trust(cwd: &str, warnings: &[String], cx: &Context<Root>) -> impl Into
 /// The past conversations of the folder in the field, each to open again.
 fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let reading = launcher.reading.is_some();
-    let resuming = launcher.resuming.is_some();
+    let busy = launcher.busy();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0., |d| d.as_millis() as f64);
@@ -230,7 +232,7 @@ fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> imp
         history
             .iter()
             .enumerate()
-            .map(|(i, past)| render_past(i, past, now, !resuming && !blocked, cx)),
+            .map(|(i, past)| render_past(i, past, now, !busy && !blocked, cx)),
     )
 }
 

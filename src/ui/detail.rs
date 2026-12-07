@@ -4,7 +4,7 @@ use gasho_gpui::state::{
     AskedQuestion, PermissionDecision, PermissionRequestInfo, PlanMode, SessionInfo, SessionStatus, TranscriptBlock,
     TranscriptEntry, TranscriptRole, display_name,
 };
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, rgb};
+use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px, rgb};
 
 use super::input::TextInput;
 use super::theme::{
@@ -12,6 +12,9 @@ use super::theme::{
     badge, button, clip, mono_box, quiet_button,
 };
 use super::{Detail, INPUT, Live, Loading, PermissionForm, RENAME, Root};
+
+/// The most the permission requests take of the footer, below which they scroll: the window is at least 480 high.
+const PERMISSIONS_HEIGHT: f32 = 220.;
 
 /// The right pane with no session open.
 pub fn render_empty(live: &Live) -> impl IntoElement + use<> {
@@ -293,16 +296,31 @@ fn render_footer(
                 ),
         ),
         Some(session) => footer
-            .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
-                let form = detail.forms.iter().find(|f| f.permission_id == request.id);
-                match (form, &request.questions, &request.plan) {
-                    (Some(form), Some(questions), _) if !questions.is_empty() => {
-                        render_questions(i, request, questions, form, detail, cx).into_any_element()
-                    }
-                    (Some(form), _, Some(plan)) => render_plan(i, request, plan, form, detail, cx).into_any_element(),
-                    _ => render_permission(i, request, detail, cx).into_any_element(),
-                }
-            }))
+            .when(!session.permission_requests.is_empty(), |b| {
+                // Scrolled within a height that leaves the transcript and the input room even in the smallest
+                // window, so that the answers of many questions stay within reach.
+                b.child(
+                    div()
+                        .id("permissions")
+                        .max_h(px(PERMISSIONS_HEIGHT))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
+                            let form = detail.forms.iter().find(|f| f.permission_id == request.id);
+                            match (form, &request.questions, &request.plan) {
+                                (Some(form), Some(questions), _) if !questions.is_empty() => {
+                                    render_questions(i, request, questions, form, detail, cx).into_any_element()
+                                }
+                                (Some(form), _, Some(plan)) => {
+                                    render_plan(i, request, plan, form, detail, cx).into_any_element()
+                                }
+                                _ => render_permission(i, request, detail, cx).into_any_element(),
+                            }
+                        })),
+                )
+            })
             .child(if session.managed {
                 let sending = detail.sending.is_some();
                 div()
@@ -466,6 +484,7 @@ fn render_questions(
     let idle = !detail.answering.iter().any(|(p, _)| *p == request.id);
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
     let ready = idle && !composing && form.draft.is_complete();
+    let can_deny = idle && !composing;
     let (send_id, deny_id) = (request.id.clone(), request.id.clone());
     permission_card(card_title("Claude からの質問"))
         .when(request.answer_as_message, |b| {
@@ -492,9 +511,13 @@ fn render_questions(
                         b.on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
                     }),
                 )
-                .child(quiet_button(("deny-questions", index), "拒否", idle).when(idle, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.answer(&deny_id, PermissionDecision::Deny, cx)))
-                })),
+                .child(
+                    quiet_button(("deny-questions", index), "拒否", can_deny).when(can_deny, |b| {
+                        b.on_click(
+                            cx.listener(move |this, _, _, cx| this.answer(&deny_id, PermissionDecision::Deny, cx)),
+                        )
+                    }),
+                ),
         )
 }
 

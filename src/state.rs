@@ -269,6 +269,14 @@ pub struct AskedOption {
     pub preview: Option<String>,
 }
 
+/// A blank string read as none, as `null` is.
+fn empty_as_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|s| !s.trim().is_empty()))
+}
+
 /// `null` read as the type's default, as an absent field is.
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -343,6 +351,9 @@ pub struct CommandResult {
     /// `session.input`: the input waits for the session to become idle.
     #[serde(default)]
     pub queued: bool,
+    /// Done, but something asked for did not happen (e.g. the model could not be switched).
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub warning: Option<String>,
     /// `session.launch`, `session.resume`: the new session.
     #[serde(default)]
     pub session_id: Option<String>,

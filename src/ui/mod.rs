@@ -54,6 +54,9 @@ struct Live {
     detail: Option<Detail>,
     /// Starting or resuming a session on a machine, shown on the right in place of the session.
     launcher: Option<Launcher>,
+    /// The `requestId` of the `session.remove` not answered yet, kept after its session is closed, for a failure that
+    /// comes after the list no longer has the session.
+    removing: Option<String>,
 }
 
 /// The right pane that starts a session on a machine, or opens one of its past conversations again.
@@ -86,6 +89,11 @@ impl Launcher {
         }
     }
 
+    /// Whether a launch or a resume waits for its answer: either would close the launcher on the other's result.
+    fn busy(&self) -> bool {
+        self.flow.is_sending() || self.resuming.is_some()
+    }
+
     fn connection_lost(&mut self) {
         let waited = self.flow.connection_lost() | self.reading.take().is_some() | self.resuming.take().is_some();
         if waited {
@@ -95,8 +103,10 @@ impl Launcher {
         }
     }
 
-    /// What a `command.result` changes here: the session to open once one was started or resumed.
-    fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<(String, String)> {
+    /// What a `command.result` changes here: the session to open once one was started or resumed, with the result's
+    /// warning.
+    fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<(String, String, Option<String>)> {
+        let warning = result.warning.clone();
         if let Some(outcome) = self.flow.result(request_id, result) {
             self.notice = None;
             self.error = None;
@@ -104,8 +114,10 @@ impl Launcher {
                 LaunchOutcome::Started {
                     machine,
                     session_id: Some(session_id),
-                } => return Some((machine, session_id)),
-                LaunchOutcome::Started { session_id: None, .. } => self.notice = Some("起動しました".into()),
+                } => return Some((machine, session_id, warning)),
+                LaunchOutcome::Started { session_id: None, .. } => {
+                    self.notice = Some(with_warning("起動しました", &warning))
+                }
                 LaunchOutcome::NeedsTrust => {}
                 LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
             }
@@ -123,9 +135,9 @@ impl Launcher {
             if !result.ok {
                 self.error = Some(failed("再開できませんでした", result));
             } else if let Some(session_id) = &result.session_id {
-                return Some((self.machine.clone(), session_id.clone()));
+                return Some((self.machine.clone(), session_id.clone(), warning));
             } else {
-                self.notice = Some("再開しました".into());
+                self.notice = Some(with_warning("再開しました", &warning));
             }
         }
         None
@@ -138,6 +150,13 @@ struct PermissionForm {
     permission_id: String,
     draft: QuestionDraft,
     fields: Vec<Entity<TextInput>>,
+}
+
+fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
+    match warning {
+        Some(warning) => format!("{done}（{warning}）").into(),
+        None => done.to_owned().into(),
+    }
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
@@ -207,8 +226,17 @@ impl Detail {
         if !result.ok {
             let error = result.error.as_deref().unwrap_or("理由は不明です");
             self.error = Some(format!("gasho-hub が受け付けませんでした: {error}").into());
-        } else if result.queued && !queued.is_empty() {
-            self.notice = Some(queued.into());
+        } else {
+            let notices: Vec<&str> = [
+                (result.queued && !queued.is_empty()).then_some(queued),
+                result.warning.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if !notices.is_empty() {
+                self.notice = Some(notices.join("。").into());
+            }
         }
     }
 }
@@ -222,6 +250,7 @@ impl Live {
     }
 
     fn connection_lost(&mut self) {
+        self.removing = None;
         if let Some(detail) = &mut self.detail {
             detail.connection_lost();
         }
@@ -344,7 +373,7 @@ impl Live {
                     detail.result(&result, "");
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
                     detail.result(&result, "");
-                    if result.ok {
+                    if result.ok && detail.notice.is_none() {
                         detail.notice = Some("中断しました".into());
                     }
                 } else if detail.renaming.take_if(|r| *r == request_id).is_some() {
@@ -584,6 +613,7 @@ impl Root {
             ws: None,
             detail: None,
             launcher: None,
+            removing: None,
         }));
         self.open_ws(cx);
     }
@@ -642,10 +672,28 @@ impl Root {
                     }
                     _ => None,
                 };
+                // A removal that failed once its session was closed: said here, as no detail is left to say it.
+                let mut remove_failed = None;
+                if let HubToClient::CommandResult { request_id, result, .. } = &message
+                    && live.removing.take_if(|r| r == request_id).is_some()
+                    && !result.ok
+                    && live
+                        .detail
+                        .as_ref()
+                        .is_none_or(|d| d.removing.as_ref() != Some(request_id))
+                {
+                    remove_failed = Some(failed("セッションを削除できませんでした", result));
+                }
                 let sent = live.message_for_detail(message);
                 live.follow_open_session();
-                if let Some((machine, session_id)) = open {
+                if let Some(error) = remove_failed {
+                    self.message = Some(error);
+                }
+                if let Some((machine, session_id, warning)) = open {
                     self.open_session(&machine, &session_id, cx);
+                    if let (Some(warning), Some(detail)) = (warning, self.detail_mut()) {
+                        detail.notice = Some(warning.into());
+                    }
                 }
                 self.sync_forms(cx);
                 if let Some(sent) = sent {
@@ -843,6 +891,9 @@ impl Root {
         message: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.form_composing(permission_id, cx) {
+            return;
+        }
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1003,7 +1054,10 @@ impl Root {
     }
 
     fn launch(&mut self, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_none_or(|l| l.flow != LaunchFlow::Idle) {
+        if self
+            .launcher_mut()
+            .is_none_or(|l| l.flow != LaunchFlow::Idle || l.busy())
+        {
             return;
         }
         let Some(cwd) = self.launch_folder(cx) else {
@@ -1032,7 +1086,11 @@ impl Root {
 
     /// Launches again what asked whether to trust its folder, trusting it.
     fn trust_launch(&mut self, cx: &mut Context<Self>) {
-        let Some(launch) = self.launcher_mut().and_then(|l| l.flow.to_trust().cloned()) else {
+        let Some(launch) = self
+            .launcher_mut()
+            .filter(|l| !l.busy())
+            .and_then(|l| l.flow.to_trust().cloned())
+        else {
             return;
         };
         let sent = self.send_for_launcher(
@@ -1079,11 +1137,13 @@ impl Root {
         );
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
             launcher.reading = Some((request_id, folder));
+            // Not the folder asked for now: its conversations must not be resumed meanwhile, nor after a failure.
+            launcher.history = None;
         }
     }
 
     fn resume(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_none_or(|l| l.resuming.is_some()) {
+        if self.launcher_mut().is_none_or(|l| l.busy()) {
             return;
         }
         let sent = self.send_for_launcher(
@@ -1245,8 +1305,11 @@ impl Root {
             },
             cx,
         );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.removing = Some(request_id);
+        if let (Some(request_id), Screen::Connected(live)) = (sent, &mut self.screen)
+            && let Some(detail) = &mut live.detail
+        {
+            detail.removing = Some(request_id.clone());
+            live.removing = Some(request_id);
         }
     }
 
