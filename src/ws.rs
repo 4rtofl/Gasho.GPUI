@@ -5,6 +5,7 @@ use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use tungstenite::{Connector, Message, WebSocket};
 
 use crate::config::Device;
 use crate::hub::{self, Error};
-use crate::state::HubToClient;
+use crate::state::{ClientToHub, HubToClient};
 
 /// The close code gasho-hub cuts a connection with when the token is not one it knows.
 pub const CLOSE_UNAUTHORIZED: u16 = 4401;
@@ -69,6 +70,9 @@ pub enum Event {
 /// the thread sends no more events.
 pub struct Client {
     stop: Arc<AtomicBool>,
+    /// Between [`Event::Connected`] and the connection's end: [`Client::send`] fails outside it.
+    online: Arc<AtomicBool>,
+    outbox: Sender<String>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -89,10 +93,14 @@ impl Client {
             .map_err(|_| Error::Other("保存済みのトークンを Cookie にできません".into()))?;
         request.headers_mut().insert("cookie", cookie);
         let stop = Arc::new(AtomicBool::new(false));
+        let online = Arc::new(AtomicBool::new(false));
+        let (outbox, queued) = mpsc::channel();
         let worker = Worker {
             request,
             options,
             stop: stop.clone(),
+            online: online.clone(),
+            outbox: queued,
             emit: Box::new(emit),
             tls: Arc::new(tls_config()),
         };
@@ -102,8 +110,25 @@ impl Client {
             .map_err(|e| Error::Other(format!("WebSocket のスレッドを作れません: {e}")))?;
         Ok(Self {
             stop,
+            online,
+            outbox,
             thread: Some(thread),
         })
+    }
+
+    /// Sends `message` on the connection open now, within [`Options::poll`]. A message the connection ends before
+    /// sending is dropped, not sent on the next one: gasho-hub does not answer it, as for one lost on the way.
+    pub fn send(&self, message: &ClientToHub) -> Result<(), Error> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(Error::Other("gasho-hub との接続は閉じています".into()));
+        }
+        if !self.online.load(Ordering::SeqCst) {
+            return Err(Error::Other("gasho-hub に接続していません".into()));
+        }
+        let text = serde_json::to_string(message).map_err(|e| Error::Other(e.to_string()))?;
+        self.outbox
+            .send(text)
+            .map_err(|_| Error::Other("gasho-hub との接続は閉じています".into()))
     }
 
     /// Asks the thread to close the connection and end, without waiting for it.
@@ -151,6 +176,8 @@ struct Worker {
     request: tungstenite::handshake::client::Request,
     options: Options,
     stop: Arc<AtomicBool>,
+    online: Arc<AtomicBool>,
+    outbox: Receiver<String>,
     emit: Box<dyn FnMut(Event) + Send>,
     tls: Arc<rustls::ClientConfig>,
 }
@@ -158,6 +185,11 @@ struct Worker {
 impl Worker {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Drops what was queued for a connection that has ended.
+    fn discard_outbox(&self) {
+        while self.outbox.try_recv().is_ok() {}
     }
 
     fn emit(&mut self, event: Event) {
@@ -170,7 +202,10 @@ impl Worker {
         let mut backoff = self.options.min_backoff;
         self.emit(Event::Connecting);
         loop {
-            match self.connect() {
+            let end = self.connect();
+            self.online.store(false, Ordering::SeqCst);
+            self.discard_outbox();
+            match end {
                 End::Stopped => return,
                 End::Unauthorized => {
                     self.emit(Event::Unauthorized);
@@ -239,6 +274,9 @@ impl Worker {
         if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.poll)) {
             return End::Lost(e.to_string(), false);
         }
+        // Queued by a sender that saw the last connection open just before it ended.
+        self.discard_outbox();
+        self.online.store(true, Ordering::SeqCst);
         self.emit(Event::Connected);
         let mut settled = false;
         // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
@@ -266,6 +304,13 @@ impl Worker {
                     return End::Lost(e.to_string(), settled);
                 }
                 ping_sent = Some(now);
+            }
+            while let Ok(text) = self.outbox.try_recv() {
+                if let Err(e) = socket.send(Message::text(text))
+                    && !would_block(&e)
+                {
+                    return End::Lost(e.to_string(), settled);
+                }
             }
             match socket.read() {
                 Ok(Message::Text(text)) => {

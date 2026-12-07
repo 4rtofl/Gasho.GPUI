@@ -1,7 +1,49 @@
-//! What `/ws/client` tells of the machines and their sessions, written by hand as `HubToClient` in gasho-web's
-//! `packages/protocol` (4rtofl/Gasho.GPUI#2), and the list the screen shows from it.
+//! What `/ws/client` tells of the machines and their sessions and what this app sends on it, written by hand as
+//! `HubToClient` and `ClientToHub` in gasho-web's `packages/protocol` (4rtofl/Gasho.GPUI#2), and the list and the
+//! transcript the screen shows from it.
 
-use serde::Deserialize;
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+/// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type")]
+pub enum ClientToHub {
+    #[serde(rename = "transcript.get", rename_all = "camelCase")]
+    TranscriptGet {
+        machine: String,
+        session_id: String,
+        /// The `start` of the page already shown, for the entries before it; absent for the last entries.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        limit: u64,
+    },
+    #[serde(rename = "session.input", rename_all = "camelCase")]
+    SessionInput {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        text: String,
+    },
+    #[serde(rename = "permission.answer", rename_all = "camelCase")]
+    PermissionAnswer {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        permission_id: String,
+        decision: PermissionDecision,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionDecision {
+    Allow,
+    /// Allows, and from now on what [`PermissionRequestInfo::always`] says.
+    Always,
+    Deny,
+}
 
 /// The messages of gasho-hub this app reads. Any other `type` is [`HubToClient::Unrecognized`], so that a newer
 /// gasho-hub does not cut the connection.
@@ -21,6 +63,35 @@ pub enum HubToClient {
     MachineRemoved { id: String },
     #[serde(rename = "pong")]
     Pong,
+    /// The answer to `transcript.get`. `start` is the index of `entries[0]`; `total` counts all entries.
+    #[serde(rename = "transcript.page", rename_all = "camelCase")]
+    TranscriptPage {
+        machine: String,
+        session_id: String,
+        #[serde(default)]
+        entries: Vec<TranscriptEntry>,
+        #[serde(default)]
+        start: u64,
+        #[serde(default)]
+        total: u64,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// New entries of a session whose transcript this connection asked for.
+    #[serde(rename = "transcript.append", rename_all = "camelCase")]
+    TranscriptAppend {
+        machine: String,
+        session_id: String,
+        #[serde(default)]
+        entries: Vec<TranscriptEntry>,
+    },
+    /// The answer to `session.input` and `permission.answer`.
+    #[serde(rename = "command.result", rename_all = "camelCase")]
+    CommandResult {
+        request_id: String,
+        machine: String,
+        result: CommandResult,
+    },
     #[serde(other)]
     Unrecognized,
 }
@@ -58,6 +129,99 @@ pub struct SessionInfo {
     /// ms since the epoch.
     #[serde(default)]
     pub last_activity_at: Option<f64>,
+    /// Started from Gasho, so that it takes `session.input`.
+    #[serde(default)]
+    pub managed: bool,
+    /// Waiting for an answer, oldest first.
+    #[serde(default)]
+    pub permission_requests: Vec<PermissionRequestInfo>,
+}
+
+/// A permission Claude Code asks for before using a tool.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRequestInfo {
+    pub id: String,
+    pub tool_name: String,
+    /// The tool's input as pretty JSON, clipped.
+    pub input: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub at: Option<f64>,
+    /// What "always" would allow ("Bash(npm test:*)"); absent when "always" cannot be answered.
+    #[serde(default)]
+    pub always: Option<String>,
+    /// AskUserQuestion: the questions to answer along with "allow", which this app cannot do yet.
+    #[serde(default)]
+    pub questions: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptEntry {
+    pub uuid: String,
+    #[serde(default)]
+    pub ts: Option<String>,
+    #[serde(default)]
+    pub role: TranscriptRole,
+    #[serde(default)]
+    pub blocks: Vec<TranscriptBlock>,
+    /// Claude Code's "[Request interrupted by user]" marker.
+    #[serde(default)]
+    pub interrupted: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptRole {
+    User,
+    Assistant,
+    System,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type")]
+pub enum TranscriptBlock {
+    #[serde(rename = "text")]
+    Text { text: String },
+    #[serde(rename = "tool_use")]
+    ToolUse {
+        #[serde(default)]
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        input: String,
+        #[serde(default)]
+        summary: Option<String>,
+    },
+    #[serde(rename = "tool_result")]
+    ToolResult {
+        #[serde(default, rename = "toolUseId")]
+        tool_use_id: Option<String>,
+        #[serde(default)]
+        content: String,
+        #[serde(default, rename = "isError")]
+        is_error: bool,
+    },
+    #[serde(rename = "image")]
+    Image,
+    #[serde(other)]
+    Unrecognized,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandResult {
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// `session.input`: the input waits for the session to become idle.
+    #[serde(default)]
+    pub queued: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -91,8 +255,18 @@ impl Machines {
             }
             HubToClient::Machine { machine } => self.upsert(machine),
             HubToClient::MachineRemoved { id } => self.list.retain(|m| m.id != *id),
-            HubToClient::Pong | HubToClient::Unrecognized => {}
+            HubToClient::Pong
+            | HubToClient::TranscriptPage { .. }
+            | HubToClient::TranscriptAppend { .. }
+            | HubToClient::CommandResult { .. }
+            | HubToClient::Unrecognized => {}
         }
+    }
+
+    pub fn session(&self, machine: &str, session_id: &str) -> Option<(&MachineInfo, &SessionInfo)> {
+        let machine = self.list.iter().find(|m| m.id == machine)?;
+        let session = machine.sessions.iter().find(|s| s.session_id == session_id)?;
+        Some((machine, session))
     }
 
     /// Replaces the machine with the same id where it is, or adds it at the end.
@@ -120,4 +294,103 @@ pub fn display_name(session: &SessionInfo) -> String {
         })
         .or_else(|| Some(session.cwd.trim().to_owned()).filter(|cwd| !cwd.is_empty()))
         .unwrap_or_else(|| session.session_id.clone())
+}
+
+/// The transcript of the session the screen has open, as the pages and appends so far leave it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Transcript {
+    pub machine: String,
+    pub session_id: String,
+    pub entries: Vec<TranscriptEntry>,
+    /// The index of `entries[0]` among all entries: above 0, there are older ones to ask for.
+    pub start: u64,
+    pub total: u64,
+    /// Whether a page has come, so that no entries says the transcript is empty.
+    pub loaded: bool,
+    /// The last page's error. The entries shown before it stay.
+    pub error: Option<String>,
+}
+
+impl Transcript {
+    pub fn new(machine: &str, session_id: &str) -> Self {
+        Self {
+            machine: machine.into(),
+            session_id: session_id.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_for(&self, machine: &str, session_id: &str) -> bool {
+        self.machine == machine && self.session_id == session_id
+    }
+
+    /// Takes a page: the last entries (`prepend == false`), which replace those shown, or older ones, which go
+    /// before them. `false` when the page is of another session.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_page(
+        &mut self,
+        machine: &str,
+        session_id: &str,
+        entries: &[TranscriptEntry],
+        start: u64,
+        total: u64,
+        error: Option<&str>,
+        prepend: bool,
+    ) -> bool {
+        if !self.is_for(machine, session_id) {
+            return false;
+        }
+        if let Some(error) = error {
+            self.error = Some(error.into());
+            return true;
+        }
+        self.error = None;
+        if prepend && self.loaded {
+            let mut seen = uuids(&self.entries);
+            let mut older: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            older.append(&mut self.entries);
+            self.entries = older;
+            self.start = self.start.min(start);
+            self.total = total;
+        } else {
+            let mut seen = HashSet::new();
+            let mut last: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            // Appended before the first page came: newer than it, unless it has them too.
+            if !self.loaded {
+                last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
+            }
+            self.entries = last;
+            self.start = start;
+            self.total = total.max(start + self.entries.len() as u64);
+        }
+        self.loaded = true;
+        true
+    }
+
+    /// Adds the entries not shown yet at the end. `false` when they are of another session.
+    pub fn apply_append(&mut self, machine: &str, session_id: &str, entries: &[TranscriptEntry]) -> bool {
+        if !self.is_for(machine, session_id) {
+            return false;
+        }
+        let mut seen = uuids(&self.entries);
+        let before = self.entries.len();
+        self.entries
+            .extend(entries.iter().filter(|e| unseen(&mut seen, e)).cloned());
+        self.total += (self.entries.len() - before) as u64;
+        true
+    }
+}
+
+fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
+    entries
+        .iter()
+        .map(|e| e.uuid.clone())
+        .filter(|u| !u.is_empty())
+        .collect()
+}
+
+/// Whether `entry` is not among those `seen`, which it joins. gasho-daemon gives some entries no `uuid` (""): each of
+/// those is an entry of its own.
+fn unseen(seen: &mut HashSet<String>, entry: &TranscriptEntry) -> bool {
+    entry.uuid.is_empty() || seen.insert(entry.uuid.clone())
 }

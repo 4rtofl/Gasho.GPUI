@@ -1,4 +1,8 @@
-use gasho_gpui::state::{HubToClient, MachineInfo, Machines, SessionInfo, SessionStatus, display_name};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PermissionDecision, PermissionRequestInfo,
+    SessionInfo, SessionStatus, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
+};
+use serde_json::{Value, json};
 
 fn read(json: &str) -> HubToClient {
     serde_json::from_str(json).unwrap()
@@ -24,6 +28,8 @@ fn session(cwd: &str) -> SessionInfo {
         waiting_for: None,
         git_branch: None,
         last_activity_at: None,
+        managed: false,
+        permission_requests: vec![],
     }
 }
 
@@ -51,6 +57,8 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
             waiting_for: Some("permission".into()),
             git_branch: Some("main".into()),
             last_activity_at: Some(1_700_000_000_000.0),
+            managed: false,
+            permission_requests: vec![],
         }
     );
 }
@@ -199,4 +207,347 @@ fn the_folder_is_read_from_unix_and_windows_paths() {
 fn a_session_with_no_folder_name_falls_back_to_its_cwd_or_id() {
     assert_eq!(display_name(&session("/")), "/");
     assert_eq!(display_name(&session("")), "s1");
+}
+
+fn sent(message: &ClientToHub) -> Value {
+    serde_json::to_value(message).unwrap()
+}
+
+#[test]
+fn transcript_get_leaves_before_out_unless_given() {
+    let mut get = ClientToHub::TranscriptGet {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        before: None,
+        limit: 50,
+    };
+    assert_eq!(
+        sent(&get),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","limit":50})
+    );
+    if let ClientToHub::TranscriptGet { before, .. } = &mut get {
+        *before = Some(120);
+    }
+    assert_eq!(
+        sent(&get),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","before":120,"limit":50})
+    );
+}
+
+#[test]
+fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
+    assert_eq!(
+        sent(&ClientToHub::SessionInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            text: "hello".into(),
+        }),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
+    );
+    for (decision, json) in [
+        (PermissionDecision::Allow, "allow"),
+        (PermissionDecision::Always, "always"),
+        (PermissionDecision::Deny, "deny"),
+    ] {
+        assert_eq!(
+            sent(&ClientToHub::PermissionAnswer {
+                request_id: "r2".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                permission_id: "p1".into(),
+                decision,
+            }),
+            json!({"type":"permission.answer","requestId":"r2","machine":"m1","sessionId":"s1",
+                "permissionId":"p1","decision":json})
+        );
+    }
+}
+
+fn entry(uuid: &str, text: &str) -> TranscriptEntry {
+    TranscriptEntry {
+        uuid: uuid.into(),
+        ts: None,
+        role: TranscriptRole::User,
+        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+        interrupted: false,
+    }
+}
+
+fn uuids(transcript: &Transcript) -> Vec<&str> {
+    transcript.entries.iter().map(|e| e.uuid.as_str()).collect()
+}
+
+#[test]
+fn reads_a_transcript_page_with_every_block() {
+    let message = read(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","requestId":"x","start":10,"total":12,
+        "entries":[
+          {"uuid":"u1","ts":"2026-01-01T00:00:00Z","role":"user","blocks":[{"type":"text","text":"hi"}],"isSidechain":false},
+          {"uuid":"u2","role":"assistant","blocks":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls","sent":{"files":[]}},
+            {"type":"tool_result","toolUseId":"t1","content":"no such file","isError":true},
+            {"type":"image"},
+            {"type":"thinking","thinking":"..."}],"interrupted":true}]}"#,
+    );
+    let HubToClient::TranscriptPage {
+        machine,
+        session_id,
+        entries,
+        start,
+        total,
+        error,
+    } = message
+    else {
+        panic!("{message:?}");
+    };
+    assert_eq!(
+        (machine.as_str(), session_id.as_str(), start, total, error),
+        ("m1", "s1", 10, 12, None)
+    );
+    assert_eq!(entries[0], {
+        let mut e = entry("u1", "hi");
+        e.ts = Some("2026-01-01T00:00:00Z".into());
+        e
+    });
+    assert_eq!(entries[1].role, TranscriptRole::Assistant);
+    assert!(entries[1].interrupted);
+    assert_eq!(
+        entries[1].blocks,
+        vec![
+            TranscriptBlock::ToolUse {
+                id: Some("t1".into()),
+                name: "Bash".into(),
+                input: "{}".into(),
+                summary: Some("ls".into()),
+            },
+            TranscriptBlock::ToolResult {
+                tool_use_id: Some("t1".into()),
+                content: "no such file".into(),
+                is_error: true,
+            },
+            TranscriptBlock::Image,
+            TranscriptBlock::Unrecognized,
+        ]
+    );
+}
+
+#[test]
+fn reads_a_transcript_page_with_an_error() {
+    assert_eq!(
+        read(r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","error":"no transcript"}"#),
+        HubToClient::TranscriptPage {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            entries: vec![],
+            start: 0,
+            total: 0,
+            error: Some("no transcript".into()),
+        }
+    );
+}
+
+#[test]
+fn an_unknown_role_is_unknown_and_reads_the_rest() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+        {"uuid":"u1","role":"tool","blocks":[{"type":"text","text":"x"}]},{"uuid":"u2"}]}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(entries[0].role, TranscriptRole::Unknown);
+    assert_eq!(entries[0].blocks, vec![TranscriptBlock::Text { text: "x".into() }]);
+    assert_eq!(entries[1].role, TranscriptRole::Unknown);
+    assert!(entries[1].blocks.is_empty());
+}
+
+#[test]
+fn reads_command_results() {
+    assert_eq!(
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,"queued":true}}"#),
+        HubToClient::CommandResult {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            result: CommandResult {
+                ok: true,
+                error: None,
+                queued: true,
+            },
+        }
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":false,"error":"not managed","warning":"w"}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: false,
+            error: Some("not managed".into()),
+            queued: false,
+        }
+    );
+}
+
+#[test]
+fn reads_managed_and_permission_requests_of_a_session() {
+    let session: SessionInfo = serde_json::from_str(
+        r#"{"sessionId":"s1","cwd":"/a","managed":true,"permissionRequests":[
+        {"id":"p1","toolName":"Bash","input":"{\"command\":\"npm test\"}","summary":"npm test","at":1700000000000,
+         "always":"Bash(npm test:*)","caption":"x"},
+        {"id":"p2","toolName":"Edit","input":"{}"}]}"#,
+    )
+    .unwrap();
+    assert!(session.managed);
+    assert_eq!(
+        session.permission_requests,
+        vec![
+            PermissionRequestInfo {
+                id: "p1".into(),
+                tool_name: "Bash".into(),
+                input: r#"{"command":"npm test"}"#.into(),
+                summary: Some("npm test".into()),
+                at: Some(1_700_000_000_000.0),
+                always: Some("Bash(npm test:*)".into()),
+                questions: None,
+            },
+            PermissionRequestInfo {
+                id: "p2".into(),
+                tool_name: "Edit".into(),
+                input: "{}".into(),
+                summary: None,
+                at: None,
+                always: None,
+                questions: None,
+            },
+        ]
+    );
+    let empty: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a","permissionRequests":[]}"#).unwrap();
+    let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
+    for session in [empty, absent] {
+        assert!(!session.managed && session.permission_requests.is_empty());
+    }
+}
+
+#[test]
+fn the_first_page_replaces_the_entries_without_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    assert!(t.apply_page(
+        "m1",
+        "s1",
+        &[entry("a", "1"), entry("b", "2"), entry("a", "again")],
+        40,
+        42,
+        None,
+        false
+    ));
+    assert_eq!(uuids(&t), ["a", "b"]);
+    assert_eq!((t.start, t.total, t.loaded), (40, 42, true));
+    assert_eq!(t.entries[0], entry("a", "1"));
+    t.apply_page("m1", "s1", &[entry("c", "3")], 42, 43, None, false);
+    assert_eq!(uuids(&t), ["c"]);
+}
+
+#[test]
+fn entries_appended_before_the_first_page_stay_after_it() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_append("m1", "s1", &[entry("b", "2"), entry("new", "x")]);
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 0, 2, None, false);
+    assert_eq!(uuids(&t), ["a", "b", "new"]);
+    assert_eq!((t.start, t.total), (0, 3));
+}
+
+#[test]
+fn entries_without_a_uuid_are_never_taken_for_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page(
+        "m1",
+        "s1",
+        &[entry("", "1"), entry("", "2"), entry("c", "3")],
+        2,
+        5,
+        None,
+        false,
+    );
+    assert_eq!(t.entries.len(), 3);
+    t.apply_page("m1", "s1", &[entry("", "0"), entry("c", "3")], 0, 5, None, true);
+    assert_eq!(uuids(&t), ["", "", "", "c"]);
+    t.apply_append("m1", "s1", &[entry("", "4"), entry("", "5")]);
+    assert_eq!(t.entries.len(), 6);
+    assert_eq!(t.entries[5], entry("", "5"));
+    assert_eq!(t.total, 7);
+}
+
+#[test]
+fn reads_the_questions_of_a_permission_request() {
+    let request: PermissionRequestInfo = serde_json::from_str(
+        r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","questions":[{"question":"Which?","options":[]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(request.questions, Some(json!([{"question":"Which?","options":[]}])));
+}
+
+#[test]
+fn an_older_page_goes_before_without_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("c", "3"), entry("d", "4")], 2, 4, None, false);
+    t.apply_page(
+        "m1",
+        "s1",
+        &[entry("a", "1"), entry("b", "2"), entry("b", "2"), entry("c", "3")],
+        0,
+        4,
+        None,
+        true,
+    );
+    assert_eq!(uuids(&t), ["a", "b", "c", "d"]);
+    assert_eq!((t.start, t.total), (0, 4));
+}
+
+#[test]
+fn appended_entries_go_at_the_end_once() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 8, 10, None, false);
+    assert!(t.apply_append("m1", "s1", &[entry("b", "2"), entry("c", "3"), entry("c", "3")]));
+    assert_eq!(uuids(&t), ["a", "b", "c"]);
+    assert_eq!(t.total, 11);
+}
+
+#[test]
+fn pages_and_appends_of_another_machine_or_session_are_ignored() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 1, None, false);
+    let before = t.clone();
+    assert!(!t.apply_page("m2", "s1", &[entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_page("m1", "s2", &[entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_append("m2", "s1", &[entry("x", "x")]));
+    assert!(!t.apply_append("m1", "s2", &[entry("x", "x")]));
+    assert_eq!(t, before);
+}
+
+#[test]
+fn a_page_with_an_error_keeps_the_entries() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 5, 7, None, false);
+    assert!(t.apply_page("m1", "s1", &[], 0, 0, Some("gone"), true));
+    assert_eq!(uuids(&t), ["a", "b"]);
+    assert_eq!((t.start, t.total), (5, 7));
+    assert_eq!(t.error.as_deref(), Some("gone"));
+    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 7, None, true);
+    assert_eq!(t.error, None);
+}
+
+#[test]
+fn finds_a_session_by_machine_and_id() {
+    let mut machines = Machines::default();
+    let mut m = machine("m1", "desk");
+    m.sessions.push(session("/a"));
+    machines.apply(&HubToClient::Snapshot {
+        machines: vec![m],
+        heartbeat: false,
+    });
+    assert!(machines.session("m1", "s1").is_some());
+    assert!(machines.session("m1", "s2").is_none());
+    assert!(machines.session("m2", "s1").is_none());
 }

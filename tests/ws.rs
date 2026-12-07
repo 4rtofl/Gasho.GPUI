@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use common::{Reply, Server};
 use gasho_gpui::config::Device;
-use gasho_gpui::state::{HubToClient, Machines, SessionStatus};
+use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, Machines, PermissionDecision, SessionStatus};
 use gasho_gpui::ws::{Client, Event, Options};
+use serde_json::{Value, json};
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -405,5 +406,140 @@ fn a_snapshot_makes_the_next_wait_the_shortest_again() {
     conn.close(1001);
     let next = accept(&conns);
     assert!(next.at - cut < Duration::from_millis(120), "{:?}", next.at - cut);
+    client.join();
+}
+
+fn input(request_id: &str, text: &str) -> ClientToHub {
+    ClientToHub::SessionInput {
+        request_id: request_id.into(),
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        text: text.into(),
+    }
+}
+
+fn json_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn sends_the_commands_of_the_session_screen() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client
+        .send(&ClientToHub::TranscriptGet {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            before: Some(50),
+            limit: 50,
+        })
+        .unwrap();
+    client.send(&input("r1", "hello")).unwrap();
+    client
+        .send(&ClientToHub::PermissionAnswer {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            permission_id: "p1".into(),
+            decision: PermissionDecision::Always,
+        })
+        .unwrap();
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","before":50,"limit":50})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"permission.answer","requestId":"r2","machine":"m1","sessionId":"s1","permissionId":"p1",
+            "decision":"always"})
+    );
+    client.join();
+}
+
+#[test]
+fn takes_transcript_pages_appends_and_command_results() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    conn.send(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":3,"total":4,
+        "entries":[{"uuid":"u1","role":"user","blocks":[{"type":"text","text":"hi"}]}]}"#,
+    );
+    conn.send(r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[{"uuid":"u2","role":"assistant","blocks":[]}]}"#);
+    conn.send(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":false,"error":"busy"}}"#);
+    let HubToClient::TranscriptPage {
+        entries, start, total, ..
+    } = message(&events)
+    else {
+        panic!()
+    };
+    assert_eq!((entries[0].uuid.as_str(), start, total), ("u1", 3, 4));
+    let HubToClient::TranscriptAppend { entries, .. } = message(&events) else {
+        panic!()
+    };
+    assert_eq!(entries[0].uuid, "u2");
+    assert_eq!(
+        message(&events),
+        HubToClient::CommandResult {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            result: CommandResult {
+                ok: false,
+                error: Some("busy".into()),
+                queued: false,
+            },
+        }
+    );
+    client.join();
+}
+
+#[test]
+fn sending_after_stopping_fails() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let _conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.stop();
+    assert!(client.send(&input("r1", "late")).is_err());
+    client.join();
+}
+
+#[test]
+fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
+    let (url, conns) = hub();
+    // The connection is lost at the first read timeout after a ping, without sending what is queued meanwhile.
+    let lost = Options {
+        heartbeat: Duration::from_millis(10),
+        pong_timeout: Duration::from_millis(50),
+        poll: Duration::from_millis(400),
+        ..options()
+    };
+    let (client, events) = start(&url, lost);
+    let mut first = accept(&conns);
+    first.send(r#"{"type":"snapshot","machines":[],"heartbeat":true}"#);
+    assert_eq!(first.text(), r#"{"type":"ping"}"#);
+    thread::sleep(Duration::from_millis(100));
+    client.send(&input("stale", "old")).unwrap();
+    until(&events, |e| matches!(e, Event::Reconnecting { .. }).then_some(()));
+    assert!(client.send(&input("offline", "none")).is_err());
+    let unsent = loop {
+        match first.socket.read() {
+            Ok(Message::Text(text)) => assert!(!text.contains("stale"), "{text}"),
+            Ok(_) => continue,
+            Err(_) => break true,
+        }
+    };
+    assert!(unsent);
+
+    let mut second = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("fresh", "new")).unwrap();
+    assert_eq!(json_of(&second.text())["requestId"], "fresh");
     client.join();
 }
