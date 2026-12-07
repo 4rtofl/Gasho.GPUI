@@ -205,20 +205,19 @@ impl Worker {
         }
     }
 
-    fn open(&self) -> Result<(WebSocket<MaybeTlsStream<TcpStream>>, TcpStream), End> {
+    fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
         let lost = |e: String| End::Lost(e, false);
         let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
         tcp.set_write_timeout(timeout).map_err(|e| lost(e.to_string()))?;
-        let control = tcp.try_clone().map_err(|e| lost(e.to_string()))?;
         match tungstenite::client_tls_with_config(
             self.request.clone(),
             tcp,
             None,
             Some(Connector::Rustls(self.tls.clone())),
         ) {
-            Ok((socket, _)) => Ok((socket, control)),
+            Ok((socket, _)) => Ok(socket),
             Err(HandshakeError::Failure(tungstenite::Error::Http(response))) if response.status() == 401 => {
                 Err(End::Unauthorized)
             }
@@ -229,7 +228,7 @@ impl Worker {
 
     /// One connection, from the handshake until it ends.
     fn connect(&mut self) -> End {
-        let (mut socket, control) = match self.open() {
+        let mut socket = match self.open() {
             Ok(opened) => opened,
             Err(end) => return end,
         };
@@ -237,7 +236,7 @@ impl Worker {
             return End::Stopped;
         }
         // A short read timeout, so that the loop looks at the stop flag and the heartbeat between messages.
-        if let Err(e) = control.set_read_timeout(Some(self.options.poll)) {
+        if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.poll)) {
             return End::Lost(e.to_string(), false);
         }
         self.emit(Event::Connected);
@@ -312,6 +311,15 @@ impl Worker {
                 Err(e) => return End::Lost(e.to_string(), settled),
             }
         }
+    }
+}
+
+// On the socket itself: Windows does not carry a timeout set on a clone (try_clone) over to the original.
+fn set_read_timeout(stream: &MaybeTlsStream<TcpStream>, timeout: Option<Duration>) -> io::Result<()> {
+    match stream {
+        MaybeTlsStream::Plain(tcp) => tcp.set_read_timeout(timeout),
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().set_read_timeout(timeout),
+        _ => Ok(()),
     }
 }
 
