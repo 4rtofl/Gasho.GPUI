@@ -1,0 +1,662 @@
+//! The window: pairing with gasho-hub, then the machines and their sessions on the left and the open session on
+//! the right.
+
+mod auth;
+mod detail;
+mod input;
+mod sidebar;
+mod theme;
+
+use std::path::{Path, PathBuf};
+
+use gasho_gpui::config;
+use gasho_gpui::hub::{self, Error};
+use gasho_gpui::session::{self, Connected};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PermissionDecision, SessionInfo, Transcript,
+};
+use gasho_gpui::ws;
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Task, Window, div, prelude::*, rgb,
+};
+
+use input::{InputEvent, TextInput};
+use theme::{CANVAS, TEXT};
+
+/// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
+const DEFAULT_SERVER: &str = "http://localhost:7742";
+
+/// How many transcript entries to ask for at a time.
+const PAGE: u64 = 50;
+
+enum Screen {
+    /// Checking the saved token at startup.
+    Connecting,
+    /// The saved token could not be checked for a reason other than 401: try again, perhaps at another URL.
+    Retry,
+    Pair,
+    Connected(Box<Live>),
+}
+
+/// The connected screen: the machines `/ws/client` tells of, while it is open.
+struct Live {
+    connected: Connected,
+    link: Link,
+    machines: Machines,
+    /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
+    /// connection reaches the screen after.
+    ws: Option<(ws::Client, Task<()>)>,
+    /// The session open on the right; none, and the right asks to pick one.
+    detail: Option<Detail>,
+}
+
+/// The screen of one session: its transcript, its permission requests, and the input to send it.
+struct Detail {
+    transcript: Transcript,
+    /// The `transcript.get` not answered yet.
+    loading: Option<Loading>,
+    /// The `requestId` and the text of the `session.input` not answered yet.
+    sending: Option<(String, String)>,
+    /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
+    answering: Vec<(String, String)>,
+    /// What became of the last input or answer.
+    notice: Option<SharedString>,
+    error: Option<SharedString>,
+    scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loading {
+    Last,
+    Older,
+}
+
+impl Detail {
+    /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
+    fn connection_lost(&mut self) {
+        let waited = self.loading.is_some() || self.sending.is_some() || !self.answering.is_empty();
+        self.loading = None;
+        self.sending = None;
+        self.answering.clear();
+        if waited {
+            self.notice = None;
+            self.error =
+                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+        }
+    }
+
+    fn result(&mut self, result: &CommandResult, queued: &'static str) {
+        self.notice = None;
+        self.error = None;
+        if !result.ok {
+            let error = result.error.as_deref().unwrap_or("理由は不明です");
+            self.error = Some(format!("gasho-hub が受け付けませんでした: {error}").into());
+        } else if result.queued && !queued.is_empty() {
+            self.notice = Some(queued.into());
+        }
+    }
+}
+
+impl Live {
+    /// The open session as `machines` has it now: `None` once it is gone (or with no session open).
+    fn open_session(&self) -> Option<(&MachineInfo, &SessionInfo)> {
+        let detail = self.detail.as_ref()?;
+        self.machines
+            .session(&detail.transcript.machine, &detail.transcript.session_id)
+    }
+
+    fn send(&self, message: &ClientToHub) -> Result<(), Error> {
+        match &self.ws {
+            Some((client, _)) => client.send(message),
+            None => Err(Error::Other("gasho-hub に接続していません".into())),
+        }
+    }
+
+    /// Asks for the last entries of the open transcript, or for those before the ones shown.
+    fn load(&mut self, which: Loading) {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        if detail.loading.is_some() {
+            return;
+        }
+        let transcript = &detail.transcript;
+        let before = match which {
+            Loading::Last => None,
+            Loading::Older if transcript.loaded && transcript.start > 0 => Some(transcript.start),
+            Loading::Older => return,
+        };
+        let message = ClientToHub::TranscriptGet {
+            machine: transcript.machine.clone(),
+            session_id: transcript.session_id.clone(),
+            before,
+            limit: PAGE,
+        };
+        let sent = self.send(&message);
+        if let Some(detail) = &mut self.detail {
+            match sent {
+                Ok(()) => detail.loading = Some(which),
+                Err(e) => detail.error = Some(format!("トランスクリプトを読み込めませんでした: {e}").into()),
+            }
+        }
+    }
+
+    /// What a message changes on the open session's screen. Gives back the text of an input gasho-hub took, to be
+    /// emptied from the message field unless another was written in it meanwhile.
+    fn message_for_detail(&mut self, message: HubToClient) -> Option<String> {
+        self.detail.as_ref()?;
+        if let HubToClient::Snapshot { .. } = message {
+            // A new connection: the transcript may have grown meanwhile, and gasho-hub appends only once asked.
+            if let Some(detail) = &mut self.detail {
+                detail.loading = None;
+            }
+            self.load(Loading::Last);
+            return None;
+        }
+        let detail = self.detail.as_mut()?;
+        match message {
+            HubToClient::TranscriptPage {
+                machine,
+                session_id,
+                entries,
+                start,
+                total,
+                error,
+            } => {
+                // Asked for before the session was opened again: the page asked for since comes after it.
+                let loading = detail.loading?;
+                let older = loading == Loading::Older;
+                let shown = detail.transcript.entries.len();
+                if !detail
+                    .transcript
+                    .apply_page(&machine, &session_id, &entries, start, total, error.as_deref(), older)
+                {
+                    return None;
+                }
+                detail.loading = None;
+                if let Some(error) = error {
+                    detail.error = Some(format!("トランスクリプトを読み込めませんでした: {error}").into());
+                } else if older {
+                    // Keeps the entry that was first in view where it was, below those that came.
+                    let added = detail.transcript.entries.len() - shown;
+                    detail.scroll.scroll_to_top_of_item(added + 1);
+                } else {
+                    detail.scroll.scroll_to_bottom();
+                }
+            }
+            HubToClient::TranscriptAppend {
+                machine,
+                session_id,
+                entries,
+            } => {
+                let scroll = &detail.scroll;
+                let at_bottom = scroll.offset().y <= -scroll.max_offset().height + gpui::px(24.);
+                if detail.transcript.apply_append(&machine, &session_id, &entries) && at_bottom {
+                    detail.scroll.scroll_to_bottom();
+                }
+            }
+            HubToClient::CommandResult { request_id, result, .. } => {
+                if let Some((_, text)) = detail.sending.take_if(|(r, _)| *r == request_id) {
+                    detail.result(&result, "送信しました（セッションの手が空いたら渡します）");
+                    return result.ok.then_some(text);
+                } else if let Some(at) = detail.answering.iter().position(|(_, r)| *r == request_id) {
+                    detail.answering.remove(at);
+                    detail.result(&result, "");
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+enum Link {
+    Connecting,
+    Online,
+    Reconnecting(String),
+    Stopped,
+}
+
+const URL: usize = 0;
+const NAME: usize = 1;
+const CODE: usize = 2;
+const INPUT: usize = 3;
+
+pub struct Root {
+    agent: ureq::Agent,
+    path: Result<PathBuf, String>,
+    screen: Screen,
+    /// The fields, by [`URL`], [`NAME`], [`CODE`] and [`INPUT`].
+    inputs: [Entity<TextInput>; 4],
+    message: Option<SharedString>,
+    /// The request in flight: while there is one, the buttons and Enter do nothing.
+    task: Option<Task<()>>,
+    /// For the next `requestId` sent on `/ws/client`.
+    next_request: u64,
+}
+
+impl Root {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let path = config::path().map_err(|e| e.to_string());
+        let server = path.as_deref().ok().and_then(session::saved_server);
+        let server = server.unwrap_or_else(|| DEFAULT_SERVER.into());
+        let inputs = [
+            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
+            cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(true, "", "メッセージ（Enter で送信、Shift+Enter で改行）", cx)),
+        ];
+        for (index, input) in inputs.iter().enumerate() {
+            cx.subscribe_in(input, window, move |this, _, event, window, cx| {
+                this.input_event(index, event, window, cx)
+            })
+            .detach();
+        }
+        window.focus(&inputs[CODE].read(cx).focus_handle(cx));
+        let mut root = Self {
+            agent: hub::agent(),
+            path,
+            screen: Screen::Connecting,
+            inputs,
+            message: None,
+            task: None,
+            next_request: 0,
+        };
+        root.connect(cx);
+        root
+    }
+
+    fn value(&self, index: usize, cx: &App) -> String {
+        self.inputs[index].read(cx).text().trim().to_owned()
+    }
+
+    fn set_value(&self, index: usize, text: &str, cx: &mut Context<Self>) {
+        self.inputs[index].update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    fn focus(&self, index: usize, cx: &App) -> FocusHandle {
+        self.inputs[index].read(cx).focus_handle(cx)
+    }
+
+    /// Runs `work` off the window's thread, then `done` with its result.
+    fn run<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&ureq::Agent, &Path) -> Result<T, Error> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static,
+    ) {
+        if self.task.is_some() {
+            return;
+        }
+        let agent = self.agent.clone();
+        let path = self.path.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { work(&agent, &path.map_err(Error::Other)?) });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.task = None;
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn connect(&mut self, cx: &mut Context<Self>) {
+        self.screen = Screen::Connecting;
+        self.run(cx, session::connect, Self::connect_done);
+    }
+
+    fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
+        match result {
+            Ok(Some(connected)) => self.connected(connected, cx),
+            Ok(None) => self.screen = Screen::Pair,
+            Err(Error::Unauthorized) => {
+                self.message = Some(Error::Unauthorized.to_string().into());
+                self.screen = Screen::Pair;
+            }
+            Err(e) => {
+                self.message = Some(e.to_string().into());
+                self.screen = Screen::Retry;
+            }
+        }
+    }
+
+    /// Connects again with the saved token, at the URL in the form.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        let url = self.value(URL, cx);
+        self.message = None;
+        self.screen = Screen::Connecting;
+        self.run(
+            cx,
+            move |agent, path| session::reconnect(agent, path, &url),
+            Self::connect_done,
+        );
+    }
+
+    fn back_to_pair(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        self.message = None;
+        self.screen = Screen::Pair;
+        cx.notify();
+    }
+
+    fn pair(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
+        if code.is_empty() {
+            self.message = Some("登録コードを入力してください".into());
+            cx.notify();
+            return;
+        }
+        self.message = None;
+        self.run(
+            cx,
+            move |agent, path| session::pair(agent, path, &url, &name, &code),
+            |this, result, cx| match result {
+                Ok(connected) => {
+                    this.set_value(CODE, "", cx);
+                    this.connected(connected, cx);
+                }
+                Err(e) => this.message = Some(e.to_string().into()),
+            },
+        );
+    }
+
+    fn logout(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        self.message = None;
+        // The connection is closed before the token is revoked, off the window's thread: else gasho-hub could take
+        // the logout first and cut the connection with 4401.
+        let mut client = None;
+        if let Screen::Connected(live) = &mut self.screen {
+            client = live.ws.take().map(|(client, _events)| client);
+            live.link = Link::Stopped;
+        }
+        let logout = move |agent: &ureq::Agent, path: &Path| {
+            if let Some(client) = client {
+                client.join();
+            }
+            session::logout(agent, path)
+        };
+        self.run(cx, logout, |this, result, cx| match result {
+            Ok(()) => this.screen = Screen::Pair,
+            Err(e) => {
+                this.message = Some(format!("ログアウトできませんでした: {e}").into());
+                this.open_ws(cx);
+            }
+        });
+    }
+
+    fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
+        self.set_value(URL, &connected.server, cx);
+        self.message = None;
+        self.screen = Screen::Connected(Box::new(Live {
+            connected,
+            link: Link::Stopped,
+            machines: Machines::default(),
+            ws: None,
+            detail: None,
+        }));
+        self.open_ws(cx);
+    }
+
+    /// Opens `/ws/client` for the connected screen, its events taken to [`Self::ws_event`].
+    fn open_ws(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let client = ws::Client::start(
+            &live.connected.server,
+            &live.connected.device,
+            ws::Options::default(),
+            move |event| {
+                tx.send_blocking(event).ok();
+            },
+        );
+        let client = match client {
+            Ok(client) => client,
+            Err(e) => {
+                live.link = Link::Reconnecting(e.to_string());
+                return;
+            }
+        };
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(event) = rx.recv().await {
+                if this.update(cx, |this, cx| this.ws_event(event, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        live.link = Link::Connecting;
+        live.ws = Some((client, task));
+    }
+
+    fn ws_event(&mut self, event: ws::Event, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        match event {
+            ws::Event::Connecting => live.link = Link::Connecting,
+            ws::Event::Connected => {
+                live.link = Link::Online;
+                if let Some(detail) = &mut live.detail {
+                    detail.connection_lost();
+                }
+            }
+            ws::Event::Reconnecting { error } => {
+                live.link = Link::Reconnecting(error);
+                if let Some(detail) = &mut live.detail {
+                    detail.connection_lost();
+                }
+            }
+            ws::Event::Message(message) => {
+                live.machines.apply(&message);
+                if let Some(sent) = live.message_for_detail(message) {
+                    self.inputs[INPUT].update(cx, |input, cx| {
+                        // Unless another message was written in it meanwhile.
+                        if input.text().trim() == sent {
+                            input.set_text("", cx);
+                        }
+                    });
+                }
+            }
+            ws::Event::Unauthorized => {
+                self.message = Some(Error::Unauthorized.to_string().into());
+                self.screen = Screen::Pair;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The fields the screen shows, in Tab order.
+    fn visible_fields(&self) -> &'static [usize] {
+        match &self.screen {
+            Screen::Pair => &[URL, NAME, CODE],
+            Screen::Retry => &[URL],
+            Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => &[INPUT],
+            Screen::Connecting | Screen::Connected(_) => &[],
+        }
+    }
+
+    fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_fields();
+        let Some(at) = visible.iter().position(|&i| i == index) else {
+            return;
+        };
+        match event {
+            InputEvent::Submit => self.submit(cx),
+            InputEvent::Tab { back } => {
+                let next = if *back {
+                    (at + visible.len() - 1) % visible.len()
+                } else {
+                    (at + 1) % visible.len()
+                };
+                window.focus(&self.focus(visible[next], cx));
+            }
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        match self.screen {
+            Screen::Pair => self.pair(cx),
+            Screen::Retry => self.retry(cx),
+            Screen::Connected(_) => self.send_input(cx),
+            Screen::Connecting => {}
+        }
+    }
+
+    fn request_id(&mut self) -> String {
+        self.next_request += 1;
+        format!("gpui-{}", self.next_request)
+    }
+
+    /// Opens the session on the right and asks for the last entries of its transcript.
+    fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Some(detail) = &live.detail
+            && detail.transcript.machine == machine
+            && detail.transcript.session_id == session_id
+        {
+            return;
+        }
+        live.detail = Some(Detail {
+            transcript: Transcript::new(machine, session_id),
+            loading: None,
+            sending: None,
+            answering: vec![],
+            notice: None,
+            error: None,
+            scroll: ScrollHandle::new(),
+        });
+        live.load(Loading::Last);
+        self.set_value(INPUT, "", cx);
+        cx.notify();
+    }
+
+    fn close_session(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen {
+            live.detail = None;
+        }
+        cx.notify();
+    }
+
+    fn load_older(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen {
+            live.load(Loading::Older);
+        }
+        cx.notify();
+    }
+
+    fn send_input(&mut self, cx: &mut Context<Self>) {
+        let text = self.value(INPUT, cx);
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let (Some((_, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return;
+        };
+        if text.is_empty() || !session.managed || detail.sending.is_some() {
+            return;
+        }
+        let message = ClientToHub::SessionInput {
+            request_id: request_id.clone(),
+            machine: detail.transcript.machine.clone(),
+            session_id: detail.transcript.session_id.clone(),
+            text: text.clone(),
+        };
+        let sent = live.send(&message);
+        if let Some(detail) = &mut live.detail {
+            detail.notice = None;
+            match sent {
+                Ok(()) => {
+                    detail.sending = Some((request_id, text));
+                    detail.error = None;
+                }
+                Err(e) => detail.error = Some(format!("送信できませんでした: {e}").into()),
+            }
+        }
+        cx.notify();
+    }
+
+    fn answer(&mut self, permission_id: &str, decision: PermissionDecision, cx: &mut Context<Self>) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(detail) = &live.detail else {
+            return;
+        };
+        if detail.answering.iter().any(|(p, _)| p == permission_id) {
+            return;
+        }
+        let message = ClientToHub::PermissionAnswer {
+            request_id: request_id.clone(),
+            machine: detail.transcript.machine.clone(),
+            session_id: detail.transcript.session_id.clone(),
+            permission_id: permission_id.to_owned(),
+            decision,
+        };
+        let sent = live.send(&message);
+        if let Some(detail) = &mut live.detail {
+            detail.notice = None;
+            match sent {
+                Ok(()) => {
+                    detail.answering.push((permission_id.to_owned(), request_id));
+                    detail.error = None;
+                }
+                Err(e) => detail.error = Some(format!("応答を送れませんでした: {e}").into()),
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// The machine's name, which gasho-web lists the device by until it is renamed.
+fn default_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
+        .unwrap_or_else(|| "Gasho GPUI".into())
+}
+
+impl Render for Root {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A screen change can hide the focused field, leaving the keys with nowhere to go.
+        let visible = self.visible_fields();
+        if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
+            && let Some(&first) = visible.first()
+        {
+            window.focus(&self.focus(first, cx));
+        }
+        let idle = self.task.is_none();
+        let page = div().size_full().flex().bg(rgb(CANVAS)).text_color(rgb(TEXT)).text_sm();
+        match &self.screen {
+            Screen::Connected(live) => {
+                let main = match &live.detail {
+                    Some(detail) => detail::render(live, detail, self.inputs[INPUT].clone(), cx).into_any_element(),
+                    None => detail::render_empty(live).into_any_element(),
+                };
+                page.child(sidebar::render(live, idle, self.message.clone(), cx))
+                    .child(main)
+            }
+            screen => page.child(auth::render(self, screen, idle, cx)),
+        }
+    }
+}

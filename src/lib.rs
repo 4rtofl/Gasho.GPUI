@@ -5,4 +5,5 @@ pub mod config;
 pub mod hub;
 pub mod session;
 pub mod state;
+pub mod text_edit;
 pub mod ws;
