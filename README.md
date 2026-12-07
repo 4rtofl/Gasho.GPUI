@@ -6,9 +6,10 @@
 
 4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた、これから作る形です。今のアプリは窓を開くだけで、まだ Gasho サーバーにはつなぎません。
 
-- 画面（gasho-web）と同じく、gasho-hub（既定は 7742）の `/api/` と `/ws/client` に直接つなぎます。端末は登録コードで pair し、受け取ったトークンを使います。gasho-daemon には直接つなぎません
-- 覚えた URL につながらないとき、または答えたのが gasho-web（7740）だったときは、同じ所の `/.well-known/gasho-hub`（`{"hub":"http://<ホスト名>:7742"}`）を聞いて、覚えた URL を書き換えます。トークンはそのまま使い、pair はやり直しません
-- つなぐ前に `/api/health` の `protocol` を見て、使える範囲（`src/hub.rs` の `PROTOCOLS`）に無ければつなぎません
+- 画面（gasho-web）と同じく、gasho-hub（既定は 7742）の `/api/` と `/ws/client` に直接つなぎます。gasho-daemon には直接つなぎません
+- 端末は登録コードで pair し、受け取ったトークンを使います
+- 覚えた URL につながらないときや、そこで答えたのが gasho-web（7740）だったときは、同じ所の `/.well-known/gasho-hub` を聞きます。答えの `hub`（`{"hub":"http://<ホスト名>:7742"}`）で、覚えた URL を書き換えます。このときトークンはそのまま使い、pair はやり直しません
+- つなぐ前に `/api/health` の `protocol` を見ます。使える範囲（`src/hub.rs` の `PROTOCOLS`）に無ければ、つなぎません
 
 protocol の型は、4rtofl/Gasho.Hub#1 で Rust の crate ができるまで、要るものだけを `src/hub.rs` に手で書きます。できたら置き換えます（4rtofl/Gasho.GPUI#2）。
 
@@ -23,15 +24,22 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Linux では、GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
+Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
 
 ```sh
 sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
 ```
 
-`Cargo.lock` では、libc を 0.2.189、mio を 1.2.4 に留めています。`gpui` が使う xattr 0.2 は、libc 0.2.190 で消えた `ENOATTR` を使うので、それより新しい libc では Linux で build できません。mio 1.2.5 は libc 0.2.190 以上を求めます。`cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
-
 macOS では Xcode（Metal のシェーダーを build する）、Windows では Windows SDK が要ります。
+
+### libc と mio を留めている理由
+
+`Cargo.lock` では、libc を 0.2.189 に、mio を 1.2.4 に留めています。
+
+- `gpui` が使う xattr 0.2 は libc の `ENOATTR` を使います。`ENOATTR` は libc 0.2.190 で消えたので、libc が 0.2.190 以上になると、Linux で build できなくなります
+- mio 1.2.5 は libc 0.2.190 以上を求めます。mio を上げると、libc も一緒に上がります
+
+`cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
 
 ## 配り方
 
