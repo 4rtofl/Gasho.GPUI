@@ -1,0 +1,531 @@
+//! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
+//! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
+
+use std::ops::Range;
+
+use gasho_gpui::text_edit::TextBuffer;
+use gpui::{
+    App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Style,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
+    relative, rgb, rgba, size,
+};
+
+use super::theme::{ACCENT, BORDER, MUTED, SURFACE, TEXT};
+
+/// What a field asks of the screen it is on.
+pub enum InputEvent {
+    /// Enter, the IME not composing.
+    Submit,
+    /// Tab, or Shift+Tab with `back`.
+    Tab { back: bool },
+}
+
+pub struct TextInput {
+    focus: FocusHandle,
+    buffer: TextBuffer,
+    placeholder: SharedString,
+    /// The text as last painted, to find a place in it by the mouse or for the IME.
+    layout: Option<Layout>,
+    /// Whether the mouse, pressed in the field, is selecting.
+    selecting: bool,
+    /// The scrolling of a multiline field taller than it may grow.
+    scroll: ScrollHandle,
+    /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
+    follow_cursor: bool,
+}
+
+/// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
+struct Layout {
+    lines: Vec<WrappedLine>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    /// Whether the placeholder was painted in place of the empty text.
+    placeholder: bool,
+}
+
+impl Layout {
+    fn height(&self, line: &WrappedLine) -> Pixels {
+        self.line_height * (line.wrap_boundaries().len() + 1) as f32
+    }
+
+    /// Where the UTF-8 offset is, from the origin.
+    fn position(&self, offset: usize) -> Point<Pixels> {
+        if self.placeholder {
+            return point(px(0.), px(0.));
+        }
+        let mut start = 0;
+        let mut y = px(0.);
+        for line in &self.lines {
+            let end = start + line.len();
+            if offset <= end {
+                let at = line
+                    .position_for_index(offset - start, self.line_height)
+                    .unwrap_or_default();
+                return point(at.x, y + at.y);
+            }
+            start = end + 1;
+            y += self.height(line);
+        }
+        point(px(0.), y)
+    }
+
+    /// The UTF-8 offset closest to a point from the origin.
+    fn offset(&self, at: Point<Pixels>) -> usize {
+        if self.placeholder {
+            return 0;
+        }
+        let mut start = 0;
+        let mut y = px(0.);
+        let last = self.lines.len().saturating_sub(1);
+        for (i, line) in self.lines.iter().enumerate() {
+            let height = self.height(line);
+            if at.y < y + height || i == last {
+                let mut local = point(at.x, at.y - y);
+                if local.y < px(0.) {
+                    local.y = px(0.);
+                }
+                if local.y >= height {
+                    local.y = height - px(1.);
+                }
+                let index = line
+                    .closest_index_for_position(local, self.line_height)
+                    .unwrap_or_else(|index| index);
+                return start + index;
+            }
+            start += line.len() + 1;
+            y += height;
+        }
+        0
+    }
+}
+
+impl EventEmitter<InputEvent> for TextInput {}
+
+impl Focusable for TextInput {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TextInput {
+    /// A field; a `multiline` one keeps line breaks, put in with Shift+Enter.
+    pub fn new(multiline: bool, text: &str, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let mut buffer = TextBuffer::new(multiline);
+        buffer.set_text(text);
+        Self {
+            focus: cx.focus_handle(),
+            buffer,
+            placeholder: placeholder.into(),
+            layout: None,
+            selecting: false,
+            scroll: ScrollHandle::new(),
+            follow_cursor: false,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        self.buffer.text()
+    }
+
+    /// Whether the IME is converting text not committed yet: none of it is to be sent.
+    pub fn is_composing(&self) -> bool {
+        self.buffer.is_composing()
+    }
+
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.buffer.set_text(text);
+        self.changed(cx);
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let shift = keystroke.modifiers.shift;
+        let secondary = keystroke.modifiers.secondary();
+        let buffer = &mut self.buffer;
+        match keystroke.key.as_str() {
+            // The IME's own, if it did not take it: it would send what is still being converted.
+            "enter" if buffer.is_composing() => {}
+            "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" => cx.emit(InputEvent::Submit),
+            "tab" => cx.emit(InputEvent::Tab { back: shift }),
+            "left" => buffer.move_left(shift),
+            "right" => buffer.move_right(shift),
+            "home" => buffer.move_home(shift),
+            "end" => buffer.move_end(shift),
+            "backspace" => buffer.backspace(),
+            "delete" => buffer.delete(),
+            "a" if secondary => buffer.select_all(),
+            "c" if secondary => {
+                if let Some(text) = buffer.selected_text() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                }
+            }
+            "x" if secondary => {
+                if let Some(text) = buffer.cut() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            "v" if secondary => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.buffer.paste(&text);
+                }
+            }
+            // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.
+            _ => return,
+        }
+        cx.stop_propagation();
+        self.changed(cx);
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.follow_cursor = true;
+        cx.notify();
+    }
+
+    /// Scrolls the field so that the line whose top is at `top`, as painted now, is in view, painting it again.
+    fn scroll_to(&self, top: Pixels, line_height: Pixels, window: &mut Window) {
+        let view = self.scroll.bounds();
+        let mut offset = self.scroll.offset();
+        let before = offset.y;
+        if top + line_height > view.bottom() {
+            offset.y -= top + line_height - view.bottom() + px(8.);
+        } else if top < view.top() {
+            offset.y += view.top() - top + px(8.);
+        }
+        let lowest = -self.scroll.max_offset().height;
+        if offset.y < lowest {
+            offset.y = lowest;
+        }
+        if offset.y > px(0.) {
+            offset.y = px(0.);
+        }
+        if offset.y != before {
+            self.scroll.set_offset(offset);
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        self.selecting = true;
+        self.mouse_to(event.position, event.modifiers.shift, cx);
+    }
+
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.selecting = false;
+    }
+
+    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selecting {
+            self.mouse_to(event.position, true, cx);
+        }
+    }
+
+    fn mouse_to(&mut self, position: Point<Pixels>, extend: bool, cx: &mut Context<Self>) {
+        if let Some(layout) = &self.layout {
+            let offset = layout.offset(position - layout.origin);
+            self.buffer.move_to(offset, extend);
+            self.changed(cx);
+        }
+    }
+
+    /// The text to paint, and how each part of it looks: the selection on the accent's ground, the IME's text being
+    /// composed underlined.
+    fn runs(&self, window: &Window) -> (SharedString, Vec<TextRun>, bool) {
+        let style = window.text_style();
+        let run = |len: usize, color: u32| TextRun {
+            len,
+            font: style.font(),
+            color: rgb(color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = self.buffer.text();
+        if text.is_empty() {
+            let placeholder = self.placeholder.clone();
+            let runs = vec![run(placeholder.len(), MUTED)];
+            return (placeholder, runs, true);
+        }
+        let selected = self.buffer.selected_range();
+        let marked = self.buffer.marked_range();
+        let mut cuts = vec![0, text.len(), selected.start, selected.end];
+        cuts.extend(marked.iter().flat_map(|m| [m.start, m.end]));
+        cuts.sort_unstable();
+        cuts.dedup();
+        let runs = cuts
+            .windows(2)
+            .map(|cut| {
+                let (start, end) = (cut[0], cut[1]);
+                let mut run = run(end - start, TEXT);
+                if selected.start <= start && end <= selected.end {
+                    run.background_color = Some(rgba(0x2f6fde33).into());
+                }
+                if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
+                    run.underline = Some(UnderlineStyle {
+                        color: Some(rgb(TEXT).into()),
+                        thickness: px(1.),
+                        wavy: false,
+                    });
+                }
+                run
+            })
+            .collect();
+        (text.to_owned().into(), runs, false)
+    }
+}
+
+impl EntityInputHandler for TextInput {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let (text, actual) = self.buffer.text_for_range(&range_utf16);
+        *adjusted_range = Some(actual);
+        Some(text)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.buffer.range_to_utf16(&self.buffer.selected_range()),
+            reversed: self.buffer.selection_reversed(),
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.buffer
+            .marked_range()
+            .map(|range| self.buffer.range_to_utf16(&range))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.unmark_text();
+        self.changed(cx);
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.buffer.replace_text_in_range(range_utf16, text);
+        self.changed(cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.buffer
+            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
+        self.changed(cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let range = self.buffer.range_from_utf16(&range_utf16);
+        let start = layout.position(range.start);
+        let end = layout.position(range.end);
+        let width = if end.y == start.y && end.x > start.x {
+            end.x - start.x
+        } else {
+            px(2.)
+        };
+        Some(Bounds::new(layout.origin + start, size(width, layout.line_height)))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let layout = self.layout.as_ref()?;
+        let offset = layout.offset(point - layout.origin);
+        Some(self.buffer.offset_to_utf16(offset))
+    }
+}
+
+impl Render for TextInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window);
+        let multiline = self.buffer.is_multiline();
+        div()
+            .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
+            .key_context("TextInput")
+            .track_focus(&self.focus)
+            .cursor(CursorStyle::IBeam)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .w_full()
+            .min_w_0()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(if focused { ACCENT } else { BORDER }))
+            .bg(rgb(SURFACE))
+            .text_color(rgb(TEXT))
+            .text_sm()
+            .when(multiline, |b| {
+                b.max_h(px(160.)).overflow_y_scroll().track_scroll(&self.scroll)
+            })
+            .child(TextElement { input: cx.entity() })
+    }
+}
+
+/// The field's text, selection and cursor, painted where the field gives the IME its input.
+struct TextElement {
+    input: Entity<TextInput>,
+}
+
+struct Prepaint {
+    lines: Vec<WrappedLine>,
+    cursor: Option<PaintQuad>,
+}
+
+impl IntoElement for TextElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let (text, runs, _) = self.input.read(cx).runs(window);
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+            let width = known.width.or(match available.width {
+                AvailableSpace::Definite(width) => Some(width),
+                _ => None,
+            });
+            let rows: usize = window
+                .text_system()
+                .shape_text(text.clone(), font_size, &runs, width, None)
+                .map(|lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum())
+                .unwrap_or(1);
+            size(width.unwrap_or_default(), line_height * rows.max(1) as f32)
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let input = self.input.read(cx);
+        let (text, runs, placeholder) = input.runs(window);
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let lines = window
+            .text_system()
+            .shape_text(text, font_size, &runs, Some(bounds.size.width), None)
+            .map(|lines| lines.into_vec())
+            .unwrap_or_default();
+        let layout = Layout {
+            lines: lines.clone(),
+            origin: bounds.origin,
+            line_height,
+            placeholder,
+        };
+        let cursor = input.buffer.selected_range().is_empty().then(|| {
+            let at = layout.position(input.buffer.cursor());
+            fill(Bounds::new(bounds.origin + at, size(px(2.), line_height)), rgb(ACCENT))
+        });
+        Prepaint { lines, cursor }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.input.read(cx).focus.clone();
+        window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
+        let line_height = window.line_height();
+        let mut y = bounds.origin.y;
+        for line in &prepaint.lines {
+            let origin = point(bounds.origin.x, y);
+            line.paint_background(origin, line_height, TextAlign::Left, None, window, cx)
+                .ok();
+            line.paint(origin, line_height, TextAlign::Left, None, window, cx).ok();
+            y += line_height * (line.wrap_boundaries().len() + 1) as f32;
+        }
+        if focus.is_focused(window)
+            && let Some(cursor) = prepaint.cursor.take()
+        {
+            window.paint_quad(cursor);
+        }
+        let placeholder = self.input.read(cx).buffer.text().is_empty();
+        let layout = Layout {
+            lines: std::mem::take(&mut prepaint.lines),
+            origin: bounds.origin,
+            line_height,
+            placeholder,
+        };
+        self.input.update(cx, |input, _| {
+            if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
+                let top = bounds.origin.y + layout.position(input.buffer.cursor()).y;
+                input.scroll_to(top, line_height, window);
+            }
+            input.layout = Some(layout);
+        });
+    }
+}
