@@ -4,12 +4,19 @@
 
 ## Gasho サーバーへのつなぎ方
 
-4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた、これから作る形です。今のアプリは窓を開くだけで、まだ Gasho サーバーにはつなぎません。
+4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた形です。今のアプリは、gasho-hub への pair・認証の確認・ログアウトまでできます。`/ws/client` にはまだつなぎません。
 
 - 画面（gasho-web）と同じく、gasho-hub（既定は 7742）の `/api/` と `/ws/client` に直接つなぎます。gasho-daemon には直接つなぎません
-- 端末は登録コードで pair し、受け取ったトークンを使います
-- 覚えた URL につながらないときや、そこで答えたのが gasho-web（7740）だったときは、同じ所の `/.well-known/gasho-hub` を聞きます。答えの `hub`（`{"hub":"http://<ホスト名>:7742"}`）で、覚えた URL を書き換えます。このときトークンはそのまま使い、pair はやり直しません
+- 端末は、サーバー URL・端末名・登録コードを入れて pair します。受け取ったトークン（Cookie `gasho_device`）を保存し、起動するたびに `/api/me` で確かめます。無効（401）になっていたら、pair をやり直します
+- 覚えた URL につながらないときや、そこで答えたのが gasho-web（7740）だったときは、同じ所の `/.well-known/gasho-hub` を聞きます。答えの `hub`（`{"hub":"http://<ホスト名>:7742"}`）で、覚えた URL を書き換えます。このときトークンはそのまま使い、pair はやり直しません。聞くのは 1 回だけです
 - つなぐ前に `/api/health` の `protocol` を見ます。使える範囲（`src/hub.rs` の `PROTOCOLS`）に無ければ、つなぎません
+
+URL とトークンは次のファイルに保存します（Unix では、本人だけが読める 0600）。ログアウトするとトークンだけを消し、URL は残します。
+
+- Linux: `$XDG_CONFIG_HOME/gasho/gpui.json`（無ければ `~/.config/gasho/gpui.json`）
+- macOS: `~/Library/Application Support/gasho/gpui.json`
+- Windows: `%APPDATA%\gasho\gpui.json`
+- 環境変数 `GASHO_GPUI_CONFIG` にパスを入れると、そちらを使います
 
 protocol の型は、4rtofl/Gasho.Hub#1 で Rust の crate ができるまで、要るものだけを `src/hub.rs` に手で書きます。できたら置き換えます（4rtofl/Gasho.GPUI#2）。
 
