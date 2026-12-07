@@ -99,7 +99,18 @@ pub fn normalize_url(url: &str) -> Result<String, Error> {
     }
 }
 
-/// The gasho-hub to use for `url`: `url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
+/// gasho-hub's `/ws/client` for its base URL `server`: `ws://` for `http://`, `wss://` for `https://`.
+pub fn ws_url(server: &str) -> Result<String, Error> {
+    let server = server.trim();
+    let server = server.split(['?', '#']).next().unwrap_or_default();
+    let url = normalize_url(server)?;
+    match url.strip_prefix("https://") {
+        Some(rest) => Ok(format!("wss://{rest}/ws/client")),
+        None => Ok(format!("ws://{}/ws/client", &url["http://".len()..])),
+    }
+}
+
+/// The gasho-hub to use for `url`:`url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
 /// once only, so that two gasho-webs naming each other do not send it round.
 pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let url = normalize_url(url)?;
@@ -203,7 +214,8 @@ pub fn device_cookie<'a>(set_cookies: impl IntoIterator<Item = &'a str>) -> Opti
     })
 }
 
-fn cookie(device: &Device) -> String {
+/// The `Cookie` header that stands for `device`.
+pub fn cookie(device: &Device) -> String {
     format!("{DEVICE_COOKIE}={}.{}", device.device_id, device.token)
 }
 

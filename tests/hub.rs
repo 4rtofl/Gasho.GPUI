@@ -61,6 +61,24 @@ fn normalizes_urls() {
 }
 
 #[test]
+fn makes_the_websocket_url() {
+    for (server, ws) in [
+        ("http://host:7742", "ws://host:7742/ws/client"),
+        ("https://hub.example", "wss://hub.example/ws/client"),
+        (" http://host:7742/ ", "ws://host:7742/ws/client"),
+        ("https://example.com/gasho/", "wss://example.com/gasho/ws/client"),
+        ("http://[::1]:7742", "ws://[::1]:7742/ws/client"),
+        ("http://host:7742/?a=1#top", "ws://host:7742/ws/client"),
+        ("https://host/base#x", "wss://host/base/ws/client"),
+    ] {
+        assert_eq!(hub::ws_url(server).unwrap(), ws, "{server}");
+    }
+    for bad in ["host:7742", "ws://host", "ftp://host", "http://", "http://?a=1", ""] {
+        assert!(hub::ws_url(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn resolves_a_hub_that_answers() {
     let hub_server = Server::start(|_| health(1));
     let url = format!("{}/", hub_server.url);

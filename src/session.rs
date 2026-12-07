@@ -10,6 +10,8 @@ use crate::hub::{self, Error};
 pub struct Connected {
     pub server: String,
     pub me: hub::Me,
+    /// The token `/ws/client` is opened with.
+    pub device: config::Device,
 }
 
 fn file_error(e: std::io::Error) -> Error {
@@ -41,7 +43,7 @@ fn connect_via(agent: &ureq::Agent, path: &Path, url: Option<&str>) -> Result<Op
         config.server = server.clone();
         config::save(path, &config).map_err(file_error)?;
     }
-    Ok(Some(Connected { server, me }))
+    Ok(Some(Connected { server, me, device }))
 }
 
 /// Pairs with the gasho-hub `url` leads to and saves the token.
@@ -54,10 +56,10 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
     };
     let config = Config {
         server: server.clone(),
-        device: Some(device),
+        device: Some(device.clone()),
     };
     config::save(path, &config).map_err(file_error)?;
-    Ok(Connected { server, me })
+    Ok(Connected { server, me, device })
 }
 
 /// Revokes the token at gasho-hub and forgets it, keeping the URL to pair again. A token gasho-hub no longer knows is

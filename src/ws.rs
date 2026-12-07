@@ -1,0 +1,349 @@
+//! The connection to gasho-hub's `/ws/client`, kept open on a thread of its own: it connects again after a cut, and
+//! stops for good once gasho-hub no longer knows the token.
+
+use std::io;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use tungstenite::client::IntoClientRequest;
+use tungstenite::handshake::HandshakeError;
+use tungstenite::http::{HeaderValue, Uri};
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Connector, Message, WebSocket};
+
+use crate::config::Device;
+use crate::hub::{self, Error};
+use crate::state::HubToClient;
+
+/// The close code gasho-hub cuts a connection with when the token is not one it knows.
+pub const CLOSE_UNAUTHORIZED: u16 = 4401;
+
+/// The timings, which tests shorten.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// How often to send `{"type":"ping"}` once the snapshot says gasho-hub answers it.
+    pub heartbeat: Duration,
+    /// How long to wait for the `{"type":"pong"}` before the connection is taken for lost.
+    pub pong_timeout: Duration,
+    /// The wait before the first reconnection, doubled after each failed one up to `max_backoff`.
+    pub min_backoff: Duration,
+    pub max_backoff: Duration,
+    /// How long to connect and to finish the handshake.
+    pub connect_timeout: Duration,
+    /// How often the thread looks whether it is to stop, while it waits for a message or to reconnect.
+    pub poll: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            heartbeat: Duration::from_secs(30),
+            pong_timeout: Duration::from_secs(10),
+            min_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(30),
+            connect_timeout: Duration::from_secs(10),
+            poll: Duration::from_millis(200),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The first attempt has begun.
+    Connecting,
+    Connected,
+    Message(HubToClient),
+    /// The connection was lost or could not be made: the thread tries again after a wait.
+    Reconnecting {
+        error: String,
+    },
+    /// gasho-hub does not know the token (close 4401, or 401 at the handshake). The thread has ended.
+    Unauthorized,
+}
+
+/// The thread that keeps the connection. Dropping it stops the thread without waiting for it; after [`Client::stop`]
+/// the thread sends no more events.
+pub struct Client {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Client {
+    /// Opens `/ws/client` of the gasho-hub at `server` as `device`, sending what happens to `emit` on the thread.
+    pub fn start(
+        server: &str,
+        device: &Device,
+        options: Options,
+        emit: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
+        let url = hub::ws_url(server)?;
+        let mut request = url
+            .as_str()
+            .into_client_request()
+            .map_err(|e| Error::Other(format!("{url} に接続できません: {e}")))?;
+        let cookie = HeaderValue::from_str(&hub::cookie(device))
+            .map_err(|_| Error::Other("保存済みのトークンを Cookie にできません".into()))?;
+        request.headers_mut().insert("cookie", cookie);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            request,
+            options,
+            stop: stop.clone(),
+            emit: Box::new(emit),
+            tls: Arc::new(tls_config()),
+        };
+        let thread = thread::Builder::new()
+            .name("gasho-ws".into())
+            .spawn(move || worker.run())
+            .map_err(|e| Error::Other(format!("WebSocket のスレッドを作れません: {e}")))?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// Asks the thread to close the connection and end, without waiting for it.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops the thread and waits for it to end.
+    pub fn join(mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            thread.join().ok();
+        }
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// rustls has both ring and aws-lc-rs here, so it cannot pick one by itself: aws-lc-rs, as ureq does.
+fn tls_config() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports the default TLS versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
+/// How a connection ended.
+enum End {
+    Stopped,
+    Unauthorized,
+    /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
+    /// that a gasho-hub that cuts every connection at once is not asked again each second.
+    Lost(String, bool),
+}
+
+struct Worker {
+    request: tungstenite::handshake::client::Request,
+    options: Options,
+    stop: Arc<AtomicBool>,
+    emit: Box<dyn FnMut(Event) + Send>,
+    tls: Arc<rustls::ClientConfig>,
+}
+
+impl Worker {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn emit(&mut self, event: Event) {
+        if !self.stopped() {
+            (self.emit)(event);
+        }
+    }
+
+    fn run(mut self) {
+        let mut backoff = self.options.min_backoff;
+        self.emit(Event::Connecting);
+        loop {
+            match self.connect() {
+                End::Stopped => return,
+                End::Unauthorized => {
+                    self.emit(Event::Unauthorized);
+                    return;
+                }
+                End::Lost(error, settled) => {
+                    if settled {
+                        backoff = self.options.min_backoff;
+                    }
+                    self.emit(Event::Reconnecting { error });
+                    if !self.sleep(backoff) {
+                        return;
+                    }
+                    backoff = (backoff * 2).min(self.options.max_backoff);
+                }
+            }
+        }
+    }
+
+    /// Waits `duration`, or less once asked to stop: `false` then.
+    fn sleep(&self, duration: Duration) -> bool {
+        let until = Instant::now() + duration;
+        loop {
+            if self.stopped() {
+                return false;
+            }
+            let now = Instant::now();
+            if now >= until {
+                return true;
+            }
+            thread::sleep((until - now).min(self.options.poll));
+        }
+    }
+
+    fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
+        let lost = |e: String| End::Lost(e, false);
+        let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
+        let timeout = Some(self.options.connect_timeout);
+        tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
+        tcp.set_write_timeout(timeout).map_err(|e| lost(e.to_string()))?;
+        match tungstenite::client_tls_with_config(
+            self.request.clone(),
+            tcp,
+            None,
+            Some(Connector::Rustls(self.tls.clone())),
+        ) {
+            Ok((socket, _)) => Ok(socket),
+            Err(HandshakeError::Failure(tungstenite::Error::Http(response))) if response.status() == 401 => {
+                Err(End::Unauthorized)
+            }
+            Err(HandshakeError::Failure(e)) => Err(lost(e.to_string())),
+            Err(HandshakeError::Interrupted(_)) => Err(lost("ハンドシェイクが時間切れになりました".into())),
+        }
+    }
+
+    /// One connection, from the handshake until it ends.
+    fn connect(&mut self) -> End {
+        let mut socket = match self.open() {
+            Ok(opened) => opened,
+            Err(end) => return end,
+        };
+        if self.stopped() {
+            return End::Stopped;
+        }
+        // A short read timeout, so that the loop looks at the stop flag and the heartbeat between messages.
+        if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.poll)) {
+            return End::Lost(e.to_string(), false);
+        }
+        self.emit(Event::Connected);
+        let mut settled = false;
+        // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
+        let mut heartbeat: Option<Instant> = None;
+        let mut ping_sent: Option<Instant> = None;
+        loop {
+            if self.stopped() {
+                socket.close(None).ok();
+                socket.flush().ok();
+                return End::Stopped;
+            }
+            let now = Instant::now();
+            if let Some(sent) = ping_sent
+                && now.duration_since(sent) >= self.options.pong_timeout
+            {
+                return End::Lost("gasho-hub が ping に答えません".into(), settled);
+            }
+            if ping_sent.is_none()
+                && let Some(next) = heartbeat
+                && now >= next
+            {
+                if let Err(e) = socket.send(Message::text(r#"{"type":"ping"}"#))
+                    && !would_block(&e)
+                {
+                    return End::Lost(e.to_string(), settled);
+                }
+                ping_sent = Some(now);
+            }
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    // A message of a known type in a shape this app does not read is skipped, as unknown types are.
+                    let Ok(message) = serde_json::from_str::<HubToClient>(&text) else {
+                        continue;
+                    };
+                    match &message {
+                        HubToClient::Snapshot { heartbeat: on, .. } => {
+                            settled = true;
+                            heartbeat = on.then(|| Instant::now() + self.options.heartbeat);
+                            ping_sent = None;
+                        }
+                        HubToClient::Pong if heartbeat.is_some() => {
+                            heartbeat = Some(Instant::now() + self.options.heartbeat);
+                            ping_sent = None;
+                        }
+                        _ => {}
+                    }
+                    self.emit(Event::Message(message));
+                }
+                Ok(Message::Close(frame)) => {
+                    // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
+                    socket.flush().ok();
+                    let code = frame.as_ref().map(|f| u16::from(f.code));
+                    if code == Some(CLOSE_UNAUTHORIZED) {
+                        return End::Unauthorized;
+                    }
+                    let error = match frame {
+                        Some(f) if !f.reason.is_empty() => {
+                            format!("gasho-hub が接続を閉じました（{}: {}）", f.code, f.reason)
+                        }
+                        Some(f) if f.code != CloseCode::Status => format!("gasho-hub が接続を閉じました（{}）", f.code),
+                        _ => "gasho-hub が接続を閉じました".into(),
+                    };
+                    return End::Lost(error, settled);
+                }
+                // tungstenite queues the answer to a WebSocket Ping itself; it goes out with the next read or write.
+                Ok(_) => {}
+                Err(e) if would_block(&e) => {
+                    socket.flush().ok();
+                }
+                Err(e) => return End::Lost(e.to_string(), settled),
+            }
+        }
+    }
+}
+
+// On the socket itself: Windows does not carry a timeout set on a clone (try_clone) over to the original.
+fn set_read_timeout(stream: &MaybeTlsStream<TcpStream>, timeout: Option<Duration>) -> io::Result<()> {
+    match stream {
+        MaybeTlsStream::Plain(tcp) => tcp.set_read_timeout(timeout),
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().set_read_timeout(timeout),
+        _ => Ok(()),
+    }
+}
+
+/// A read timeout: WouldBlock on Unix, TimedOut on Windows. tungstenite keeps what it read so far for the next read.
+fn would_block(e: &tungstenite::Error) -> bool {
+    matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
+}
+
+fn tcp_connect(uri: &Uri, timeout: Duration) -> io::Result<TcpStream> {
+    let host = uri
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
+    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    let mut last = io::Error::new(io::ErrorKind::NotFound, format!("{host} のアドレスが見つかりません"));
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
