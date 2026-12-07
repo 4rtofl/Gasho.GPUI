@@ -1,2 +1,2 @@
-# GPUI の担当（yu1sh）か 4rna-y のどちらかの Approve で入れる
+# PR のレビューを、GPUI の担当（yu1sh）と 4rna-y に頼む。main のルールセットは Approve を求めない（Gasho.Daemon と同じ）
 * @yu1sh @4rna-y
