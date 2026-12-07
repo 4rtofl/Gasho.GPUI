@@ -177,12 +177,20 @@ impl Root {
             return;
         }
         self.message = None;
-        // The connection goes first: gasho-hub would cut it with 4401 once the token is revoked.
+        // The connection is closed before the token is revoked, off the window's thread: else gasho-hub could take
+        // the logout first and cut the connection with 4401.
+        let mut client = None;
         if let Screen::Connected(live) = &mut self.screen {
-            live.ws = None;
+            client = live.ws.take().map(|(client, _events)| client);
             live.link = Link::Stopped;
         }
-        self.run(cx, session::logout, |this, result, cx| match result {
+        let logout = move |agent: &ureq::Agent, path: &Path| {
+            if let Some(client) = client {
+                client.join();
+            }
+            session::logout(agent, path)
+        };
+        self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => this.screen = Screen::Pair,
             Err(e) => {
                 this.message = Some(format!("ログアウトできませんでした: {e}").into());

@@ -142,7 +142,8 @@ fn tls_config() -> rustls::ClientConfig {
 enum End {
     Stopped,
     Unauthorized,
-    /// Lost, after it had been made (`true`) or before.
+    /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
+    /// that a gasho-hub that cuts every connection at once is not asked again each second.
     Lost(String, bool),
 }
 
@@ -175,8 +176,8 @@ impl Worker {
                     self.emit(Event::Unauthorized);
                     return;
                 }
-                End::Lost(error, connected) => {
-                    if connected {
+                End::Lost(error, settled) => {
+                    if settled {
                         backoff = self.options.min_backoff;
                     }
                     self.emit(Event::Reconnecting { error });
@@ -240,7 +241,7 @@ impl Worker {
             return End::Lost(e.to_string(), false);
         }
         self.emit(Event::Connected);
-        let lost = |e: String| End::Lost(e, true);
+        let mut settled = false;
         // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
         let mut heartbeat: Option<Instant> = None;
         let mut ping_sent: Option<Instant> = None;
@@ -254,7 +255,7 @@ impl Worker {
             if let Some(sent) = ping_sent
                 && now.duration_since(sent) >= self.options.pong_timeout
             {
-                return lost("gasho-hub が ping に答えません".into());
+                return End::Lost("gasho-hub が ping に答えません".into(), settled);
             }
             if ping_sent.is_none()
                 && let Some(next) = heartbeat
@@ -263,7 +264,7 @@ impl Worker {
                 if let Err(e) = socket.send(Message::text(r#"{"type":"ping"}"#))
                     && !would_block(&e)
                 {
-                    return lost(e.to_string());
+                    return End::Lost(e.to_string(), settled);
                 }
                 ping_sent = Some(now);
             }
@@ -275,6 +276,7 @@ impl Worker {
                     };
                     match &message {
                         HubToClient::Snapshot { heartbeat: on, .. } => {
+                            settled = true;
                             heartbeat = on.then(|| Instant::now() + self.options.heartbeat);
                             ping_sent = None;
                         }
@@ -287,24 +289,27 @@ impl Worker {
                     self.emit(Event::Message(message));
                 }
                 Ok(Message::Close(frame)) => {
+                    // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
+                    socket.flush().ok();
                     let code = frame.as_ref().map(|f| u16::from(f.code));
                     if code == Some(CLOSE_UNAUTHORIZED) {
                         return End::Unauthorized;
                     }
-                    return lost(match frame {
+                    let error = match frame {
                         Some(f) if !f.reason.is_empty() => {
                             format!("gasho-hub が接続を閉じました（{}: {}）", f.code, f.reason)
                         }
                         Some(f) if f.code != CloseCode::Status => format!("gasho-hub が接続を閉じました（{}）", f.code),
                         _ => "gasho-hub が接続を閉じました".into(),
-                    });
+                    };
+                    return End::Lost(error, settled);
                 }
                 // tungstenite queues the answer to a WebSocket Ping itself; it goes out with the next read or write.
                 Ok(_) => {}
                 Err(e) if would_block(&e) => {
                     socket.flush().ok();
                 }
-                Err(e) => return lost(e.to_string()),
+                Err(e) => return End::Lost(e.to_string(), settled),
             }
         }
     }

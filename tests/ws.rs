@@ -40,6 +40,8 @@ struct Conn {
     socket: WebSocket<TcpStream>,
     path: String,
     headers: Vec<(String, String)>,
+    /// When the handshake ended.
+    at: Instant,
 }
 
 impl Conn {
@@ -94,7 +96,16 @@ fn hub() -> (String, Receiver<Conn>) {
             });
             let Ok(socket) = socket else { continue };
             socket.get_ref().set_read_timeout(Some(WAIT)).unwrap();
-            if tx.send(Conn { socket, path, headers }).is_err() {
+            let at = Instant::now();
+            if tx
+                .send(Conn {
+                    socket,
+                    path,
+                    headers,
+                    at,
+                })
+                .is_err()
+            {
                 return;
             }
         }
@@ -327,4 +338,72 @@ fn dropping_the_client_closes_the_connection() {
         }
     };
     assert!(closed);
+}
+
+#[test]
+fn answers_the_close_of_gasho_hub() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    conn.socket
+        .close(Some(CloseFrame {
+            code: CloseCode::Away,
+            reason: "".into(),
+        }))
+        .unwrap();
+    let answer = loop {
+        match conn.socket.read() {
+            Ok(Message::Close(frame)) => break Ok(frame),
+            Ok(_) => continue,
+            Err(e) => break Err(e),
+        }
+    };
+    assert!(answer.is_ok(), "{answer:?}");
+    client.join();
+}
+
+#[test]
+fn a_hub_that_cuts_before_the_snapshot_is_asked_again_later_each_time() {
+    let (url, conns) = hub();
+    let slower = Options {
+        min_backoff: Duration::from_millis(20),
+        max_backoff: Duration::from_secs(1),
+        ..options()
+    };
+    let (client, _events) = start(&url, slower);
+    let mut times = vec![];
+    for _ in 0..5 {
+        let conn = accept(&conns);
+        times.push(conn.at);
+        conn.close(1001);
+    }
+    let gaps: Vec<Duration> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    // 20, 40, 80 and 160 ms: the wait doubles, as no snapshot came.
+    assert!(gaps[3] >= Duration::from_millis(150), "{gaps:?}");
+    assert!(gaps[3] > gaps[0] * 3, "{gaps:?}");
+    client.join();
+}
+
+#[test]
+fn a_snapshot_makes_the_next_wait_the_shortest_again() {
+    let (url, conns) = hub();
+    let slower = Options {
+        min_backoff: Duration::from_millis(20),
+        max_backoff: Duration::from_secs(1),
+        ..options()
+    };
+    let (client, events) = start(&url, slower);
+    for _ in 0..4 {
+        accept(&conns).close(1001);
+    }
+    // The wait is 160 ms now; a snapshot on the next connection brings it back to 20 ms.
+    let mut conn = accept(&conns);
+    conn.send(r#"{"type":"snapshot","machines":[]}"#);
+    message(&events);
+    let cut = Instant::now();
+    conn.close(1001);
+    let next = accept(&conns);
+    assert!(next.at - cut < Duration::from_millis(120), "{:?}", next.at - cut);
+    client.join();
 }
