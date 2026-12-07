@@ -410,6 +410,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 summary: Some("npm test".into()),
                 at: Some(1_700_000_000_000.0),
                 always: Some("Bash(npm test:*)".into()),
+                questions: None,
             },
             PermissionRequestInfo {
                 id: "p2".into(),
@@ -418,6 +419,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 summary: None,
                 at: None,
                 always: None,
+                questions: None,
             },
         ]
     );
@@ -431,7 +433,6 @@ fn reads_managed_and_permission_requests_of_a_session() {
 #[test]
 fn the_first_page_replaces_the_entries_without_duplicates() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_append("m1", "s1", &[entry("old", "x")]);
     assert!(t.apply_page(
         "m1",
         "s1",
@@ -444,6 +445,47 @@ fn the_first_page_replaces_the_entries_without_duplicates() {
     assert_eq!(uuids(&t), ["a", "b"]);
     assert_eq!((t.start, t.total, t.loaded), (40, 42, true));
     assert_eq!(t.entries[0], entry("a", "1"));
+    t.apply_page("m1", "s1", &[entry("c", "3")], 42, 43, None, false);
+    assert_eq!(uuids(&t), ["c"]);
+}
+
+#[test]
+fn entries_appended_before_the_first_page_stay_after_it() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_append("m1", "s1", &[entry("b", "2"), entry("new", "x")]);
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 0, 2, None, false);
+    assert_eq!(uuids(&t), ["a", "b", "new"]);
+    assert_eq!((t.start, t.total), (0, 3));
+}
+
+#[test]
+fn entries_without_a_uuid_are_never_taken_for_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page(
+        "m1",
+        "s1",
+        &[entry("", "1"), entry("", "2"), entry("c", "3")],
+        2,
+        5,
+        None,
+        false,
+    );
+    assert_eq!(t.entries.len(), 3);
+    t.apply_page("m1", "s1", &[entry("", "0"), entry("c", "3")], 0, 5, None, true);
+    assert_eq!(uuids(&t), ["", "", "", "c"]);
+    t.apply_append("m1", "s1", &[entry("", "4"), entry("", "5")]);
+    assert_eq!(t.entries.len(), 6);
+    assert_eq!(t.entries[5], entry("", "5"));
+    assert_eq!(t.total, 7);
+}
+
+#[test]
+fn reads_the_questions_of_a_permission_request() {
+    let request: PermissionRequestInfo = serde_json::from_str(
+        r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","questions":[{"question":"Which?","options":[]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(request.questions, Some(json!([{"question":"Which?","options":[]}])));
 }
 
 #[test]

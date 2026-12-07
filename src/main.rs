@@ -45,8 +45,8 @@ struct Detail {
     transcript: Transcript,
     /// The `transcript.get` not answered yet.
     loading: Option<Loading>,
-    /// The `requestId` of the `session.input` not answered yet.
-    sending: Option<String>,
+    /// The `requestId` and the text of the `session.input` not answered yet.
+    sending: Option<(String, String)>,
     /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
     answering: Vec<(String, String)>,
     /// What became of the last input or answer.
@@ -145,7 +145,11 @@ impl Live {
                 total,
                 error,
             } => {
-                let older = detail.loading == Some(Loading::Older);
+                // Asked for before the session was opened again: the page asked for since comes after it.
+                let Some(loading) = detail.loading else {
+                    return;
+                };
+                let older = loading == Loading::Older;
                 let shown = detail.transcript.entries.len();
                 if !detail
                     .transcript
@@ -176,9 +180,9 @@ impl Live {
                 }
             }
             HubToClient::CommandResult { request_id, result, .. } => {
-                if detail.sending.as_ref() == Some(&request_id) {
-                    detail.sending = None;
-                    if result.ok {
+                if let Some((_, text)) = detail.sending.take_if(|(r, _)| *r == request_id) {
+                    // Unless another message was written in it meanwhile.
+                    if result.ok && input.trim() == text {
                         input.clear();
                     }
                     detail.result(&result, "送信しました（セッションの手が空いたら渡します）");
@@ -525,14 +529,14 @@ impl Root {
             request_id: request_id.clone(),
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
-            text,
+            text: text.clone(),
         };
         let sent = live.send(&message);
         if let Some(detail) = &mut live.detail {
             detail.notice = None;
             match sent {
                 Ok(()) => {
-                    detail.sending = Some(request_id);
+                    detail.sending = Some((request_id, text));
                     detail.error = None;
                 }
                 Err(e) => detail.error = Some(format!("送信できませんでした: {e}").into()),
@@ -584,6 +588,7 @@ impl Root {
             cx.stop_propagation();
             return;
         }
+        let multiline = visible[at] == INPUT;
         let value = &mut self.fields[visible[at]].value;
         match keystroke.key.as_str() {
             "tab" => {
@@ -599,7 +604,12 @@ impl Root {
             }
             "v" if keystroke.modifiers.secondary() => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    value.extend(text.chars().filter(|c| !c.is_control()));
+                    let text = if multiline {
+                        text.replace("\r\n", "\n").replace('\r', "\n")
+                    } else {
+                        text
+                    };
+                    value.extend(text.chars().filter(|&c| !c.is_control() || (multiline && c == '\n')));
                 }
             }
             _ => match &keystroke.key_char {
@@ -627,7 +637,8 @@ impl Root {
                     .id(("field", index))
                     .track_focus(&field.focus)
                     .on_click(cx.listener(move |_, _, window, _| window.focus(&focus)))
-                    .h_9()
+                    .min_h_9()
+                    .py_1()
                     .px_2()
                     .flex()
                     .items_center()
@@ -1110,12 +1121,25 @@ fn render_permission(
         button((id, index), label, idle)
             .on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
     };
+    // "allow" would leave the questions unanswered: this app cannot answer them yet.
+    let asks = request.questions.is_some();
     let buttons = div()
         .flex()
         .flex_wrap()
+        .items_center()
         .gap_2()
-        .child(answer("allow", "許可".into(), PermissionDecision::Allow))
-        .when_some(request.always.as_ref(), |b, always| {
+        .when(asks, |b| {
+            b.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child("質問への回答は Web 画面（gasho-web）から行ってください"),
+            )
+        })
+        .when(!asks, |b| {
+            b.child(answer("allow", "許可".into(), PermissionDecision::Allow))
+        })
+        .when_some(request.always.as_ref().filter(|_| !asks), |b, always| {
             b.child(answer(
                 "always",
                 format!("常に許可（{}）", clip(always, 60)),

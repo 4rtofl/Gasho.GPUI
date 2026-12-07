@@ -152,6 +152,9 @@ pub struct PermissionRequestInfo {
     /// What "always" would allow ("Bash(npm test:*)"); absent when "always" cannot be answered.
     #[serde(default)]
     pub always: Option<String>,
+    /// AskUserQuestion: the questions to answer along with "allow", which this app cannot do yet.
+    #[serde(default)]
+    pub questions: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -343,25 +346,23 @@ impl Transcript {
         }
         self.error = None;
         if prepend && self.loaded {
-            let mut seen: HashSet<String> = self.entries.iter().map(|e| e.uuid.clone()).collect();
-            let mut older: Vec<TranscriptEntry> = entries
-                .iter()
-                .filter(|e| seen.insert(e.uuid.clone()))
-                .cloned()
-                .collect();
+            let mut seen = uuids(&self.entries);
+            let mut older: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
             older.append(&mut self.entries);
             self.entries = older;
             self.start = self.start.min(start);
+            self.total = total;
         } else {
             let mut seen = HashSet::new();
-            self.entries = entries
-                .iter()
-                .filter(|e| seen.insert(e.uuid.clone()))
-                .cloned()
-                .collect();
+            let mut last: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            // Appended before the first page came: newer than it, unless it has them too.
+            if !self.loaded {
+                last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
+            }
+            self.entries = last;
             self.start = start;
+            self.total = total.max(start + self.entries.len() as u64);
         }
-        self.total = total;
         self.loaded = true;
         true
     }
@@ -371,11 +372,25 @@ impl Transcript {
         if !self.is_for(machine, session_id) {
             return false;
         }
-        let mut seen: HashSet<String> = self.entries.iter().map(|e| e.uuid.clone()).collect();
+        let mut seen = uuids(&self.entries);
         let before = self.entries.len();
         self.entries
-            .extend(entries.iter().filter(|e| seen.insert(e.uuid.clone())).cloned());
+            .extend(entries.iter().filter(|e| unseen(&mut seen, e)).cloned());
         self.total += (self.entries.len() - before) as u64;
         true
     }
+}
+
+fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
+    entries
+        .iter()
+        .map(|e| e.uuid.clone())
+        .filter(|u| !u.is_empty())
+        .collect()
+}
+
+/// Whether `entry` is not among those `seen`, which it joins. gasho-daemon gives some entries no `uuid` (""): each of
+/// those is an entry of its own.
+fn unseen(seen: &mut HashSet<String>, entry: &TranscriptEntry) -> bool {
+    entry.uuid.is_empty() || seen.insert(entry.uuid.clone())
 }
