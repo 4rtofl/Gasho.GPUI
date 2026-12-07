@@ -295,6 +295,20 @@ function build(version: string): void {
   if (manifest.version !== version) fail(`built gasho-gpui ${manifest.version}, not ${version}`);
 }
 
+/**
+ * Whether `tag` is there already, pushed by an earlier try of this run (Re-run failed jobs reuses the plan): then HEAD
+ * goes to it, and the files of the release are those of the tag. A tag with other files than these stops the release.
+ */
+export function reuseTag(root: string, tag: string): boolean {
+  const exists = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { cwd: root });
+  if (exists.status !== 0) return false;
+  const diff = spawnSync("git", ["diff", "--quiet", tag], { cwd: root });
+  if (diff.status !== 0) fail(`${tag} is there already, with other files than these: nothing is released`);
+  git(root, "reset", "-q", "--hard", tag);
+  console.log(`::notice::${tag} is there already (an earlier try of this run pushed it); publishing it`);
+  return true;
+}
+
 function commit(plan: Plan): string {
   const r = plan.release;
   if (!r) return "";
@@ -302,6 +316,7 @@ function commit(plan: Plan): string {
   const versionFiles = [CARGO_TOML, CARGO_LOCK];
   const others = git(ROOT, "diff", "--name-only", "HEAD").split("\n").filter((f) => f && !versionFiles.includes(f));
   if (others.length) fail(`files other than the version changed: ${others.join(", ")}`);
+  if (reuseTag(ROOT, r.tag)) return r.tag;
   const pulls = r.pulls.length ? `：${r.pulls.map((n) => `#${n}`).join(" ")}` : "";
   const line = r.bump === "first" ? `gasho-gpui ${r.version}（${r.why}）` : `gasho-gpui ${r.from} → ${r.version}（${r.why}）${pulls}`;
   // The version may be written already (by a pull request): then the tag goes on the commit the plan was made on.
@@ -327,22 +342,36 @@ function commit(plan: Plan): string {
 }
 
 /**
+ * The series a commit of the version says it went up to (commit writes `系列 x.y に上げる。4rtofl/Gasho.Epic#n` into it),
+ * when it is the x.y of `version`.
+ */
+export function seriesFromMessage(message: string, version: string): Series | undefined {
+  const m = new RegExp(`系列 (\\d+\\.\\d+) に上げる。${EPIC_REPO.replace(/\./g, "\\.")}#(\\d+)`).exec(message);
+  if (!m) return undefined;
+  const [x, y] = parseVersion(version);
+  return m[1] === `${x}.${y}` ? { series: m[1], issue: Number(m[2]) } : undefined;
+}
+
+/**
  * What the release of `tag` says, from the tag before it (the newest older one in its history). When the series went up,
- * its Gasho.Epic issue comes from `series` (the plan's), or else from versions.json while it still has that series.
+ * its Gasho.Epic issue comes from `series` (the plan's), or else from versions.json while it still has that series, or
+ * else from the commit of the tag.
  */
 async function notesOf(tag: string, series?: Series): Promise<string> {
   const version = tag.slice(TAG_PREFIX.length);
   const tags = git(ROOT, "tag", "--list", "--merged", tag).split("\n").filter(Boolean);
   const previous = latestTag(tags, TAG_PREFIX, version)?.slice(TAG_PREFIX.length);
   if (previous !== undefined && seriesUp(previous, version) && series === undefined) {
+    let why = "";
     try {
-      series = await readSeries();
+      const read = await readSeries();
+      if (`${read.series}.0` === version) series = read;
+      else why = `the series is ${read.series} now, not that of ${tag}`;
     } catch (e) {
-      console.log(`::warning::the release of ${tag} does not say its Gasho.Epic issue: ${(e as Error).message}`);
+      why = (e as Error).message;
     }
-    if (series && `${series.series}.0` !== version) {
-      console.log(`::warning::the series is ${series.series} now, not that of ${tag}: its release does not say its Gasho.Epic issue`);
-    }
+    series ??= seriesFromMessage(git(ROOT, "log", "-1", "--format=%B", tag), version);
+    if (!series) console.log(`::warning::the release of ${tag} does not say its Gasho.Epic issue: ${why}`);
   }
   return releaseNotes(version, previous, previous ? pullRequests(ROOT, `${TAG_PREFIX}${previous}..${tag}`) : [], series);
 }

@@ -87,6 +87,8 @@ jobs:
           path: native/
           if-no-files-found: error
           retention-days: 7
+          # A re-run of the job uploads it again under the same name.
+          overwrite: true
 
   release:
     needs: [plan, native]

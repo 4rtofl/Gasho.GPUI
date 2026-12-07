@@ -39,15 +39,16 @@ export function archiveName(platform: string): string {
 
 /** Where the [package] table of Cargo.toml starts and ends. */
 function packageTable(text: string): [number, number] {
-  const head = /^\[package\][ \t]*$/m.exec(text);
+  const head = /^\[package\][ \t]*(?=\r?$)/m.exec(text);
   if (!head) throw new Error(`${CARGO_TOML} has no [package]`);
   const start = head.index + head[0].length;
   const next = /^\[/m.exec(text.slice(start));
   return [start, next ? start + next.index : text.length];
 }
 
-const TOML_VERSION_RE = /^version = "([^"]*)"$/m;
-const LOCK_VERSION_RE = new RegExp(`^(\\[\\[package\\]\\]\\nname = "${PACKAGE}"\\nversion = ")([^"]*)(")$`, "m");
+// LF or CRLF (a checkout on Windows): the line ends are matched, and kept as they are.
+const TOML_VERSION_RE = /^version = "([^"]*)"(?=\r?$)/m;
+const LOCK_VERSION_RE = new RegExp(`^(\\[\\[package\\]\\]\\r?\\nname = "${PACKAGE}"\\r?\\nversion = ")([^"]*)(?="\\r?$)`, "m");
 
 /** The version in the [package] table of the text of Cargo.toml. */
 export function readCargoVersion(text: string): string {
@@ -68,7 +69,7 @@ export function writeCargoVersion(text: string, version: string): string {
 /** Cargo.lock with `version` for the package gasho-gpui, and nothing else changed (no other crate). */
 export function writeLockVersion(text: string, version: string): string {
   if (!LOCK_VERSION_RE.test(text)) throw new Error(`${CARGO_LOCK} has no package ${PACKAGE}`);
-  return text.replace(LOCK_VERSION_RE, `$1${version}$3`);
+  return text.replace(LOCK_VERSION_RE, (_, head: string) => head + version);
 }
 
 export function gpuiVersion(root = ROOT): string {

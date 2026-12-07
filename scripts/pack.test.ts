@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { check } from "./check-release.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
-import { archiveName, gpuiVersion, MANIFEST, outDir, pack, readManifest, readZip, sha256, writeVersion, zip } from "./pack.ts";
+import { archiveName, gpuiVersion, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-pack-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -52,6 +52,20 @@ test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock"
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
   assert.match(lock, /name = "libc"\nversion = "0\.2\.189"\n/);
   assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
+});
+
+test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, which stay CRLF", () => {
+  const crlf = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r?\n/g, "\r\n");
+  const toml = crlf("Cargo.toml");
+  const lock = crlf("Cargo.lock");
+  assert.equal(readCargoVersion(toml), gpuiVersion());
+  const tomlNow = writeCargoVersion(toml, "1.8.3");
+  assert.equal(readCargoVersion(tomlNow), "1.8.3");
+  assert.equal(tomlNow, toml.replace(`version = "${gpuiVersion()}"\r\n`, 'version = "1.8.3"\r\n'));
+  const lockNow = writeLockVersion(lock, "1.8.3");
+  assert.equal(lockNow, lock.replace(`name = "gasho-gpui"\r\nversion = "${gpuiVersion()}"\r\n`, 'name = "gasho-gpui"\r\nversion = "1.8.3"\r\n'));
+  assert.notEqual(lockNow, lock);
+  assert.ok(!/[^\r]\n/.test(tomlNow) && !/[^\r]\n/.test(lockNow), "a line end lost its CR");
 });
 
 test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifest.json; check-release accepts them", () => {

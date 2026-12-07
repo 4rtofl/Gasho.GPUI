@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
-import { makePlan, nextVersion, parseSeries, planOutputs, readSeries, releaseNotes } from "./release.ts";
+import { makePlan, nextVersion, parseSeries, planOutputs, readSeries, releaseNotes, reuseTag, seriesFromMessage } from "./release.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-release-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -149,4 +149,35 @@ test("the release says the Gasho.Epic issue that moved the series", () => {
   assert.equal(releaseNotes("1.8.0", "1.7.3", [], s), "gasho-gpui 1.7.3 → 1.8.0（系列 1.8 に上げる。4rtofl/Gasho.Epic#107）\n\n## マージした PR\n\nなし\n");
   assert.equal(releaseNotes("1.8.1", "1.8.0", pulls, s), "gasho-gpui 1.8.0 → 1.8.1（修正）\n\n## マージした PR\n\n- #30 直す\n");
   assert.equal(releaseNotes("1.8.0", undefined, []), "gasho-gpui 1.8.0（最初の公開）\n");
+});
+
+test("a re-run whose tag was pushed already goes to the tag, and a tag with other files stops it", () => {
+  const { root, git } = repo();
+  const base = git("rev-parse", "HEAD");
+  assert.equal(reuseTag(root, "gpui-v1.8.0"), false);
+
+  // The first try: the version committed and tagged. The re-run starts again from base, with the version written.
+  const write = (version: string) => fs.writeFileSync(path.join(root, "Cargo.toml"), `[package]\nname = "gasho-gpui"\nversion = "${version}"\n`);
+  write("1.8.0");
+  git("commit", "-q", "-am", "gasho-gpui 1.8.0 を公開する");
+  git("tag", "gpui-v1.8.0");
+  const tagged = git("rev-parse", "HEAD");
+  git("reset", "-q", "--hard", base);
+  write("1.8.0");
+  assert.equal(reuseTag(root, "gpui-v1.8.0"), true);
+  assert.equal(git("rev-parse", "HEAD"), tagged);
+  assert.equal(git("status", "--porcelain"), "");
+
+  git("reset", "-q", "--hard", base);
+  write("1.8.1");
+  assert.throws(() => reuseTag(root, "gpui-v1.8.0"), /other files/);
+  assert.equal(git("rev-parse", "HEAD"), base);
+});
+
+test("the series and its Gasho.Epic issue are read back from the commit of the version", () => {
+  const message = "gasho-gpui 1.8.0 を公開する\n\ngasho-gpui 1.7.3 → 1.8.0（系列 1.8 に上げる。4rtofl/Gasho.Epic#107）：#30\n";
+  assert.deepEqual(seriesFromMessage(message, "1.8.0"), { series: "1.8", issue: 107 });
+  assert.equal(seriesFromMessage(message, "1.9.0"), undefined);
+  assert.equal(seriesFromMessage("gasho-gpui 1.8.1 を公開する\n\ngasho-gpui 1.8.0 → 1.8.1（修正）\n", "1.8.1"), undefined);
+  assert.equal(seriesFromMessage("系列 1.8 に上げる。4rtofl/GashoXEpic#107", "1.8.0"), undefined);
 });
