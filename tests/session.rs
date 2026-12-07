@@ -51,6 +51,7 @@ fn pairs_connects_and_logs_out() {
     assert_eq!(session::connect(&agent, &path).unwrap(), None);
     let paired = session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
     assert_eq!(paired.server, hub.url);
+    assert_eq!(paired.device, device());
     assert_eq!(
         config::load(&path).unwrap(),
         Some(Config {
