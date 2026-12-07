@@ -130,6 +130,9 @@ impl Root {
     }
 
     fn pair(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
         let [url, name, code] = self.fields.each_ref().map(|f| f.value.trim().to_owned());
         if code.is_empty() {
             self.message = Some("登録コードを入力してください".into());
@@ -151,6 +154,9 @@ impl Root {
     }
 
     fn logout(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
         self.message = None;
         self.run(cx, session::logout, |this, result| match result {
             Ok(()) => this.screen = Screen::Pair,
@@ -299,6 +305,9 @@ impl Render for Root {
                         .child(button("retry", "再接続", idle).on_click(cx.listener(|this, _, _, cx| this.retry(cx))))
                         .child(
                             button("to-pair", "ペアリングし直す", idle).on_click(cx.listener(|this, _, _, cx| {
+                                if this.task.is_some() {
+                                    return;
+                                }
                                 this.message = None;
                                 this.screen = Screen::Pair;
                                 cx.notify();

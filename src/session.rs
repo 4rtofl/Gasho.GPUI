@@ -35,11 +35,12 @@ fn connect_via(agent: &ureq::Agent, path: &Path, url: Option<&str>) -> Result<Op
         return Ok(None);
     };
     let server = hub::resolve(agent, url.unwrap_or(&config.server))?;
+    // Only a hub that knows the token replaces the saved one: another that answers while ours is down must not.
+    let me = hub::me(agent, &server, &device)?;
     if server != config.server {
         config.server = server.clone();
         config::save(path, &config).map_err(file_error)?;
     }
-    let me = hub::me(agent, &server, &device)?;
     Ok(Some(Connected { server, me }))
 }
 

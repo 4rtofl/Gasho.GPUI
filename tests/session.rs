@@ -213,3 +213,18 @@ fn logs_out_with_json_and_the_cookie() {
     );
     assert_eq!(config::load(&path).unwrap().unwrap().device, None);
 }
+
+// Another hub that answers while ours is down does not take the saved URL when it does not know the token.
+#[test]
+fn reconnecting_to_a_hub_that_refuses_the_token_keeps_the_saved_url() {
+    let ours = hub_server();
+    let other = hub_server();
+    let path = common::temp_dir("reconnect-refused").join("gpui.json");
+    let agent = hub::agent();
+    session::pair(&agent, &path, &ours.url, "desk", "ABCD").unwrap();
+    let saved = config::load(&path).unwrap();
+
+    assert_eq!(session::reconnect(&agent, &path, &other.url), Err(Error::Unauthorized));
+    assert_eq!(config::load(&path).unwrap(), saved);
+    assert_eq!(saved.unwrap().server, ours.url);
+}
