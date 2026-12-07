@@ -4,7 +4,7 @@
 
 ## Gasho サーバーへのつなぎ方
 
-4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた形です。今のアプリは、gasho-hub への pair・認証の確認・ログアウト、`/ws/client` から受けたマシンごとのセッション一覧の表示、セッションの詳細（トランスクリプトの表示・メッセージの送信・権限確認への応答）までできます。セッションの起動・中断・削除、ファイルの添付、画像の表示などはまだできません。
+4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた形です。今のアプリは、gasho-hub への pair・認証の確認・ログアウト、`/ws/client` から受けたマシンごとのセッション一覧の表示、セッションの詳細（トランスクリプトの表示・メッセージの送信・権限確認への応答）、セッションの起動・再開・中断・名前変更・削除、`AskUserQuestion`・`ExitPlanMode` への応答までできます。ファイルの添付、画像の表示などはまだできません。
 
 - 画面（gasho-web）と同じく、gasho-hub（既定は 7742）の `/api/` と `/ws/client` に直接つなぎます。gasho-daemon には直接つなぎません
 - 端末は、サーバー URL・端末名・登録コードを入れて pair します。受け取ったトークン（Cookie `gasho_device`）を保存し、起動するたびに `/api/me` で確かめます。無効（401）になっていたら、pair をやり直します
@@ -17,7 +17,12 @@
 - 一覧のセッションを押すと、右に詳細を開きます。`transcript.get`（`limit: 50`）で最後の 50 件を読み、そのあとは `transcript.append` で届いた分を末尾に足します。先頭に「過去の履歴を読み込む」があれば、`before` を付けてその前の 50 件を読みます。同じ `uuid` の項目は 1 つだけ表示します
 - Gasho から起動したセッション（`managed: true`）には、下の欄から `session.input` を送れます（Enter か「送信」）。Shift+Enter で改行できます。そうでないセッションには送れません
 - セッションの `permissionRequests` があれば、要求ごとに「許可」「常に許可」（`always` があるときだけ）「拒否」を出し、`permission.answer` を送ります
-- 送った `session.input`・`permission.answer` は、同じ `requestId` の `command.result` が返るまでボタンを押せなくします。`ok: false` なら `error` を表示します
+- `AskUserQuestion`（`questions` がある要求）には、質問ごとに選択肢（`multiSelect` なら複数）と「その他・補足」の欄を出します。すべての質問に選択肢か文字があるときだけ「回答を送る」（`decision: "allow"` と `answers`）を押せます。選んだ選択肢に `preview` があれば等幅の枠で出します。`answerAsMessage` なら、回答が次のメッセージとして送られることを書き添えます
+- `ExitPlanMode`（`plan` がある要求）には、計画の本文と「自動で進める」（`mode: "auto"`）「編集ごとに確認」（`mode: "default"`）を出します。「差し戻す」は、欄に書いた文を `message` に付けて `decision: "deny"` を送ります
+- マシンの見出しの「＋ 新規」（オンラインで `canLaunch` のマシンだけ）で、右に起動の画面を開きます。フォルダー（`folders` の候補を押しても入ります）と任意の名前で `session.launch` を送り、返った `sessionId` のセッションを開きます。`needsTrust` が返ったら `trustWarnings` を見せ、「このフォルダーを信頼して起動する」を押したときだけ `trust: true` を付けて送り直します
+- `canResume` のマシンでは、同じ画面の「履歴を読む」で、そのフォルダー（既定では中のフォルダーも含む）の過去の会話を `session.history` で読みます。会話の「再開」で `session.resume` を送り、返った `sessionId` のセッションを開きます
+- Gasho から起動したセッションの見出しには、「中断」（実行中のときだけ。`session.interrupt`）「名前を変更」（`session.rename`）「削除」（もう一度確かめてから `session.remove`）を出します。削除できたら、そのセッションの詳細を閉じます
+- 送った `session.input`・`permission.answer` などのコマンドは、同じ `requestId` の `command.result` が返るまでボタンを押せなくします。`ok: false` なら `error` を表示します。IME で変換している間は、どのボタンでも送りません
 - 接続が切れている間は送りません。送る前に切れたものは、つなぎ直したあとに送りません。答えを待っていたものはエラーとして表示し、もう一度押せるようにします。詳細を開いたままつなぎ直したら、新しい `snapshot` を受けたときに `transcript.get` を送り直します
 - 接続が切れたら、1 秒・2 秒・4 秒…（上限 30 秒）と待ってつなぎ直します。close コード 4401 かハンドシェイクの 401 が返ったら、つなぎ直さずに pair の画面へ戻ります
 - ログアウトするとき、pair の画面へ戻るとき、ウィンドウを閉じるときは、`/ws/client` を先に閉じます

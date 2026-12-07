@@ -7,7 +7,11 @@ use std::time::{Duration, Instant};
 
 use common::{Reply, Server};
 use gasho_gpui::config::Device;
-use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, Machines, PermissionDecision, SessionStatus};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, HubToClient, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
+    SessionStatus,
+};
 use gasho_gpui::ws::{Client, Event, Options};
 use serde_json::{Value, json};
 use tungstenite::handshake::server::{Request, Response};
@@ -444,6 +448,9 @@ fn sends_the_commands_of_the_session_screen() {
             session_id: "s1".into(),
             permission_id: "p1".into(),
             decision: PermissionDecision::Always,
+            answers: None,
+            mode: None,
+            message: None,
         })
         .unwrap();
     assert_eq!(
@@ -492,7 +499,7 @@ fn takes_transcript_pages_appends_and_command_results() {
             result: CommandResult {
                 ok: false,
                 error: Some("busy".into()),
-                queued: false,
+                ..CommandResult::default()
             },
         }
     );
@@ -541,5 +548,212 @@ fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     client.send(&input("fresh", "new")).unwrap();
     assert_eq!(json_of(&second.text())["requestId"], "fresh");
+    client.join();
+}
+
+fn result_of(events: &Receiver<Event>) -> (String, CommandResult) {
+    match message(events) {
+        HubToClient::CommandResult { request_id, result, .. } => (request_id, result),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn sends_the_session_commands_and_reads_their_results() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let commands = [
+        ClientToHub::SessionLaunch {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            cwd: "/a".into(),
+            name: Some("web".into()),
+            trust: None,
+        },
+        ClientToHub::SessionInterrupt {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        },
+        ClientToHub::SessionRename {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: "renamed".into(),
+        },
+        ClientToHub::SessionRemove {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        },
+        ClientToHub::SessionHistory {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            cwd: "/a".into(),
+            subfolders: Some(true),
+        },
+        ClientToHub::SessionResume {
+            request_id: "r6".into(),
+            machine: "m1".into(),
+            session_id: "c1".into(),
+        },
+        ClientToHub::PermissionAnswer {
+            request_id: "r7".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            permission_id: "p1".into(),
+            decision: PermissionDecision::Allow,
+            answers: Some(vec![QuestionAnswer {
+                picked: vec![1],
+                text: Some("and more".into()),
+            }]),
+            mode: None,
+            message: None,
+        },
+        ClientToHub::PermissionAnswer {
+            request_id: "r8".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            permission_id: "p2".into(),
+            decision: PermissionDecision::Allow,
+            answers: None,
+            mode: Some(PlanMode::Auto),
+            message: None,
+        },
+        ClientToHub::PermissionAnswer {
+            request_id: "r9".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            permission_id: "p3".into(),
+            decision: PermissionDecision::Deny,
+            answers: None,
+            mode: None,
+            message: Some("plan again".into()),
+        },
+    ];
+    for command in &commands {
+        client.send(command).unwrap();
+    }
+    let expected = [
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","name":"web"}),
+        json!({"type":"session.interrupt","requestId":"r2","machine":"m1","sessionId":"s1"}),
+        json!({"type":"session.rename","requestId":"r3","machine":"m1","sessionId":"s1","name":"renamed"}),
+        json!({"type":"session.remove","requestId":"r4","machine":"m1","sessionId":"s1"}),
+        json!({"type":"session.history","requestId":"r5","machine":"m1","cwd":"/a","subfolders":true}),
+        json!({"type":"session.resume","requestId":"r6","machine":"m1","sessionId":"c1"}),
+        json!({"type":"permission.answer","requestId":"r7","machine":"m1","sessionId":"s1","permissionId":"p1",
+            "decision":"allow","answers":[{"picked":[1],"text":"and more"}]}),
+        json!({"type":"permission.answer","requestId":"r8","machine":"m1","sessionId":"s1","permissionId":"p2",
+            "decision":"allow","mode":"auto"}),
+        json!({"type":"permission.answer","requestId":"r9","machine":"m1","sessionId":"s1","permissionId":"p3",
+            "decision":"deny","message":"plan again"}),
+    ];
+    for want in expected {
+        assert_eq!(json_of(&conn.text()), want);
+    }
+
+    conn.send(
+        r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":false,"needsTrust":true,
+        "trustWarnings":["allows Bash(rm:*)"]}}"#,
+    );
+    conn.send(
+        r#"{"type":"command.result","requestId":"r5","machine":"m1","result":{"ok":true,"history":[
+        {"sessionId":"c1","title":"Fix login","cwd":"/a","lastActivityAt":1700000000000}]}}"#,
+    );
+    conn.send(r#"{"type":"command.result","requestId":"r6","machine":"m1","result":{"ok":true,"sessionId":"s7"}}"#);
+    let (id, trust) = result_of(&events);
+    assert_eq!(id, "r1");
+    assert!(trust.needs_trust && !trust.ok);
+    assert_eq!(trust.trust_warnings, vec!["allows Bash(rm:*)"]);
+    let (id, history) = result_of(&events);
+    assert_eq!(id, "r5");
+    assert_eq!(
+        history.history,
+        Some(vec![PastConversation {
+            session_id: "c1".into(),
+            title: Some("Fix login".into()),
+            cwd: "/a".into(),
+            last_activity_at: 1_700_000_000_000.0,
+        }])
+    );
+    let (id, resumed) = result_of(&events);
+    assert_eq!((id.as_str(), resumed.session_id.as_deref()), ("r6", Some("s7")));
+    client.join();
+}
+
+/// Sends the launch as the launcher does: through the flow.
+fn send_launch(client: &Client, flow: &mut LaunchFlow, launch: Launch, request_id: &str, trust: bool) {
+    client.send(&launch.message(request_id, trust)).unwrap();
+    flow.sent(launch, request_id.into(), trust);
+}
+
+const NEEDS_TRUST: &str = r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":false,
+    "needsTrust":true,"trustWarnings":["w"]}}"#;
+
+#[test]
+fn a_launch_is_sent_again_with_trust_only_once_agreed() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let launch = Launch {
+        machine: "m1".into(),
+        cwd: "/new".into(),
+        name: None,
+    };
+    let mut flow = LaunchFlow::default();
+    send_launch(&client, &mut flow, launch, "r1", false);
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/new"})
+    );
+    conn.send(NEEDS_TRUST);
+    let (id, result) = result_of(&events);
+    assert_eq!(flow.result(&id, &result), Some(LaunchOutcome::NeedsTrust));
+
+    let agreed = flow.to_trust().cloned().unwrap();
+    send_launch(&client, &mut flow, agreed, "r2", true);
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.launch","requestId":"r2","machine":"m1","cwd":"/new","trust":true})
+    );
+    conn.send(r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":true,"sessionId":"s5"}}"#);
+    let (id, result) = result_of(&events);
+    assert_eq!(
+        flow.result(&id, &result),
+        Some(LaunchOutcome::Started {
+            machine: "m1".into(),
+            session_id: Some("s5".into()),
+        })
+    );
+    client.join();
+}
+
+#[test]
+fn a_launch_declined_to_trust_is_not_sent_again() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let mut flow = LaunchFlow::default();
+    let launch = Launch {
+        machine: "m1".into(),
+        cwd: "/new".into(),
+        name: Some("x".into()),
+    };
+    send_launch(&client, &mut flow, launch, "r1", false);
+    conn.text();
+    conn.send(NEEDS_TRUST);
+    let (id, result) = result_of(&events);
+    flow.result(&id, &result);
+    flow.cancel();
+    assert_eq!(flow.to_trust(), None);
+    conn.socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(conn.socket.read().is_err(), "nothing is sent again");
     client.join();
 }

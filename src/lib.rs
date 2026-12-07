@@ -3,6 +3,8 @@
 
 pub mod config;
 pub mod hub;
+pub mod launch;
+pub mod question;
 pub mod session;
 pub mod state;
 pub mod text_edit;
