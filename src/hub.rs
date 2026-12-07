@@ -1,4 +1,4 @@
-//! What the app reads from gasho-hub before it opens `/ws/client`, written by hand until 4rtofl/Gasho.Hub#1 makes the
+//! What the app is to read from gasho-hub before it opens `/ws/client`, written by hand until 4rtofl/Gasho.Hub#1 makes the
 //! protocol's types (4rtofl/Gasho.GPUI#2).
 
 use serde::Deserialize;

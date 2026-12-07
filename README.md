@@ -4,7 +4,7 @@
 
 ## Gasho サーバーへのつなぎ方
 
-4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた形です。
+4rtofl/Gasho.GPUI#1 と 4rtofl/Gasho.Epic#4 で決めた、これから作る形です。今のアプリは窓を開くだけで、まだ Gasho サーバーにはつなぎません。
 
 - 画面（gasho-web）と同じく、gasho-hub（既定は 7742）の `/api/` と `/ws/client` に直接つなぎます。端末は登録コードで pair し、受け取ったトークンを使います。gasho-daemon には直接つなぎません
 - 覚えた URL につながらないとき、または答えたのが gasho-web（7740）だったときは、同じ所の `/.well-known/gasho-hub`（`{"hub":"http://<ホスト名>:7742"}`）を聞いて、覚えた URL を書き換えます。トークンはそのまま使い、pair はやり直しません
@@ -28,6 +28,8 @@ Linux では、GPUI の build に次のライブラリーが要ります（Debia
 ```sh
 sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
 ```
+
+`Cargo.lock` では、libc を 0.2.189、mio を 1.2.4 に留めています。`gpui` が使う xattr 0.2 は、libc 0.2.190 で消えた `ENOATTR` を使うので、それより新しい libc では Linux で build できません。mio 1.2.5 は libc 0.2.190 以上を求めます。`cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
 
 macOS では Xcode（Metal のシェーダーを build する）、Windows では Windows SDK が要ります。
 

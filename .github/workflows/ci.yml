@@ -14,8 +14,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request makes its older run useless. On main, each commit gets a group of its own, so that a
+# push does not replace another's run still waiting to start.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
