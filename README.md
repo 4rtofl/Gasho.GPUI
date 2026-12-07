@@ -59,7 +59,27 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 
 ## 配り方
 
-ほかのリポジトリ（gasho-daemon・gasho-hub・gasho-web）と同じ形にします。仕組みはまだ作っていません。
+4rtofl/Gasho.Daemon と同じ形で、main から GitHub Releases に公開します。`https://gasho.4rtofl.org/gpui/` から最新のリリースを入れられるようにするのは、まだです。
 
-- タグ `gpui-v<版>` を打ったら、マシンごとのファイル（darwin-arm64・linux-x64・windows-x64）を GitHub Releases に置く
-- `https://gasho.4rtofl.org/gpui/` から、最新のリリースを入れられるようにする
+- `.github/workflows/release.yml`（Actions の画面から手で起動する）が、`scripts/release.ts` で版を決めます。版は `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書いて main にコミットし、タグ `gpui-v<版>` を打ちます。PR では版を変えません
+- 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから `src`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
+- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` だけが入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` だけが入る）
+  - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
+- アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
+
+要る設定は次の 2 つです。
+
+- Secret `RELEASE_DEPLOY_KEY`：書き込みのできる deploy key の秘密鍵。版のコミットとタグを main に push するのに使います
+- Variable `GPUI_PRERELEASE`：`true` の間は pre-release として公開します
+
+スクリプトは Node.js 24 だけで動きます（npm のパッケージは使いません）。
+
+```sh
+node --test scripts/*.test.ts     # スクリプトのテスト（CI の scripts）
+node scripts/native.ts            # このマシンの分を native/ に build する
+node scripts/pack.ts              # native/ の分から dist/release/ を作る
+node scripts/check-release.ts     # dist/release/ を確かめる（3 つのマシンの分が要る）
+node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_VERSIONS_URL で versions.json を差し替えられる）
+```
