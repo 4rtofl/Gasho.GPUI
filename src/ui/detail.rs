@@ -1,17 +1,21 @@
 //! The right pane: the open session's transcript, its permission requests and the message to send it.
 
+use gasho_gpui::markdown::{self, Block, Inline};
 use gasho_gpui::state::{
-    AskedQuestion, PermissionDecision, PermissionRequestInfo, PlanMode, SessionInfo, SessionStatus, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, display_name,
+    AskedQuestion, PermissionDecision, PermissionRequestInfo, PlanMode, SentFileKind, SentFiles, SessionInfo,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
 };
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText, div, img, prelude::*,
+    px, rgb,
+};
 
 use super::input::TextInput;
 use super::theme::{
-    ACCENT, ACCENT_SOFT, BORDER, CANVAS, ERROR, ERROR_SOFT, MUTED, SECONDARY, SURFACE, TEXT, WAITING, WAITING_SOFT,
-    badge, button, clip, mono_box, quiet_button,
+    ACCENT, ACCENT_SOFT, BORDER, CANVAS, CODE, ERROR, ERROR_SOFT, MONO, MUTED, SECONDARY, SURFACE, TEXT, WAITING,
+    WAITING_SOFT, badge, button, clip, mono_box, quiet_button,
 };
-use super::{Detail, INPUT, Live, Loading, PermissionForm, RENAME, Root};
+use super::{Detail, INPUT, Live, Loading, MediaEntry, PermissionForm, RENAME, Root};
 
 /// The most the permission requests take of the footer, below which they scroll: the window is at least 480 high.
 const PERMISSIONS_HEIGHT: f32 = 220.;
@@ -249,7 +253,7 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
         .flex_col()
         .gap_3()
         .child(top)
-        .children(transcript.entries.iter().map(render_entry))
+        .children(transcript.entries.iter().map(|entry| render_entry(entry, detail, cx)))
 }
 
 fn render_footer(
@@ -341,7 +345,7 @@ fn render_footer(
     }
 }
 
-fn render_entry(entry: &TranscriptEntry) -> impl IntoElement {
+fn render_entry(entry: &TranscriptEntry, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
     let (who, color, ground) = match entry.role {
         TranscriptRole::User => ("あなた", ACCENT, ACCENT_SOFT),
         TranscriptRole::Assistant => ("Claude", SECONDARY, SURFACE),
@@ -366,38 +370,367 @@ fn render_entry(entry: &TranscriptEntry) -> impl IntoElement {
                     .child("（ユーザーが中断しました）"),
             )
         })
-        .children(entry.blocks.iter().filter_map(render_block))
+        .children(
+            entry
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(index, block)| render_block(entry, index, block, detail, cx)),
+        )
 }
 
-fn render_block(block: &TranscriptBlock) -> Option<AnyElement> {
+/// What a tool call or result is known by among the folds the user opened or closed: its call's id, else its place.
+pub(super) fn fold_key(entry: &TranscriptEntry, index: usize, block: &TranscriptBlock) -> String {
+    let (kind, id) = match block {
+        TranscriptBlock::ToolUse { id, .. } => ("use", id),
+        TranscriptBlock::ToolResult { tool_use_id, .. } => ("result", tool_use_id),
+        _ => ("block", &None),
+    };
+    match id {
+        Some(id) if !id.is_empty() => format!("{kind}:{id}"),
+        _ => format!("{kind}:{}:{index}", entry.uuid),
+    }
+}
+
+fn render_block(
+    entry: &TranscriptEntry,
+    index: usize,
+    block: &TranscriptBlock,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let key = fold_key(entry, index, block);
     let element = match block {
-        TranscriptBlock::Text { text } => div().min_w_0().child(text.clone()),
-        TranscriptBlock::ToolUse { name, summary, .. } => div()
+        TranscriptBlock::Text { text } => render_markdown(text).into_any_element(),
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => render_sent(&key, sent, detail, cx).into_any_element(),
+        TranscriptBlock::ToolUse {
+            name, input, summary, ..
+        } => {
+            let open = detail.toggled.contains(&key);
+            let title = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(div().flex_none().text_color(rgb(SECONDARY)).child(name.clone()))
+                .when_some(summary.clone(), |b, summary| {
+                    b.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(MUTED))
+                            .child(clip(&summary, 200)),
+                    )
+                });
+            fold(&key, open, false, title, input, cx).into_any_element()
+        }
+        TranscriptBlock::ToolResult { content, is_error, .. } => {
+            // An error is open until it is closed; any other result is closed until it is opened.
+            let open = *is_error != detail.toggled.contains(&key);
+            let first = content.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+            let title = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(if *is_error { ERROR } else { SECONDARY }))
+                        .child(if *is_error { "エラー" } else { "ツール出力" }),
+                )
+                .when(!open, |b| {
+                    b.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(MUTED))
+                            .child(clip(first.trim(), 120)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(MUTED))
+                        .child(format!("{} 文字", content.chars().count())),
+                );
+            fold(&key, open, *is_error, title, content, cx).into_any_element()
+        }
+        TranscriptBlock::Image => div()
+            .text_xs()
+            .text_color(rgb(MUTED))
+            .child("［画像］")
+            .into_any_element(),
+        TranscriptBlock::Unrecognized => return None,
+    };
+    Some(element)
+}
+
+/// A tool call or result in one line, which a click opens on `body` in monospace and closes again.
+fn fold(
+    key: &str,
+    open: bool,
+    error: bool,
+    title: gpui::Div,
+    body: &str,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let toggle = key.to_owned();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(if error { ERROR } else { BORDER }))
+        .bg(rgb(if error { ERROR_SOFT } else { CANVAS }))
+        .text_xs()
+        .child(
+            div()
+                .id(SharedString::from(format!("fold-{key}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(MUTED))
+                        .child(if open { "▼" } else { "▶" }),
+                )
+                .child(title),
+        )
+        .when(open, |b| {
+            // A very long output would take long to lay out; the start of it says what it was.
+            b.child(
+                mono_box(SharedString::from(format!("fold-body-{key}")), clip(body, 20_000), 320.)
+                    .bg(rgb(SURFACE))
+                    .when(error, |b| b.text_color(rgb(ERROR))),
+            )
+        })
+}
+
+fn render_markdown(text: &str) -> impl IntoElement + use<> {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(markdown::parse(text).iter().map(render_md_block))
+}
+
+fn render_md_block(block: &Block) -> AnyElement {
+    match block {
+        Block::Paragraph(spans) => div().min_w_0().child(styled(spans)).into_any_element(),
+        Block::Heading { level, spans } => div()
+            .min_w_0()
+            .font_weight(FontWeight::BOLD)
+            .map(|b| match level {
+                1 => b.text_xl(),
+                2 => b.text_lg(),
+                _ => b.text_base(),
+            })
+            .child(styled(spans))
+            .into_any_element(),
+        Block::CodeBlock { lang, code } => div()
+            .min_w_0()
             .flex()
-            .gap_2()
-            .px_2()
-            .py_1()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
             .rounded_md()
             .border_1()
             .border_color(rgb(BORDER))
             .bg(rgb(CANVAS))
+            .when_some(lang.clone(), |b, lang| {
+                b.child(div().text_xs().text_color(rgb(MUTED)).child(lang))
+            })
+            // Long lines wrap: the pane is narrow and has no room to scroll sideways in.
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .child(code.clone()),
+            )
+            .into_any_element(),
+        Block::List { ordered, items } => div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(items.iter().map(|item| {
+                let mark = match (ordered, item.number) {
+                    (true, Some(n)) => format!("{n}."),
+                    _ => "•".to_owned(),
+                };
+                div()
+                    .flex()
+                    .gap_2()
+                    .pl(px(16. * item.depth.min(6) as f32))
+                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(SECONDARY)).child(mark))
+                    .child(div().flex_1().min_w_0().child(styled(&item.spans)))
+            }))
+            .into_any_element(),
+        Block::Quote(blocks) => div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pl_3()
+            .border_l_2()
+            .border_color(rgb(BORDER))
+            .text_color(rgb(SECONDARY))
+            .children(blocks.iter().map(render_md_block))
+            .into_any_element(),
+    }
+}
+
+/// One run of text with its inline code and bold, so that it wraps as one.
+fn styled(spans: &[Inline]) -> StyledText {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let start = text.len();
+        let style = match span {
+            Inline::Text(t) => {
+                text.push_str(t);
+                continue;
+            }
+            Inline::Code(t) => {
+                text.push_str(t);
+                HighlightStyle {
+                    color: Some(rgb(CODE).into()),
+                    background_color: Some(rgb(CANVAS).into()),
+                    ..HighlightStyle::default()
+                }
+            }
+            Inline::Bold(t) => {
+                text.push_str(t);
+                HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..HighlightStyle::default()
+                }
+            }
+        };
+        highlights.push((start..text.len(), style));
+    }
+    StyledText::new(text).with_highlights(highlights)
+}
+
+/// The files Claude sent with SendUserFile: the images drawn, the rest named.
+fn render_sent(key: &str, sent: &SentFiles, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(SURFACE))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(SECONDARY))
+                .child(if sent.files.len() > 1 {
+                    format!("送信されたファイル（{} 件）", sent.files.len())
+                } else {
+                    "送信されたファイル".to_owned()
+                }),
+        )
+        .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
+            b.child(render_markdown(&caption))
+        })
+        .children(sent.files.iter().enumerate().map(|(f, file)| {
+            let id = format!("{key}-{f}");
+            if file.kind == SentFileKind::Image && !sent.attach {
+                render_image(&id, &file.path, detail.media.get(&file.path), cx).into_any_element()
+            } else {
+                let kind = match (sent.attach, file.kind) {
+                    (_, SentFileKind::Video) => "動画",
+                    (true, _) => "添付",
+                    (false, _) => "ファイル",
+                };
+                file_chip(kind, &file.path, None).into_any_element()
+            }
+        }))
+}
+
+fn render_image(id: &str, path: &str, entry: Option<&MediaEntry>, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let body = match entry {
+        None | Some(MediaEntry::Loading) => div()
             .text_xs()
-            .child(div().flex_none().text_color(rgb(SECONDARY)).child(name.clone()))
-            .when_some(summary.clone(), |b, summary| {
-                b.child(div().min_w_0().text_color(rgb(MUTED)).child(clip(&summary, 300)))
-            }),
-        TranscriptBlock::ToolResult { content, is_error, .. } => div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .text_xs()
-            .text_color(rgb(if *is_error { ERROR } else { MUTED }))
-            .bg(rgb(if *is_error { ERROR_SOFT } else { CANVAS }))
-            .child(clip(content, 1500)),
-        TranscriptBlock::Image => div().text_xs().text_color(rgb(MUTED)).child("［画像］"),
-        TranscriptBlock::Unrecognized => return None,
+            .text_color(rgb(MUTED))
+            .child("画像を読み込み中…")
+            .into_any_element(),
+        Some(MediaEntry::Loaded(image)) => img(image.clone())
+            .max_w_full()
+            .max_h(px(360.))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        Some(MediaEntry::Unsupported(mime)) => {
+            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
+            file_chip("画像", path, Some(format!("この形式は表示できません: {mime}"))).into_any_element()
+        }
+        Some(MediaEntry::Failed(error)) => {
+            let retry = path.to_owned();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(rgb(ERROR))
+                        .child(format!("画像を読み込めませんでした: {error}")),
+                )
+                .child(
+                    quiet_button(SharedString::from(format!("media-retry-{id}")), "再読み込み", true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.retry_media(&retry, cx))),
+                )
+                .into_any_element()
+        }
     };
-    Some(element.into_any_element())
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(body)
+        .child(div().text_xs().text_color(rgb(MUTED)).truncate().child(path.to_owned()))
+}
+
+/// A file named by its kind, its name and where it is.
+fn file_chip(kind: &'static str, path: &str, note: Option<String>) -> impl IntoElement + use<> {
+    let name = path.rsplit(['/', '\\']).find(|n| !n.is_empty()).unwrap_or(path);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(CANVAS))
+        .text_xs()
+        .child(badge(kind, SECONDARY, SURFACE))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_color(rgb(TEXT)).child(name.to_owned()))
+                .child(div().truncate().text_color(rgb(MUTED)).child(path.to_owned()))
+                .when_some(note, |b, note| b.child(div().text_color(rgb(WAITING)).child(note))),
+        )
 }
 
 fn render_permission(

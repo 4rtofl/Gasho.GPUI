@@ -1,7 +1,7 @@
 use gasho_gpui::state::{
     AskedOption, AskedQuestion, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation,
-    PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SessionInfo, SessionStatus, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
+    PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles,
+    SessionInfo, SessionStatus, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
 };
 use serde_json::{Value, json};
 
@@ -327,6 +327,11 @@ fn reads_a_transcript_page_with_every_block() {
                 name: "Bash".into(),
                 input: "{}".into(),
                 summary: Some("ls".into()),
+                sent: Some(SentFiles {
+                    files: vec![],
+                    caption: None,
+                    attach: false,
+                }),
             },
             TranscriptBlock::ToolResult {
                 tool_use_id: Some("t1".into()),
@@ -849,5 +854,88 @@ fn reads_the_warning_of_a_result_and_a_blank_or_null_one_as_none() {
         r#"{"ok":true,"warning":"  "}"#,
     ] {
         assert_eq!(result(none).warning, None, "{none}");
+    }
+}
+
+fn tool_use(json: &str) -> TranscriptBlock {
+    serde_json::from_str(json).unwrap()
+}
+
+fn sent_of(block: TranscriptBlock) -> Option<SentFiles> {
+    match block {
+        TranscriptBlock::ToolUse { sent, .. } => sent,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reads_the_files_a_send_user_file_call_sent() {
+    let sent = sent_of(tool_use(
+        r#"{"type":"tool_use","id":"t1","name":"SendUserFile","input":"{}","sent":{
+          "files":[{"path":"/a/shot.png","kind":"image"},{"path":"/a/demo.mp4","kind":"video"},
+                   {"path":"/a/notes.txt","kind":"file"},{"path":"/a/x.bin","kind":"hologram"},{"path":"rel"}],
+          "caption":"見てください","attach":true}}"#,
+    ));
+    assert_eq!(
+        sent,
+        Some(SentFiles {
+            files: vec![
+                SentFile {
+                    path: "/a/shot.png".into(),
+                    kind: SentFileKind::Image
+                },
+                SentFile {
+                    path: "/a/demo.mp4".into(),
+                    kind: SentFileKind::Video
+                },
+                SentFile {
+                    path: "/a/notes.txt".into(),
+                    kind: SentFileKind::File
+                },
+                // A kind a newer gasho-daemon gives, and none, are files.
+                SentFile {
+                    path: "/a/x.bin".into(),
+                    kind: SentFileKind::File
+                },
+                SentFile {
+                    path: "rel".into(),
+                    kind: SentFileKind::File
+                },
+            ],
+            caption: Some("見てください".into()),
+            attach: true,
+        })
+    );
+}
+
+#[test]
+fn reads_sent_files_without_caption_and_attach() {
+    let sent = sent_of(tool_use(
+        r#"{"type":"tool_use","name":"SendUserFile","sent":{"files":[{"path":"/a.png","kind":"image"}]}}"#,
+    ))
+    .unwrap();
+    assert_eq!((sent.caption, sent.attach, sent.files.len()), (None, false, 1));
+    let empty = sent_of(tool_use(r#"{"type":"tool_use","name":"SendUserFile","sent":{}}"#)).unwrap();
+    assert!(empty.files.is_empty());
+}
+
+// An older gasho-daemon does not say, and a call that sent nothing may say null.
+#[test]
+fn reads_a_tool_use_without_sent_or_with_null() {
+    for json in [
+        r#"{"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls"}"#,
+        r#"{"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls","sent":null}"#,
+    ] {
+        assert_eq!(
+            tool_use(json),
+            TranscriptBlock::ToolUse {
+                id: Some("t1".into()),
+                name: "Bash".into(),
+                input: "{}".into(),
+                summary: Some("ls".into()),
+                sent: None,
+            },
+            "{json}"
+        );
     }
 }

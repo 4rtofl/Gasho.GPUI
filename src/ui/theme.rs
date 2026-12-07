@@ -17,6 +17,8 @@ pub const WAITING_SOFT: u32 = 0xfdf3ec;
 pub const ERROR: u32 = 0xc0392b;
 pub const ERROR_SOFT: u32 = 0xfbeceb;
 pub const ONLINE: u32 = 0x2da44e;
+/// Inline code, set apart from the text around it.
+pub const CODE: u32 = 0xa3365a;
 
 /// A monospace font each platform has; GPUI falls back to its own when it is missing.
 pub const MONO: &str = if cfg!(target_os = "macos") {

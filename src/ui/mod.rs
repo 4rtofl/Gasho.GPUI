@@ -8,7 +8,9 @@ mod launcher;
 mod sidebar;
 mod theme;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
@@ -17,7 +19,7 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SessionInfo, Transcript, display_name,
+    QuestionAnswer, SentFileKind, SessionInfo, Transcript, TranscriptBlock, display_name,
 };
 use gasho_gpui::ws;
 use gpui::{
@@ -190,6 +192,20 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
+    /// first drawn (an error open, the rest closed).
+    toggled: HashSet<String>,
+    /// The images Claude sent in this session, by their path on the working server.
+    media: HashMap<String, MediaEntry>,
+}
+
+/// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
+enum MediaEntry {
+    Loading,
+    Loaded(Arc<gpui::Image>),
+    /// Read, in a type GPUI does not draw.
+    Unsupported(String),
+    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -696,6 +712,7 @@ impl Root {
                     }
                 }
                 self.sync_forms(cx);
+                self.fetch_media(cx);
                 if let Some(sent) = sent {
                     self.inputs[INPUT].update(cx, |input, cx| {
                         // Unless another message was written in it meanwhile.
@@ -803,6 +820,8 @@ impl Root {
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
+            toggled: HashSet::new(),
+            media: HashMap::new(),
         });
         if !awaiting {
             live.load(Loading::Last);
@@ -826,6 +845,109 @@ impl Root {
         }
         detail.error = None;
         live.load(Loading::Last);
+        cx.notify();
+    }
+
+    /// Opens a closed tool call or result, or closes an open one.
+    fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && !detail.toggled.remove(key)
+        {
+            detail.toggled.insert(key.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// Reads the images of the open transcript not asked for yet, each once.
+    fn fetch_media(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let mut wanted = Vec::new();
+        for block in detail.transcript.entries.iter().flat_map(|e| &e.blocks) {
+            let TranscriptBlock::ToolUse { sent: Some(sent), .. } = block else {
+                continue;
+            };
+            if sent.attach {
+                continue;
+            }
+            for file in sent.files.iter().filter(|f| f.kind == SentFileKind::Image) {
+                if !detail.media.contains_key(&file.path) {
+                    // Marked before it is asked for, so that the same path is asked for once.
+                    detail.media.insert(file.path.clone(), MediaEntry::Loading);
+                    wanted.push(file.path.clone());
+                }
+            }
+        }
+        for path in wanted {
+            self.spawn_media(path, cx);
+        }
+    }
+
+    /// Reads an image that could not be read again.
+    fn retry_media(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if matches!(detail.media.get(path), Some(MediaEntry::Loading)) {
+            return;
+        }
+        detail.media.insert(path.to_owned(), MediaEntry::Loading);
+        self.spawn_media(path.to_owned(), cx);
+        cx.notify();
+    }
+
+    fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(detail) = &live.detail else {
+            return;
+        };
+        let agent = self.agent.clone();
+        let server = live.connected.server.clone();
+        let device = live.connected.device.clone();
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        let work = {
+            let (machine, session_id, path) = (machine.clone(), session_id.clone(), path.clone());
+            cx.background_executor()
+                .spawn(async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &path) })
+        };
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| this.media_done(&machine, &session_id, &path, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Keeps what was read, unless another session was opened meanwhile. A 401 is said on the image, not by leaving
+    /// the screen: the connection, which would hear it too, is what sends back to pairing.
+    fn media_done(
+        &mut self,
+        machine: &str,
+        session_id: &str,
+        path: &str,
+        result: Result<hub::Media, Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if !detail.transcript.is_for(machine, session_id) {
+            return;
+        }
+        let Some(entry @ MediaEntry::Loading) = detail.media.get_mut(path) else {
+            return;
+        };
+        *entry = match result {
+            Ok(media) => match gpui::ImageFormat::from_mime_type(&media.mime) {
+                Some(format) => MediaEntry::Loaded(Arc::new(gpui::Image::from_bytes(format, media.bytes))),
+                None => MediaEntry::Unsupported(media.mime),
+            },
+            Err(e) => MediaEntry::Failed(e.to_string()),
+        };
         cx.notify();
     }
 

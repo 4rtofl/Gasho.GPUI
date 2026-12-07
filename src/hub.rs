@@ -2,6 +2,7 @@
 //! protocol's types (4rtofl/Gasho.GPUI#2), and the requests that read it.
 
 use std::fmt;
+use std::io::Read;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -245,6 +246,119 @@ pub fn logout(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<(), Err
         return Err(status_error(&mut response));
     }
     Ok(())
+}
+
+/// The most of an image [`fetch_media`] reads: gasho-hub sends a whole file, of any size.
+pub const MAX_MEDIA_BYTES: usize = 10 * 1024 * 1024;
+
+/// A file Claude sent in a session, as gasho-hub's `/media/` answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Media {
+    /// The media type of `Content-Type`, in lower case, without its parameters.
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+/// `text` as JavaScript's `encodeURIComponent` leaves it for gasho-hub to decode: each UTF-8 byte but `A-Z a-z 0-9 - _
+/// . ~` as `%XX`.
+pub fn encode_uri_component(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// The file at `path` on `machine` that `session_id` sent, read through gasho-hub with `device`'s token.
+pub fn fetch_media(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<Media, Error> {
+    fetch_media_with_limit(agent, server, device, machine, session_id, path, MAX_MEDIA_BYTES)
+}
+
+/// [`fetch_media`], refused once the file is larger than `max_bytes`.
+pub fn fetch_media_with_limit(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    max_bytes: usize,
+) -> Result<Media, Error> {
+    let url = format!(
+        "{server}/media/{}/{}?path={}",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    );
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .call()
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err(Error::Unauthorized);
+    }
+    if status != 200 {
+        // gasho-hub says why in plain text.
+        let why = read_body(&mut response).unwrap_or_default();
+        let why = why.trim();
+        return Err(other(if why.is_empty() {
+            format!("ファイルを読めませんでした（{status}）")
+        } else {
+            format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
+        }));
+    }
+    let too_large = || {
+        other(format!(
+            "ファイルが大きすぎます（上限 {} MiB）",
+            max_bytes / (1024 * 1024)
+        ))
+    };
+    let length = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if length.is_some_and(|l| l > max_bytes as u64) {
+        return Err(too_large());
+    }
+    let mime = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(|v| v.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
+    if bytes.len() > max_bytes {
+        return Err(too_large());
+    }
+    Ok(Media { mime, bytes })
+}
+
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
 }
 
 fn status_error(response: &mut ureq::http::Response<ureq::Body>) -> Error {
