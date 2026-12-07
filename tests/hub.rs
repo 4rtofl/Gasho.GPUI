@@ -2,7 +2,7 @@ mod common;
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::Device;
-use gasho_gpui::hub::{self, Error, Health, PROTOCOLS, WellKnown};
+use gasho_gpui::hub::{self, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, WellKnown};
 
 #[test]
 fn reads_health() {
@@ -274,4 +274,133 @@ fn logs_out_with_json_and_the_cookie() {
     assert_eq!(request.header("origin"), None);
     assert_eq!(request.header("content-type"), Some("application/json"));
     assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+}
+
+#[test]
+fn encodes_uri_components_as_javascript_does() {
+    for (raw, encoded) in [
+        ("abcXYZ019-_.~", "abcXYZ019-_.~"),
+        ("a b", "a%20b"),
+        ("#?&=/+%", "%23%3F%26%3D%2F%2B%25"),
+        (r"C:\Users\me\shot.png", "C%3A%5CUsers%5Cme%5Cshot.png"),
+        ("画像", "%E7%94%BB%E5%83%8F"),
+        ("🎉", "%F0%9F%8E%89"),
+        ("", ""),
+    ] {
+        assert_eq!(hub::encode_uri_component(raw), encoded, "{raw}");
+    }
+}
+
+fn image(status: u16, content_type: &str, body: &str) -> Reply {
+    Reply {
+        status,
+        headers: vec![("content-type".into(), content_type.into())],
+        body: body.into(),
+    }
+}
+
+#[test]
+fn fetches_media_with_the_device_cookie() {
+    let server = Server::start(|_| image(200, "image/png", "PNGDATA"));
+    let media = hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a/shot.png").unwrap();
+    assert_eq!(
+        media,
+        Media {
+            mime: "image/png".into(),
+            bytes: b"PNGDATA".to_vec()
+        }
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.route(), "GET /media/m1/s1?path=%2Fa%2Fshot.png");
+    assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    assert_eq!(request.header("origin"), None);
+}
+
+#[test]
+fn encodes_the_machine_the_session_and_the_path() {
+    let server = Server::start(|_| image(200, "image/jpeg", "x"));
+    hub::fetch_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "my machine/#1",
+        "s?&2",
+        r"C:\写真\a b#c?d&e.jpg",
+    )
+    .unwrap();
+    assert_eq!(
+        server.routes(),
+        vec![
+            "GET /media/my%20machine%2F%231/s%3F%262?path=C%3A%5C%E5%86%99%E7%9C%9F%5Ca%20b%23c%3Fd%26e.jpg".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn reads_the_media_type_without_its_parameters() {
+    let server = Server::start(|_| image(200, "Image/PNG; charset=binary", "x"));
+    let media = hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png").unwrap();
+    assert_eq!(media.mime, "image/png");
+}
+
+#[test]
+fn tells_401_from_other_failures() {
+    let server = Server::start(|_| Reply::json(401, r#"{"error":"unauthorized"}"#));
+    assert_eq!(
+        hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png"),
+        Err(Error::Unauthorized)
+    );
+    let server = Server::start(|_| image(404, "text/plain; charset=utf-8", "ファイルがありません。"));
+    match hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png") {
+        Err(Error::Other(message)) => {
+            assert!(
+                message.contains("404") && message.contains("ファイルがありません。"),
+                "{message}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    let server = Server::start(|_| image(502, "text/plain", ""));
+    match hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png") {
+        Err(Error::Other(message)) => assert!(message.contains("502"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        hub::fetch_media(&hub::agent(), &closed_url(), &device(), "m1", "s1", "/a.png"),
+        Err(Error::Other(_))
+    ));
+}
+
+#[test]
+fn takes_media_up_to_the_limit() {
+    let server = Server::start(|_| image(200, "image/png", "12345"));
+    let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
+    assert_eq!(media.bytes, b"12345");
+    assert_eq!(MAX_MEDIA_BYTES, 10 * 1024 * 1024);
+}
+
+#[test]
+fn refuses_media_whose_length_is_over_the_limit() {
+    let server = Server::start(|_| image(200, "image/png", "123456"));
+    assert!(matches!(
+        hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5),
+        Err(Error::Other(_))
+    ));
+}
+
+// Without Content-Length, the bytes that come are counted.
+#[test]
+fn refuses_media_whose_body_is_over_the_limit() {
+    let server =
+        Server::start(|_| image(200, "image/png", "6\r\n123456\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
+    assert!(matches!(
+        hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5),
+        Err(Error::Other(_))
+    ));
+    let server =
+        Server::start(|_| image(200, "image/png", "5\r\n12345\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
+    let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
+    assert_eq!(media.bytes, b"12345");
 }

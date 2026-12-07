@@ -4,6 +4,7 @@
 pub mod config;
 pub mod hub;
 pub mod launch;
+pub mod markdown;
 pub mod question;
 pub mod session;
 pub mod state;

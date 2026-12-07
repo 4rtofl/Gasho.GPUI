@@ -128,11 +128,16 @@ fn write_reply(mut stream: TcpStream, reply: Reply) {
     for (name, value) in &reply.headers {
         out.push_str(&format!("{name}: {value}\r\n"));
     }
-    out.push_str(&format!(
-        "content-length: {}\r\nconnection: close\r\n\r\n{}",
-        reply.body.len(),
-        reply.body
-    ));
+    // A reply that gives its own length (or sends its body in chunks) keeps it, to stand for a server that lies or
+    // does not say.
+    let framed = reply
+        .headers
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding"));
+    if !framed {
+        out.push_str(&format!("content-length: {}\r\n", reply.body.len()));
+    }
+    out.push_str(&format!("connection: close\r\n\r\n{}", reply.body));
     let _ = stream.write_all(out.as_bytes());
 }
 

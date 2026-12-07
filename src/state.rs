@@ -326,6 +326,9 @@ pub enum TranscriptBlock {
         input: String,
         #[serde(default)]
         summary: Option<String>,
+        /// The call sent files to the person (SendUserFile): shown as those files instead of as a call.
+        #[serde(default)]
+        sent: Option<SentFiles>,
     },
     #[serde(rename = "tool_result")]
     ToolResult {
@@ -340,6 +343,38 @@ pub enum TranscriptBlock {
     Image,
     #[serde(other)]
     Unrecognized,
+}
+
+/// The files Claude sent to the person with a call of Claude Code's SendUserFile tool.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentFiles {
+    #[serde(default)]
+    pub files: Vec<SentFile>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    /// Claude asked for them to be offered as files rather than shown.
+    #[serde(default)]
+    pub attach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentFile {
+    /// Where it is on the working server, read from it through gasho-hub's `/media/` when it is shown.
+    pub path: String,
+    #[serde(default)]
+    pub kind: SentFileKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SentFileKind {
+    Image,
+    Video,
+    #[default]
+    #[serde(other)]
+    File,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
