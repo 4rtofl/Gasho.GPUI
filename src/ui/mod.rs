@@ -17,7 +17,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Task, Window, div, prelude::*, rgb,
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use input::{InputEvent, TextInput};
@@ -274,6 +274,11 @@ impl Root {
         self.inputs[index].update(cx, |input, cx| input.set_text(text, cx));
     }
 
+    /// Whether the IME is converting in one of the fields: what it holds is not the text to send yet.
+    fn composing(&self, fields: &[usize], cx: &App) -> bool {
+        fields.iter().any(|&i| self.inputs[i].read(cx).is_composing())
+    }
+
     fn focus(&self, index: usize, cx: &App) -> FocusHandle {
         self.inputs[index].read(cx).focus_handle(cx)
     }
@@ -330,6 +335,9 @@ impl Root {
         if self.task.is_some() {
             return;
         }
+        if self.composing(&[URL], cx) {
+            return;
+        }
         let url = self.value(URL, cx);
         self.message = None;
         self.screen = Screen::Connecting;
@@ -351,6 +359,9 @@ impl Root {
 
     fn pair(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
+            return;
+        }
+        if self.composing(&[URL, NAME, CODE], cx) {
             return;
         }
         let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
@@ -533,6 +544,7 @@ impl Root {
             && detail.transcript.machine == machine
             && detail.transcript.session_id == session_id
         {
+            self.reload(cx);
             return;
         }
         live.detail = Some(Detail {
@@ -546,6 +558,22 @@ impl Root {
         });
         live.load(Loading::Last);
         self.set_value(INPUT, "", cx);
+        cx.notify();
+    }
+
+    /// Asks again for the last entries of the open transcript when the first ask failed or brought an error.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        if detail.loading.is_some() || (detail.transcript.loaded && detail.error.is_none()) {
+            return;
+        }
+        detail.error = None;
+        live.load(Loading::Last);
         cx.notify();
     }
 
@@ -564,6 +592,9 @@ impl Root {
     }
 
     fn send_input(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[INPUT], cx) {
+            return;
+        }
         let text = self.value(INPUT, cx);
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
@@ -653,7 +684,9 @@ impl Render for Root {
                     Some(detail) => detail::render(live, detail, self.inputs[INPUT].clone(), cx).into_any_element(),
                     None => detail::render_empty(live).into_any_element(),
                 };
-                page.child(sidebar::render(live, idle, self.message.clone(), cx))
+                // Below this, the full sidebar would leave the session too little room for its input.
+                let narrow = window.viewport_size().width < px(880.);
+                page.child(sidebar::render(live, idle, narrow, self.message.clone(), cx))
                     .child(main)
             }
             screen => page.child(auth::render(self, screen, idle, cx)),

@@ -7,8 +7,9 @@ use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Style,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
+    relative, rgb, rgba, size,
 };
 
 use super::theme::{ACCENT, BORDER, MUTED, SURFACE, TEXT};
@@ -29,6 +30,10 @@ pub struct TextInput {
     layout: Option<Layout>,
     /// Whether the mouse, pressed in the field, is selecting.
     selecting: bool,
+    /// The scrolling of a multiline field taller than it may grow.
+    scroll: ScrollHandle,
+    /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
+    follow_cursor: bool,
 }
 
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
@@ -115,6 +120,8 @@ impl TextInput {
             placeholder: placeholder.into(),
             layout: None,
             selecting: false,
+            scroll: ScrollHandle::new(),
+            follow_cursor: false,
         }
     }
 
@@ -122,9 +129,14 @@ impl TextInput {
         self.buffer.text()
     }
 
+    /// Whether the IME is converting text not committed yet: none of it is to be sent.
+    pub fn is_composing(&self) -> bool {
+        self.buffer.is_composing()
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.set_text(text);
-        cx.notify();
+        self.changed(cx);
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -164,7 +176,35 @@ impl TextInput {
             _ => return,
         }
         cx.stop_propagation();
+        self.changed(cx);
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.follow_cursor = true;
         cx.notify();
+    }
+
+    /// Scrolls the field so that the line whose top is at `top`, as painted now, is in view, painting it again.
+    fn scroll_to(&self, top: Pixels, line_height: Pixels, window: &mut Window) {
+        let view = self.scroll.bounds();
+        let mut offset = self.scroll.offset();
+        let before = offset.y;
+        if top + line_height > view.bottom() {
+            offset.y -= top + line_height - view.bottom() + px(8.);
+        } else if top < view.top() {
+            offset.y += view.top() - top + px(8.);
+        }
+        let lowest = -self.scroll.max_offset().height;
+        if offset.y < lowest {
+            offset.y = lowest;
+        }
+        if offset.y > px(0.) {
+            offset.y = px(0.);
+        }
+        if offset.y != before {
+            self.scroll.set_offset(offset);
+            window.on_next_frame(|window, _| window.refresh());
+        }
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,7 +227,7 @@ impl TextInput {
         if let Some(layout) = &self.layout {
             let offset = layout.offset(position - layout.origin);
             self.buffer.move_to(offset, extend);
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -270,7 +310,7 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.unmark_text();
-        cx.notify();
+        self.changed(cx);
     }
 
     fn replace_text_in_range(
@@ -281,7 +321,7 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         self.buffer.replace_text_in_range(range_utf16, text);
-        cx.notify();
+        self.changed(cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -294,7 +334,7 @@ impl EntityInputHandler for TextInput {
     ) {
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
-        cx.notify();
+        self.changed(cx);
     }
 
     fn bounds_for_range(
@@ -352,7 +392,9 @@ impl Render for TextInput {
             .bg(rgb(SURFACE))
             .text_color(rgb(TEXT))
             .text_sm()
-            .when(multiline, |b| b.max_h(px(160.)).overflow_y_scroll())
+            .when(multiline, |b| {
+                b.max_h(px(160.)).overflow_y_scroll().track_scroll(&self.scroll)
+            })
             .child(TextElement { input: cx.entity() })
     }
 }
@@ -472,14 +514,18 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
         let placeholder = self.input.read(cx).buffer.text().is_empty();
-        let lines = std::mem::take(&mut prepaint.lines);
+        let layout = Layout {
+            lines: std::mem::take(&mut prepaint.lines),
+            origin: bounds.origin,
+            line_height,
+            placeholder,
+        };
         self.input.update(cx, |input, _| {
-            input.layout = Some(Layout {
-                lines,
-                origin: bounds.origin,
-                line_height,
-                placeholder,
-            });
+            if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
+                let top = bounds.origin.y + layout.position(input.buffer.cursor()).y;
+                input.scroll_to(top, line_height, window);
+            }
+            input.layout = Some(layout);
         });
     }
 }

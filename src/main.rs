@@ -8,6 +8,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(720.), px(480.))),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| ui::Root::new(window, cx)),

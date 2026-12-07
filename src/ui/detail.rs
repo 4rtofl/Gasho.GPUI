@@ -99,15 +99,24 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
     let transcript = &detail.transcript;
     let loading_older = detail.loading == Some(Loading::Older);
     // Always the first child, so that the entries keep their index for scrolling when it changes.
-    let top = if !transcript.loaded {
+    let top = if !transcript.loaded && detail.loading.is_some() {
         div()
             .text_xs()
             .text_color(rgb(MUTED))
-            .child(if detail.loading.is_some() {
-                "トランスクリプトを読み込んでいます…"
-            } else {
-                "トランスクリプトはまだありません"
-            })
+            .child("トランスクリプトを読み込んでいます…")
+    } else if !transcript.loaded {
+        // The first ask failed, or the connection was lost before its answer.
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("トランスクリプトを読み込めていません"),
+            )
+            .child(quiet_button("reload", "再読み込み", true).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
     } else if transcript.start > 0 {
         div().flex().justify_center().child(
             quiet_button(

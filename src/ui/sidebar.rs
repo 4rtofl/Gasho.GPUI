@@ -9,7 +9,13 @@ use super::theme::{
 };
 use super::{Link, Live, Root};
 
-pub fn render(live: &Live, idle: bool, message: Option<SharedString>, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render(
+    live: &Live,
+    idle: bool,
+    narrow: bool,
+    message: Option<SharedString>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let (link, link_color) = match &live.link {
         Link::Connecting => ("接続中…".to_owned(), MUTED),
         Link::Online => ("オンライン".to_owned(), ONLINE),
@@ -75,7 +81,7 @@ pub fn render(live: &Live, idle: bool, message: Option<SharedString>, cx: &Conte
         })
         .children(machines.list.iter().map(|m| render_machine(m, open, cx)));
     div()
-        .w(px(288.))
+        .w(px(if narrow { 224. } else { 288. }))
         .h_full()
         .flex_none()
         .flex()
