@@ -1,6 +1,7 @@
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PermissionDecision, PermissionRequestInfo,
-    SessionInfo, SessionStatus, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
+    AskedOption, AskedQuestion, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation,
+    PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SessionInfo, SessionStatus, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
 };
 use serde_json::{Value, json};
 
@@ -14,6 +15,9 @@ fn machine(id: &str, name: &str) -> MachineInfo {
         name: name.into(),
         connected: true,
         sessions: vec![],
+        can_launch: false,
+        folders: vec![],
+        can_resume: false,
     }
 }
 
@@ -257,6 +261,9 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
                 session_id: "s1".into(),
                 permission_id: "p1".into(),
                 decision,
+                answers: None,
+                mode: None,
+                message: None,
             }),
             json!({"type":"permission.answer","requestId":"r2","machine":"m1","sessionId":"s1",
                 "permissionId":"p1","decision":json})
@@ -372,6 +379,7 @@ fn reads_command_results() {
                 ok: true,
                 error: None,
                 queued: true,
+                ..CommandResult::default()
             },
         }
     );
@@ -385,7 +393,7 @@ fn reads_command_results() {
         CommandResult {
             ok: false,
             error: Some("not managed".into()),
-            queued: false,
+            ..CommandResult::default()
         }
     );
 }
@@ -411,6 +419,8 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 at: Some(1_700_000_000_000.0),
                 always: Some("Bash(npm test:*)".into()),
                 questions: None,
+                plan: None,
+                answer_as_message: false,
             },
             PermissionRequestInfo {
                 id: "p2".into(),
@@ -420,6 +430,8 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 at: None,
                 always: None,
                 questions: None,
+                plan: None,
+                answer_as_message: false,
             },
         ]
     );
@@ -485,7 +497,11 @@ fn reads_the_questions_of_a_permission_request() {
         r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","questions":[{"question":"Which?","options":[]}]}"#,
     )
     .unwrap();
-    assert_eq!(request.questions, Some(json!([{"question":"Which?","options":[]}])));
+    let questions = request.questions.unwrap();
+    assert_eq!(
+        (questions[0].question.as_str(), questions[0].options.len()),
+        ("Which?", 0)
+    );
 }
 
 #[test]
@@ -550,4 +566,261 @@ fn finds_a_session_by_machine_and_id() {
     assert!(machines.session("m1", "s1").is_some());
     assert!(machines.session("m1", "s2").is_none());
     assert!(machines.session("m2", "s1").is_none());
+}
+
+#[test]
+fn reads_what_a_machine_can_launch_and_resume() {
+    let full: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"canLaunch":true,"folders":["/a","/b"],"canResume":true,
+        "canEnd":true,"folderRepos":[]}"#,
+    )
+    .unwrap();
+    assert!(full.can_launch && full.can_resume);
+    assert_eq!(full.folders, vec!["/a", "/b"]);
+    let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
+    let null: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"canLaunch":null,"folders":null,"canResume":null}"#,
+    )
+    .unwrap();
+    for read in [absent, null] {
+        assert_eq!(read, machine("m1", "desk"));
+    }
+}
+
+#[test]
+fn reads_questions_plans_and_answers_as_a_message() {
+    let request: PermissionRequestInfo = serde_json::from_str(
+        r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","answerAsMessage":true,"questions":[
+        {"question":"Which auth?","header":"Auth","multiSelect":true,"options":[
+          {"label":"OAuth","description":"Sign in with a provider","preview":"GET /login"},
+          {"label":"Password"}]},
+        {"question":"Ship?","options":null}]}"#,
+    )
+    .unwrap();
+    assert!(request.answer_as_message);
+    assert_eq!(request.plan, None);
+    assert_eq!(
+        request.questions,
+        Some(vec![
+            AskedQuestion {
+                question: "Which auth?".into(),
+                header: Some("Auth".into()),
+                options: vec![
+                    AskedOption {
+                        label: "OAuth".into(),
+                        description: Some("Sign in with a provider".into()),
+                        preview: Some("GET /login".into()),
+                    },
+                    AskedOption {
+                        label: "Password".into(),
+                        description: None,
+                        preview: None,
+                    },
+                ],
+                multi_select: true,
+            },
+            AskedQuestion {
+                question: "Ship?".into(),
+                header: None,
+                options: vec![],
+                multi_select: false,
+            },
+        ])
+    );
+
+    let plan: PermissionRequestInfo = serde_json::from_str(
+        r##"{"id":"p2","toolName":"ExitPlanMode","input":"{}","plan":"# Plan\n1. Do it","questions":null,
+        "answerAsMessage":null}"##,
+    )
+    .unwrap();
+    assert_eq!(plan.plan.as_deref(), Some("# Plan\n1. Do it"));
+    assert_eq!(plan.questions, None);
+    assert!(!plan.answer_as_message);
+}
+
+#[test]
+fn reads_the_results_of_launch_and_history() {
+    let HubToClient::CommandResult { result, .. } =
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,"sessionId":"s9"}}"#)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: true,
+            session_id: Some("s9".into()),
+            ..CommandResult::default()
+        }
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":false,"error":"trust",
+        "needsTrust":true,"trustWarnings":["allows Bash(rm:*)"]}}"#,
+    ) else {
+        panic!()
+    };
+    assert!(result.needs_trust);
+    assert_eq!(result.trust_warnings, vec!["allows Bash(rm:*)"]);
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r3","machine":"m1","result":{"ok":true,"history":[
+        {"sessionId":"c1","title":"Fix login","cwd":"/a","lastActivityAt":1700000000000},
+        {"sessionId":"c2","cwd":"/a/b","lastActivityAt":1690000000000.5}]}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result.history,
+        Some(vec![
+            PastConversation {
+                session_id: "c1".into(),
+                title: Some("Fix login".into()),
+                cwd: "/a".into(),
+                last_activity_at: 1_700_000_000_000.0,
+            },
+            PastConversation {
+                session_id: "c2".into(),
+                title: None,
+                cwd: "/a/b".into(),
+                last_activity_at: 1_690_000_000_000.5,
+            },
+        ])
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r4","machine":"m1","result":{"ok":true,"needsTrust":null,
+        "trustWarnings":null,"history":null}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: true,
+            ..CommandResult::default()
+        }
+    );
+}
+
+#[test]
+fn session_commands_are_written_as_the_protocol_has_them() {
+    let launch = |name: Option<&str>, trust: Option<bool>| ClientToHub::SessionLaunch {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        cwd: "/a".into(),
+        name: name.map(Into::into),
+        trust,
+    };
+    assert_eq!(
+        sent(&launch(None, None)),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a"})
+    );
+    assert_eq!(
+        sent(&launch(Some("web"), Some(true))),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","name":"web","trust":true})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionInterrupt {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.interrupt","requestId":"r2","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionRename {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: "new".into(),
+        }),
+        json!({"type":"session.rename","requestId":"r3","machine":"m1","sessionId":"s1","name":"new"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionRemove {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.remove","requestId":"r4","machine":"m1","sessionId":"s1"})
+    );
+    let history = |subfolders| ClientToHub::SessionHistory {
+        request_id: "r5".into(),
+        machine: "m1".into(),
+        cwd: "/a".into(),
+        subfolders,
+    };
+    assert_eq!(
+        sent(&history(None)),
+        json!({"type":"session.history","requestId":"r5","machine":"m1","cwd":"/a"})
+    );
+    assert_eq!(
+        sent(&history(Some(true))),
+        json!({"type":"session.history","requestId":"r5","machine":"m1","cwd":"/a","subfolders":true})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionResume {
+            request_id: "r6".into(),
+            machine: "m1".into(),
+            session_id: "c1".into(),
+        }),
+        json!({"type":"session.resume","requestId":"r6","machine":"m1","sessionId":"c1"})
+    );
+}
+
+#[test]
+fn permission_answer_carries_answers_a_mode_or_a_message() {
+    let answer = |decision, answers, mode, message| ClientToHub::PermissionAnswer {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        permission_id: "p1".into(),
+        decision,
+        answers,
+        mode,
+        message,
+    };
+    let base = json!({"type":"permission.answer","requestId":"r1","machine":"m1","sessionId":"s1","permissionId":"p1"});
+    let with = |extra: Value| {
+        let mut all = base.clone();
+        all.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        all
+    };
+    assert_eq!(
+        sent(&answer(
+            PermissionDecision::Allow,
+            Some(vec![
+                QuestionAnswer {
+                    picked: vec![0, 2],
+                    text: None,
+                },
+                QuestionAnswer {
+                    picked: vec![],
+                    text: Some("other".into()),
+                },
+            ]),
+            None,
+            None,
+        )),
+        with(json!({"decision":"allow","answers":[{"picked":[0,2]},{"picked":[],"text":"other"}]}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Allow, None, Some(PlanMode::Auto), None)),
+        with(json!({"decision":"allow","mode":"auto"}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Allow, None, Some(PlanMode::Default), None)),
+        with(json!({"decision":"allow","mode":"default"}))
+    );
+    assert_eq!(
+        sent(&answer(
+            PermissionDecision::Deny,
+            None,
+            None,
+            Some("split step 2".into())
+        )),
+        with(json!({"decision":"deny","message":"split step 2"}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Deny, None, None, None)),
+        with(json!({"decision":"deny"}))
+    );
 }

@@ -18,6 +18,15 @@ pub const ERROR: u32 = 0xc0392b;
 pub const ERROR_SOFT: u32 = 0xfbeceb;
 pub const ONLINE: u32 = 0x2da44e;
 
+/// A monospace font each platform has; GPUI falls back to its own when it is missing.
+pub const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
+
 /// A filled button in the accent, or an outlined one for what is less often pressed.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
@@ -59,6 +68,23 @@ pub fn quiet_button(
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(CANVAS))))
         .child(label.into())
+}
+
+/// A box of monospace text, scrolled within `max_height` when it is taller.
+pub fn mono_box(id: impl Into<ElementId>, text: impl Into<SharedString>, max_height: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .max_h(px(max_height))
+        .overflow_y_scroll()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(CANVAS))
+        .font_family(MONO)
+        .text_xs()
+        .child(text.into())
 }
 
 /// A small round mark of a state.

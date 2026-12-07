@@ -1,0 +1,133 @@
+//! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
+//! with `trust` only once the person agrees.
+
+use crate::state::{ClientToHub, CommandResult};
+
+/// What to start: the folder on the machine, and the name, if one was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub machine: String,
+    pub cwd: String,
+    pub name: Option<String>,
+}
+
+impl Launch {
+    /// The launch, `trust` only when the person agreed to trust the folder.
+    pub fn message(&self, request_id: &str, trust: bool) -> ClientToHub {
+        ClientToHub::SessionLaunch {
+            request_id: request_id.into(),
+            machine: self.machine.clone(),
+            cwd: self.cwd.clone(),
+            name: self.name.clone(),
+            trust: trust.then_some(true),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LaunchFlow {
+    #[default]
+    Idle,
+    /// Sent, waiting for its `command.result`.
+    Sending {
+        launch: Launch,
+        request_id: String,
+        trusted: bool,
+    },
+    /// Claude Code asked whether to trust the folder: waiting for the person.
+    NeedsTrust { launch: Launch, warnings: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    /// Started; the new session, when the result names it.
+    Started {
+        machine: String,
+        session_id: Option<String>,
+    },
+    NeedsTrust,
+    Failed(String),
+}
+
+impl LaunchFlow {
+    pub fn is_sending(&self) -> bool {
+        matches!(self, Self::Sending { .. })
+    }
+
+    /// The launch was sent with `request_id`.
+    pub fn sent(&mut self, launch: Launch, request_id: String, trusted: bool) {
+        *self = Self::Sending {
+            launch,
+            request_id,
+            trusted,
+        };
+    }
+
+    /// The launch to send again with `trust`, while the person is asked to trust its folder.
+    pub fn to_trust(&self) -> Option<&Launch> {
+        match self {
+            Self::NeedsTrust { launch, .. } => Some(launch),
+            _ => None,
+        }
+    }
+
+    /// The person declined to trust the folder: nothing is sent again.
+    pub fn cancel(&mut self) {
+        if let Self::NeedsTrust { .. } = self {
+            *self = Self::Idle;
+        }
+    }
+
+    /// Takes the result of the launch sent with `request_id`; `None` for another request's.
+    pub fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<LaunchOutcome> {
+        let Self::Sending {
+            launch,
+            request_id: sent,
+            trusted,
+        } = self
+        else {
+            return None;
+        };
+        if sent != request_id {
+            return None;
+        }
+        // An answer with trust that still asks has nothing more to agree to.
+        if result.needs_trust && !*trusted {
+            *self = Self::NeedsTrust {
+                launch: launch.clone(),
+                warnings: result.trust_warnings.clone(),
+            };
+            return Some(LaunchOutcome::NeedsTrust);
+        }
+        let outcome = if result.ok {
+            LaunchOutcome::Started {
+                machine: launch.machine.clone(),
+                session_id: result.session_id.clone(),
+            }
+        } else {
+            LaunchOutcome::Failed(result.error.clone().unwrap_or_else(|| "理由は不明です".into()))
+        };
+        *self = Self::Idle;
+        Some(outcome)
+    }
+
+    /// Forgets the launch the lost connection will not answer: `true` when there was one.
+    pub fn connection_lost(&mut self) -> bool {
+        let sending = self.is_sending();
+        if sending {
+            *self = Self::Idle;
+        }
+        sending
+    }
+}
+
+/// How long ago `at` was, from `now` (both ms since the epoch), as the history lists it.
+pub fn ago(at: f64, now: f64) -> String {
+    let minutes = ((now - at) / 60_000.).floor().max(0.) as u64;
+    match minutes {
+        0 => "たった今".into(),
+        1..60 => format!("{minutes} 分前"),
+        60..1440 => format!("{} 時間前", minutes / 60),
+        _ => format!("{} 日前", minutes / 1440),
+    }
+}

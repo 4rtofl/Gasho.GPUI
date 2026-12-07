@@ -4,6 +4,7 @@
 mod auth;
 mod detail;
 mod input;
+mod launcher;
 mod sidebar;
 mod theme;
 
@@ -11,9 +12,12 @@ use std::path::{Path, PathBuf};
 
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PermissionDecision, SessionInfo, Transcript,
+    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SessionInfo, Transcript, display_name,
 };
 use gasho_gpui::ws;
 use gpui::{
@@ -48,6 +52,96 @@ struct Live {
     ws: Option<(ws::Client, Task<()>)>,
     /// The session open on the right; none, and the right asks to pick one.
     detail: Option<Detail>,
+    /// Starting or resuming a session on a machine, shown on the right in place of the session.
+    launcher: Option<Launcher>,
+}
+
+/// The right pane that starts a session on a machine, or opens one of its past conversations again.
+struct Launcher {
+    machine: String,
+    flow: LaunchFlow,
+    /// Whether `session.history` also reads the folders inside the one given.
+    subfolders: bool,
+    /// The `requestId` and the folder of the `session.history` not answered yet.
+    reading: Option<(String, String)>,
+    /// The last history read, with the folder it was read for.
+    history: Option<(String, Vec<PastConversation>)>,
+    /// The `requestId` of the `session.resume` not answered yet.
+    resuming: Option<String>,
+    notice: Option<SharedString>,
+    error: Option<SharedString>,
+}
+
+impl Launcher {
+    fn new(machine: &str) -> Self {
+        Self {
+            machine: machine.into(),
+            flow: LaunchFlow::Idle,
+            subfolders: true,
+            reading: None,
+            history: None,
+            resuming: None,
+            notice: None,
+            error: None,
+        }
+    }
+
+    fn connection_lost(&mut self) {
+        let waited = self.flow.connection_lost() | self.reading.take().is_some() | self.resuming.take().is_some();
+        if waited {
+            self.notice = None;
+            self.error =
+                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+        }
+    }
+
+    /// What a `command.result` changes here: the session to open once one was started or resumed.
+    fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<(String, String)> {
+        if let Some(outcome) = self.flow.result(request_id, result) {
+            self.notice = None;
+            self.error = None;
+            match outcome {
+                LaunchOutcome::Started {
+                    machine,
+                    session_id: Some(session_id),
+                } => return Some((machine, session_id)),
+                LaunchOutcome::Started { session_id: None, .. } => self.notice = Some("起動しました".into()),
+                LaunchOutcome::NeedsTrust => {}
+                LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
+            }
+        } else if let Some((_, cwd)) = self.reading.take_if(|(r, _)| r == request_id) {
+            self.notice = None;
+            self.error = None;
+            if result.ok {
+                self.history = Some((cwd, result.history.clone().unwrap_or_default()));
+            } else {
+                self.error = Some(failed("履歴を読めませんでした", result));
+            }
+        } else if self.resuming.take_if(|r| r == request_id).is_some() {
+            self.notice = None;
+            self.error = None;
+            if !result.ok {
+                self.error = Some(failed("再開できませんでした", result));
+            } else if let Some(session_id) = &result.session_id {
+                return Some((self.machine.clone(), session_id.clone()));
+            } else {
+                self.notice = Some("再開しました".into());
+            }
+        }
+        None
+    }
+}
+
+/// The answers being written to a permission request that asks questions or a plan: one field per question, or the
+/// feedback to send a plan back with.
+struct PermissionForm {
+    permission_id: String,
+    draft: QuestionDraft,
+    fields: Vec<Entity<TextInput>>,
+}
+
+fn failed(what: &str, result: &CommandResult) -> SharedString {
+    format!("{what}: {}", result.error.as_deref().unwrap_or("理由は不明です")).into()
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -59,6 +153,20 @@ struct Detail {
     sending: Option<(String, String)>,
     /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
     answering: Vec<(String, String)>,
+    /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
+    forms: Vec<PermissionForm>,
+    /// The `requestId` of the `session.interrupt` not answered yet.
+    interrupting: Option<String>,
+    /// Whether the name is being edited, in the header.
+    editing_name: bool,
+    /// The `requestId` of the `session.rename` not answered yet.
+    renaming: Option<String>,
+    /// Whether the header asks to confirm the removal.
+    confirm_remove: bool,
+    /// The `requestId` of the `session.remove` not answered yet.
+    removing: Option<String>,
+    /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
+    awaiting: bool,
     /// What became of the last input or answer.
     notice: Option<SharedString>,
     error: Option<SharedString>,
@@ -74,10 +182,18 @@ enum Loading {
 impl Detail {
     /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
     fn connection_lost(&mut self) {
-        let waited = self.loading.is_some() || self.sending.is_some() || !self.answering.is_empty();
+        let waited = self.loading.is_some()
+            || self.sending.is_some()
+            || !self.answering.is_empty()
+            || self.interrupting.is_some()
+            || self.renaming.is_some()
+            || self.removing.is_some();
         self.loading = None;
         self.sending = None;
         self.answering.clear();
+        self.interrupting = None;
+        self.renaming = None;
+        self.removing = None;
         if waited {
             self.notice = None;
             self.error =
@@ -103,6 +219,30 @@ impl Live {
         let detail = self.detail.as_ref()?;
         self.machines
             .session(&detail.transcript.machine, &detail.transcript.session_id)
+    }
+
+    fn connection_lost(&mut self) {
+        if let Some(detail) = &mut self.detail {
+            detail.connection_lost();
+        }
+        if let Some(launcher) = &mut self.launcher {
+            launcher.connection_lost();
+        }
+    }
+
+    /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
+    /// is listed, and closes it once it is gone while its removal waits for an answer.
+    fn follow_open_session(&mut self) {
+        let listed = self.open_session().is_some();
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        if listed && detail.awaiting {
+            detail.awaiting = false;
+            self.load(Loading::Last);
+        } else if !listed && !detail.awaiting && detail.removing.is_some() {
+            self.detail = None;
+        }
     }
 
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
@@ -202,6 +342,23 @@ impl Live {
                 } else if let Some(at) = detail.answering.iter().position(|(_, r)| *r == request_id) {
                     detail.answering.remove(at);
                     detail.result(&result, "");
+                } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
+                    detail.result(&result, "");
+                    if result.ok {
+                        detail.notice = Some("中断しました".into());
+                    }
+                } else if detail.renaming.take_if(|r| *r == request_id).is_some() {
+                    detail.result(&result, "");
+                    if result.ok {
+                        detail.editing_name = false;
+                    }
+                } else if detail.removing.take_if(|r| *r == request_id).is_some() {
+                    detail.result(&result, "");
+                    if result.ok {
+                        self.detail = None;
+                    } else {
+                        detail.confirm_remove = false;
+                    }
                 }
             }
             _ => {}
@@ -221,13 +378,16 @@ const URL: usize = 0;
 const NAME: usize = 1;
 const CODE: usize = 2;
 const INPUT: usize = 3;
+const FOLDER: usize = 4;
+const LAUNCH_NAME: usize = 5;
+const RENAME: usize = 6;
 
 pub struct Root {
     agent: ureq::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`CODE`] and [`INPUT`].
-    inputs: [Entity<TextInput>; 4],
+    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`] and [`RENAME`].
+    inputs: [Entity<TextInput>; 7],
     message: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
@@ -245,6 +405,9 @@ impl Root {
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "メッセージ（Enter で送信、Shift+Enter で改行）", cx)),
+            cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
+            cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -420,6 +583,7 @@ impl Root {
             machines: Machines::default(),
             ws: None,
             detail: None,
+            launcher: None,
         }));
         self.open_ws(cx);
     }
@@ -464,19 +628,27 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
-                if let Some(detail) = &mut live.detail {
-                    detail.connection_lost();
-                }
+                live.connection_lost();
             }
             ws::Event::Reconnecting { error } => {
                 live.link = Link::Reconnecting(error);
-                if let Some(detail) = &mut live.detail {
-                    detail.connection_lost();
-                }
+                live.connection_lost();
             }
             ws::Event::Message(message) => {
                 live.machines.apply(&message);
-                if let Some(sent) = live.message_for_detail(message) {
+                let open = match (&message, &mut live.launcher) {
+                    (HubToClient::CommandResult { request_id, result, .. }, Some(launcher)) => {
+                        launcher.result(request_id, result)
+                    }
+                    _ => None,
+                };
+                let sent = live.message_for_detail(message);
+                live.follow_open_session();
+                if let Some((machine, session_id)) = open {
+                    self.open_session(&machine, &session_id, cx);
+                }
+                self.sync_forms(cx);
+                if let Some(sent) = sent {
                     self.inputs[INPUT].update(cx, |input, cx| {
                         // Unless another message was written in it meanwhile.
                         if input.text().trim() == sent {
@@ -498,9 +670,24 @@ impl Root {
         match &self.screen {
             Screen::Pair => &[URL, NAME, CODE],
             Screen::Retry => &[URL],
-            Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => &[INPUT],
+            Screen::Connected(live) if live.launcher.is_some() => &[FOLDER, LAUNCH_NAME],
+            Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => match &live.detail {
+                Some(detail) if detail.editing_name => &[RENAME, INPUT],
+                _ => &[INPUT],
+            },
             Screen::Connecting | Screen::Connected(_) => &[],
         }
+    }
+
+    /// The fields of the open session's permission forms, which Tab does not reach.
+    fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        let detail = match &self.screen {
+            Screen::Connected(live) if live.launcher.is_none() => live.detail.as_ref(),
+            _ => None,
+        };
+        detail
+            .into_iter()
+            .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -509,7 +696,7 @@ impl Root {
             return;
         };
         match event {
-            InputEvent::Submit => self.submit(cx),
+            InputEvent::Submit => self.submit(index, cx),
             InputEvent::Tab { back } => {
                 let next = if *back {
                     (at + visible.len() - 1) % visible.len()
@@ -521,11 +708,15 @@ impl Root {
         }
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn submit(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
-            Screen::Connected(_) => self.send_input(cx),
+            Screen::Connected(_) => match index {
+                FOLDER | LAUNCH_NAME => self.launch(cx),
+                RENAME => self.save_rename(cx),
+                _ => self.send_input(cx),
+            },
             Screen::Connecting => {}
         }
     }
@@ -547,17 +738,30 @@ impl Root {
             self.reload(cx);
             return;
         }
+        let awaiting = live.machines.session(machine, session_id).is_none();
+        live.launcher = None;
         live.detail = Some(Detail {
             transcript: Transcript::new(machine, session_id),
             loading: None,
             sending: None,
             answering: vec![],
+            forms: vec![],
+            interrupting: None,
+            editing_name: false,
+            renaming: None,
+            confirm_remove: false,
+            removing: None,
+            awaiting,
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
         });
-        live.load(Loading::Last);
+        if !awaiting {
+            live.load(Loading::Last);
+        }
         self.set_value(INPUT, "", cx);
+        self.set_value(RENAME, "", cx);
+        self.sync_forms(cx);
         cx.notify();
     }
 
@@ -627,6 +831,18 @@ impl Root {
     }
 
     fn answer(&mut self, permission_id: &str, decision: PermissionDecision, cx: &mut Context<Self>) {
+        self.answer_with(permission_id, decision, None, None, None, cx);
+    }
+
+    fn answer_with(
+        &mut self,
+        permission_id: &str,
+        decision: PermissionDecision,
+        answers: Option<Vec<QuestionAnswer>>,
+        mode: Option<PlanMode>,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -643,6 +859,9 @@ impl Root {
             session_id: detail.transcript.session_id.clone(),
             permission_id: permission_id.to_owned(),
             decision,
+            answers,
+            mode,
+            message,
         };
         let sent = live.send(&message);
         if let Some(detail) = &mut live.detail {
@@ -672,17 +891,31 @@ impl Render for Root {
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields();
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
+            && !self
+                .form_fields()
+                .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && let Some(&first) = visible.first()
         {
             window.focus(&self.focus(first, cx));
+        }
+        // What the fields of the forms hold now, for whether their answers can be sent.
+        if let Screen::Connected(live) = &mut self.screen
+            && let Some(detail) = &mut live.detail
+        {
+            for form in &mut detail.forms {
+                for (question, field) in form.fields.iter().enumerate() {
+                    form.draft.set_text(question, field.read(cx).text());
+                }
+            }
         }
         let idle = self.task.is_none();
         let page = div().size_full().flex().bg(rgb(CANVAS)).text_color(rgb(TEXT)).text_sm();
         match &self.screen {
             Screen::Connected(live) => {
-                let main = match &live.detail {
-                    Some(detail) => detail::render(live, detail, self.inputs[INPUT].clone(), cx).into_any_element(),
-                    None => detail::render_empty(live).into_any_element(),
+                let main = match (&live.launcher, &live.detail) {
+                    (Some(launcher), _) => launcher::render(live, launcher, &self.inputs, cx).into_any_element(),
+                    (None, Some(detail)) => detail::render(live, detail, &self.inputs, cx).into_any_element(),
+                    (None, None) => detail::render_empty(live).into_any_element(),
                 };
                 // Below this, the full sidebar would leave the session too little room for its input.
                 let narrow = window.viewport_size().width < px(880.);
@@ -691,5 +924,448 @@ impl Render for Root {
             }
             screen => page.child(auth::render(self, screen, idle, cx)),
         }
+    }
+}
+
+/// Starting and resuming sessions, on the right in place of the open session.
+impl Root {
+    fn launcher_mut(&mut self) -> Option<&mut Launcher> {
+        match &mut self.screen {
+            Screen::Connected(live) => live.launcher.as_mut(),
+            _ => None,
+        }
+    }
+
+    fn open_launcher(&mut self, machine: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        live.detail = None;
+        live.launcher = Some(Launcher::new(machine));
+        self.set_value(FOLDER, "", cx);
+        self.set_value(LAUNCH_NAME, "", cx);
+        cx.notify();
+    }
+
+    fn close_launcher(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen {
+            live.launcher = None;
+        }
+        cx.notify();
+    }
+
+    fn pick_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.set_value(FOLDER, folder, cx);
+        cx.notify();
+    }
+
+    /// Sends what `build` makes of a new `requestId` for the launcher: the `requestId`, once sent.
+    fn send_for_launcher(
+        &mut self,
+        what: &str,
+        build: impl FnOnce(&str, &Launcher) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return None;
+        };
+        let message = build(&request_id, live.launcher.as_ref()?);
+        let sent = live.send(&message);
+        let launcher = live.launcher.as_mut()?;
+        launcher.notice = None;
+        cx.notify();
+        match sent {
+            Ok(()) => {
+                launcher.error = None;
+                Some(request_id)
+            }
+            Err(e) => {
+                launcher.error = Some(format!("{what}: {e}").into());
+                None
+            }
+        }
+    }
+
+    /// The folder in its field, or `None` with the error said when there is none (or the IME is converting).
+    fn launch_folder(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.composing(&[FOLDER, LAUNCH_NAME], cx) {
+            return None;
+        }
+        let cwd = self.value(FOLDER, cx);
+        if cwd.is_empty() {
+            let launcher = self.launcher_mut()?;
+            launcher.error = Some("フォルダーを入力してください".into());
+            cx.notify();
+            return None;
+        }
+        Some(cwd)
+    }
+
+    fn launch(&mut self, cx: &mut Context<Self>) {
+        if self.launcher_mut().is_none_or(|l| l.flow != LaunchFlow::Idle) {
+            return;
+        }
+        let Some(cwd) = self.launch_folder(cx) else {
+            return;
+        };
+        let name = Some(self.value(LAUNCH_NAME, cx)).filter(|n| !n.is_empty());
+        let mut launch = None;
+        let sent = self.send_for_launcher(
+            "起動できませんでした",
+            |request_id, launcher| {
+                let made = Launch {
+                    machine: launcher.machine.clone(),
+                    cwd,
+                    name,
+                };
+                let message = made.message(request_id, false);
+                launch = Some(made);
+                message
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(launch), Some(launcher)) = (sent, launch, self.launcher_mut()) {
+            launcher.flow.sent(launch, request_id, false);
+        }
+    }
+
+    /// Launches again what asked whether to trust its folder, trusting it.
+    fn trust_launch(&mut self, cx: &mut Context<Self>) {
+        let Some(launch) = self.launcher_mut().and_then(|l| l.flow.to_trust().cloned()) else {
+            return;
+        };
+        let sent = self.send_for_launcher(
+            "起動できませんでした",
+            |request_id, _| launch.message(request_id, true),
+            cx,
+        );
+        if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
+            launcher.flow.sent(launch, request_id, true);
+        }
+    }
+
+    fn cancel_trust(&mut self, cx: &mut Context<Self>) {
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.flow.cancel();
+        }
+        cx.notify();
+    }
+
+    fn toggle_subfolders(&mut self, cx: &mut Context<Self>) {
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.subfolders = !launcher.subfolders;
+        }
+        cx.notify();
+    }
+
+    fn read_history(&mut self, cx: &mut Context<Self>) {
+        if self.launcher_mut().is_none_or(|l| l.reading.is_some()) {
+            return;
+        }
+        let Some(cwd) = self.launch_folder(cx) else {
+            return;
+        };
+        let folder = cwd.clone();
+        let sent = self.send_for_launcher(
+            "履歴を読めませんでした",
+            |request_id, launcher| ClientToHub::SessionHistory {
+                request_id: request_id.into(),
+                machine: launcher.machine.clone(),
+                cwd,
+                subfolders: launcher.subfolders.then_some(true),
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
+            launcher.reading = Some((request_id, folder));
+        }
+    }
+
+    fn resume(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.launcher_mut().is_none_or(|l| l.resuming.is_some()) {
+            return;
+        }
+        let sent = self.send_for_launcher(
+            "再開できませんでした",
+            |request_id, launcher| ClientToHub::SessionResume {
+                request_id: request_id.into(),
+                machine: launcher.machine.clone(),
+                session_id: session_id.into(),
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
+            launcher.resuming = Some(request_id);
+        }
+    }
+}
+
+/// What the header does to the open session, and the answers to questions and plans.
+impl Root {
+    fn detail_mut(&mut self) -> Option<&mut Detail> {
+        match &mut self.screen {
+            Screen::Connected(live) => live.detail.as_mut(),
+            _ => None,
+        }
+    }
+
+    /// Sends what `build` makes of a new `requestId`, the machine and the open session: the `requestId`, once sent.
+    fn send_for_session(
+        &mut self,
+        what: &str,
+        build: impl FnOnce(String, String, String) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return None;
+        };
+        let transcript = &live.detail.as_ref()?.transcript;
+        let message = build(
+            request_id.clone(),
+            transcript.machine.clone(),
+            transcript.session_id.clone(),
+        );
+        let sent = live.send(&message);
+        let detail = live.detail.as_mut()?;
+        detail.notice = None;
+        cx.notify();
+        match sent {
+            Ok(()) => {
+                detail.error = None;
+                Some(request_id)
+            }
+            Err(e) => {
+                detail.error = Some(format!("{what}: {e}").into());
+                None
+            }
+        }
+    }
+
+    fn interrupt(&mut self, cx: &mut Context<Self>) {
+        if self.detail_mut().is_none_or(|d| d.interrupting.is_some()) {
+            return;
+        }
+        let sent = self.send_for_session(
+            "中断できませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionInterrupt {
+                request_id,
+                machine,
+                session_id,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.interrupting = Some(request_id);
+        }
+    }
+
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(name) = live.open_session().map(|(_, s)| display_name(s)) else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        detail.editing_name = true;
+        detail.confirm_remove = false;
+        self.set_value(RENAME, &name, cx);
+        window.focus(&self.focus(RENAME, cx));
+        cx.notify();
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.editing_name = false;
+        }
+        cx.notify();
+    }
+
+    fn save_rename(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[RENAME], cx) {
+            return;
+        }
+        let name = self.value(RENAME, cx);
+        if name.is_empty()
+            || self
+                .detail_mut()
+                .is_none_or(|d| !d.editing_name || d.renaming.is_some())
+        {
+            return;
+        }
+        let sent = self.send_for_session(
+            "名前を変えられませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionRename {
+                request_id,
+                machine,
+                session_id,
+                name,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.renaming = Some(request_id);
+        }
+    }
+
+    fn ask_remove(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.confirm_remove = true;
+            detail.editing_name = false;
+        }
+        cx.notify();
+    }
+
+    fn cancel_remove(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.removing.is_none()
+        {
+            detail.confirm_remove = false;
+        }
+        cx.notify();
+    }
+
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        if self
+            .detail_mut()
+            .is_none_or(|d| !d.confirm_remove || d.removing.is_some())
+        {
+            return;
+        }
+        let sent = self.send_for_session(
+            "削除できませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionRemove {
+                request_id,
+                machine,
+                session_id,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.removing = Some(request_id);
+        }
+    }
+
+    /// Keeps a form for each permission request of the open session that asks questions or a plan, and none for
+    /// those gone.
+    fn sync_forms(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let requests: Vec<_> = match live.open_session() {
+            Some((_, session)) => session
+                .permission_requests
+                .iter()
+                .filter(|r| r.questions.as_ref().is_some_and(|q| !q.is_empty()) || r.plan.is_some())
+                .cloned()
+                .collect(),
+            None => vec![],
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        detail
+            .forms
+            .retain(|f| requests.iter().any(|r| r.id == f.permission_id));
+        for request in requests {
+            if detail.forms.iter().any(|f| f.permission_id == request.id) {
+                continue;
+            }
+            let form = match &request.questions {
+                Some(questions) if !questions.is_empty() => PermissionForm {
+                    permission_id: request.id.clone(),
+                    draft: QuestionDraft::new(questions),
+                    fields: questions
+                        .iter()
+                        .map(|_| cx.new(|cx| TextInput::new(false, "", "その他・補足（任意）", cx)))
+                        .collect(),
+                },
+                _ => PermissionForm {
+                    permission_id: request.id.clone(),
+                    draft: QuestionDraft::default(),
+                    fields: vec![cx.new(|cx| TextInput::new(true, "", "差し戻す理由（任意）", cx))],
+                },
+            };
+            detail.forms.push(form);
+        }
+    }
+
+    fn form(&self, permission_id: &str) -> Option<&PermissionForm> {
+        match &self.screen {
+            Screen::Connected(live) => live
+                .detail
+                .as_ref()?
+                .forms
+                .iter()
+                .find(|f| f.permission_id == permission_id),
+            _ => None,
+        }
+    }
+
+    /// Whether the IME is converting in one of the form's fields.
+    fn form_composing(&self, permission_id: &str, cx: &App) -> bool {
+        self.form(permission_id)
+            .is_some_and(|f| f.fields.iter().any(|field| field.read(cx).is_composing()))
+    }
+
+    fn toggle_option(&mut self, permission_id: &str, question: usize, option: usize, cx: &mut Context<Self>) {
+        if let Some(form) = self
+            .detail_mut()
+            .and_then(|d| d.forms.iter_mut().find(|f| f.permission_id == permission_id))
+        {
+            form.draft.toggle(question, option);
+        }
+        cx.notify();
+    }
+
+    fn answer_questions(&mut self, permission_id: &str, cx: &mut Context<Self>) {
+        if self.form_composing(permission_id, cx) {
+            return;
+        }
+        let Some(form) = self.form(permission_id) else {
+            return;
+        };
+        let mut draft = form.draft.clone();
+        for (question, field) in form.fields.iter().enumerate() {
+            draft.set_text(question, field.read(cx).text());
+        }
+        if !draft.is_complete() {
+            return;
+        }
+        self.answer_with(
+            permission_id,
+            PermissionDecision::Allow,
+            Some(draft.answers()),
+            None,
+            None,
+            cx,
+        );
+    }
+
+    fn approve_plan(&mut self, permission_id: &str, mode: PlanMode, cx: &mut Context<Self>) {
+        if self.form_composing(permission_id, cx) {
+            return;
+        }
+        self.answer_with(permission_id, PermissionDecision::Allow, None, Some(mode), None, cx);
+    }
+
+    /// Sends the plan back with what was written, or declines it when nothing was.
+    fn send_back_plan(&mut self, permission_id: &str, cx: &mut Context<Self>) {
+        if self.form_composing(permission_id, cx) {
+            return;
+        }
+        let Some(form) = self.form(permission_id) else {
+            return;
+        };
+        let message = form
+            .fields
+            .first()
+            .map(|f| f.read(cx).text().trim().to_owned())
+            .filter(|m| !m.is_empty());
+        self.answer_with(permission_id, PermissionDecision::Deny, None, None, message, cx);
     }
 }

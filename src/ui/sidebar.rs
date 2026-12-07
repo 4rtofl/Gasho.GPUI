@@ -79,7 +79,13 @@ pub fn render(
                     }),
             )
         })
-        .children(machines.list.iter().map(|m| render_machine(m, open, cx)));
+        .children(
+            machines
+                .list
+                .iter()
+                .enumerate()
+                .map(|(i, m)| render_machine(i, m, open, cx)),
+        );
     div()
         .w(px(if narrow { 224. } else { 288. }))
         .h_full()
@@ -102,7 +108,14 @@ fn row(label: &'static str, value: String) -> impl IntoElement {
         .child(div().min_w_0().truncate().text_color(rgb(SECONDARY)).child(value))
 }
 
-fn render_machine(machine: &MachineInfo, open: Option<(&str, &str)>, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_machine(
+    index: usize,
+    machine: &MachineInfo,
+    open: Option<(&str, &str)>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let launch = machine.connected && machine.can_launch;
+    let id = machine.id.clone();
     let (state, color) = if machine.connected {
         ("オンライン", ONLINE)
     } else {
@@ -135,7 +148,16 @@ fn render_machine(machine: &MachineInfo, open: Option<(&str, &str)>, cx: &Contex
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .child(format!("{state} ・ {} 件", machine.sessions.len())),
-                ),
+                )
+                .when(launch, |b| {
+                    b.child(
+                        quiet_button(("launch", index), "＋ 新規", true)
+                            .h_6()
+                            .px_2()
+                            .text_xs()
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_launcher(&id, cx))),
+                    )
+                }),
         )
         .when(machine.sessions.is_empty(), |b| {
             b.child(

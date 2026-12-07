@@ -33,7 +33,79 @@ pub enum ClientToHub {
         session_id: String,
         permission_id: String,
         decision: PermissionDecision,
+        /// AskUserQuestion: one answer per question, in order, with "allow".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answers: Option<Vec<QuestionAnswer>>,
+        /// ExitPlanMode: the mode the session goes on in once "allow" approves the plan.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mode: Option<PlanMode>,
+        /// With "deny": what Claude is told, to go on from (a plan: to plan again), instead of stopping.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
+    /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
+    /// folder and `trust` was not given.
+    #[serde(rename = "session.launch", rename_all = "camelCase")]
+    SessionLaunch {
+        request_id: String,
+        machine: String,
+        cwd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trust: Option<bool>,
+    },
+    #[serde(rename = "session.interrupt", rename_all = "camelCase")]
+    SessionInterrupt {
+        request_id: String,
+        machine: String,
+        session_id: String,
+    },
+    #[serde(rename = "session.rename", rename_all = "camelCase")]
+    SessionRename {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        name: String,
+    },
+    #[serde(rename = "session.remove", rename_all = "camelCase")]
+    SessionRemove {
+        request_id: String,
+        machine: String,
+        session_id: String,
+    },
+    /// The past conversations of the folder `cwd` (with `subfolders`, also of those inside it), answered with `history`.
+    #[serde(rename = "session.history", rename_all = "camelCase")]
+    SessionHistory {
+        request_id: String,
+        machine: String,
+        cwd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subfolders: Option<bool>,
+    },
+    /// Opens a conversation of `session.history` again, answered with the new session's `sessionId`.
+    #[serde(rename = "session.resume", rename_all = "camelCase")]
+    SessionResume {
+        request_id: String,
+        machine: String,
+        session_id: String,
+    },
+}
+
+/// The answer to one question of an AskUserQuestion: the options chosen, by index, and what was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuestionAnswer {
+    pub picked: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// The permission mode a session goes on in once its plan is approved: auto mode, or asking before each edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanMode {
+    Auto,
+    Default,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -85,7 +157,7 @@ pub enum HubToClient {
         #[serde(default)]
         entries: Vec<TranscriptEntry>,
     },
-    /// The answer to `session.input` and `permission.answer`.
+    /// The answer to the commands with a `requestId`.
     #[serde(rename = "command.result", rename_all = "camelCase")]
     CommandResult {
         request_id: String,
@@ -105,6 +177,15 @@ pub struct MachineInfo {
     pub connected: bool,
     #[serde(default)]
     pub sessions: Vec<SessionInfo>,
+    /// Whether sessions can be started on it (`session.launch`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch: bool,
+    /// Folders a session can be started in, which Claude Code already trusts.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub folders: Vec<String>,
+    /// Whether it lists a folder's past conversations and opens one again (`session.history`, `session.resume`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_resume: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -152,9 +233,49 @@ pub struct PermissionRequestInfo {
     /// What "always" would allow ("Bash(npm test:*)"); absent when "always" cannot be answered.
     #[serde(default)]
     pub always: Option<String>,
-    /// AskUserQuestion: the questions to answer along with "allow", which this app cannot do yet.
+    /// AskUserQuestion: the questions "allow" answers with `answers`.
     #[serde(default)]
-    pub questions: Option<serde_json::Value>,
+    pub questions: Option<Vec<AskedQuestion>>,
+    /// ExitPlanMode: the plan (Markdown, clipped) "allow" approves and "deny" with a `message` sends back.
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// A question gasho-daemon holds no hook for: answering it sends the answers as the next message.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub answer_as_message: bool,
+}
+
+/// One question of an AskUserQuestion.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedQuestion {
+    pub question: String,
+    /// A short label for it ("Auth method").
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub options: Vec<AskedOption>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Something to look at when it is chosen (a mockup, a snippet), shown in a monospace box.
+    #[serde(default)]
+    pub preview: Option<String>,
+}
+
+/// `null` read as the type's default, as an absent field is.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -213,7 +334,7 @@ pub enum TranscriptBlock {
     Unrecognized,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub ok: bool,
@@ -222,6 +343,33 @@ pub struct CommandResult {
     /// `session.input`: the input waits for the session to become idle.
     #[serde(default)]
     pub queued: bool,
+    /// `session.launch`, `session.resume`: the new session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// `session.launch` without `trust`: Claude Code asked whether to trust the folder, so nothing was started.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub needs_trust: bool,
+    /// What Claude Code pointed out about the folder's own settings while asking (in English).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub trust_warnings: Vec<String>,
+    /// `session.history`: the conversations, the latest first.
+    #[serde(default)]
+    pub history: Option<Vec<PastConversation>>,
+}
+
+/// A conversation Claude Code keeps on a working server, which no Claude Code has open now.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastConversation {
+    pub session_id: String,
+    /// Its name, or the title Claude Code gave it, or the start of its first message.
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: String,
+    /// When its transcript was last written (ms since the epoch).
+    #[serde(default)]
+    pub last_activity_at: f64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
