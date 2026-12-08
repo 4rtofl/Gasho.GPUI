@@ -365,6 +365,7 @@ impl TextInput {
 
     pub fn set_editor_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
         self.editor_wrap = Some(wrap);
+        self.layout = None;
         self.visual_line = None;
         if wrap {
             self.scroll.set_offset(point(px(0.), self.scroll.offset().y));
@@ -400,12 +401,14 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.set_text(text);
+        self.layout = None;
         self.visual_line = None;
         self.changed(cx);
     }
 
     pub fn set_text_at(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
         self.buffer.set_text_at(text, cursor);
+        self.layout = None;
         self.visual_line = None;
         self.changed(cx);
     }
@@ -574,6 +577,7 @@ impl TextInput {
             self.visual_line = None;
         }
         if edited {
+            self.layout = None;
             cx.emit(InputEvent::Edited);
         }
         cx.stop_propagation();
@@ -689,6 +693,7 @@ impl TextInput {
         let before = self.buffer.text().to_owned();
         self.buffer.replace_text_in_range(range_utf16, text);
         if self.buffer.text() != before {
+            self.layout = None;
             self.visual_line = None;
             cx.emit(InputEvent::Edited);
         }
@@ -706,6 +711,7 @@ impl TextInput {
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
         if self.buffer.text() != before {
+            self.layout = None;
             self.visual_line = None;
             cx.emit(InputEvent::Edited);
         }
@@ -1324,6 +1330,26 @@ mod tests {
             }
             prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
             assert_eq!(*events.borrow(), vec!["history-down"]);
+
+            // Replacing empty placeholder text via set_text_at (as ↑ history recall does) must invalidate the stale
+            // placeholder layout immediately so pressing ↓ before the next repaint moves to line 2 instead of exiting.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.layout = Some(Layout {
+                    lines: vec![],
+                    origin: point(px(0.), px(0.)),
+                    line_height,
+                    placeholder: true,
+                });
+                p.set_text_at("line1\nline2", 0, cx);
+                assert!(p.layout.is_none());
+                p.key_down(&key("down"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "Down before repaint after recalling multiline history must move to line 2, not recall history"
+            );
+            assert_eq!(prompt.read(cx).buffer.cursor(), "line1\n".len());
         });
     }
 }
