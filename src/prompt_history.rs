@@ -10,6 +10,7 @@ pub struct PromptHistory {
     entries: Vec<String>,
     cursor: Option<usize>,
     unsent: String,
+    browse_gen: u64,
 }
 
 impl PromptHistory {
@@ -23,6 +24,12 @@ impl PromptHistory {
 
     pub fn is_browsing(&self) -> bool {
         self.cursor.is_some()
+    }
+
+    /// Monotonic counter bumped whenever the user moves or exits history browsing, so an async send completion can tell
+    /// whether the user started browsing after the send began.
+    pub fn browse_gen(&self) -> u64 {
+        self.browse_gen
     }
 
     /// Records a sent message at the front, deduplicating earlier identical entries and capping at [`MAX_HISTORY`].
@@ -72,6 +79,7 @@ impl PromptHistory {
             return None;
         }
         self.cursor = Some(next);
+        self.browse_gen += 1;
         Some(&self.entries[next])
     }
 
@@ -79,6 +87,7 @@ impl PromptHistory {
     /// Returns `None` when not currently browsing history.
     pub fn recall_down(&mut self) -> Option<&str> {
         let i = self.cursor?;
+        self.browse_gen += 1;
         if i == 0 {
             self.cursor = None;
             Some(&self.unsent)
@@ -90,6 +99,8 @@ impl PromptHistory {
 
     /// Exits history browsing when the user edits the text directly or completes a slash command.
     pub fn on_edit(&mut self) {
-        self.cursor = None;
+        if self.cursor.take().is_some() {
+            self.browse_gen += 1;
+        }
     }
 }

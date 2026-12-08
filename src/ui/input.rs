@@ -78,7 +78,7 @@ pub struct TextInput {
 /// headless tests (where GPUI cannot open a platform window without a display server).
 enum LayoutLine {
     Painted(Box<WrappedLine>),
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     TestWrapped {
         len: usize,
         /// `(byte_offset, unwrapped_x)` for each character start, plus `(len, total_width)`.
@@ -92,7 +92,7 @@ impl LayoutLine {
     fn len(&self) -> usize {
         match self {
             Self::Painted(line) => line.len(),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, .. } => *len,
         }
     }
@@ -100,7 +100,7 @@ impl LayoutLine {
     fn row_count(&self) -> usize {
         match self {
             Self::Painted(line) => line.wrap_boundaries().len() + 1,
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { boundaries, .. } => boundaries.len() + 1,
         }
     }
@@ -113,7 +113,7 @@ impl LayoutLine {
                 let glyph = run.glyphs.get(boundary.glyph_ix)?;
                 Some(glyph.index)
             }
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { boundaries, .. } => boundaries.get(boundary_ix).copied(),
         }
     }
@@ -121,7 +121,7 @@ impl LayoutLine {
     fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
         match self {
             Self::Painted(line) => line.position_for_index(index, line_height),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
                 let x_for = |idx: usize| {
                     stops
@@ -149,7 +149,7 @@ impl LayoutLine {
     fn closest_index_for_position(&self, position: Point<Pixels>, line_height: Pixels) -> Result<usize, usize> {
         match self {
             Self::Painted(line) => line.closest_index_for_position(position, line_height),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
                 let x_for = |idx: usize| {
                     stops

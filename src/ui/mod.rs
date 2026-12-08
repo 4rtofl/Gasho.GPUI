@@ -405,6 +405,7 @@ struct Sending {
     text: String,
     attachment_ids: Vec<u64>,
     picks: Picks,
+    browse_gen: u64,
 }
 
 /// Unsent composer text and attachments preserved while switching away from a session.
@@ -1905,9 +1906,7 @@ impl Root {
             while_working: false,
             sent_at: None,
         });
-        if let Some(history) = self.prompt_histories.get_mut(&key) {
-            history.on_edit();
-        }
+        let browse_gen = self.prompt_histories.get(&key).map_or(0, PromptHistory::browse_gen);
         self.sending_inputs.insert(
             key,
             Sending {
@@ -1915,6 +1914,7 @@ impl Root {
                 text,
                 attachment_ids,
                 picks: sent_picks,
+                browse_gen,
             },
         );
         cx.notify();
@@ -2001,10 +2001,11 @@ impl Root {
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
             if !sending.text.is_empty() {
-                self.prompt_histories
-                    .entry(key.clone())
-                    .or_default()
-                    .push(&sending.text);
+                let history = self.prompt_histories.entry(key.clone()).or_default();
+                if history.browse_gen() == sending.browse_gen {
+                    history.on_edit();
+                }
+                history.push(&sending.text);
             }
             let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
@@ -4405,6 +4406,7 @@ mod tests {
                         text: "hello from A".into(),
                         attachment_ids: vec![],
                         picks: Picks::default(),
+                        browse_gen: 0,
                     },
                 );
                 let ok: CommandResult = serde_json::from_value(serde_json::json!({ "ok": true })).unwrap();
@@ -4419,9 +4421,11 @@ mod tests {
                 assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
                 assert!(!root.drafts.contains_key(&key_a));
 
-                // While open on B, send "sent in B", start browsing prior history in B before response arrives.
+                // While open on B, send starts at browse_gen 0, then user starts browsing prior history in B before
+                // the response arrives (browse_gen becomes 1 != 0).
                 let hb = root.prompt_histories.entry(key_b.clone()).or_default();
                 hb.push("older in B");
+                let sent_gen = hb.browse_gen();
                 assert_eq!(hb.recall_up("new draft B"), Some("older in B"));
                 root.inputs[INPUT].update(cx, |i, cx| i.set_text("older in B", cx));
                 root.sending_inputs.insert(
@@ -4431,6 +4435,7 @@ mod tests {
                         text: "older in B".into(),
                         attachment_ids: vec![],
                         picks: Picks::default(),
+                        browse_gen: sent_gen,
                     },
                 );
                 root.handle_input_result("req-b", &ok, cx);
@@ -4440,6 +4445,26 @@ mod tests {
                 assert!(hb.is_browsing());
                 assert_eq!(root.inputs[INPUT].read(cx).text(), "older in B");
                 assert_eq!(hb.recall_down(), Some("new draft B"));
+
+                // Sending a recalled entry that fails must keep browsing state so ↓ still restores the unsent draft.
+                assert_eq!(hb.recall_up("unsent before fail"), Some("older in B"));
+                let fail_gen = hb.browse_gen();
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-fail".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: fail_gen,
+                    },
+                );
+                let err: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": false, "error": "boom" })).unwrap();
+                root.handle_input_result("req-fail", &err, cx);
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(hb.recall_down(), Some("unsent before fail"));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
