@@ -12,6 +12,14 @@ fn multi(text: &str) -> TextBuffer {
     buffer
 }
 
+#[test]
+fn file_editor_preserves_indentation_in_existing_and_pasted_text() {
+    let mut buffer = TextBuffer::file();
+    buffer.set_text("\t既存の行\r\n");
+    buffer.paste("\t追加した行\r");
+    assert_eq!(buffer.text(), "\t既存の行\n\t追加した行\n");
+}
+
 // --- UTF-8 ⇔ UTF-16 ---
 
 #[test]

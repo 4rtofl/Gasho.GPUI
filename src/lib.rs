@@ -3,7 +3,9 @@
 
 pub mod config;
 pub mod dashboard;
+pub mod file_text;
 pub mod folders;
+pub mod graph_layout;
 pub mod hub;
 pub mod launch;
 pub mod markdown;

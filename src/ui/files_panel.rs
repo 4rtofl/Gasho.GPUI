@@ -1,0 +1,1094 @@
+use std::{collections::HashMap, sync::Arc};
+
+use gasho_gpui::{
+    file_text::{
+        EditableText, base_name, decode_base64, format_bytes, is_markdown, join_path, line_count,
+        new_file_name_problem, normalize_newlines, parent_path, path_steps,
+    },
+    state::{ClientToHub, CommandResult, DirListing, FileContent},
+    usage::{now_ms, relative_time},
+    worktree::basename,
+};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, Image, ImageFormat, ObjectFit, PromptButton, PromptLevel, RenderImage,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, img, prelude::*, px, rgb,
+};
+
+use super::{
+    Detail, Link, Root, Screen, SidePanel,
+    detail::render_markdown,
+    icons::icon,
+    input::{InputEvent, TextInput},
+    theme::{
+        AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER, SURFACE_RAISED,
+        border, button, edge, quiet_button, soft,
+    },
+};
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct FileKey {
+    machine: String,
+    session_id: String,
+    path: String,
+}
+
+struct Draft {
+    input: Entity<TextInput>,
+    _changes: Subscription,
+    original: EditableText,
+    base_hash: Option<String>,
+    conflict: bool,
+    error: Option<String>,
+    saved: bool,
+}
+
+impl Draft {
+    fn dirty(&self, cx: &App) -> bool {
+        self.input.read(cx).text() != self.original.value
+    }
+}
+
+struct CreateForm {
+    input: Entity<TextInput>,
+    _submitted: Subscription,
+    error: Option<String>,
+}
+
+enum Write {
+    Create { folder: FileKey, path: String },
+    Save { key: FileKey, value: String },
+}
+
+enum PreviewImage {
+    Loading,
+    Ready(Arc<RenderImage>),
+    Failed(String),
+}
+
+#[derive(Default)]
+pub(super) struct Files {
+    active: Option<(FileKey, bool)>,
+    pub(super) dir: Option<DirListing>,
+    pub(super) file: Option<FileContent>,
+    pub(super) error: Option<String>,
+    pub(super) loading: bool,
+    drafts: HashMap<FileKey, Draft>,
+    writes: HashMap<String, Write>,
+    create: Option<CreateForm>,
+    pub(super) edit_on_load: bool,
+    focus_editor: bool,
+    wrap: bool,
+    source: bool,
+    image: Option<PreviewImage>,
+    image_task: Option<Task<()>>,
+    scroll: ScrollHandle,
+}
+
+impl Files {
+    fn key(&self, folder: bool) -> Option<&FileKey> {
+        self.active
+            .as_ref()
+            .filter(|(_, is_folder)| *is_folder == folder)
+            .map(|(key, _)| key)
+    }
+
+    fn draft(&self) -> Option<&Draft> {
+        self.drafts.get(self.key(false)?)
+    }
+
+    fn creating(&self) -> bool {
+        self.key(true).is_some_and(|key| {
+            self.writes
+                .values()
+                .any(|write| matches!(write, Write::Create { folder, .. } if folder == key))
+        })
+    }
+
+    fn saving(&self, key: &FileKey) -> bool {
+        self.writes
+            .values()
+            .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
+    }
+
+    fn prune_draft(&mut self, key: &FileKey, cx: &App) {
+        if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
+            self.drafts.remove(key);
+        }
+    }
+
+    fn release_image(&mut self, cx: &mut Context<Root>) {
+        self.image_task = None;
+        if let Some(PreviewImage::Ready(image)) = self.image.take() {
+            cx.defer(move |cx| cx.drop_image(image, None));
+        }
+    }
+}
+
+impl Root {
+    pub(super) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_panel(SidePanel::Folder { path }, cx);
+    }
+
+    pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_panel(SidePanel::File { path }, cx);
+    }
+
+    pub(super) fn panel_file_changed(&mut self, cx: &mut Context<Self>) {
+        let active = self.panel_session().and_then(|(machine, session_id)| {
+            let (path, folder) = match &self.panel {
+                SidePanel::Folder { path } => (path, true),
+                SidePanel::File { path } => (path, false),
+                _ => return None,
+            };
+            Some((
+                FileKey {
+                    machine: machine.to_owned(),
+                    session_id: session_id.to_owned(),
+                    path: path.clone(),
+                },
+                folder,
+            ))
+        });
+        if self.files.active == active {
+            return;
+        }
+        if let Some((old, false)) = self.files.active.take() {
+            self.files.prune_draft(&old, cx);
+        }
+        self.files.release_image(cx);
+        self.files.active = active;
+        self.files.dir = None;
+        self.files.file = None;
+        self.files.error = None;
+        self.files.loading = false;
+        self.files.create = None;
+        self.files.edit_on_load = false;
+        self.files.focus_editor = false;
+        self.files.scroll = ScrollHandle::new();
+        if let Some(draft) = self.files.draft() {
+            let wrap = self.files.wrap;
+            draft.input.update(cx, |input, cx| input.set_editor_wrap(wrap, cx));
+        }
+    }
+
+    pub(super) fn panel_file_received(&mut self, mut file: FileContent, cx: &mut Context<Self>) {
+        self.files.release_image(cx);
+        if let Some(source) = file.image.take() {
+            self.files.image = Some(PreviewImage::Loading);
+            let svg = cx.svg_renderer();
+            let work = cx.background_executor().spawn(async move {
+                let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
+                    return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
+                };
+                let Some(bytes) = decode_base64(&source.data) else {
+                    return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
+                };
+                match Image::from_bytes(format, bytes).to_image_data(svg) {
+                    Ok(image) => PreviewImage::Ready(image),
+                    Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
+                }
+            });
+            self.files.image_task = Some(cx.spawn(async move |this, cx| {
+                let image = work.await;
+                this.update(cx, |this, cx| {
+                    this.files.image = Some(image);
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        self.files.file = Some(file);
+        if std::mem::take(&mut self.files.edit_on_load) {
+            self.edit_panel_file(cx);
+        }
+    }
+
+    pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
+        self.files.release_image(cx);
+        self.files = Files::default();
+    }
+
+    pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
+        self.files.loading = false;
+        let uncertain = "接続が切れたため、書き込み結果を確認できませんでした。";
+        for (_, write) in std::mem::take(&mut self.files.writes) {
+            match write {
+                Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
+                    if let Some(form) = &mut self.files.create {
+                        form.error = Some(uncertain.into());
+                    }
+                }
+                Write::Save { key, .. } => {
+                    if let Some(draft) = self.files.drafts.get_mut(&key) {
+                        draft.error = Some(uncertain.into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn panel_file_input(&self) -> Option<&Entity<TextInput>> {
+        self.files
+            .create
+            .as_ref()
+            .map(|form| &form.input)
+            .or_else(|| self.files.draft().map(|draft| &draft.input))
+    }
+
+    pub(super) fn focus_panel_file_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.files.focus_editor)
+            && let Some(input) = self.panel_file_input()
+        {
+            window.focus(&input.read(cx).focus_handle(cx));
+        }
+    }
+
+    pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.files.create.is_none() {
+            return false;
+        }
+        if !self.files.creating() {
+            self.files.create = None;
+            cx.notify();
+        }
+        true
+    }
+
+    fn files_online(&self) -> bool {
+        match &self.screen {
+            Screen::Connected(live) if matches!(live.link, Link::Online) => {
+                live.open_session().is_some_and(|(m, _)| m.connected)
+            }
+            _ => false,
+        }
+    }
+
+    fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| TextInput::new(false, "", "memo.md", cx));
+        let submitted = cx.subscribe(&input, |this, _, event, cx| {
+            if matches!(event, InputEvent::Submit) {
+                this.create_panel_file(cx);
+            }
+        });
+        window.focus(&input.read(cx).focus_handle(cx));
+        self.files.create = Some(CreateForm {
+            input,
+            _submitted: submitted,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    fn create_panel_file(&mut self, cx: &mut Context<Self>) {
+        if !self.files_online() || self.files.creating() {
+            return;
+        }
+        let Some(folder) = self.files.key(true).cloned() else {
+            return;
+        };
+        let Some(form) = self.files.create.as_mut() else {
+            return;
+        };
+        let input = form.input.read(cx);
+        if input.is_composing() {
+            return;
+        }
+        if let Some(problem) = new_file_name_problem(input.text()) {
+            form.error = Some(problem.into());
+            cx.notify();
+            return;
+        }
+        let path = join_path(&folder.path, input.text());
+        let request_id = self.request_id();
+        let message = ClientToHub::FileWrite {
+            request_id: request_id.clone(),
+            machine: folder.machine.clone(),
+            session_id: folder.session_id.clone(),
+            path: path.clone(),
+            content: String::new(),
+            base_hash: None,
+            create: Some(true),
+        };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        match live.send(&message) {
+            Ok(()) => {
+                if let Some(form) = &mut self.files.create {
+                    form.error = None;
+                }
+                self.files.writes.insert(request_id, Write::Create { folder, path });
+            }
+            Err(error) => {
+                if let Some(form) = &mut self.files.create {
+                    form.error = Some(error.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.files.key(false).cloned() else {
+            return;
+        };
+        if self.files.drafts.contains_key(&key) {
+            self.files.focus_editor = true;
+            cx.notify();
+            return;
+        }
+        let Some(file) = self.files.file.as_ref().filter(|file| file.writable) else {
+            return;
+        };
+        let Some(text) = file.text.as_deref() else {
+            return;
+        };
+        let original = EditableText::new(text);
+        let base_hash = file.hash.clone();
+        let wrap = self.files.wrap;
+        let input = cx.new(|cx| TextInput::editor(&original.value, wrap, cx));
+        let changes = cx.observe(&input, |_, _, cx| cx.notify());
+        self.files.drafts.insert(
+            key,
+            Draft {
+                input,
+                _changes: changes,
+                original,
+                base_hash,
+                conflict: false,
+                error: None,
+                saved: false,
+            },
+        );
+        self.files.focus_editor = true;
+        cx.notify();
+    }
+
+    pub(super) fn save_panel_file(&mut self, cx: &mut Context<Self>) {
+        self.write_panel_file(false, cx);
+    }
+
+    fn write_panel_file(&mut self, overwrite: bool, cx: &mut Context<Self>) {
+        let Some(key) = self.files.key(false).cloned() else {
+            return;
+        };
+        if !self.files_online()
+            || self.files.saving(&key)
+            || !self.files.file.as_ref().is_some_and(|file| file.writable)
+        {
+            return;
+        }
+        let Some(draft) = self.files.drafts.get(&key) else {
+            return;
+        };
+        let input = draft.input.read(cx);
+        if input.is_composing() || (!overwrite && !draft.dirty(cx)) {
+            return;
+        }
+        let value = input.text().to_owned();
+        let content = draft.original.encode(&value);
+        let base_hash = (!overwrite).then(|| draft.base_hash.clone()).flatten();
+        let request_id = self.request_id();
+        let message = ClientToHub::FileWrite {
+            request_id: request_id.clone(),
+            machine: key.machine.clone(),
+            session_id: key.session_id.clone(),
+            path: key.path.clone(),
+            content,
+            base_hash,
+            create: None,
+        };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let sent = live.send(&message);
+        if let Some(draft) = self.files.drafts.get_mut(&key) {
+            draft.error = sent.as_ref().err().map(ToString::to_string);
+        }
+        if sent.is_ok() {
+            self.files.writes.insert(request_id, Write::Save { key, value });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn panel_file_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        match self.files.writes.remove(request_id) {
+            Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
+                if result.ok {
+                    self.open_file(path, cx);
+                    self.files.edit_on_load = self.files.loading;
+                } else if let Some(form) = &mut self.files.create {
+                    form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
+                }
+            }
+            Some(Write::Save { key, value }) => {
+                let active = self.files.key(false) == Some(&key);
+                if let Some(draft) = self.files.drafts.get_mut(&key) {
+                    draft.conflict = result.conflict;
+                    draft.error = (!result.ok && !result.conflict)
+                        .then(|| result.error.clone().unwrap_or_else(|| "保存できませんでした。".into()));
+                    draft.saved = result.ok;
+                    if result.ok {
+                        if active && let Some(file) = &mut self.files.file {
+                            file.text = Some(draft.original.encode(&value));
+                            if let Some(stamp) = &result.written {
+                                file.hash = Some(stamp.hash.clone());
+                                file.size = stamp.size;
+                                file.mtime = stamp.mtime;
+                            }
+                        }
+                        draft.original.value = value;
+                        draft.base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
+                    }
+                }
+                if active {
+                    if result.ok && result.written.is_none() {
+                        self.reload_panel(cx);
+                    }
+                } else {
+                    self.files.prune_draft(&key, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn discard_panel_draft(&mut self, reload: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.files.key(false).cloned() else {
+            return;
+        };
+        if self.files.saving(&key) {
+            return;
+        }
+        if self.files.draft().is_some_and(|draft| draft.dirty(cx)) {
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "保存していない変更を破棄しますか？",
+                None,
+                &[
+                    PromptButton::Ok("変更を破棄".into()),
+                    PromptButton::Cancel("キャンセル".into()),
+                ],
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                if answer.await == Ok(0) {
+                    this.update(cx, |this, cx| this.finish_discard(&key, reload, cx)).ok();
+                }
+            })
+            .detach();
+        } else {
+            self.finish_discard(&key, reload, cx);
+        }
+    }
+
+    fn finish_discard(&mut self, key: &FileKey, reload: bool, cx: &mut Context<Self>) {
+        if self.files.key(false) != Some(key) || self.files.saving(key) {
+            return;
+        }
+        self.files.drafts.remove(key);
+        if reload {
+            self.reload_panel(cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
+        self.files.wrap = !self.files.wrap;
+        if let Some(draft) = self.files.draft() {
+            let wrap = self.files.wrap;
+            draft.input.update(cx, |input, cx| input.set_editor_wrap(wrap, cx));
+        }
+        cx.notify();
+    }
+}
+
+pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+    let session = match &root.screen {
+        Screen::Connected(live) => live.open_session(),
+        _ => None,
+    };
+    let (name, subtitle) = session.map_or(("セッション", None), |(machine, session)| {
+        (
+            basename(&session.cwd),
+            Some(format!("{} · {}", machine.name, session.cwd)),
+        )
+    });
+    let online = root.files_online();
+    let (title, actions, contents) = match &root.panel {
+        SidePanel::Folder { path } => (
+            "ファイル",
+            folder_actions(root, online, cx),
+            render_folder(&root.files, path, name, online, cx),
+        ),
+        SidePanel::File { path } => (
+            base_name(path),
+            file_actions(&root.files, online, cx),
+            render_file(&root.files, detail, path, name, online, cx),
+        ),
+        _ => return div().into_any_element(),
+    };
+    div()
+        .size_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .border_b_1()
+                .border_color(border())
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(icon("file-text", 16., rgb(MUTED_FG)))
+                                        .child(div().min_w_0().truncate().text_base().child(title.to_owned())),
+                                )
+                                .when_some(subtitle, |b, subtitle| {
+                                    b.child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
+                                }),
+                        )
+                        .child(actions)
+                        .child(
+                            quiet_button("close-files-panel", "閉じる", true)
+                                .px_2()
+                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                                .child(icon("x", 13., rgb(MUTED_FG))),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .id("files-panel-content")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&root.files.scroll)
+                .p_3()
+                .child(contents),
+        )
+        .into_any_element()
+}
+
+fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
+    div()
+        .flex_none()
+        .flex()
+        .gap_1()
+        .child(
+            quiet_button(
+                "new-panel-file",
+                "新しいファイル",
+                online && root.files.create.is_none(),
+            )
+            .when(online && root.files.create.is_none(), |b| {
+                b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
+            })
+            .child(icon("plus", 12., rgb(MUTED_FG))),
+        )
+        .child(reload_button(online && !root.files.loading, cx))
+        .into_any_element()
+}
+
+fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
+    let writable = files
+        .file
+        .as_ref()
+        .is_some_and(|file| file.writable && file.text.is_some());
+    if let Some(draft) = files.draft() {
+        let saving = files.key(false).is_some_and(|key| files.saving(key));
+        let can_save = online && writable && draft.dirty(cx) && !draft.input.read(cx).is_composing() && !saving;
+        return div()
+            .flex_none()
+            .flex()
+            .gap_1()
+            .child(
+                quiet_button("cancel-panel-edit", "キャンセル", !saving).when(!saving, |b| {
+                    b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
+                }),
+            )
+            .child(
+                button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save).when(can_save, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
+                }),
+            )
+            .into_any_element();
+    }
+    div()
+        .flex_none()
+        .flex()
+        .gap_1()
+        .when(files.file.as_ref().is_some_and(|file| file.text.is_some()), |b| {
+            b.child(
+                quiet_button("edit-panel-file", "編集", online && writable)
+                    .when(online && writable, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
+                    })
+                    .child(icon("file-pen", 12., rgb(MUTED_FG))),
+            )
+        })
+        .child(reload_button(online && !files.loading, cx))
+        .into_any_element()
+}
+
+fn reload_button(enabled: bool, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+    quiet_button("reload-files-panel", "再読み込み", enabled)
+        .px_2()
+        .child(icon("refresh-cw", 12., rgb(MUTED_FG)))
+        .when(enabled, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
+        })
+}
+
+fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let mut crumbs = vec![(root, "")];
+    crumbs.extend(path_steps(folder));
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .text_sm()
+        .children(crumbs.into_iter().map(|(name, path)| {
+            let current = file.is_none() && path == folder;
+            let path = path.to_owned();
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .when(!path.is_empty(), |b| b.child(icon("chevron-right", 12., rgb(MUTED_FG))))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("files-crumb/{path}")))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_1()
+                        .rounded(px(RADIUS_MD))
+                        .when(path.is_empty(), |b| b.child(icon("folder-open", 14., rgb(SKY))))
+                        .text_color(rgb(if current { FOREGROUND } else { MUTED_FG }))
+                        .when(!current, |b| {
+                            b.cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
+                        })
+                        .child(div().min_w_0().child(name.to_owned())),
+                )
+        }))
+        .when_some(file, |b, file| {
+            b.child(icon("chevron-right", 12., rgb(MUTED_FG)))
+                .child(file.to_owned())
+        })
+}
+
+fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(breadcrumbs(root, path, None, cx))
+        .children(read_notice(files, online, files.dir.is_none()));
+    if let Some(form) = &files.create {
+        let busy = files.creating();
+        let can_create = online && !busy;
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(border())
+                .child(message("新しいファイルの名前", MUTED_FG))
+                .child(form.input.clone())
+                .when_some(form.error.clone(), |b, error| b.child(message(error, DESTRUCTIVE)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            quiet_button("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_panel_creation(cx);
+                                }))
+                            }),
+                        )
+                        .child(
+                            button("submit-file-create", if busy { "作成中…" } else { "作る" }, can_create)
+                                .when(can_create, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
+                                }),
+                        ),
+                ),
+        );
+    }
+
+    if let Some(dir) = &files.dir {
+        if dir.entries.is_empty() {
+            body = body.child(message("このフォルダーは空です。", MUTED_FG));
+        } else {
+            let now = now_ms();
+            let mut entries = dir.entries.iter().collect::<Vec<_>>();
+            entries.sort_by_key(|entry| entry.kind != "dir");
+            body = body.child(
+                div()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(border())
+                    .overflow_hidden()
+                    .children(entries.into_iter().map(|entry| {
+                        let folder = entry.kind == "dir";
+                        let file = entry.kind == "file";
+                        let next_path = join_path(path, &entry.name);
+                        let open = !entry.outside && (folder || file);
+                        let dirty = files.key(true).is_some_and(|origin| {
+                            let key = FileKey {
+                                path: next_path.clone(),
+                                ..origin.clone()
+                            };
+                            files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
+                        });
+                        let status = if entry.outside {
+                            Some("フォルダーの外")
+                        } else if !open {
+                            Some(if entry.link {
+                                "リンク切れ"
+                            } else {
+                                "開けません"
+                            })
+                        } else if entry.link {
+                            Some("リンク")
+                        } else {
+                            None
+                        };
+                        let metadata = entry.size.map(|size| match entry.mtime {
+                            Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+                            None => format_bytes(size),
+                        });
+                        let row_icon = if folder {
+                            "folder-open"
+                        } else if image_name(&entry.name) {
+                            "image"
+                        } else {
+                            "file-text"
+                        };
+                        div()
+                            .id(SharedString::from(format!("file-tree-entry/{next_path}")))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(border())
+                            .px_2()
+                            .py_2()
+                            .text_sm()
+                            .when(!open, |b| b.opacity(0.65))
+                            .when(open, |b| {
+                                b.cursor_pointer()
+                                    .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if folder {
+                                            this.open_folder(next_path.clone(), cx);
+                                        } else {
+                                            this.open_file(next_path.clone(), cx);
+                                        }
+                                    }))
+                            })
+                            .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
+                            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+                            .when(dirty, |b| b.child(message("未保存", AMBER)))
+                            .when_some(status, |b, status| b.child(message(status, MUTED_FG)))
+                            .when_some(metadata, |b, metadata| b.child(message(metadata, MUTED_FG)))
+                    })),
+            );
+        }
+        if dir.truncated {
+            body = body.child(message(
+                format!("最初の {} 件を表示しています。", dir.entries.len()),
+                MUTED_FG,
+            ));
+        }
+    }
+    body.into_any_element()
+}
+
+fn image_name(name: &str) -> bool {
+    base_name(name).rsplit_once('.').is_some_and(|(_, ext)| {
+        ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]
+            .iter()
+            .any(|kind| ext.eq_ignore_ascii_case(kind))
+    })
+}
+
+fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
+    let file = files.file.as_ref();
+    let draft = files.draft();
+    let dirty = draft.is_some_and(|draft| draft.dirty(cx));
+    let markdown = is_markdown(path);
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(breadcrumbs(root, parent_path(path), Some(base_name(path)), cx))
+        .children(read_notice(files, online, file.is_none() && draft.is_none()));
+
+    if let Some(file) = file {
+        let text = file.text.as_deref();
+        let crlf = draft.map_or_else(
+            || text.is_some_and(|text| EditableText::new(text).crlf),
+            |draft| draft.original.crlf,
+        );
+        let displayed = draft.map(|draft| draft.input.read(cx).text()).or(text);
+        body = body.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(message(format_bytes(file.size), MUTED_FG))
+                .child(message(
+                    format!("更新 {}", relative_time(file.mtime, now_ms())),
+                    MUTED_FG,
+                ))
+                .when_some(displayed, |b, text| {
+                    b.child(message(format!("{} 行", line_count(text)), MUTED_FG))
+                })
+                .when(crlf, |b| b.child(message("CRLF", MUTED_FG)))
+                .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
+                .when(dirty, |b| b.child(message("未保存", AMBER)))
+                .when(displayed.is_some(), |b| {
+                    b.child(view_options(files, markdown && draft.is_none(), cx))
+                }),
+        );
+    }
+
+    if let Some(draft) = draft {
+        let stale = file
+            .and_then(|file| file.hash.as_ref())
+            .zip(draft.base_hash.as_ref())
+            .is_some_and(|(current, base)| current != base);
+        if draft.conflict || stale {
+            let saving = files.key(false).is_some_and(|key| files.saving(key));
+            let overwrite = online && !saving && file.is_some_and(|file| file.writable);
+            body = body.child(conflict_notice(overwrite, !saving, cx));
+        }
+        return body
+            .when_some(draft.error.clone(), |b, error| b.child(message(error, DESTRUCTIVE)))
+            .when(draft.saved && !dirty && draft.error.is_none(), |b| {
+                b.child(message("保存しました。", EMERALD))
+            })
+            .child(draft.input.clone())
+            .into_any_element();
+    }
+
+    body.when_some(file, |b, file| b.child(file_view(files, file, markdown, detail, cx)))
+        .into_any_element()
+}
+
+fn read_notice(files: &Files, online: bool, empty: bool) -> Vec<AnyElement> {
+    let mut messages = Vec::new();
+    if let Some(error) = &files.error {
+        messages.push(message(error.clone(), DESTRUCTIVE).into_any_element());
+    } else if files.loading && empty {
+        messages.push(message("読み込み中…", MUTED_FG).into_any_element());
+    } else if !online {
+        messages.push(message("作業サーバーはオフラインです。", MUTED_FG).into_any_element());
+    }
+    messages
+}
+
+fn message(text: impl Into<SharedString>, color: u32) -> gpui::Div {
+    div().text_xs().text_color(rgb(color)).child(text.into())
+}
+
+fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(format_toggle, |b| {
+            b.children([(false, "表示"), (true, "テキスト")].map(|(source, label)| {
+                quiet_button(("file-source", usize::from(source)), label, true)
+                    .when(files.source == source, |b| {
+                        b.bg(rgb(SURFACE_HOVER)).border_1().border_color(border())
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.files.source = source;
+                        cx.notify();
+                    }))
+            }))
+        })
+        .child(
+            quiet_button(
+                "file-wrap",
+                if files.wrap {
+                    "折り返しあり"
+                } else {
+                    "折り返しなし"
+                },
+                true,
+            )
+            .when(files.wrap, |b| {
+                b.bg(rgb(SURFACE_HOVER)).border_1().border_color(border())
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
+        )
+}
+
+fn conflict_notice(overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded(px(RADIUS_MD))
+        .bg(soft(AMBER))
+        .border_1()
+        .border_color(edge(AMBER))
+        .child(message(
+            "このファイルは編集中に変更されました。上書きすると、ほかで行われた変更が消えます。",
+            AMBER,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    quiet_button("overwrite-panel-file", "このまま上書き", overwrite).when(overwrite, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
+                    }),
+                )
+                .child(
+                    quiet_button("reload-conflicting-file", "変更を破棄して再読み込み", reload).when(reload, |b| {
+                        b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
+                    }),
+                ),
+        )
+}
+
+fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+    if file.too_large {
+        return message(
+            format!(
+                "ファイルが大きすぎるため表示できません（{}）。テキストは 1 MB、画像は 5 MB まで表示できます。",
+                format_bytes(file.size)
+            ),
+            MUTED_FG,
+        )
+        .into_any_element();
+    }
+    if let Some(image) = &files.image {
+        return match image {
+            PreviewImage::Loading => message("画像を読み込み中…", MUTED_FG).into_any_element(),
+            PreviewImage::Failed(error) => message(error.clone(), DESTRUCTIVE).into_any_element(),
+            PreviewImage::Ready(image) => div()
+                .flex()
+                .justify_center()
+                .p_3()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(CARD))
+                .child(
+                    img(image.clone())
+                        .max_w_full()
+                        .max_h(px(540.))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
+        };
+    }
+    let Some(text) = file.text.as_deref() else {
+        return message(
+            "バイナリか UTF-8 以外の文字コードのため、テキストとして表示できません。",
+            MUTED_FG,
+        )
+        .into_any_element();
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.is_empty() {
+        return message("空のファイルです。", MUTED_FG).into_any_element();
+    }
+    if markdown && !files.source {
+        if text.trim().is_empty() {
+            return message("空のファイルです。", MUTED_FG).into_any_element();
+        }
+        return div()
+            .min_w_0()
+            .p_3()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(border())
+            .child(render_markdown("dock-file", text, detail, cx))
+            .into_any_element();
+    }
+
+    let text = normalize_newlines(text);
+    let numbered = line_count(&text) <= 5_000;
+    let viewer = div()
+        .id("panel-file-text")
+        .min_w_0()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(border())
+        .overflow_hidden()
+        .when(!files.wrap, |b| b.overflow_x_scroll().whitespace_nowrap())
+        .text_xs()
+        .font_family(MONO)
+        .line_height(px(20.));
+    if !numbered {
+        return viewer.p_2().child(text.into_owned()).into_any_element();
+    }
+    viewer
+        .flex()
+        .flex_col()
+        .children(text.split_terminator('\n').enumerate().map(|(i, line)| {
+            div()
+                .flex()
+                .min_h(px(20.))
+                .min_w_0()
+                .flex_none()
+                .child(
+                    div()
+                        .w(px(45.))
+                        .flex_none()
+                        .pr_2()
+                        .text_right()
+                        .text_color(rgb(MUTED_FG))
+                        .bg(rgb(SURFACE_RAISED))
+                        .child((i + 1).to_string()),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .when(files.wrap, |b| b.flex_1().min_w_0())
+                        .when(!files.wrap, |b| b.flex_none())
+                        .child(line.to_owned()),
+                )
+        }))
+        .into_any_element()
+}

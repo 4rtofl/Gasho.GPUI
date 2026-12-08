@@ -1474,3 +1474,142 @@ fn reads_the_tokens_of_each_hour() {
         (1, 2, 3, 4)
     );
 }
+
+#[test]
+fn writes_dock_requests_with_protocol_field_names() {
+    let requests = [
+        (
+            ClientToHub::GitGraphGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                repo: None,
+            },
+            json!({"type":"git.graph.get","machine":"m1","sessionId":"s1"}),
+        ),
+        (
+            ClientToHub::GitGraphGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                repo: Some("nested/repo".into()),
+            },
+            json!({"type":"git.graph.get","machine":"m1","sessionId":"s1","repo":"nested/repo"}),
+        ),
+        (
+            ClientToHub::DirGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "".into(),
+            },
+            json!({"type":"dir.get","machine":"m1","sessionId":"s1","path":""}),
+        ),
+        (
+            ClientToHub::FileGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "src/main.rs".into(),
+            },
+            json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"src/main.rs"}),
+        ),
+        (
+            ClientToHub::FileWrite {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "src/main.rs".into(),
+                content: "hello\r\n".into(),
+                base_hash: Some("old".into()),
+                create: None,
+            },
+            json!({"type":"file.write","requestId":"r1","machine":"m1","sessionId":"s1","path":"src/main.rs",
+                "content":"hello\r\n","baseHash":"old"}),
+        ),
+        (
+            ClientToHub::FileWrite {
+                request_id: "r2".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "README.md".into(),
+                content: "".into(),
+                base_hash: None,
+                create: Some(true),
+            },
+            json!({"type":"file.write","requestId":"r2","machine":"m1","sessionId":"s1","path":"README.md",
+                "content":"","create":true}),
+        ),
+    ];
+    for (request, expected) in requests {
+        assert_eq!(serde_json::to_value(request).unwrap(), expected);
+    }
+}
+
+#[test]
+fn reads_dock_data_and_optional_fields() {
+    let HubToClient::GitGraph {
+        repo,
+        graph: Some(graph),
+        error: None,
+        ..
+    } = read(
+        r#"{"type":"git.graph","machine":"m1","sessionId":"s1","repo":"app","graph":{
+          "root":"/work/app","headHash":"abcd","branches":[{"name":"main","remote":false,"hash":"abcd",
+          "upstream":"origin/main","ahead":2,"behind":1,"upstreamGone":true},{"name":"origin/main","remote":true,"hash":"efgh"}],
+          "commits":[{"hash":"abcd","parents":["efgh"],"subject":"change","author":"A","at":1000,
+          "refs":[{"name":"main","kind":"local"}]}],"truncated":true,"changes":{"staged":1,"unstaged":2,"untracked":3},
+          "github":{"owner":"org","name":"app","url":"https://github.com/org/app"}}}"#,
+    )
+    else {
+        panic!("expected graph");
+    };
+    assert_eq!(repo.as_deref(), Some("app"));
+    assert!(graph.head.is_none());
+    assert_eq!(graph.head_hash.as_deref(), Some("abcd"));
+    assert!(graph.truncated);
+    assert_eq!(graph.changes.unwrap().untracked, 3);
+    assert_eq!(graph.github.unwrap().name, "app");
+    assert!(graph.branches[0].upstream_gone);
+    assert_eq!(graph.branches[0].ahead, Some(2));
+    assert!(!graph.branches[1].upstream_gone);
+    assert_eq!(graph.commits[0].refs[0].kind, "local");
+
+    let HubToClient::Dir { dir: Some(dir), .. } = read(
+        r#"{"type":"dir","machine":"m1","sessionId":"s1","path":"","dir":{"path":"","truncated":false,
+        "entries":[{"name":"src","kind":"dir"},{"name":"README.md","kind":"file","size":12,"mtime":1000,"link":true,"outside":true}]}}"#,
+    ) else {
+        panic!("expected directory");
+    };
+    assert_eq!(dir.entries[0].size, None);
+    assert!(!dir.entries[0].link);
+    assert_eq!(dir.entries[1].size, Some(12));
+    assert!(dir.entries[1].link && dir.entries[1].outside);
+
+    let HubToClient::File { file: Some(image), .. } = read(
+        r#"{"type":"file","machine":"m1","sessionId":"s1","path":"photo.png","file":{"path":"photo.png","mtime":1000,
+        "size":12,"image":{"mime":"image/png","data":"aW1hZ2U="},"writable":false}}"#,
+    ) else {
+        panic!("expected file");
+    };
+    assert_eq!(image.image.unwrap().mime, "image/png");
+    assert!(!image.writable && !image.binary && !image.too_large);
+
+    assert!(matches!(
+        read(r#"{"type":"file","machine":"m1","sessionId":"s1","path":"gone","error":"missing"}"#),
+        HubToClient::File { file: None, error: Some(error), .. } if error == "missing"
+    ));
+    let session: SessionInfo =
+        serde_json::from_str(r#"{"sessionId":"s1","cwd":"/work","repos":[{"path":"app","branch":"main"}]}"#).unwrap();
+    assert_eq!(session.repos[0].path, "app");
+    assert_eq!(session.repos[0].branch.as_deref(), Some("main"));
+}
+
+#[test]
+fn reads_write_stamps_and_conflicts_alongside_older_success_replies() {
+    let written: CommandResult =
+        serde_json::from_value(json!({"ok":true,"written":{"hash":"new","size":6,"mtime":1001}})).unwrap();
+    let stamp = written.written.unwrap();
+    assert_eq!((stamp.hash.as_str(), stamp.size, stamp.mtime), ("new", 6, 1001.));
+    assert!(!written.conflict);
+    let conflict: CommandResult = serde_json::from_value(json!({"ok":false,"conflict":true})).unwrap();
+    assert!(conflict.conflict && conflict.written.is_none());
+    let legacy: CommandResult = serde_json::from_value(json!({"ok":true})).unwrap();
+    assert!(!legacy.conflict && legacy.written.is_none());
+}
