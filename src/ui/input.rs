@@ -6,9 +6,9 @@ use std::ops::Range;
 use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Style,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString,
+    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
     relative, rgb, rgba, size,
 };
 
@@ -209,11 +209,18 @@ impl TextInput {
         self.changed(cx);
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        let shift = keystroke.modifiers.shift;
-        let secondary = keystroke.modifiers.secondary();
-        let plain = !keystroke.modifiers.modified();
+        let modifiers = keystroke.modifiers;
+        let shift = modifiers.shift;
+        let secondary = modifiers.secondary();
+        let plain = !modifiers.modified();
+        let plain_or_shift = !(Modifiers {
+            shift: false,
+            ..modifiers
+        })
+        .modified();
+        let editor = self.editor_wrap.is_some();
         let buffer = &mut self.buffer;
         let nav = match keystroke.key.as_str() {
             _ if !self.intercept || buffer.is_composing() => None,
@@ -231,15 +238,20 @@ impl TextInput {
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if buffer.is_composing() => {}
-            "enter" if self.editor_wrap.is_some() && !secondary => buffer.insert("\n"),
+            "enter" if editor && !secondary => buffer.insert("\n"),
             "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
             "enter" if self.send_with_modifier && buffer.is_multiline() => buffer.insert("\n"),
             "enter" => cx.emit(InputEvent::Submit),
+            "tab" if editor && plain => buffer.insert("\t"),
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
+            "escape" if editor => {
+                cx.stop_propagation();
+                return;
+            }
             "left" => buffer.move_left(shift),
             "right" => buffer.move_right(shift),
-            "up" | "down" if self.editor_wrap.is_some() => {
+            "up" | "down" if editor && plain_or_shift => {
                 if let Some(layout) = &self.layout {
                     let mut at = layout.position(buffer.cursor());
                     at.y += layout.line_height * if keystroke.key == "up" { -1. } else { 1. };
@@ -479,7 +491,7 @@ impl Render for TextInput {
             .key_context("TextInput")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
-            .on_key_down(cx.listener(Self::key_down))
+            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -668,6 +680,50 @@ impl Element for TextElement {
                 input.scroll_to(at, line_height, window);
             }
             input.layout = Some(layout);
+        });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{Application, Keystroke};
+
+    use super::*;
+
+    fn key(keystroke: &str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke::parse(keystroke).unwrap(),
+            is_held: false,
+        }
+    }
+
+    fn with_editor(test: impl FnOnce(&mut TextInput, &mut Context<TextInput>) + 'static) {
+        Application::headless().run(|cx| {
+            let editor = cx.new(|cx| TextInput::editor("text", true, cx));
+            editor.update(cx, test);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn file_editor_tab_inserts_indentation() {
+        with_editor(|editor, cx| {
+            editor.key_down(&key("tab"), cx);
+            assert_eq!(editor.text(), "\ttext");
+            editor.key_down(&key("shift-tab"), cx);
+            assert_eq!(editor.text(), "\ttext");
+        });
+    }
+
+    #[test]
+    fn file_editor_leaves_modified_arrows_to_the_window() {
+        with_editor(|editor, cx| {
+            for shortcut in ["ctrl-alt-up", "ctrl-alt-down", "cmd-alt-up", "cmd-alt-down"] {
+                editor.key_down(&key(shortcut), cx);
+                assert!(!editor.follow_cursor);
+            }
+            editor.key_down(&key("shift-down"), cx);
+            assert!(editor.follow_cursor);
         });
     }
 }

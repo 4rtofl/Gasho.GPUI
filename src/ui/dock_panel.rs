@@ -1,6 +1,7 @@
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px, rgb,
+    rgba,
 };
 
 use super::theme::{BACKGROUND, MUTED_FG, border};
@@ -10,6 +11,20 @@ pub(super) const DEFAULT_WIDTH: f32 = 420.;
 const MIN_WIDTH: f32 = 380.;
 const MAX_WIDTH: f32 = 620.;
 const CONVERSATION_WIDTH: f32 = 360.;
+
+fn panel_is_overlay(room: f32) -> bool {
+    room < CONVERSATION_WIDTH + MIN_WIDTH
+}
+
+fn clamp_panel_width(width: f32, room: f32) -> f32 {
+    let max = if panel_is_overlay(room) {
+        (room - 140.).max(MIN_WIDTH)
+    } else {
+        room - CONVERSATION_WIDTH
+    };
+    let max = max.min(MAX_WIDTH).min(room.max(0.));
+    width.clamp(MIN_WIDTH.min(max), max)
+}
 
 impl Root {
     pub(super) fn panel_session(&self) -> Option<(&str, &str)> {
@@ -96,7 +111,11 @@ impl Root {
         }
         let result = match &self.screen {
             Screen::Connected(live) if matches!(live.link, Link::Online) => {
-                live.send(&message).map_err(|e| e.to_string())
+                if live.panel_machine_connected() {
+                    live.send(&message).map_err(|e| e.to_string())
+                } else {
+                    Err("対象マシンがオフラインです".into())
+                }
             }
             _ => Err("Gasho サーバーにつながっていません".into()),
         };
@@ -106,14 +125,17 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
-        let error = "Gasho サーバーにつながっていません";
+        self.cancel_panel_loads("Gasho サーバーにつながっていません");
+        self.panel_file_connection_lost(cx);
+    }
+
+    pub(super) fn cancel_panel_loads(&mut self, error: &str) {
         if std::mem::take(&mut self.graph.loading) {
             self.graph.error = Some(error.into());
         }
         if std::mem::take(&mut self.files.loading) {
             self.files.error = Some(error.into());
         }
-        self.panel_file_connection_lost(cx);
     }
 
     pub(super) fn panel_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
@@ -172,6 +194,7 @@ impl Root {
                     self.files.error = None;
                     self.panel_file_received(file, cx);
                 } else {
+                    self.files.edit_on_load = false;
                     self.files.error = Some(error.unwrap_or_else(|| "ファイルを読み込めませんでした".into()));
                 }
             }
@@ -215,14 +238,8 @@ impl Root {
             }
             SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, cx),
         };
-        let overlay = room < CONVERSATION_WIDTH + MIN_WIDTH;
-        let max = if overlay {
-            (room - 140.).max(MIN_WIDTH)
-        } else {
-            room - CONVERSATION_WIDTH
-        }
-        .min(MAX_WIDTH);
-        let width = self.panel_width.min(max).min(room.max(0.));
+        let overlay = panel_is_overlay(room);
+        let width = clamp_panel_width(self.panel_width, room);
         Some(
             div()
                 .relative()
@@ -265,7 +282,7 @@ impl Root {
         )
     }
 
-    pub(super) fn resize_panel(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    pub(super) fn resize_panel(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         let Some((x, width)) = self.panel_drag else {
             return;
         };
@@ -273,10 +290,28 @@ impl Root {
             self.panel_drag = None;
             return;
         }
-        let width = (width + x - f32::from(event.position.x)).clamp(MIN_WIDTH, MAX_WIDTH);
+        let width = clamp_panel_width(width + x - f32::from(event.position.x), self.main_width(window));
         if width != self.panel_width {
             self.panel_width = width;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_width_fits_the_room_in_both_layouts() {
+        assert_eq!(clamp_panel_width(620., 600.), 460.);
+        assert_eq!(clamp_panel_width(620., 800.), 440.);
+        assert_eq!(clamp_panel_width(700., 1200.), 620.);
+    }
+
+    #[test]
+    fn panel_minimum_yields_to_a_window_narrower_than_the_panel() {
+        assert_eq!(clamp_panel_width(420., 300.), 300.);
+        assert_eq!(clamp_panel_width(300., 800.), 380.);
     }
 }

@@ -557,6 +557,13 @@ impl Live {
             .session(&detail.transcript.machine, &detail.transcript.session_id)
     }
 
+    fn panel_machine_connected(&self) -> bool {
+        let Route::Session { machine, .. } = &self.route else {
+            return false;
+        };
+        self.machines.list.iter().any(|m| m.id == *machine && m.connected)
+    }
+
     /// The images already read that new entries of `message` send again, perhaps changed under the same path.
     fn resent_images(&self, message: &HubToClient) -> Vec<String> {
         let (
@@ -1210,18 +1217,15 @@ impl Root {
                     return;
                 }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
-                let panel_daemon_connected = match &message {
-                    HubToClient::Machine { machine } if machine.connected && self.panel != SidePanel::None => live
-                        .open_session()
-                        .is_some_and(|(old, _)| old.id == machine.id && !old.connected),
-                    _ => false,
-                };
-                live.machines.apply(&message);
-                if matches!(
+                let machines_changed = matches!(
                     message,
                     HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
-                ) && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live))
-                {
+                );
+                let check_panel_connection = machines_changed && self.panel != SidePanel::None;
+                let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                live.machines.apply(&message);
+                let panel_connected = check_panel_connection && live.panel_machine_connected();
+                if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
                 }
                 let answered = match &message {
@@ -1262,6 +1266,9 @@ impl Root {
                 let sent = live.message_for_detail(message);
                 live.follow_open_session();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
+                if panel_was_connected && !panel_connected {
+                    self.cancel_panel_loads("対象マシンとの接続が切れました");
+                }
                 if let Some(error) = remove_failed {
                     self.message = Some(error);
                 }
@@ -1308,7 +1315,7 @@ impl Root {
                     self.dialog_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                 }
-                if snapshot || panel_daemon_connected {
+                if panel_connected && (snapshot || !panel_was_connected) {
                     self.reload_panel(cx);
                 }
             }
@@ -1852,9 +1859,9 @@ impl Render for Root {
             .key_context("Gasho")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_to(event, cx);
-                this.resize_panel(event, cx);
+                this.resize_panel(event, window, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1876,12 +1883,7 @@ impl Render for Root {
         let (entries, rows) = self.sidebar_list(live);
         let open = open_worktree_key(live, &entries);
         let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
-        let sidebar_width = if self.sidebar.collapsed {
-            sidebar::COLLAPSED
-        } else {
-            self.sidebar.width
-        };
-        let main_width = f32::from(window.viewport_size().width) - sidebar_width;
+        let main_width = self.main_width(window);
         let main = match (&live.route, &live.detail) {
             (Route::Session { .. }, Some(detail)) => {
                 let view = detail::View {
@@ -2125,6 +2127,15 @@ impl Root {
         }
     }
 
+    fn main_width(&self, window: &Window) -> f32 {
+        let sidebar_width = if self.sidebar.collapsed {
+            sidebar::COLLAPSED
+        } else {
+            self.sidebar.width
+        };
+        f32::from(window.viewport_size().width) - sidebar_width
+    }
+
     /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
     fn new_session(&mut self, at: Option<(&str, &str)>, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
@@ -2192,7 +2203,9 @@ impl Root {
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
-            "escape" if self.panel != SidePanel::None => {
+            // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
+            "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
+            "escape" if self.panel != SidePanel::None && !self.focus(INPUT, cx).is_focused(window) => {
                 if !self.cancel_panel_creation(cx) {
                     self.close_panel(cx);
                 }
@@ -2205,8 +2218,6 @@ impl Root {
             {
                 self.save_panel_file(cx)
             }
-            // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
-            "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
             _ => return,
         }
         cx.stop_propagation();

@@ -75,7 +75,7 @@ pub(super) struct Files {
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    edit_on_load: bool,
+    pub(super) edit_on_load: bool,
     focus_editor: bool,
     wrap: bool,
     source: bool,
@@ -418,7 +418,7 @@ impl Root {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
                     self.open_file(path, cx);
-                    self.files.edit_on_load = true;
+                    self.files.edit_on_load = self.files.loading;
                 } else if let Some(form) = &mut self.files.create {
                     form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
                 }
@@ -561,7 +561,7 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
                                         .items_center()
                                         .gap_2()
                                         .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                        .child(div().truncate().text_base().child(title.to_owned())),
+                                        .child(div().min_w_0().truncate().text_base().child(title.to_owned())),
                                 )
                                 .when_some(subtitle, |b, subtitle| {
                                     b.child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
