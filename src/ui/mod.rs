@@ -2,29 +2,37 @@
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod auth;
+mod composer;
 mod detail;
+mod footer;
 pub mod icons;
 mod input;
 mod launcher;
 mod pages;
 mod palette;
+mod session_tabs;
 mod sidebar;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::model;
 use gasho_gpui::palette::{PaletteItem, shown, step};
+use gasho_gpui::pending;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
+use gasho_gpui::slash;
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, Transcript, TranscriptBlock, display_name,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, display_name,
 };
+use gasho_gpui::transcript_group;
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
@@ -32,7 +40,7 @@ use gpui::{
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use input::{InputEvent, TextInput};
+use input::{InputEvent, Nav, TextInput};
 use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -40,6 +48,21 @@ const DEFAULT_SERVER: &str = "http://localhost:7742";
 
 /// How many transcript entries to ask for at a time.
 const PAGE: u64 = 50;
+
+/// How near the end of the transcript it must be scrolled to follow what comes, as on gasho-web.
+const FOLLOW: f32 = 120.;
+
+/// The most characters an input may have.
+pub const MAX_INPUT: usize = 20_000;
+
+/// Whether the message box holds more than can be sent: counted as written, as its counter shows it.
+pub fn over_limit(text: &str) -> bool {
+    text.chars().count() > MAX_INPUT
+}
+
+/// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
+const USAGE_MAX_AGE_MS: u64 = 5 * 60_000;
+const USAGE_DETAILS_MAX_AGE_MS: u64 = 60_000;
 
 enum Screen {
     /// Checking the saved token at startup.
@@ -122,6 +145,8 @@ struct Live {
     /// The `requestId` of the `session.remove` not answered yet, kept after its session is closed, for a failure that
     /// comes after the list no longer has the session.
     removing: Option<String>,
+    /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
+    tab_launch: Option<(String, String, String)>,
 }
 
 /// The right pane that starts a session on a machine, or opens one of its past conversations again.
@@ -240,6 +265,75 @@ fn failed(what: &str, result: &CommandResult) -> SharedString {
     format!("{what}: {}", result.error.as_deref().unwrap_or("理由は不明です")).into()
 }
 
+/// What is open over the session screen, one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Popover {
+    /// The worktree's past conversations, from the tabs.
+    History,
+    Model,
+    Effort,
+    /// The usage details, over the footer.
+    Usage,
+}
+
+/// The model and effort picked for the next input, sent with it when they differ from the session's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Picks {
+    /// An id of the machine's `models`.
+    model: Option<String>,
+    effort: Option<String>,
+    ultracode: Option<bool>,
+}
+
+/// The past conversations of the open session's worktree, read for the tabs' history.
+#[derive(Default)]
+struct History {
+    /// The `requestId` of the `session.history` not answered yet.
+    reading: Option<String>,
+    list: Option<Vec<PastConversation>>,
+    /// The `requestId` of the `session.resume` not answered yet.
+    resuming: Option<String>,
+    error: Option<SharedString>,
+}
+
+/// An input sent and not in the transcript yet, shown at its end until it is.
+pub struct Pending {
+    text: String,
+    state: PendingState,
+    request_id: String,
+    /// How many entries the conversation had when it was sent: it is recorded after them.
+    after: u64,
+    /// When it was typed into the session: a text Claude Code records otherwise (a slash command that only changes the
+    /// session) goes after a while, as on gasho-web.
+    sent_at: Option<Instant>,
+}
+
+/// How long a message typed into the session stays shown from here, should the conversation not show it by then.
+const SENT_GRACE: Duration = Duration::from_secs(20);
+
+/// Drops the messages the conversation now shows, and those typed into it long enough ago.
+fn settle_pending(detail: &mut Detail) {
+    let transcript = &detail.transcript;
+    detail.pending.retain(|p| {
+        !pending::recorded(&p.text, p.after, &transcript.entries, transcript.start)
+            && p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE)
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingState {
+    Sending,
+    /// gasho-hub took it, to send once the session is idle.
+    Queued,
+    Sent,
+}
+
+/// The images of a SendUserFile call shown over the whole window.
+pub struct Viewer {
+    paths: Vec<String>,
+    index: usize,
+}
+
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
 struct Detail {
     transcript: Transcript,
@@ -272,6 +366,33 @@ struct Detail {
     toggled: HashSet<String>,
     /// The images Claude sent in this session, by their path on the working server.
     media: HashMap<String, MediaEntry>,
+    pending: Vec<Pending>,
+    picks: Picks,
+    /// The picks sent with the input not answered yet: they are forgotten once it is taken.
+    sent_picks: Option<Picks>,
+    history: History,
+    /// What its Claude Code takes after "/", once read.
+    skills: Option<Vec<SkillInfo>>,
+    /// The `requestId` of the `session.skills` not answered yet.
+    skills_request: Option<String>,
+    /// The row of the "/" list Enter picks.
+    slash_active: usize,
+    slash_scroll: ScrollHandle,
+    /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
+    slash_closed: Option<String>,
+    viewer: Option<Viewer>,
+    /// The `requestId` of the `session.fork` not answered yet.
+    forking: Option<String>,
+    /// The `requestId` of the `session.stopTask` not answered yet, with the task (none: all of them).
+    stopping: Option<(String, Option<String>)>,
+    /// Whether the background tasks are listed over the message box.
+    background_open: bool,
+    /// The `requestId` of the `session.wake` not answered yet.
+    waking: Option<String>,
+    /// The code block copied last, by its key.
+    copied: Option<String>,
+    /// A session to open once this message is taken (a fork, a resumed conversation).
+    open_next: Option<(String, String)>,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -292,19 +413,75 @@ enum Loading {
 
 impl Detail {
     /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
+    fn new(machine: &str, session_id: &str, awaiting: bool) -> Self {
+        Self {
+            transcript: Transcript::new(machine, session_id),
+            loading: None,
+            sending: None,
+            answering: vec![],
+            forms: vec![],
+            interrupting: None,
+            editing_name: false,
+            renaming: None,
+            confirm_remove: false,
+            removing: None,
+            awaiting,
+            notice: None,
+            error: None,
+            scroll: ScrollHandle::new(),
+            toggled: HashSet::new(),
+            media: HashMap::new(),
+            pending: Vec::new(),
+            picks: Picks::default(),
+            sent_picks: None,
+            history: History::default(),
+            skills: None,
+            skills_request: None,
+            slash_active: 0,
+            slash_scroll: ScrollHandle::new(),
+            slash_closed: None,
+            viewer: None,
+            forking: None,
+            stopping: None,
+            background_open: true,
+            waking: None,
+            copied: None,
+            open_next: None,
+        }
+    }
+
+    /// Whether the transcript is scrolled near its end, so that it follows what comes.
+    fn near_end(&self) -> bool {
+        let scroll = &self.scroll;
+        scroll.offset().y <= -scroll.max_offset().height + px(FOLLOW)
+    }
+
     fn connection_lost(&mut self) {
         let waited = self.loading.is_some()
             || self.sending.is_some()
             || !self.answering.is_empty()
             || self.interrupting.is_some()
             || self.renaming.is_some()
-            || self.removing.is_some();
+            || self.removing.is_some()
+            || self.forking.is_some()
+            || self.stopping.is_some()
+            || self.waking.is_some()
+            || self.history.resuming.is_some();
+        if let Some((request_id, _)) = &self.sending {
+            self.pending.retain(|p| p.request_id != *request_id);
+        }
         self.loading = None;
         self.sending = None;
         self.answering.clear();
         self.interrupting = None;
         self.renaming = None;
         self.removing = None;
+        self.forking = None;
+        self.stopping = None;
+        self.waking = None;
+        self.skills_request = None;
+        self.history.reading = None;
+        self.history.resuming = None;
         if waited {
             self.notice = None;
             self.error =
@@ -369,6 +546,7 @@ impl Live {
 
     fn connection_lost(&mut self) {
         self.removing = None;
+        self.tab_launch = None;
         if let Some(detail) = &mut self.detail {
             detail.connection_lost();
         }
@@ -387,6 +565,7 @@ impl Live {
         if listed && detail.awaiting {
             detail.awaiting = false;
             self.load(Loading::Last);
+            self.read_extras(USAGE_MAX_AGE_MS);
         } else if !listed && !detail.awaiting && detail.removing.is_some() {
             self.detail = None;
         }
@@ -396,6 +575,43 @@ impl Live {
         match &self.ws {
             Some((client, _)) => client.send(message),
             None => Err(Error::Other("gasho-hub に接続していません".into())),
+        }
+    }
+
+    /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
+    /// the plan usage of its machine, when the machine can tell them.
+    fn read_extras(&mut self, max_age_ms: u64) {
+        let Some((machine, _)) = self.open_session() else {
+            return;
+        };
+        let (id, skills, usage) = (
+            machine.id.clone(),
+            machine.connected && machine.can_list_skills,
+            machine.connected && machine.can_read_usage,
+        );
+        if usage {
+            self.send(&ClientToHub::UsageGet {
+                machine: id.clone(),
+                max_age_ms,
+            })
+            .ok();
+        }
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        if !skills || detail.skills.is_some() || detail.skills_request.is_some() {
+            return;
+        }
+        let request_id = format!("gpui-skills-{}", detail.transcript.session_id);
+        let message = ClientToHub::SessionSkills {
+            request_id: request_id.clone(),
+            machine: id,
+            session_id: detail.transcript.session_id.clone(),
+        };
+        if self.send(&message).is_ok()
+            && let Some(detail) = &mut self.detail
+        {
+            detail.skills_request = Some(request_id);
         }
     }
 
@@ -438,6 +654,7 @@ impl Live {
                 detail.loading = None;
             }
             self.load(Loading::Last);
+            self.read_extras(USAGE_MAX_AGE_MS);
             return None;
         }
         let detail = self.detail.as_mut()?;
@@ -453,7 +670,7 @@ impl Live {
                 // Asked for before the session was opened again: the page asked for since comes after it.
                 let loading = detail.loading?;
                 let older = loading == Loading::Older;
-                let shown = detail.transcript.entries.len();
+                let shown = transcript_group::group(&detail.transcript.entries).len();
                 if !detail
                     .transcript
                     .apply_page(&machine, &session_id, &entries, start, total, error.as_deref(), older)
@@ -464,10 +681,14 @@ impl Live {
                 if let Some(error) = error {
                     detail.error = Some(format!("トランスクリプトを読み込めませんでした: {error}").into());
                 } else if older {
-                    // Keeps the entry that was first in view where it was, below those that came.
-                    let added = detail.transcript.entries.len() - shown;
+                    // Keeps the item that was first in view where it was, below those that came (the first row is the
+                    // button that loads them).
+                    let added = transcript_group::group(&detail.transcript.entries)
+                        .len()
+                        .saturating_sub(shown);
                     detail.scroll.scroll_to_top_of_item(added + 1);
                 } else {
+                    settle_pending(detail);
                     detail.scroll.scroll_to_bottom();
                 }
             }
@@ -476,16 +697,64 @@ impl Live {
                 session_id,
                 entries,
             } => {
-                let scroll = &detail.scroll;
-                let at_bottom = scroll.offset().y <= -scroll.max_offset().height + gpui::px(24.);
-                if detail.transcript.apply_append(&machine, &session_id, &entries) && at_bottom {
-                    detail.scroll.scroll_to_bottom();
+                let at_bottom = detail.near_end();
+                if detail.transcript.apply_append(&machine, &session_id, &entries) {
+                    // What was sent has come: the bubbles that stood for it go.
+                    settle_pending(detail);
+                    if at_bottom {
+                        detail.scroll.scroll_to_bottom();
+                    }
                 }
             }
             HubToClient::CommandResult { request_id, result, .. } => {
                 if let Some((_, text)) = detail.sending.take_if(|(r, _)| *r == request_id) {
-                    detail.result(&result, "送信しました（セッションの手が空いたら渡します）");
+                    detail.result(&result, "");
+                    let sent = detail.sent_picks.take();
+                    if result.ok {
+                        if let Some(pending) = detail.pending.iter_mut().find(|p| p.request_id == request_id) {
+                            if result.queued {
+                                pending.state = PendingState::Queued;
+                            } else {
+                                pending.state = PendingState::Sent;
+                                pending.sent_at = Some(Instant::now());
+                            }
+                        }
+                        // The conversation may have shown it before this answer came.
+                        settle_pending(detail);
+                        // The session now uses what was picked: the picks go, unless others were picked meanwhile.
+                        if sent.as_ref() == Some(&detail.picks) {
+                            detail.picks = Picks::default();
+                        }
+                    } else {
+                        detail.pending.retain(|p| p.request_id != request_id);
+                    }
                     return result.ok.then_some(text);
+                } else if detail.skills_request.take_if(|r| *r == request_id).is_some() {
+                    detail.skills = Some(result.skills.clone().unwrap_or_default());
+                } else if detail.forking.take_if(|r| *r == request_id).is_some() {
+                    detail.result(&result, "");
+                    if let (true, Some(session_id)) = (result.ok, &result.session_id) {
+                        detail.open_next = Some((detail.transcript.machine.clone(), session_id.clone()));
+                    } else if result.ok && detail.notice.is_none() {
+                        detail.notice = Some("フォークしました".into());
+                    }
+                } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some()
+                    || detail.waking.take_if(|r| *r == request_id).is_some()
+                {
+                    detail.result(&result, "");
+                } else if detail.history.reading.take_if(|r| *r == request_id).is_some() {
+                    if result.ok {
+                        detail.history.list = Some(result.history.clone().unwrap_or_default());
+                        detail.history.error = None;
+                    } else {
+                        detail.history.error = Some(failed("履歴を読めませんでした", &result));
+                    }
+                } else if detail.history.resuming.take_if(|r| *r == request_id).is_some() {
+                    if !result.ok {
+                        detail.history.error = Some(failed("再開できませんでした", &result));
+                    } else if let Some(session_id) = &result.session_id {
+                        detail.open_next = Some((detail.transcript.machine.clone(), session_id.clone()));
+                    }
                 } else if let Some(at) = detail.answering.iter().position(|(_, r)| *r == request_id) {
                     detail.answering.remove(at);
                     detail.result(&result, "");
@@ -560,6 +829,15 @@ pub struct Root {
     next_media: u64,
     /// The images read and drawn, until [`Self::release_images`] drops them.
     images: Vec<Arc<gpui::RenderImage>>,
+    /// Whether the session screen shows its header, kept while the app runs.
+    header_open: bool,
+    popover: Option<Popover>,
+    /// The popover a press outside closed, and when: the press on its own button then does not open it again.
+    dismissed: Option<(Popover, Instant)>,
+    /// The "/" query the list's row was picked in: another one starts from the first row.
+    slash_query: Option<String>,
+    /// What was written in the message box of each session (machine, session) left with it.
+    drafts: HashMap<(String, String), String>,
 }
 
 impl Root {
@@ -571,7 +849,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
             cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code()),
-            cx.new(|cx| TextInput::new(true, "", "メッセージ（Enter で送信、Shift+Enter で改行）", cx)),
+            cx.new(|cx| TextInput::new(true, "", "Agent への指示を入力…", cx).prompt()),
             cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
@@ -609,6 +887,11 @@ impl Root {
             next_request: 0,
             next_media: 0,
             images: vec![],
+            header_open: true,
+            popover: None,
+            dismissed: None,
+            slash_query: None,
+            drafts: HashMap::new(),
         };
         root.connect(cx);
         root
@@ -786,6 +1069,7 @@ impl Root {
             detail: None,
             launcher: None,
             removing: None,
+            tab_launch: None,
         }));
         self.open_ws(cx);
     }
@@ -856,11 +1140,36 @@ impl Root {
                 {
                     remove_failed = Some(failed("セッションを削除できませんでした", result));
                 }
+                // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
+                let mut tab_launched = None;
+                if let HubToClient::CommandResult { request_id, result, .. } = &message
+                    && let Some((_, machine, cwd)) = live.tab_launch.take_if(|(r, _, _)| r == request_id)
+                {
+                    tab_launched = Some((machine, cwd, result.clone()));
+                }
                 let resent = live.resent_images(&message);
                 let sent = live.message_for_detail(message);
                 live.follow_open_session();
+                let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(error) = remove_failed {
                     self.message = Some(error);
+                }
+                if let Some((machine, session_id)) = open_next {
+                    self.open_session(&machine, &session_id, cx);
+                }
+                if let Some((machine, cwd, result)) = tab_launched {
+                    match (&result.session_id, result.ok) {
+                        (Some(session_id), true) => self.open_session(&machine, session_id, cx),
+                        _ if result.needs_trust => {
+                            self.open_launcher(&machine, &cwd, cx);
+                            if let Some(launcher) = self.launcher_mut() {
+                                launcher.error =
+                                    Some("このフォルダーを信頼するかを確かめてから、もう一度起動してください".into());
+                            }
+                        }
+                        (_, true) => {}
+                        (_, false) => self.message = Some(failed("起動できませんでした", &result)),
+                    }
                 }
                 if let Some((machine, session_id, warning)) = open {
                     self.open_session(&machine, &session_id, cx);
@@ -917,6 +1226,8 @@ impl Root {
     fn visible_fields(&self) -> &'static [usize] {
         match &self.screen {
             _ if self.palette.is_some() => &[PALETTE],
+            // The keys go to the viewer, for ←→ and Esc.
+            Screen::Connected(live) if live.detail.as_ref().is_some_and(|d| d.viewer.is_some()) => &[],
             Screen::Pair if self.show_server => &[CODE, NAME, URL],
             Screen::Pair => &[CODE, NAME],
             Screen::Retry => &[URL],
@@ -947,6 +1258,7 @@ impl Root {
         };
         match event {
             InputEvent::Submit => self.submit(index, cx),
+            InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
             InputEvent::Tab { back } => {
                 let next = if *back {
                     (at + visible.len() - 1) % visible.len()
@@ -982,14 +1294,33 @@ impl Root {
     }
 
     /// Opens the session on the right and asks for the last entries of its transcript.
+    /// Keeps what is written in the message box with the open session, for when it opens again.
+    fn keep_draft(&mut self, cx: &App) {
+        let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+        else {
+            return;
+        };
+        let text = self.inputs[INPUT].read(cx).text().to_owned();
+        if text.trim().is_empty() {
+            self.drafts.remove(&key);
+        } else {
+            self.drafts.insert(key, text);
+        }
+    }
+
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let same = self
+            .detail_ref()
+            .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+        if !same {
+            self.keep_draft(cx);
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if let Some(detail) = &live.detail
-            && detail.transcript.machine == machine
-            && detail.transcript.session_id == session_id
-        {
+        if same {
             live.launcher = None;
             live.route = Route::Session {
                 machine: machine.to_owned(),
@@ -1010,28 +1341,17 @@ impl Root {
             session_id: session_id.to_owned(),
         };
         live.launcher = None;
-        live.detail = Some(Detail {
-            transcript: Transcript::new(machine, session_id),
-            loading: None,
-            sending: None,
-            answering: vec![],
-            forms: vec![],
-            interrupting: None,
-            editing_name: false,
-            renaming: None,
-            confirm_remove: false,
-            removing: None,
-            awaiting,
-            notice: None,
-            error: None,
-            scroll: ScrollHandle::new(),
-            toggled: HashSet::new(),
-            media: HashMap::new(),
-        });
+        live.detail = Some(Detail::new(machine, session_id, awaiting));
         if !awaiting {
             live.load(Loading::Last);
+            live.read_extras(USAGE_MAX_AGE_MS);
         }
-        self.set_value(INPUT, "", cx);
+        self.popover = None;
+        let draft = self
+            .drafts
+            .remove(&(machine.to_owned(), session_id.to_owned()))
+            .unwrap_or_default();
+        self.set_value(INPUT, &draft, cx);
         self.set_value(RENAME, "", cx);
         self.sync_forms(cx);
         cx.notify();
@@ -1153,9 +1473,8 @@ impl Root {
         };
         *slot = entry;
         // The image pushes what is below it down: the latest entries stay in view when they were.
-        let scroll = &detail.scroll;
-        if loaded.is_some() && scroll.offset().y <= -scroll.max_offset().height + px(24.) {
-            scroll.scroll_to_bottom();
+        if loaded.is_some() && detail.near_end() {
+            detail.scroll.scroll_to_bottom();
         }
         self.images.extend(loaded);
         cx.notify();
@@ -1202,34 +1521,80 @@ impl Root {
             return;
         }
         let text = self.value(INPUT, cx);
+        let over = over_limit(self.inputs[INPUT].read(cx).text());
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let (Some((_, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
             return;
         };
-        if text.is_empty() || !session.managed || detail.sending.is_some() {
+        if text.is_empty() || over || !session.managed || detail.sending.is_some() {
             return;
         }
+        // Only what differs from what the session uses now is switched.
+        let picks = &detail.picks;
+        let model = picks
+            .model
+            .clone()
+            .filter(|id| model::switches(&machine.models, session.model.as_deref(), id));
+        let effort = picks
+            .effort
+            .clone()
+            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref());
+        let ultracode = picks
+            .ultracode
+            .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
         let message = ClientToHub::SessionInput {
             request_id: request_id.clone(),
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             text: text.clone(),
+            model,
+            effort,
+            ultracode,
+            files: None,
         };
         let sent = live.send(&message);
         if let Some(detail) = &mut live.detail {
             detail.notice = None;
             match sent {
                 Ok(()) => {
+                    detail.sent_picks = Some(detail.picks.clone());
+                    detail.pending.push(Pending {
+                        text: text.clone(),
+                        state: PendingState::Sending,
+                        request_id: request_id.clone(),
+                        after: detail.transcript.start + detail.transcript.entries.len() as u64,
+                        sent_at: None,
+                    });
                     detail.sending = Some((request_id, text));
                     detail.error = None;
+                    detail.scroll.scroll_to_bottom();
                 }
                 Err(e) => detail.error = Some(format!("送信できませんでした: {e}").into()),
             }
         }
         cx.notify();
+    }
+
+    /// Whether the open session is one started from Gasho and working.
+    fn open_busy(&self) -> bool {
+        match &self.screen {
+            Screen::Connected(live) => live
+                .open_session()
+                .is_some_and(|(_, s)| s.managed && s.status == SessionStatus::Busy),
+            _ => false,
+        }
+    }
+
+    /// The round button of the message box: sends, or with nothing written while the session works, stops it.
+    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
+        if self.open_busy() && self.value(INPUT, cx).trim().is_empty() {
+            self.interrupt(cx);
+        } else {
+            self.send_input(cx);
+        }
     }
 
     fn answer(&mut self, permission_id: &str, decision: PermissionDecision, cx: &mut Context<Self>) {
@@ -1327,6 +1692,7 @@ impl Render for Root {
                 }
             }
         }
+        self.sync_slash(cx);
         let idle = self.task.is_none();
         let query = self.inputs[PALETTE].read(cx).text().to_owned();
         if query != self.palette_query {
@@ -1358,7 +1724,12 @@ impl Render for Root {
         let main = match (&live.launcher, &live.route, &live.detail) {
             (Some(launcher), _, _) => launcher::render(live, launcher, &self.inputs, cx).into_any_element(),
             (None, Route::Session { .. }, Some(detail)) => {
-                detail::render(live, detail, &self.inputs, cx).into_any_element()
+                let view = detail::View {
+                    header_open: self.header_open,
+                    popover: self.popover,
+                    slash: self.slash_matches(cx),
+                };
+                detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
             (None, Route::Worktree { machine, path }, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -1399,8 +1770,14 @@ impl Render for Root {
             open: open.as_deref(),
             repos: &repos,
         };
+        let viewer = live
+            .detail
+            .as_ref()
+            .filter(|_| live.launcher.is_none())
+            .and_then(|d| d.viewer.as_ref().map(|v| detail::render_viewer(d, v, cx)));
         page.child(sidebar::render(live, &self.sidebar, list, cx))
             .child(main)
+            .children(viewer)
             .children(palette)
     }
 }
@@ -1430,14 +1807,15 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.open_session(&machine, &session_id, cx);
             return;
         }
+        self.keep_draft(cx);
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
         live.launcher = None;
         live.detail = None;
         live.route = route;
@@ -1586,13 +1964,20 @@ impl Root {
         let m = keystroke.modifiers;
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
+        let viewing = self.detail_ref().is_some_and(|d| d.viewer.is_some());
         match keystroke.key.as_str() {
+            "escape" if viewing => self.close_viewer(cx),
+            "left" if viewing => self.step_viewer(-1, cx),
+            "right" if viewing => self.step_viewer(1, cx),
+            "escape" if self.popover.is_some() => self.close_popover(cx),
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
+            "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -2150,13 +2535,20 @@ impl Root {
                     draft: QuestionDraft::new(questions),
                     fields: questions
                         .iter()
-                        .map(|_| cx.new(|cx| TextInput::new(false, "", "その他・補足（任意）", cx)))
+                        .map(|_| cx.new(|cx| TextInput::new(false, "", "その他（自分の言葉で答える）", cx)))
                         .collect(),
                 },
                 _ => PermissionForm {
                     permission_id: request.id.clone(),
                     draft: QuestionDraft::default(),
-                    fields: vec![cx.new(|cx| TextInput::new(true, "", "差し戻す理由（任意）", cx))],
+                    fields: vec![cx.new(|cx| {
+                        TextInput::new(
+                            true,
+                            "",
+                            "直してほしいところを書いてください。Claude は計画を立て直します",
+                            cx,
+                        )
+                    })],
                 },
             };
             detail.forms.push(form);
@@ -2236,5 +2628,383 @@ impl Root {
             .map(|f| f.read(cx).text().trim().to_owned())
             .filter(|m| !m.is_empty());
         self.answer_with(permission_id, PermissionDecision::Deny, None, None, message, cx);
+    }
+}
+
+/// The session screen's tabs, header, message box, footer and image viewer.
+impl Root {
+    fn detail_ref(&self) -> Option<&Detail> {
+        match &self.screen {
+            Screen::Connected(live) => live.detail.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn toggle_header(&mut self, cx: &mut Context<Self>) {
+        self.header_open = !self.header_open;
+        cx.notify();
+    }
+
+    /// Opens a popover, or closes it when it is open (or was just closed by the press on its own button).
+    fn toggle_popover(&mut self, popover: Popover, cx: &mut Context<Self>) {
+        let just_closed = self
+            .dismissed
+            .take()
+            .is_some_and(|(p, at)| p == popover && at.elapsed() < Duration::from_millis(300));
+        if self.popover == Some(popover) || just_closed {
+            self.popover = None;
+        } else {
+            self.popover = Some(popover);
+            match popover {
+                Popover::History => self.read_tab_history(cx),
+                Popover::Usage => {
+                    if let Screen::Connected(live) = &mut self.screen {
+                        live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
+                    }
+                }
+                Popover::Model | Popover::Effort => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// A press outside the open popover closes it.
+    fn dismiss_popover(&mut self, cx: &mut Context<Self>) {
+        if let Some(popover) = self.popover.take() {
+            self.dismissed = Some((popover, Instant::now()));
+            cx.notify();
+        }
+    }
+
+    fn close_popover(&mut self, cx: &mut Context<Self>) {
+        self.popover = None;
+        cx.notify();
+    }
+
+    /// Asks gasho-hub to read the plan usage again now.
+    fn reread_usage(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen {
+            live.read_extras(0);
+        }
+        cx.notify();
+    }
+
+    /// The open session's machine and the top folder of its worktree.
+    fn open_worktree_folder(&self) -> Option<(String, String)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let (machine, session) = live.open_session()?;
+        let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+        Some((machine.id.clone(), path.clone()))
+    }
+
+    /// Reads the past conversations of the open session's worktree.
+    fn read_tab_history(&mut self, cx: &mut Context<Self>) {
+        let Some((_, cwd)) = self.open_worktree_folder() else {
+            return;
+        };
+        if self.detail_ref().is_none_or(|d| d.history.reading.is_some()) {
+            return;
+        }
+        let sent = self.send_for_session(
+            "履歴を読めませんでした",
+            |request_id, machine, _| ClientToHub::SessionHistory {
+                request_id,
+                machine,
+                cwd,
+                subfolders: None,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.history.reading = Some(request_id);
+            detail.history.error = None;
+        }
+    }
+
+    fn resume_from_tabs(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.detail_ref().is_none_or(|d| d.history.resuming.is_some()) {
+            return;
+        }
+        let resumed = session_id.to_owned();
+        let sent = self.send_for_session(
+            "再開できませんでした",
+            |request_id, machine, _| ClientToHub::SessionResume {
+                request_id,
+                machine,
+                session_id: resumed,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.history.resuming = Some(request_id);
+        }
+    }
+
+    /// Starts a session in the open session's worktree at once, as the tabs' "+" does.
+    fn launch_in_worktree(&mut self, cx: &mut Context<Self>) {
+        let Some((machine, cwd)) = self.open_worktree_folder() else {
+            return;
+        };
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if live.tab_launch.is_some() {
+            return;
+        }
+        let message = Launch {
+            machine: machine.clone(),
+            cwd: cwd.clone(),
+            name: None,
+        }
+        .message(&request_id, false);
+        match live.send(&message) {
+            Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
+            Err(e) => self.message = Some(format!("起動できませんでした: {e}").into()),
+        }
+        cx.notify();
+    }
+
+    /// The "×" of a tab: the open session asks first in its header; another is removed at once, unless it is working
+    /// or waiting for an answer, which it is opened to ask.
+    fn close_tab(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let open = live
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.transcript.is_for(machine, session_id));
+        let asks = live
+            .machines
+            .session(machine, session_id)
+            .is_some_and(|(_, s)| worktree::removal_asks(s));
+        if open || asks {
+            if !open {
+                self.open_session(machine, session_id, cx);
+            }
+            self.header_open = true;
+            self.ask_remove(cx);
+            return;
+        }
+        if live.removing.is_some() {
+            return;
+        }
+        self.next_request += 1;
+        let request_id = format!("gpui-{}", self.next_request);
+        let message = ClientToHub::SessionRemove {
+            request_id: request_id.clone(),
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+        };
+        match live.send(&message) {
+            Ok(()) => live.removing = Some(request_id),
+            Err(e) => self.message = Some(format!("セッションを削除できませんでした: {e}").into()),
+        }
+        cx.notify();
+    }
+
+    fn fork(&mut self, cx: &mut Context<Self>) {
+        if self.detail_ref().is_none_or(|d| d.forking.is_some()) {
+            return;
+        }
+        let sent = self.send_for_session(
+            "フォークできませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionFork {
+                request_id,
+                machine,
+                session_id,
+                name: None,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.forking = Some(request_id);
+        }
+    }
+
+    /// Stops a background task of the open session, or all of them.
+    fn stop_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+        if self.detail_ref().is_none_or(|d| d.stopping.is_some()) {
+            return;
+        }
+        let task = task_id.clone();
+        let sent = self.send_for_session(
+            "止められませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionStopTask {
+                request_id,
+                machine,
+                session_id,
+                task_id: task,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.stopping = Some((request_id, task_id));
+        }
+    }
+
+    fn toggle_background(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.background_open = !detail.background_open;
+        }
+        cx.notify();
+    }
+
+    /// Brings back a hibernated session that could not be.
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.detail_ref().is_none_or(|d| d.waking.is_some()) {
+            return;
+        }
+        let sent = self.send_for_session(
+            "再開できませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionWake {
+                request_id,
+                machine,
+                session_id,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.waking = Some(request_id);
+        }
+    }
+
+    fn pick_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.picks.model = Some(model.to_owned());
+        }
+        self.popover = None;
+        cx.notify();
+    }
+
+    fn pick_effort(&mut self, effort: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.picks.effort = Some(effort.to_owned());
+        }
+        self.popover = None;
+        cx.notify();
+    }
+
+    fn toggle_ultracode(&mut self, now: bool, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.picks.ultracode = Some(!detail.picks.ultracode.unwrap_or(now));
+        }
+        cx.notify();
+    }
+
+    fn copy_code(&mut self, key: &str, code: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_owned()));
+        if let Some(detail) = self.detail_mut() {
+            detail.copied = Some(key.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn open_viewer(&mut self, paths: Vec<String>, index: usize, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.viewer = Some(Viewer { paths, index });
+        }
+        cx.notify();
+    }
+
+    fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
+            let len = viewer.paths.len() as isize;
+            viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+        }
+        cx.notify();
+    }
+
+    fn close_viewer(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.viewer = None;
+        }
+        cx.notify();
+    }
+
+    fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// The skills the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query,
+    /// the session takes no input, or Esc closed it.
+    fn slash_matches(&self, cx: &App) -> Option<Vec<SkillInfo>> {
+        let detail = self.detail_ref()?;
+        let text = self.inputs[INPUT].read(cx).text();
+        let query = slash::query(text)?;
+        if detail.slash_closed.as_deref() == Some(text) || detail.skills_request.is_none() && detail.skills.is_none() {
+            return None;
+        }
+        let Some(skills) = detail.skills.as_deref() else {
+            // Shown with the note that they are being read.
+            return Some(vec![]);
+        };
+        let found: Vec<SkillInfo> = slash::matches(skills, query)
+            .into_iter()
+            .map(|m| m.skill.clone())
+            .collect();
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// Keeps the "/" list's row on the first one when the query changes, and gives it the keys while it has rows.
+    fn sync_slash(&mut self, cx: &mut Context<Self>) {
+        let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
+        if query != self.slash_query {
+            self.slash_query = query;
+            if let Some(detail) = self.detail_mut() {
+                detail.slash_active = 0;
+                detail.slash_scroll.scroll_to_item(0);
+            }
+        }
+        let listing = self.slash_matches(cx).is_some_and(|m| !m.is_empty());
+        self.inputs[INPUT].update(cx, |input, _| input.set_intercept(listing));
+    }
+
+    fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
+        let Some(found) = self.slash_matches(cx) else {
+            return;
+        };
+        let text = self.inputs[INPUT].read(cx).text().to_owned();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let len = found.len();
+        match nav {
+            Nav::Up | Nav::Down if len > 0 => {
+                let step = if nav == Nav::Up { len - 1 } else { 1 };
+                detail.slash_active = (detail.slash_active.min(len - 1) + step) % len;
+                detail.slash_scroll.scroll_to_item(detail.slash_active);
+            }
+            Nav::Pick => {
+                let at = detail.slash_active.min(len.saturating_sub(1));
+                if let Some(skill) = found.get(at) {
+                    self.pick_skill(skill, cx);
+                    return;
+                }
+            }
+            Nav::Close => detail.slash_closed = Some(text),
+            Nav::Up | Nav::Down => {}
+        }
+        cx.notify();
+    }
+
+    fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
+        self.set_value(INPUT, &slash::complete(skill), cx);
+        cx.notify();
+    }
+
+    fn hover_slash(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.slash_active != row
+        {
+            detail.slash_active = row;
+            cx.notify();
+        }
     }
 }

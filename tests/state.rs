@@ -1,7 +1,7 @@
 use gasho_gpui::state::{
     AskedOption, AskedQuestion, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation,
     PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles,
-    SessionInfo, SessionStatus, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
+    SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -240,6 +240,10 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             machine: "m1".into(),
             session_id: "s1".into(),
             text: "hello".into(),
+            model: None,
+            effort: None,
+            ultracode: None,
+            files: None,
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
     );
@@ -272,6 +276,8 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         role: TranscriptRole::User,
         blocks: vec![TranscriptBlock::Text { text: text.into() }],
         interrupted: false,
+        is_sidechain: false,
+        compaction: None,
     }
 }
 
@@ -1129,4 +1135,139 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
     ));
     machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
     assert!(machines.memory.is_empty() && machines.list.is_empty());
+}
+
+#[test]
+fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
+    assert_eq!(
+        sent(&ClientToHub::SessionInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            text: "hi".into(),
+            model: Some("opus".into()),
+            effort: Some("xhigh".into()),
+            ultracode: Some(true),
+            files: Some(vec![gasho_gpui::state::InputFile {
+                name: "a.txt".into(),
+                data: "aGk=".into(),
+            }]),
+        }),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
+            "effort":"xhigh","ultracode":true,"files":[{"name":"a.txt","data":"aGk="}]})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: None,
+        }),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: Some("copy".into()),
+        }),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1","name":"copy"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionStopTask {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            task_id: Some("t1".into()),
+        }),
+        json!({"type":"session.stopTask","requestId":"r3","machine":"m1","sessionId":"s1","taskId":"t1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionStopTask {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            task_id: None,
+        }),
+        json!({"type":"session.stopTask","requestId":"r3","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionSkills {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.skills","requestId":"r4","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionWake {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.wake","requestId":"r5","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::UsageGet {
+            machine: "m1".into(),
+            max_age_ms: 60_000,
+        }),
+        json!({"type":"usage.get","machine":"m1","maxAgeMs":60000})
+    );
+}
+
+#[test]
+fn reads_the_skills_of_a_command_result() {
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,
+        "skills":[{"name":"impl-review","description":"Review"},{"name":"anthropic-skills:pdf"}]}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result.skills,
+        Some(vec![
+            SkillInfo {
+                name: "impl-review".into(),
+                description: Some("Review".into()),
+            },
+            SkillInfo {
+                name: "anthropic-skills:pdf".into(),
+                description: None,
+            },
+        ])
+    );
+    let HubToClient::CommandResult { result, .. } =
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true}}"#)
+    else {
+        panic!()
+    };
+    assert_eq!(result.skills, None);
+}
+
+#[test]
+fn reads_sidechain_and_compaction_entries() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+          {"uuid":"u1","role":"assistant","blocks":[],"isSidechain":true},
+          {"uuid":"u2","role":"system","blocks":[],"compaction":"mark"},
+          {"uuid":"u3","role":"user","blocks":[{"type":"text","text":"sum"}],"compaction":"summary","isSidechain":null},
+          {"uuid":"u4","role":"user","blocks":[]}]}"#,
+    ) else {
+        panic!()
+    };
+    let read: Vec<(bool, Option<&str>)> = entries
+        .iter()
+        .map(|e| (e.is_sidechain, e.compaction.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (true, None),
+            (false, Some("mark")),
+            (false, Some("summary")),
+            (false, None)
+        ]
+    );
 }

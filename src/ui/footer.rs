@@ -1,0 +1,415 @@
+//! The line at the bottom of the session screen, as gasho-web's `components/session-footer.tsx` draws it: the
+//! connection, the machine's memory, the session's context and the plan's limits, opening on their details.
+
+use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::usage::{
+    LimitRow, Tone, clamp_percent, footer_rows, latest_reported, limit_rows, memory_amount, memory_percent,
+    memory_tone, now_ms, relative_time, reset_label, short_tokens, tone,
+};
+use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
+
+use super::theme::*;
+use super::{Link, Live, Popover, Root};
+
+/// The blue of gasho-web's charts, for the memory in use.
+const CHART_BLUE: u32 = 0x3b82f6;
+
+fn tone_text(tone: Tone) -> u32 {
+    match tone {
+        Tone::Normal => FOREGROUND,
+        Tone::Warn => 0xfbbf24,
+        Tone::Danger => 0xf87171,
+    }
+}
+
+fn tone_bar(tone: Tone) -> gpui::Rgba {
+    match tone {
+        Tone::Normal => rgba(0xfafafa99),
+        Tone::Warn => rgb(AMBER),
+        Tone::Danger => rgb(0xef4444),
+    }
+}
+
+/// A short bar of a share.
+fn bar(percent: u32, color: gpui::Rgba) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(px(32.))
+        .h(px(4.))
+        .rounded_full()
+        .bg(rgba(0xfafafa1a))
+        .child(
+            div()
+                .h_full()
+                .w(px(32. * percent as f32 / 100.))
+                .rounded_full()
+                .bg(color),
+        )
+}
+
+fn percent_text(percent: u32, tone: Tone) -> impl IntoElement {
+    div()
+        .flex_none()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(tone_text(tone)))
+        .child(format!("{percent}%"))
+}
+
+/// The context in use, as a ring.
+fn ring(percent: u32) -> impl IntoElement {
+    let color = tone_text(tone(percent as f64));
+    // GPUI draws no arcs: the ring is a circle of the color, its share told by the number beside it.
+    div()
+        .flex_none()
+        .size(px(12.))
+        .rounded_full()
+        .border_2()
+        .border_color(rgba((color << 8) | 0x40))
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .border_t_2()
+                .border_r_2()
+                .when(percent >= 50, |b| b.border_b_2())
+                .border_color(rgb(color)),
+        )
+}
+
+pub fn render(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    popover: Option<Popover>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let now = now_ms();
+    let connected = matches!(live.link, Link::Online);
+    let memory = machine
+        .connected
+        .then(|| live.machines.memory.get(&machine.id))
+        .flatten();
+    let known = live.machines.usage.get(&machine.id);
+    let rows = limit_rows(known.and_then(|k| k.usage.as_ref()), latest_reported(machine)).unwrap_or_default();
+    let shown = footer_rows(&rows, now);
+    let item = |first: bool| {
+        div()
+            .flex_none()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .when(!first, |b| b.border_l_1().border_color(rgba(0xffffff12)))
+    };
+    let opener = |id: &'static str| {
+        div()
+            .id(id)
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px_1()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+            .when(popover == Some(Popover::Usage), |b| b.text_color(rgb(FOREGROUND)))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Usage, cx)))
+    };
+    let device = live.connected.me.name.clone();
+    div()
+        .relative()
+        .flex_none()
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .px_2()
+        .border_t_1()
+        .border_color(border())
+        .bg(rgb(BACKGROUND))
+        .text_size(px(11.5))
+        .text_color(rgb(MUTED_FG))
+        .child(
+            item(true)
+                .child(
+                    div()
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(rgb(if connected { EMERALD } else { 0xef4444 })),
+                )
+                .child(
+                    div()
+                        .max_w(px(192.))
+                        .truncate()
+                        .child(format!("{} · {device}", if connected { "接続中" } else { "再接続中…" })),
+                ),
+        )
+        .child(item(false).map(|b| {
+            match memory {
+                Some(memory) => {
+                    let percent = memory_percent(memory);
+                    let tone = memory_tone(percent);
+                    b.child(
+                        div()
+                            .max_w(px(160.))
+                            .truncate()
+                            .child(format!("{} メモリ", machine.name)),
+                    )
+                    .child(bar(
+                        percent,
+                        if tone == Tone::Normal {
+                            rgb(CHART_BLUE)
+                        } else {
+                            tone_bar(tone)
+                        },
+                    ))
+                    .child(percent_text(percent, tone))
+                    .child(memory_amount(memory))
+                }
+                None => b
+                    .child(
+                        div()
+                            .max_w(px(160.))
+                            .truncate()
+                            .child(format!("{} メモリ", machine.name)),
+                    )
+                    .child(if machine.connected {
+                        "未対応"
+                    } else {
+                        "オフライン"
+                    }),
+            }
+        }))
+        .child(div().flex_1())
+        .when_some(session.context.as_ref(), |b, context| {
+            let percent = clamp_percent(context.percent);
+            b.child(
+                item(false).child(
+                    opener("footer-context")
+                        .child(ring(percent))
+                        .child("コンテキスト")
+                        .child(percent_text(percent, tone(context.percent)))
+                        .child(format!(
+                            "{} / {}",
+                            short_tokens(context.used),
+                            short_tokens(context.size)
+                        )),
+                ),
+            )
+        })
+        .children(shown.iter().enumerate().map(|(i, row)| {
+            let percent = clamp_percent(row.percent);
+            let t = tone(row.percent);
+            item(false).child(
+                opener(if i == 0 { "footer-limit-0" } else { "footer-limit" })
+                    .child(row.short.clone())
+                    .child(bar(percent, tone_bar(t)))
+                    .child(percent_text(percent, t)),
+            )
+        }))
+        // Nothing read yet, or the first read failed: the details still open, to read again from there.
+        .when(
+            session.context.is_none() && shown.is_empty() && machine.connected && machine.can_read_usage,
+            |b| {
+                let failed = known.is_some_and(|k| k.error.is_some());
+                b.child(
+                    item(false).child(
+                        opener("footer-usage")
+                            .when(failed, |b| b.text_color(rgb(0xfbbf24)))
+                            .child(if failed {
+                                "使用量を読めません"
+                            } else {
+                                "使用量"
+                            }),
+                    ),
+                )
+            },
+        )
+        .when(popover == Some(Popover::Usage), |b| {
+            b.child(render_details(live, machine, session, &rows, now, cx))
+        })
+}
+
+fn heading(label: String, percent: Option<u32>, color: u32) -> impl IntoElement {
+    div()
+        .flex()
+        .items_baseline()
+        .justify_between()
+        .gap_3()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(div().min_w_0().truncate().child(label))
+        .children(percent.map(|p| div().flex_none().text_color(rgb(color)).child(format!("{p}%"))))
+}
+
+fn meter(percent: u32, color: gpui::Rgba) -> impl IntoElement {
+    div().w_full().h(px(6.)).rounded_full().bg(rgba(0xfafafa1a)).child(
+        div()
+            .h_full()
+            .w(gpui::relative(percent as f32 / 100.))
+            .rounded_full()
+            .bg(color),
+    )
+}
+
+fn small(text: String) -> impl IntoElement {
+    div().text_xs().text_color(rgb(MUTED_FG)).child(text)
+}
+
+fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
+    let reset = row.resets_at.filter(|at| *at <= now).is_some();
+    let percent = clamp_percent(row.percent);
+    let t = tone(row.percent);
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .when(reset, |b| b.opacity(0.6))
+        .child(heading(row.label.clone(), (!reset).then_some(percent), tone_text(t)))
+        .when(!reset, |b| b.child(meter(percent, tone_bar(t))))
+        .children(row.resets_at.map(|at| small(reset_label(at, now))))
+        .into_any_element()
+}
+
+/// The memory, the context and the limits in full, over the footer's right end.
+fn render_details(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    rows: &[LimitRow],
+    now: f64,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let memory = machine
+        .connected
+        .then(|| live.machines.memory.get(&machine.id))
+        .flatten();
+    let known = live.machines.usage.get(&machine.id);
+    let reading = known.is_some_and(|k| k.reading);
+    let read_at = known.and_then(|k| k.usage.as_ref()).map(|u| u.at);
+    let problem = if machine.connected && !machine.can_read_usage {
+        Some("この working server の gasho-daemon は古いため、モデルごとの週の上限を読めません。".to_owned())
+    } else {
+        known.and_then(|k| k.error.clone())
+    };
+    let note = if !rows.is_empty() {
+        None
+    } else if known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available) {
+        Some("この working server の Claude Code は Claude.ai のプランで使っていないので、使用量の上限はありません。")
+    } else if reading {
+        Some("使用量の上限を読んでいます…")
+    } else if problem.is_none() {
+        Some("使用量の上限は、Claude.ai のプランで使っているとき、最初の返答のあとに出ます。")
+    } else {
+        None
+    };
+    let section = |first: bool| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .when(!first, |b| b.pt_3().border_t_1().border_color(border()))
+    };
+    let mut first = true;
+    let mut take_first = || std::mem::replace(&mut first, false);
+    let memory_part = memory.map(|memory| {
+        let percent = memory_percent(memory);
+        section(take_first())
+            .child(heading(
+                format!("{} のメモリ", machine.name),
+                Some(percent),
+                tone_text(memory_tone(percent)),
+            ))
+            .child(small(memory_amount(memory)))
+    });
+    let context_part = session.context.as_ref().map(|context| {
+        let percent = clamp_percent(context.percent);
+        section(take_first())
+            .child(heading(
+                "コンテキスト".into(),
+                Some(percent),
+                tone_text(tone(context.percent)),
+            ))
+            .child(meter(percent, tone_bar(tone(context.percent))))
+            .child(small(format!(
+                "{} / {} トークン",
+                group_digits(context.used),
+                group_digits(context.size)
+            )))
+            .child(small(format!("最後の返答の時点（{}）", relative_time(context.at, now))))
+    });
+    let limits_part = section(take_first())
+        .gap_2()
+        .children(rows.iter().map(|row| render_limit(row, now)))
+        .when_some(read_at.filter(|_| !rows.is_empty()), |b, at| {
+            b.child(small(format!("Claude.ai から読んだ値（{}）", relative_time(at, now))))
+        })
+        .children(note.map(|n| small(n.to_owned())))
+        .when_some(problem, |b, problem| {
+            b.child(div().text_xs().text_color(rgb(0xfbbf24)).child(problem))
+        })
+        .when(machine.connected && machine.can_read_usage, |b| {
+            b.child(
+                div().flex().justify_end().child(
+                    div()
+                        .id("usage-reread")
+                        .px(px(10.))
+                        .py_1()
+                        .rounded(px(RADIUS_MD))
+                        .bg(rgba(0xffffff14))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .when(reading, |b| b.opacity(0.5))
+                        .when(!reading, |b| {
+                            b.cursor_pointer()
+                                .hover(|b| b.bg(rgba(0xffffff24)))
+                                .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
+                        })
+                        .child(if reading {
+                            "読んでいます…"
+                        } else {
+                            "読み直す"
+                        }),
+                ),
+            )
+        });
+    deferred(
+        div()
+            .id("usage-details")
+            .absolute()
+            .bottom(px(34.))
+            .right_2()
+            .w(px(320.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(rgb(SURFACE))
+            .shadow_lg()
+            .text_sm()
+            .text_color(rgb(FOREGROUND))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+            .children(memory_part)
+            .children(context_part)
+            .child(limits_part),
+    )
+    .with_priority(1)
+}
+
+/// "64,000".
+fn group_digits(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}

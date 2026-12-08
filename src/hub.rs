@@ -381,3 +381,9 @@ fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String, 
         .read_to_string()
         .map_err(|e| format!("答えを読めません: {e}"))
 }
+
+/// A branch's page on GitHub: each part of its name between "/" encoded, so that a "#" or a "?" in it stays in the name.
+pub fn branch_url(repo_url: &str, branch: &str) -> String {
+    let path: Vec<String> = branch.split('/').map(encode_uri_component).collect();
+    format!("{}/tree/{}", repo_url.trim_end_matches('/'), path.join("/"))
+}

@@ -1,0 +1,230 @@
+//! The numbers the session screen's footer and its usage details show, as gasho-web's `lib/plan-usage.ts` and
+//! `components/memory-meters.tsx` work them out, and the relative times of the screen.
+
+use crate::state::{MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    Warn,
+    Danger,
+}
+
+/// How a share in use is colored: from 70% a warning, from 90% a danger.
+pub fn tone(percent: f64) -> Tone {
+    if percent >= 90. {
+        Tone::Danger
+    } else if percent >= 70. {
+        Tone::Warn
+    } else {
+        Tone::Normal
+    }
+}
+
+/// A share as it is shown: whole, within 0-100.
+pub fn clamp_percent(percent: f64) -> u32 {
+    percent.floor().clamp(0., 100.) as u32
+}
+
+/// Tokens in a few characters ("64k", "1.2M").
+pub fn short_tokens(n: u64) -> String {
+    let trim = |v: f64| {
+        if v >= 100. {
+            format!("{}", v.round())
+        } else {
+            let s = format!("{v:.1}");
+            s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
+        }
+    };
+    match n {
+        1_000_000.. => format!("{}M", trim(n as f64 / 1_000_000.)),
+        1000.. => format!("{}k", trim(n as f64 / 1000.)),
+        _ => n.to_string(),
+    }
+}
+
+/// The share of the memory in use, whole, within 0-100.
+pub fn memory_percent(memory: &MachineMemory) -> u32 {
+    if memory.total <= 0. {
+        return 0;
+    }
+    (memory.used / memory.total * 100.).round().clamp(0., 100.) as u32
+}
+
+/// "17.0 / 32.0 GB".
+pub fn memory_amount(memory: &MachineMemory) -> String {
+    const GB: f64 = 1024. * 1024. * 1024.;
+    format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)
+}
+
+/// The memory's level: from 80% a caution, from 90% a warning, as gasho-web's meters color it.
+pub fn memory_tone(percent: u32) -> Tone {
+    if percent >= 90 {
+        Tone::Danger
+    } else if percent >= 80 {
+        Tone::Warn
+    } else {
+        Tone::Normal
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitKind {
+    FiveHour,
+    SevenDay,
+    SevenDaySonnet,
+    Model,
+}
+
+/// A limit of the Claude.ai plan, as the footer and the details show it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitRow {
+    pub kind: LimitKind,
+    pub label: String,
+    /// In the footer.
+    pub short: String,
+    pub percent: f64,
+    pub resets_at: Option<f64>,
+}
+
+/// The limits to show, from what was read from Claude.ai (`usage`) or what the latest reply of a session reported
+/// (`reported`), whichever is newer for the limits both have. `None` when neither tells anything.
+pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Option<Vec<LimitRow>> {
+    let usage = read.filter(|u| u.available);
+    if usage.is_none() && reported.is_none() {
+        return read.map(|_| vec![]);
+    }
+    let line = reported.filter(|r| usage.is_none_or(|u| u.at < r.at));
+    let mut rows = Vec::new();
+    let mut add = |kind, label: &str, short: &str, window: Option<PlanUsageWindow>| {
+        if let Some(w) = window {
+            rows.push(LimitRow {
+                kind,
+                label: label.into(),
+                short: short.into(),
+                percent: w.percent,
+                resets_at: w.resets_at,
+            });
+        }
+    };
+    let from_line = |w: &Option<crate::state::UsageWindow>| {
+        w.as_ref().map(|w| PlanUsageWindow {
+            percent: w.percent,
+            resets_at: (w.resets_at > 0.).then_some(w.resets_at),
+        })
+    };
+    add(
+        LimitKind::FiveHour,
+        "5時間の上限",
+        "5時間",
+        line.and_then(|l| from_line(&l.five_hour))
+            .or_else(|| usage.and_then(|u| u.five_hour.clone())),
+    );
+    add(
+        LimitKind::SevenDay,
+        "週の上限（すべてのモデル）",
+        "週",
+        line.and_then(|l| from_line(&l.seven_day))
+            .or_else(|| usage.and_then(|u| u.seven_day.clone())),
+    );
+    add(
+        LimitKind::SevenDaySonnet,
+        "週の上限（Sonnet）",
+        "Sonnet 週",
+        usage.and_then(|u| u.seven_day_sonnet.clone()),
+    );
+    for m in usage.map_or(&[][..], |u| u.models.as_slice()) {
+        add(
+            LimitKind::Model,
+            &format!("週の上限（{}）", m.name),
+            &format!("{} 週", m.name),
+            Some(PlanUsageWindow {
+                percent: m.percent,
+                resets_at: m.resets_at,
+            }),
+        );
+    }
+    Some(rows)
+}
+
+/// The limits the footer shows: all but Sonnet's week, and none whose window has been reset since.
+pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<&LimitRow> {
+    rows.iter()
+        .filter(|r| r.kind != LimitKind::SevenDaySonnet && r.resets_at.is_none_or(|at| at > now))
+        .collect()
+}
+
+/// The latest limits any session of the machine reported.
+pub fn latest_reported(machine: &MachineInfo) -> Option<&PlanLimits> {
+    machine
+        .sessions
+        .iter()
+        .filter_map(|s| s.limits.as_ref())
+        .max_by(|a, b| a.at.total_cmp(&b.at))
+}
+
+/// How long ago `at` (ms since the epoch) was, as the screen says it ("たった今", "2 分前", "3 時間前", "5 日前").
+pub fn relative_time(at: f64, now: f64) -> String {
+    let seconds = ((now - at) / 1000.).max(0.);
+    let minutes = (seconds / 60.).floor() as u64;
+    match minutes {
+        0 => "たった今".into(),
+        1..60 => format!("{minutes} 分前"),
+        60..1440 => format!("{} 時間前", minutes / 60),
+        _ => format!("{} 日前", minutes / 1440),
+    }
+}
+
+/// How long until a limit is reset ("2 時間 13 分後にリセット"), or that it has been.
+pub fn reset_label(resets_at: f64, now: f64) -> String {
+    if resets_at <= now {
+        return "リセット済み".into();
+    }
+    let minutes = ((resets_at - now) / 60_000.).round() as u64;
+    match minutes {
+        0..60 => format!("{minutes} 分後にリセット"),
+        60..1440 => format!("{} 時間 {} 分後にリセット", minutes / 60, minutes % 60),
+        _ => format!("{} 日 {} 時間後にリセット", minutes / 1440, minutes % 1440 / 60),
+    }
+}
+
+/// An ISO 8601 time in UTC or with an offset ("2026-01-02T03:04:05.678Z"), as ms since the epoch.
+pub fn parse_iso(ts: &str) -> Option<f64> {
+    let (date, rest) = ts.split_once('T')?;
+    let mut ymd = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, mo, d) = (ymd.next()??, ymd.next()??, ymd.next()??);
+    let (time, offset) = match rest.find(['Z', '+', '-']) {
+        Some(at) => (&rest[..at], &rest[at..]),
+        None => (rest, "Z"),
+    };
+    let mut hms = time.split(':');
+    let h: i64 = hms.next()?.parse().ok()?;
+    let mi: i64 = hms.next()?.parse().ok()?;
+    let s: f64 = hms.next().unwrap_or("0").parse().ok()?;
+    let offset_minutes = match offset {
+        "Z" | "" => 0,
+        o => {
+            let sign = if o.starts_with('-') { -1 } else { 1 };
+            let o = o[1..].replace(':', "");
+            let (oh, om) = o.split_at(o.len().min(2));
+            sign * (oh.parse::<i64>().ok()? * 60 + om.parse::<i64>().unwrap_or(0))
+        }
+    };
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let minutes = days * 1440 + h * 60 + mi - offset_minutes;
+    Some(minutes as f64 * 60_000. + s * 1000.)
+}
+
+/// Now, in ms since the epoch.
+pub fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_millis() as f64)
+}

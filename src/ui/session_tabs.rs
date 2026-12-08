@@ -1,0 +1,615 @@
+//! Above a session, as on gasho-web (`components/session-tabs.tsx`, `views/session.tsx`): the tabs of the sessions in
+//! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
+//! right end; then the header, which can be hidden.
+
+use gasho_gpui::hub;
+use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
+use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::worktree::shown_status;
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, deferred, div, prelude::*, px, rgb, rgba};
+
+use super::icons::icon;
+use super::input::TextInput;
+use super::theme::*;
+use super::{Detail, Live, Popover, Root};
+
+/// A round button of an icon, in the muted color that brightens under the mouse.
+pub fn icon_button(
+    id: impl Into<gpui::ElementId>,
+    name: &'static str,
+    box_px: f32,
+    icon_px: f32,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(box_px))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD))
+        .text_color(rgb(MUTED_FG))
+        .cursor_pointer()
+        .hover(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
+        .child(icon(name, icon_px, rgb(MUTED_FG)))
+}
+
+/// The color of a session's dot.
+pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
+    if !machine.connected {
+        return 0x404040;
+    }
+    match shown_status(session) {
+        SessionStatus::Busy | SessionStatus::Waiting => AMBER,
+        SessionStatus::Idle => EMERALD,
+        SessionStatus::Unknown => NEUTRAL_DOT,
+    }
+}
+
+pub fn render_tabs(
+    live: &Live,
+    detail: &Detail,
+    header_open: bool,
+    popover: Option<Popover>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let open = live.open_session();
+    let (machine, session) = match open {
+        Some((m, s)) => (Some(m), Some(s)),
+        None => (None, None),
+    };
+    // The sessions Gasho shows in the same worktree on the same machine, in the order they started.
+    let folder = session.map(|s| s.worktree.as_ref().map_or(s.cwd.clone(), |w| w.path.clone()));
+    let mut tabs: Vec<&SessionInfo> = match (machine, &folder) {
+        (Some(m), Some(folder)) => m
+            .sessions
+            .iter()
+            .filter(|s| {
+                (s.managed || Some(s.session_id.as_str()) == session.map(|o| o.session_id.as_str()))
+                    && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
+            })
+            .collect(),
+        _ => vec![],
+    };
+    tabs.sort_by(|a, b| {
+        a.started_at
+            .unwrap_or(0.)
+            .total_cmp(&b.started_at.unwrap_or(0.))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    let can_launch = machine.is_some_and(|m| m.connected && m.can_launch) && live.tab_launch.is_none();
+    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    let history_open = popover == Some(Popover::History);
+    div()
+        .flex_none()
+        .h(px(37.))
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(border())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_4()
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            icon_button("tabs-history", "history", 36., 16.)
+                                .when(!can_resume, |b| b.opacity(0.4))
+                                .when(can_resume, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
+                                }),
+                        )
+                        .when(history_open, |b| b.child(render_history(detail, cx))),
+                )
+                .child(
+                    div()
+                        .id("tabs")
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .overflow_x_scroll()
+                        .children(tabs.into_iter().filter_map(|s| {
+                            let m = machine?;
+                            Some(render_tab(m, s, s.session_id == detail.transcript.session_id, live, cx))
+                        })),
+                )
+                .child(
+                    icon_button("tabs-launch", "plus", 36., 16.)
+                        .when(!can_launch, |b| b.opacity(0.4))
+                        .when(can_launch, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
+                        }),
+                ),
+        )
+        .child(
+            div().mr_2().child(
+                icon_button(
+                    "tabs-header",
+                    if header_open {
+                        "panel-top-close"
+                    } else {
+                        "panel-top-open"
+                    },
+                    32.,
+                    16.,
+                )
+                .rounded(px(RADIUS_LG))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
+            ),
+        )
+}
+
+fn render_tab(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    active: bool,
+    live: &Live,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
+    let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
+    let closing = live.removing.is_some();
+    let can_close = session.managed && machine.connected && !closing;
+    div()
+        .id(SharedString::from(format!("tab-{}", session.session_id)))
+        .relative()
+        .flex_none()
+        .h(px(36.))
+        .max_w(px(224.))
+        .flex()
+        .items_center()
+        .text_xs()
+        .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
+        .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+        .child(
+            div()
+                .id(SharedString::from(format!("tab-open-{}", session.session_id)))
+                .h_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(px(10.))
+                .pr_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !active {
+                        this.open_session(&open_m, &open_s, cx);
+                    }
+                }))
+                .child(dot(session_dot(machine, session)))
+                .child(div().min_w_0().truncate().child(display_name(session)))
+                .when(machine.connected && !session.background.is_empty(), |b| {
+                    b.child(icon("refresh-cw", 12., rgb(0x38bdf8)))
+                }),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("tab-close-{}", session.session_id)))
+                .flex_none()
+                .mr(px(6.))
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .opacity(if can_close { 0.6 } else { 0.25 })
+                .when(can_close, |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.opacity(1.).bg(rgba(0xffffff26)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.close_tab(&close_m, &close_s, cx)))
+                })
+                .child(icon("x", 12., rgb(FOREGROUND))),
+        )
+        .when(active, |b| {
+            b.child(
+                div()
+                    .absolute()
+                    .left(px(6.))
+                    .right(px(6.))
+                    .bottom_0()
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(rgb(FOREGROUND)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The worktree's past conversations, under the history button.
+fn render_history(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let history = &detail.history;
+    let resuming = history.resuming.is_some();
+    let body = if history.reading.is_some() {
+        div()
+            .px_2()
+            .py(px(6.))
+            .text_color(rgb(MUTED_FG))
+            .child("読み込んでいます…")
+            .into_any_element()
+    } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
+        div()
+            .id("history-list")
+            .max_h(px(384.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(list.iter().map(|c| {
+                let id = c.session_id.clone();
+                let now = now_ms();
+                div()
+                    .id(SharedString::from(format!("history-{}", c.session_id)))
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .py(px(6.))
+                    .rounded(px(RADIUS_MD))
+                    .when(!resuming, |b| {
+                        b.cursor_pointer()
+                            .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
+                    })
+                    .child(
+                        div()
+                            .truncate()
+                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
+                    )
+                    .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                        "{} · {}",
+                        relative_time(c.last_activity_at, now),
+                        c.cwd
+                    )))
+            }))
+            .into_any_element()
+    } else if history.list.is_some() {
+        div()
+            .px_2()
+            .py(px(6.))
+            .text_color(rgb(MUTED_FG))
+            .child("開いていない過去の会話はありません。")
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    deferred(
+        div()
+            .id("history-popover")
+            .absolute()
+            .top(px(38.))
+            .left_0()
+            .w(px(384.))
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(rgb(SURFACE))
+            .shadow_lg()
+            .text_sm()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb(px(6.))
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child("過去の会話"),
+            )
+            .child(body)
+            .when_some(history.error.clone(), |b, error| {
+                b.child(
+                    div()
+                        .px_2()
+                        .pt(px(6.))
+                        .text_xs()
+                        .text_color(rgb(DESTRUCTIVE))
+                        .child(error),
+                )
+            }),
+    )
+    .with_priority(1)
+}
+
+pub fn render_header(
+    live: &Live,
+    detail: &Detail,
+    rename: Entity<TextInput>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let open = live.open_session();
+    let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
+    let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
+    let place = match open {
+        Some((_, s)) => format!("{machine_name} · {}", s.cwd),
+        None => machine_name,
+    };
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_6()
+        .py_3()
+        .border_b_1()
+        .border_color(border())
+        .child(
+            div()
+                .id("back-home")
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .line_height(px(16.))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
+                .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+                .child("ホーム"),
+        )
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_lg()
+                                .line_height(px(28.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(rgb(MUTED_FG))
+                                .child(place),
+                        ),
+                )
+                .when_some(open, |b, (machine, session)| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .when(session.managed && !detail.editing_name && !detail.confirm_remove, |b| {
+                                b.child(render_actions(machine, detail, cx))
+                            })
+                            .child(status_badge(machine, session)),
+                    )
+                }),
+        )
+        .when_some(open, |b, (_, session)| b.child(render_meta(session, cx)))
+        .when(open.is_some_and(|(_, s)| s.managed), |b| {
+            b.when(detail.editing_name, |b| b.child(render_rename(detail, rename, cx)))
+                .when(detail.confirm_remove, |b| b.child(render_remove(detail, cx)))
+        })
+}
+
+/// The state of the session: working and idle by their dot alone, waiting and the rest with their words.
+fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
+    if !machine.connected {
+        return div()
+            .text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child("オフライン")
+            .into_any_element();
+    }
+    let pill = |label: &'static str, color: u32| {
+        div()
+            .flex_none()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .rounded_full()
+            .bg(soft(color))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(color))
+            .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+            .child(label)
+            .into_any_element()
+    };
+    if session.hibernation.as_deref() == Some("resuming") {
+        return pill("再開中", MUTED_FG);
+    }
+    match shown_status(session) {
+        SessionStatus::Waiting => pill("確認待ち", AMBER),
+        SessionStatus::Unknown => pill("不明", MUTED_FG),
+        status => div()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .child(dot(if status == SessionStatus::Busy { AMBER } else { EMERALD }))
+            .into_any_element(),
+    }
+}
+
+/// Renaming, forking and removing a session started from Gasho.
+fn render_actions(machine: &MachineInfo, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let online = machine.connected;
+    let forking = detail.forking.is_some();
+    div()
+        .flex()
+        .items_center()
+        .child(
+            icon_button("header-rename", "pencil", 28., 14.)
+                .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx))),
+        )
+        .child(
+            icon_button("header-fork", "git-fork", 28., 14.)
+                .when(!online || forking, |b| b.opacity(0.4))
+                .when(online && !forking, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.fork(cx)))
+                }),
+        )
+        .child(
+            icon_button("header-remove", "trash-2", 28., 14.)
+                .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),
+        )
+}
+
+/// What the session is in: why it waits, its repository, branch and pull requests, when it was last used, its cost.
+fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let item = || div().flex().items_center().gap_1().flex_none();
+    let github = session.github.clone();
+    let branch = session
+        .worktree
+        .as_ref()
+        .and_then(|w| w.branch.clone())
+        .or_else(|| session.git_branch.clone());
+    let branch_url = match (&github, &branch) {
+        (Some(g), Some(b)) if !g.url.is_empty() => Some(hub::branch_url(&g.url, b)),
+        _ => None,
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_4()
+        .gap_y_1()
+        .text_xs()
+        .line_height(px(16.))
+        .text_color(rgb(MUTED_FG))
+        .when(session.status == SessionStatus::Waiting, |b| {
+            b.child(
+                div()
+                    .text_color(rgb(0xfbbf24))
+                    .child(session.waiting_for.clone().unwrap_or_else(|| "確認待ち".into())),
+            )
+        })
+        .when_some(github.clone(), |b, g| {
+            let url = g.url.clone();
+            b.child(
+                item()
+                    .id("meta-repo")
+                    .when(!url.is_empty(), |b| {
+                        b.cursor_pointer()
+                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                    })
+                    .child(format!("{}/{}", g.owner, g.name)),
+            )
+        })
+        .when_some(branch, |b, branch| {
+            b.child(
+                item()
+                    .child(icon("git-branch", 14., rgb(MUTED_FG)))
+                    .child(branch)
+                    .when_some(branch_url, |b, url| {
+                        b.child(
+                            div()
+                                .id("meta-branch-link")
+                                .size(px(20.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                                .child(icon("external-link", 12., rgb(MUTED_FG))),
+                        )
+                    }),
+            )
+        })
+        // The files of the session's folder come with 4rtofl/Gasho.GPUI's next phase: shown, not opened yet.
+        .child(
+            item()
+                .opacity(0.8)
+                .child(icon("folder-open", 14., rgb(MUTED_FG)))
+                .child("ファイル"),
+        )
+        .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
+            let url = pr.url.clone();
+            item()
+                .id(("meta-pr", i))
+                .when(!url.is_empty(), |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                })
+                .child(icon("git-pull-request", 14., rgb(MUTED_FG)))
+                .child(format!("#{}", pr.number))
+        }))
+        .when_some(session.last_activity_at, |b, at| {
+            b.child(item().child(format!("最終更新 {}", relative_time(at, now_ms()))))
+        })
+        .when_some(session.cost_usd, |b, cost| {
+            b.child(item().child(format!("費用 ${cost:.2}")))
+        })
+}
+
+fn render_rename(detail: &Detail, field: Entity<TextInput>, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let saving = detail.renaming.is_some();
+    let ready = !saving && !field.read(cx).is_composing() && !field.read(cx).text().trim().is_empty();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(field))
+        .child(
+            button("rename-save", if saving { "保存中…" } else { "保存" }, ready).when(ready, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.save_rename(cx)))
+            }),
+        )
+        .child(
+            quiet_button("rename-cancel", "キャンセル", true)
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_rename(cx))),
+        )
+}
+
+fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let removing = detail.removing.is_some();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(DESTRUCTIVE))
+                .child("このセッションを終了して一覧から削除します。よろしいですか？"),
+        )
+        .child(
+            button(
+                "remove-confirm",
+                if removing { "削除中…" } else { "本当に削除" },
+                !removing,
+            )
+            .bg(rgb(DESTRUCTIVE))
+            .when(!removing, |b| b.on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
+        )
+        .child(
+            quiet_button("remove-cancel", "キャンセル", !removing).when(!removing, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.cancel_remove(cx)))
+            }),
+        )
+}

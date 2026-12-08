@@ -16,10 +16,21 @@ use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_ho
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
-    /// Enter, the IME not composing.
+    /// Enter (in a field that sends with a modifier: Ctrl+Enter, ⌘+Enter on macOS), the IME not composing.
     Submit,
     /// Tab, or Shift+Tab with `back`.
     Tab { back: bool },
+    /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
+    Nav(Nav),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nav {
+    Up,
+    Down,
+    /// Tab or Enter: what is picked in the list.
+    Pick,
+    Close,
 }
 
 pub struct TextInput {
@@ -38,6 +49,12 @@ pub struct TextInput {
     code: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
+    /// The message box: drawn without a box of its own, a little larger.
+    prompt: bool,
+    /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
+    send_with_modifier: bool,
+    /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
+    intercept: bool,
 }
 
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
@@ -128,7 +145,22 @@ impl TextInput {
             follow_cursor: false,
             code: false,
             bare: false,
+            prompt: false,
+            send_with_modifier: false,
+            intercept: false,
         }
+    }
+
+    /// The message box of the session screen: no box of its own; Enter puts in a line break, Ctrl+Enter sends.
+    pub fn prompt(mut self) -> Self {
+        self.prompt = true;
+        self.send_with_modifier = true;
+        self
+    }
+
+    /// Whether the keys of a list over the field go to the screen.
+    pub fn set_intercept(&mut self, on: bool) {
+        self.intercept = on;
     }
 
     /// Drawn without a box of its own.
@@ -161,11 +193,27 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let shift = keystroke.modifiers.shift;
         let secondary = keystroke.modifiers.secondary();
+        let plain = !keystroke.modifiers.modified();
         let buffer = &mut self.buffer;
+        let nav = match keystroke.key.as_str() {
+            _ if !self.intercept || buffer.is_composing() => None,
+            "up" if plain => Some(Nav::Up),
+            "down" if plain => Some(Nav::Down),
+            "tab" | "enter" if plain => Some(Nav::Pick),
+            "escape" if plain => Some(Nav::Close),
+            _ => None,
+        };
+        if let Some(nav) = nav {
+            cx.emit(InputEvent::Nav(nav));
+            cx.stop_propagation();
+            return;
+        }
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if buffer.is_composing() => {}
             "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
+            "enter" if self.send_with_modifier && buffer.is_multiline() => buffer.insert("\n"),
             "enter" => cx.emit(InputEvent::Submit),
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "left" => buffer.move_left(shift),
@@ -414,8 +462,18 @@ impl Render for TextInput {
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).text_base()
             })
+            .when(self.prompt, |b| {
+                b.px(px(12.))
+                    .py(px(8.))
+                    .border_0()
+                    .bg(gpui::transparent_black())
+                    .text_size(px(15.))
+                    .line_height(px(24.))
+            })
             .when(multiline, |b| {
-                b.max_h(px(160.)).overflow_y_scroll().track_scroll(&self.scroll)
+                b.max_h(px(if self.prompt { 200. } else { 160. }))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
             })
             .child(TextElement { input: cx.entity() })
     }

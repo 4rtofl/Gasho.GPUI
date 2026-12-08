@@ -147,6 +147,11 @@ pub fn shown_status(s: &SessionInfo) -> SessionStatus {
     }
 }
 
+/// Whether removing the session stops its work or drops the inputs waiting to be sent, and so asks first.
+pub fn removal_asks(s: &SessionInfo) -> bool {
+    shown_status(s) == SessionStatus::Busy || s.status == SessionStatus::Waiting || s.pending_inputs > 0
+}
+
 /// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
 /// servers list them in when used at the same time), then the other worktrees of the registered repositories.
 pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {

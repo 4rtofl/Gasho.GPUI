@@ -291,6 +291,16 @@ fn encodes_uri_components_as_javascript_does() {
     }
 }
 
+#[test]
+fn a_branch_page_keeps_the_slashes_and_encodes_the_rest_of_the_name() {
+    let repo = "https://github.com/4rtofl/Gasho.GPUI";
+    assert_eq!(hub::branch_url(repo, "main"), format!("{repo}/tree/main"));
+    assert_eq!(
+        hub::branch_url(repo, "feat/#32 web?"),
+        format!("{repo}/tree/feat/%2332%20web%3F")
+    );
+}
+
 fn image(status: u16, content_type: &str, body: &str) -> Reply {
     Reply {
         status,
