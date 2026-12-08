@@ -609,6 +609,9 @@ pub struct SessionInfo {
     /// ms since the epoch.
     #[serde(default)]
     pub started_at: Option<f64>,
+    /// Inputs Gasho holds to type into the session once it is free.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub pending_inputs: u32,
     /// Started from Gasho, so that it takes `session.input`.
     #[serde(default)]
     pub managed: bool,

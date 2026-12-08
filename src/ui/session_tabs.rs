@@ -2,6 +2,7 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 
+use gasho_gpui::hub;
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::shown_status;
@@ -483,7 +484,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
         .and_then(|w| w.branch.clone())
         .or_else(|| session.git_branch.clone());
     let branch_url = match (&github, &branch) {
-        (Some(g), Some(b)) if !g.url.is_empty() => Some(format!("{}/tree/{b}", g.url)),
+        (Some(g), Some(b)) if !g.url.is_empty() => Some(hub::branch_url(&g.url, b)),
         _ => None,
     };
     div()

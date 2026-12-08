@@ -3,9 +3,10 @@
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
 //! effort pickers, and the line of hints under it.
 
+use gasho_gpui::model;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode, SessionInfo,
-    SessionStatus, SkillInfo,
+    AskedQuestion, BackgroundTask, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo, PlanMode,
+    SessionInfo, SessionStatus, SkillInfo,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -15,7 +16,7 @@ use super::detail::{COLUMN, View, render_markdown};
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, Root};
+use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, Root, over_limit};
 
 const AMBER_300: u32 = 0xfcd34d;
 const AMBER_400: u32 = 0xfbbf24;
@@ -934,7 +935,7 @@ fn render_hibernation(
 
 /// Whether the machine switches what `feature` names with an input: an older gasho-daemon does not tell, and does.
 fn switches(machine: &MachineInfo, feature: &str) -> bool {
-    machine.features.is_empty() || machine.features.iter().any(|f| f == feature)
+    model::supports(&machine.features, feature)
 }
 
 fn render_prompt(
@@ -948,18 +949,17 @@ fn render_prompt(
     let text = input.read(cx).text().to_owned();
     let shell = is_shell_input(&text);
     let managed = session.managed;
-    let count = text.chars().count();
     let sending = detail.sending.is_some();
     let busy = session.status == SessionStatus::Busy;
     let stop = busy && text.trim().is_empty() && managed;
-    let ready = managed && !sending && !text.trim().is_empty() && count <= MAX_INPUT && machine.connected;
+    let ready = managed && !sending && !text.trim().is_empty() && !over_limit(&text) && machine.connected;
     let claude = matches!(session.agent.as_deref(), None | Some("claude"));
     let picks = &detail.picks;
     let model_name = picks
         .model
         .as_ref()
         .and_then(|id| machine.models.iter().find(|m| m.id == *id))
-        .map(|m| m.name.clone())
+        .map(model_label)
         .or_else(|| session.model.clone());
     let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
     let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
@@ -1158,20 +1158,22 @@ fn render_prompt(
 /// The skills the "/" written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc closes.
 fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
     let active = detail.slash_active.min(skills.len().saturating_sub(1));
-    let body = if detail.skills.is_none() {
-        div()
-            .px_4()
-            .py_3()
-            .text_size(px(12.5))
-            .text_color(rgb(NEUTRAL_500))
-            .child("スキルを読み込んでいます…")
-            .into_any_element()
+    // The rows are the scroll box's own children, so that ↑↓ scroll to the one they pick.
+    let rows: Vec<AnyElement> = if detail.skills.is_none() {
+        vec![
+            div()
+                .px_3()
+                .py_2()
+                .text_size(px(12.5))
+                .text_color(rgb(NEUTRAL_500))
+                .child("スキルを読み込んでいます…")
+                .into_any_element(),
+        ]
     } else {
-        div()
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .children(skills.into_iter().enumerate().map(|(i, skill)| {
+        skills
+            .into_iter()
+            .enumerate()
+            .map(|(i, skill)| {
                 let picked = skill.clone();
                 div()
                     .id(("slash", i))
@@ -1208,12 +1210,14 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
                                 .child(description),
                         )
                     })
-            }))
-            .into_any_element()
+                    .into_any_element()
+            })
+            .collect()
     };
     deferred(
         div()
             .id("slash-list")
+            .track_scroll(&detail.slash_scroll)
             .absolute()
             .bottom_full()
             .left_0()
@@ -1227,7 +1231,10 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
             .border_1()
             .border_color(border())
             .shadow_lg()
-            .child(body),
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(rows),
     )
     .with_priority(1)
 }
@@ -1297,23 +1304,30 @@ fn render_models(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let current = detail.picks.model.clone();
+    let now = model::current(&machine.models, session.model.as_deref());
     deferred(
         picker("model-picker", cx).children(machine.models.iter().enumerate().map(|(i, m)| {
             let on = match &current {
                 Some(id) => *id == m.id,
-                None => session.model.as_ref() == Some(&m.name),
+                None => now == Some(model::Current::Model(m.id.clone())),
             };
             let id = m.id.clone();
-            let name = if m.name.is_empty() {
-                m.id.clone()
-            } else {
-                m.name.clone()
-            };
+            let name = model_label(m);
             picker_row(("model", i), name, None, on)
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_model(&id, cx)))
         })),
     )
     .with_priority(1)
+}
+
+/// A model of the picker by its name: the default with the model it is now ("既定（Sonnet 5.5）"), as on gasho-web.
+fn model_label(m: &ModelOption) -> String {
+    let name = if m.name.is_empty() { &m.id } else { &m.name };
+    if m.id == "default" {
+        format!("既定（{name}）")
+    } else {
+        name.clone()
+    }
 }
 
 fn render_efforts(
@@ -1325,7 +1339,7 @@ fn render_efforts(
     let current = detail.picks.effort.clone().or_else(|| session.effort.clone());
     let ultracode = detail.picks.ultracode.unwrap_or(session.ultracode);
     let now = session.ultracode;
-    let can_ultracode = machine.features.iter().any(|f| f == "ultracode");
+    let can_ultracode = switches(machine, "ultracode");
     deferred(
         picker("effort-picker", cx)
             .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {

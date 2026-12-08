@@ -425,3 +425,19 @@ fn a_session_working_in_the_background_shows_as_working_unless_hibernated() {
     s.status = SessionStatus::Waiting;
     assert_eq!(worktree::shown_status(&s), SessionStatus::Waiting);
 }
+
+#[test]
+fn removing_asks_first_when_it_stops_work_in_the_background_or_drops_inputs() {
+    let mut s = session("s", "/w", None);
+    assert!(!worktree::removal_asks(&s));
+    s.background = vec![Default::default()];
+    assert!(worktree::removal_asks(&s));
+    s.background.clear();
+    s.pending_inputs = 1;
+    assert!(worktree::removal_asks(&s));
+    s.pending_inputs = 0;
+    s.status = SessionStatus::Waiting;
+    assert!(worktree::removal_asks(&s));
+    s.status = SessionStatus::Busy;
+    assert!(worktree::removal_asks(&s));
+}

@@ -71,9 +71,15 @@ pub struct ShellOutput {
 pub fn group(entries: &[TranscriptEntry]) -> Vec<Item> {
     let mut results: HashMap<&str, At> = HashMap::new();
     let mut called = std::collections::HashSet::new();
+    let mut sent = std::collections::HashSet::new();
     for (e, entry) in entries.iter().enumerate() {
         for (b, block) in entry.blocks.iter().enumerate() {
             match block {
+                TranscriptBlock::ToolUse {
+                    id: Some(id),
+                    sent: Some(_),
+                    ..
+                } => _ = sent.insert(id.as_str()),
                 TranscriptBlock::ToolUse { id: Some(id), .. } => _ = called.insert(id.as_str()),
                 TranscriptBlock::ToolResult {
                     tool_use_id: Some(id), ..
@@ -140,10 +146,13 @@ pub fn group(entries: &[TranscriptEntry]) -> Vec<Item> {
                     });
                     grouper.call(Call { at, result, is_error }, entry.is_sidechain);
                 }
-                // Shown in its call's fold; the results between calls do not break their row.
+                // Shown in its call's fold; the results between calls do not break their row. Files sent show as
+                // themselves: only the error of sending them stays to see.
                 TranscriptBlock::ToolResult {
-                    tool_use_id: Some(id), ..
-                } if called.contains(id.as_str()) => {}
+                    tool_use_id: Some(id),
+                    is_error,
+                    ..
+                } if called.contains(id.as_str()) || (sent.contains(id.as_str()) && !is_error) => {}
                 TranscriptBlock::ToolResult { .. } => {
                     grouper.end_message(e, &mut message);
                     grouper.end_run();

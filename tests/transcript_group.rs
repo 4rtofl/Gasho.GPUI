@@ -154,6 +154,26 @@ fn files_claude_sent_are_shown_on_their_own_and_not_run_with_the_calls() {
 }
 
 #[test]
+fn the_error_of_sending_files_stays_under_them() {
+    let send = TranscriptBlock::ToolUse {
+        id: Some("t2".into()),
+        name: "SendUserFile".into(),
+        input: "{}".into(),
+        summary: None,
+        sent: Some(SentFiles {
+            files: vec![],
+            caption: None,
+            attach: false,
+        }),
+    };
+    let entries = [claude(vec![send]), user(vec![result("t2", true)])];
+    assert_eq!(
+        group(&entries),
+        [Item::SentFiles(at(0, 0)), Item::OrphanResult(at(1, 0))]
+    );
+}
+
+#[test]
 fn a_result_whose_call_is_not_loaded_is_shown_on_its_own() {
     let orphan = TranscriptBlock::ToolResult {
         tool_use_id: None,

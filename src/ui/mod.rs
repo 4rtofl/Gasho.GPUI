@@ -22,14 +22,15 @@ use std::time::{Duration, Instant};
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::model;
 use gasho_gpui::palette::{PaletteItem, shown, step};
+use gasho_gpui::pending;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptRole,
-    display_name,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
@@ -53,6 +54,11 @@ const FOLLOW: f32 = 120.;
 
 /// The most characters an input may have.
 pub const MAX_INPUT: usize = 20_000;
+
+/// Whether the message box holds more than can be sent: counted as written, as its counter shows it.
+pub fn over_limit(text: &str) -> bool {
+    text.chars().count() > MAX_INPUT
+}
 
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
 const USAGE_MAX_AGE_MS: u64 = 5 * 60_000;
@@ -294,6 +300,24 @@ struct History {
 pub struct Pending {
     text: String,
     state: PendingState,
+    request_id: String,
+    /// How many entries the conversation had when it was sent: it is recorded after them.
+    after: u64,
+    /// When it was typed into the session: a text Claude Code records otherwise (a slash command that only changes the
+    /// session) goes after a while, as on gasho-web.
+    sent_at: Option<Instant>,
+}
+
+/// How long a message typed into the session stays shown from here, should the conversation not show it by then.
+const SENT_GRACE: Duration = Duration::from_secs(20);
+
+/// Drops the messages the conversation now shows, and those typed into it long enough ago.
+fn settle_pending(detail: &mut Detail) {
+    let transcript = &detail.transcript;
+    detail.pending.retain(|p| {
+        !pending::recorded(&p.text, p.after, &transcript.entries, transcript.start)
+            && p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE)
+    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,7 +366,7 @@ struct Detail {
     toggled: HashSet<String>,
     /// The images Claude sent in this session, by their path on the working server.
     media: HashMap<String, MediaEntry>,
-    pending: Option<Pending>,
+    pending: Vec<Pending>,
     picks: Picks,
     /// The picks sent with the input not answered yet: they are forgotten once it is taken.
     sent_picks: Option<Picks>,
@@ -353,6 +377,7 @@ struct Detail {
     skills_request: Option<String>,
     /// The row of the "/" list Enter picks.
     slash_active: usize,
+    slash_scroll: ScrollHandle,
     /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
     slash_closed: Option<String>,
     viewer: Option<Viewer>,
@@ -406,13 +431,14 @@ impl Detail {
             scroll: ScrollHandle::new(),
             toggled: HashSet::new(),
             media: HashMap::new(),
-            pending: None,
+            pending: Vec::new(),
             picks: Picks::default(),
             sent_picks: None,
             history: History::default(),
             skills: None,
             skills_request: None,
             slash_active: 0,
+            slash_scroll: ScrollHandle::new(),
             slash_closed: None,
             viewer: None,
             forking: None,
@@ -441,8 +467,8 @@ impl Detail {
             || self.stopping.is_some()
             || self.waking.is_some()
             || self.history.resuming.is_some();
-        if self.sending.is_some() {
-            self.pending = None;
+        if let Some((request_id, _)) = &self.sending {
+            self.pending.retain(|p| p.request_id != *request_id);
         }
         self.loading = None;
         self.sending = None;
@@ -662,6 +688,7 @@ impl Live {
                         .saturating_sub(shown);
                     detail.scroll.scroll_to_top_of_item(added + 1);
                 } else {
+                    settle_pending(detail);
                     detail.scroll.scroll_to_bottom();
                 }
             }
@@ -672,17 +699,8 @@ impl Live {
             } => {
                 let at_bottom = detail.near_end();
                 if detail.transcript.apply_append(&machine, &session_id, &entries) {
-                    // What was sent has come: the bubble that stood for it goes.
-                    if detail
-                        .pending
-                        .as_ref()
-                        .is_some_and(|p| p.state != PendingState::Sending)
-                        && entries
-                            .iter()
-                            .any(|e| e.role == TranscriptRole::User && !e.is_sidechain && e.compaction.is_none())
-                    {
-                        detail.pending = None;
-                    }
+                    // What was sent has come: the bubbles that stood for it go.
+                    settle_pending(detail);
                     if at_bottom {
                         detail.scroll.scroll_to_bottom();
                     }
@@ -693,19 +711,22 @@ impl Live {
                     detail.result(&result, "");
                     let sent = detail.sent_picks.take();
                     if result.ok {
-                        if let Some(pending) = &mut detail.pending {
-                            pending.state = if result.queued {
-                                PendingState::Queued
+                        if let Some(pending) = detail.pending.iter_mut().find(|p| p.request_id == request_id) {
+                            if result.queued {
+                                pending.state = PendingState::Queued;
                             } else {
-                                PendingState::Sent
-                            };
+                                pending.state = PendingState::Sent;
+                                pending.sent_at = Some(Instant::now());
+                            }
                         }
+                        // The conversation may have shown it before this answer came.
+                        settle_pending(detail);
                         // The session now uses what was picked: the picks go, unless others were picked meanwhile.
                         if sent.as_ref() == Some(&detail.picks) {
                             detail.picks = Picks::default();
                         }
                     } else {
-                        detail.pending = None;
+                        detail.pending.retain(|p| p.request_id != request_id);
                     }
                     return result.ok.then_some(text);
                 } else if detail.skills_request.take_if(|r| *r == request_id).is_some() {
@@ -815,6 +836,8 @@ pub struct Root {
     dismissed: Option<(Popover, Instant)>,
     /// The "/" query the list's row was picked in: another one starts from the first row.
     slash_query: Option<String>,
+    /// What was written in the message box of each session (machine, session) left with it.
+    drafts: HashMap<(String, String), String>,
 }
 
 impl Root {
@@ -868,6 +891,7 @@ impl Root {
             popover: None,
             dismissed: None,
             slash_query: None,
+            drafts: HashMap::new(),
         };
         root.connect(cx);
         root
@@ -1270,14 +1294,33 @@ impl Root {
     }
 
     /// Opens the session on the right and asks for the last entries of its transcript.
+    /// Keeps what is written in the message box with the open session, for when it opens again.
+    fn keep_draft(&mut self, cx: &App) {
+        let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+        else {
+            return;
+        };
+        let text = self.inputs[INPUT].read(cx).text().to_owned();
+        if text.trim().is_empty() {
+            self.drafts.remove(&key);
+        } else {
+            self.drafts.insert(key, text);
+        }
+    }
+
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let same = self
+            .detail_ref()
+            .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+        if !same {
+            self.keep_draft(cx);
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if let Some(detail) = &live.detail
-            && detail.transcript.machine == machine
-            && detail.transcript.session_id == session_id
-        {
+        if same {
             live.launcher = None;
             live.route = Route::Session {
                 machine: machine.to_owned(),
@@ -1304,7 +1347,11 @@ impl Root {
             live.read_extras(USAGE_MAX_AGE_MS);
         }
         self.popover = None;
-        self.set_value(INPUT, "", cx);
+        let draft = self
+            .drafts
+            .remove(&(machine.to_owned(), session_id.to_owned()))
+            .unwrap_or_default();
+        self.set_value(INPUT, &draft, cx);
         self.set_value(RENAME, "", cx);
         self.sync_forms(cx);
         cx.notify();
@@ -1474,6 +1521,7 @@ impl Root {
             return;
         }
         let text = self.value(INPUT, cx);
+        let over = over_limit(self.inputs[INPUT].read(cx).text());
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1481,19 +1529,22 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
             return;
         };
-        if text.is_empty() || text.chars().count() > MAX_INPUT || !session.managed || detail.sending.is_some() {
+        if text.is_empty() || over || !session.managed || detail.sending.is_some() {
             return;
         }
         // Only what differs from what the session uses now is switched.
         let picks = &detail.picks;
-        let model = picks.model.clone().filter(|id| {
-            machine
-                .models
-                .iter()
-                .any(|m| m.id == *id && Some(&m.name) != session.model.as_ref())
-        });
-        let effort = picks.effort.clone().filter(|e| Some(e) != session.effort.as_ref());
-        let ultracode = picks.ultracode.filter(|u| *u != session.ultracode);
+        let model = picks
+            .model
+            .clone()
+            .filter(|id| model::switches(&machine.models, session.model.as_deref(), id));
+        let effort = picks
+            .effort
+            .clone()
+            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref());
+        let ultracode = picks
+            .ultracode
+            .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
         let message = ClientToHub::SessionInput {
             request_id: request_id.clone(),
             machine: detail.transcript.machine.clone(),
@@ -1510,9 +1561,12 @@ impl Root {
             match sent {
                 Ok(()) => {
                     detail.sent_picks = Some(detail.picks.clone());
-                    detail.pending = Some(Pending {
+                    detail.pending.push(Pending {
                         text: text.clone(),
                         state: PendingState::Sending,
+                        request_id: request_id.clone(),
+                        after: detail.transcript.start + detail.transcript.entries.len() as u64,
+                        sent_at: None,
                     });
                     detail.sending = Some((request_id, text));
                     detail.error = None;
@@ -1524,15 +1578,19 @@ impl Root {
         cx.notify();
     }
 
-    /// The round button of the message box: sends, or with nothing written while the session works, stops it.
-    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
-        let busy = match &self.screen {
+    /// Whether the open session is one started from Gasho and working.
+    fn open_busy(&self) -> bool {
+        match &self.screen {
             Screen::Connected(live) => live
                 .open_session()
-                .is_some_and(|(_, s)| s.status == SessionStatus::Busy),
+                .is_some_and(|(_, s)| s.managed && s.status == SessionStatus::Busy),
             _ => false,
-        };
-        if busy && self.value(INPUT, cx).is_empty() {
+        }
+    }
+
+    /// The round button of the message box: sends, or with nothing written while the session works, stops it.
+    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
+        if self.open_busy() && self.value(INPUT, cx).trim().is_empty() {
             self.interrupt(cx);
         } else {
             self.send_input(cx);
@@ -1749,14 +1807,15 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.open_session(&machine, &session_id, cx);
             return;
         }
+        self.keep_draft(cx);
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
         live.launcher = None;
         live.detail = None;
         live.route = route;
@@ -1917,6 +1976,8 @@ impl Root {
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
+            "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -2719,7 +2780,7 @@ impl Root {
         let asks = live
             .machines
             .session(machine, session_id)
-            .is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting));
+            .is_some_and(|(_, s)| worktree::removal_asks(s));
         if open || asks {
             if !open {
                 self.open_session(machine, session_id, cx);
@@ -2898,6 +2959,7 @@ impl Root {
             self.slash_query = query;
             if let Some(detail) = self.detail_mut() {
                 detail.slash_active = 0;
+                detail.slash_scroll.scroll_to_item(0);
             }
         }
         let listing = self.slash_matches(cx).is_some_and(|m| !m.is_empty());
@@ -2914,8 +2976,11 @@ impl Root {
         };
         let len = found.len();
         match nav {
-            Nav::Up if len > 0 => detail.slash_active = (detail.slash_active + len - 1) % len,
-            Nav::Down if len > 0 => detail.slash_active = (detail.slash_active + 1) % len,
+            Nav::Up | Nav::Down if len > 0 => {
+                let step = if nav == Nav::Up { len - 1 } else { 1 };
+                detail.slash_active = (detail.slash_active.min(len - 1) + step) % len;
+                detail.slash_scroll.scroll_to_item(detail.slash_active);
+            }
             Nav::Pick => {
                 let at = detail.slash_active.min(len.saturating_sub(1));
                 if let Some(skill) = found.get(at) {

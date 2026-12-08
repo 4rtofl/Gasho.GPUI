@@ -120,7 +120,7 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
                 b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
             }),
         )
-    } else if transcript.entries.is_empty() && detail.pending.is_none() {
+    } else if transcript.entries.is_empty() && detail.pending.is_empty() {
         note("まだ会話がありません")
     } else {
         div()
@@ -159,7 +159,7 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
                 })
                 .child(render_item(item, number, entries, transcript.start, now, detail, cx))
         }))
-        .children(detail.pending.as_ref().map(|p| column().child(render_pending(p))))
+        .children(detail.pending.iter().map(|p| column().child(render_pending(p))))
         .child(div().flex_none().h(px(32.)))
 }
 
@@ -240,9 +240,13 @@ fn render_item(
             }
             _ => div().into_any_element(),
         },
-        Item::Shell { entry, command, output } => {
-            shell_card(command.as_deref(), output.as_ref(), time_of(&entries[*entry], now)).into_any_element()
-        }
+        Item::Shell { entry, command, output } => shell_card(
+            format!("shell-output-{number}").into(),
+            command.as_deref(),
+            output.as_ref(),
+            time_of(&entries[*entry], now),
+        )
+        .into_any_element(),
         Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, cx),
     }
 }
@@ -361,7 +365,7 @@ fn render_pending(pending: &Pending) -> AnyElement {
     };
     if shell {
         let command = pending.text.trim_start().trim_start_matches('!').trim_start();
-        return shell_card(Some(command), None, Some(state.to_owned())).into_any_element();
+        return shell_card("shell-pending".into(), Some(command), None, Some(state.to_owned())).into_any_element();
     }
     div()
         .flex()
@@ -392,7 +396,13 @@ fn render_pending(pending: &Pending) -> AnyElement {
 }
 
 /// A command run in Claude Code's shell mode ("!") on the person's side, and what it printed under it.
-fn shell_card(command: Option<&str>, output: Option<&ShellOutput>, footer: Option<String>) -> impl IntoElement + use<> {
+/// `key` tells the card's output from that of the others, so that each keeps its own scroll.
+fn shell_card(
+    key: SharedString,
+    command: Option<&str>,
+    output: Option<&ShellOutput>,
+    footer: Option<String>,
+) -> impl IntoElement + use<> {
     let command = command.map(str::to_owned);
     let output = output.cloned();
     div().flex().justify_end().child(
@@ -430,7 +440,7 @@ fn shell_card(command: Option<&str>, output: Option<&ShellOutput>, footer: Optio
             .when_some(output, |b, output| {
                 b.child(
                     div()
-                        .id("shell-output")
+                        .id(key)
                         .max_h(px(320.))
                         .overflow_y_scroll()
                         .px(px(14.))

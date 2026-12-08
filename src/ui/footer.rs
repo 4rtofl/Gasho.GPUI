@@ -207,6 +207,24 @@ pub fn render(
                     .child(percent_text(percent, t)),
             )
         }))
+        // Nothing read yet, or the first read failed: the details still open, to read again from there.
+        .when(
+            session.context.is_none() && shown.is_empty() && machine.connected && machine.can_read_usage,
+            |b| {
+                let failed = known.is_some_and(|k| k.error.is_some());
+                b.child(
+                    item(false).child(
+                        opener("footer-usage")
+                            .when(failed, |b| b.text_color(rgb(0xfbbf24)))
+                            .child(if failed {
+                                "使用量を読めません"
+                            } else {
+                                "使用量"
+                            }),
+                    ),
+                )
+            },
+        )
         .when(popover == Some(Popover::Usage), |b| {
             b.child(render_details(live, machine, session, &rows, now, cx))
         })
