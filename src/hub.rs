@@ -1,7 +1,10 @@
 //! HTTP requests to gasho-hub, including pairing, device management and fetching session media.
 
 use std::fmt;
-use std::io::Read;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -106,6 +109,17 @@ pub fn agent() -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .into()
+}
+
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+pub fn download_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global(None)
         .build()
         .into()
 }
@@ -436,6 +450,79 @@ pub fn fetch_media_with_limit(
         return Err(too_large());
     }
     Ok(Media { mime, bytes })
+}
+
+/// Downloads the file at `path` on `machine` that `session_id` sent, through gasho-hub's `/media/` with `device`'s
+/// token and `download=1`, staging into a sibling temporary file and atomically replacing `dest` once complete.
+pub fn download_media(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    dest: &Path,
+) -> Result<u64, Error> {
+    let url = format!(
+        "{server}/media/{}/{}?path={}&download=1",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    );
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .call()
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err(Error::Unauthorized);
+    }
+    if status != 200 {
+        let why = read_body(&mut response).unwrap_or_default();
+        let why = why.trim();
+        return Err(other(if why.is_empty() {
+            format!("ファイルを取得できませんでした（{status}）")
+        } else {
+            format!("ファイルを取得できませんでした（{status}）: {}", clip(why, 200))
+        }));
+    }
+    let (mut file, tmp_path) = create_sibling_temp(dest)?;
+    let mut reader = response.body_mut().as_reader();
+    let written = match io::copy(&mut reader, &mut file).and_then(|n| file.flush().map(|()| n)) {
+        Ok(written) => written,
+        Err(e) => {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(other(format!("ファイルを保存し切れませんでした: {e}")));
+        }
+    };
+    drop(file);
+    if let Err(e) = std::fs::rename(&tmp_path, dest) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(other(format!("保存先にファイルを配置できませんでした: {e}")));
+    }
+    Ok(written)
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => return Ok((file, candidate)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(other(format!("一時ファイルを作成できませんでした: {e}"))),
+        }
+    }
+    Err(other("一時ファイルを作成できませんでした"))
 }
 
 fn clip(text: &str, max: usize) -> String {

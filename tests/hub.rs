@@ -510,3 +510,99 @@ fn refuses_media_whose_body_is_over_the_limit() {
     let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
     assert_eq!(media.bytes, b"12345");
 }
+
+#[test]
+fn downloads_a_sent_file_with_cookie_and_download_query() {
+    let server = Server::start(|_| image(200, "application/octet-stream", "hello,csv\n1,2\n"));
+    let dest = std::env::temp_dir().join(format!("gasho-gpui-download-ok-{}.csv", std::process::id()));
+    let _ = std::fs::remove_file(&dest);
+
+    let written = hub::download_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/work/out.csv",
+        &dest,
+    )
+    .unwrap();
+    assert_eq!(written, 14);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello,csv\n1,2\n");
+    let _ = std::fs::remove_file(&dest);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].route(),
+        "GET /media/m1/s1?path=%2Fwork%2Fout.csv&download=1"
+    );
+    assert_eq!(requests[0].header("cookie"), Some("gasho_device=dev1.tok1"));
+}
+
+#[test]
+fn download_media_reports_401_and_http_errors_without_creating_file() {
+    let dest = std::env::temp_dir().join(format!("gasho-gpui-download-err-{}.bin", std::process::id()));
+    let _ = std::fs::remove_file(&dest);
+
+    let server = Server::start(|_| Reply::json(401, r#"{"error":"unauthorized"}"#));
+    assert_eq!(
+        hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest),
+        Err(Error::Unauthorized)
+    );
+    assert!(!dest.exists());
+
+    let server = Server::start(|_| image(404, "text/plain; charset=utf-8", "見つかりません"));
+    match hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest) {
+        Err(Error::Other(msg)) => assert!(msg.contains("404") && msg.contains("見つかりません"), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dest.exists());
+}
+
+#[test]
+fn download_media_preserves_existing_file_when_transfer_aborts() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = stream.read(&mut buf);
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial",
+        );
+        let _ = stream.flush();
+    });
+
+    let dir = std::env::temp_dir().join(format!("gasho-gpui-download-abort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dest = dir.join("existing.bin");
+    std::fs::write(&dest, b"original-content").unwrap();
+
+    let url = format!("http://{addr}");
+    let err = hub::download_media(
+        &hub::download_agent(),
+        &url,
+        &device(),
+        "m1",
+        "s1",
+        "/work/existing.bin",
+        &dest,
+    )
+    .unwrap_err();
+    handle.join().unwrap();
+
+    assert!(matches!(err, Error::Other(_)), "{err:?}");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"original-content");
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from("existing.bin")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

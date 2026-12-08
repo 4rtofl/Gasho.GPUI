@@ -6,8 +6,8 @@ use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, Tra
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString, StyledText, div,
-    img, prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString,
+    StyledText, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::icons::icon;
@@ -22,12 +22,14 @@ use super::{
 pub const COLUMN: f32 = 768.;
 
 /// What the screen shows that the open session's state does not hold.
-pub struct View {
+pub struct View<'a> {
     pub header_open: bool,
     pub popover: Option<Popover>,
     /// The skills the "/" list shows, while it shows.
     pub slash: Option<Vec<SkillInfo>>,
     pub chat_text_size: u16,
+    pub pending: &'a [Pending],
+    pub sending: bool,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -48,10 +50,11 @@ pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
-    view: View,
+    view: View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
+    let online = open.is_some_and(|(m, _)| m.connected);
     let scale = chat_scale(view.chat_text_size);
     div()
         .flex_1()
@@ -59,6 +62,9 @@ pub fn render(
         .h_full()
         .flex()
         .flex_col()
+        .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.drop_paths(paths.paths().to_vec(), cx);
+        }))
         .child(session_tabs::render_tabs(
             live,
             detail,
@@ -75,7 +81,7 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(render_transcript(detail, scale, cx))
+                .child(render_transcript(detail, view.pending, online, scale, cx))
                 .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
         )
         .when_some(open, |b, (machine, session)| {
@@ -91,7 +97,13 @@ fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
 }
 
-fn render_transcript(detail: &Detail, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_transcript(
+    detail: &Detail,
+    pending: &[Pending],
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
     let loading_older = detail.loading == Some(Loading::Older);
     let note = |text: &'static str| {
@@ -131,7 +143,7 @@ fn render_transcript(detail: &Detail, scale: f32, cx: &Context<Root>) -> impl In
                 b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
             }),
         )
-    } else if transcript.entries.is_empty() && detail.pending.is_empty() {
+    } else if transcript.entries.is_empty() && pending.is_empty() {
         note("まだ会話がありません")
     } else {
         div()
@@ -176,12 +188,13 @@ fn render_transcript(detail: &Detail, scale: f32, cx: &Context<Root>) -> impl In
                         transcript.start,
                         now,
                         detail,
+                        online,
                         scale,
                         cx,
                     )),
             )
         }))
-        .children(detail.pending.iter().map(|p| column(render_pending(p, scale))))
+        .children(pending.iter().map(|p| column(render_pending(p, scale))))
         .child(div().flex_none().h(px(32.)))
 }
 
@@ -227,6 +240,7 @@ fn render_item(
     start: u64,
     now: f64,
     detail: &Detail,
+    online: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -239,7 +253,7 @@ fn render_item(
         }
         Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
             TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, scale, cx).into_any_element()
+                render_sent(&fold_key(number, at.block), sent, detail, online, scale, cx).into_any_element()
             }
             _ => div().into_any_element(),
         },
@@ -399,6 +413,7 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
         (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
         (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
         (PendingState::Sent, true) => "実行中…",
+        (PendingState::Sent, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
         _ => "送信中…",
     };
     if shell {
@@ -430,14 +445,41 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                 .rounded_br(px(6.))
                 .bg(bubble_ground())
                 .text_size(chat_px(14., scale))
-                .child(div().min_w_0().child(pending.text.clone()))
+                .when(!pending.text.is_empty(), |b| {
+                    b.child(div().min_w_0().child(pending.text.clone()))
+                })
+                .when(!pending.files.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .children(pending.files.iter().map(|name| {
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .max_w_full()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(RADIUS_MD))
+                                    .border_1()
+                                    .border_color(fold_border())
+                                    .bg(rgba(0xffffff0f))
+                                    .text_size(chat_px(12., scale))
+                                    .child(icon("file-text", 14., rgb(FOREGROUND)))
+                                    .child(div().min_w_0().truncate().child(name.clone()))
+                            })),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
                         .text_color(rgb(MUTED_FG))
-                        .child(div().whitespace_nowrap().child(state)),
+                        .child(div().min_w_0().text_right().child(state)),
                 ),
         )
         .into_any_element()
@@ -988,6 +1030,7 @@ fn render_sent(
     key: &str,
     sent: &SentFiles,
     detail: &Detail,
+    online: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -997,13 +1040,28 @@ fn render_sent(
         .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
         .map(|f| f.path.as_str())
         .collect();
+    let shown_images: Vec<&str> = images
+        .iter()
+        .copied()
+        .filter(|p| online || matches!(detail.media.get(*p), Some(MediaEntry::Loaded(_))))
+        .collect();
+    let unshown_images: Vec<_> = sent
+        .files
+        .iter()
+        .filter(|f| {
+            f.kind == SentFileKind::Image
+                && !sent.attach
+                && !online
+                && !matches!(detail.media.get(f.path.as_str()), Some(MediaEntry::Loaded(_)))
+        })
+        .collect();
     let others: Vec<_> = sent
         .files
         .iter()
         .filter(|f| f.kind != SentFileKind::Image || sent.attach)
         .collect();
-    // What the viewer goes through: the images read.
-    let viewable: Vec<String> = images
+    // What the viewer goes through: the images already read (accessible even if the working server disconnects later).
+    let viewable: Vec<String> = shown_images
         .iter()
         .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
         .map(|p| (*p).to_owned())
@@ -1021,29 +1079,68 @@ fn render_sent(
             cx,
         )
     };
+    let has_saveable = !others.is_empty();
+    let has_unloaded_images = !unshown_images.is_empty();
+    let mut chips: Vec<_> = others;
+    chips.extend(unshown_images);
+    let offline_note = match (has_unloaded_images, has_saveable) {
+        (true, true) => Some("working server がオフラインのため、画像の表示とファイルの保存ができません。"),
+        (true, false) => Some("working server がオフラインのため、画像を表示できません。"),
+        (false, true) => Some("working server がオフラインのため、ファイルを保存できません。"),
+        (false, false) => None,
+    };
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .when(images.len() == 1, |b| b.child(picture(0, images[0], false)))
-        .when(images.len() > 1, |b| {
+        .when(!online, |b| {
+            b.when_some(offline_note, |b, msg| {
+                b.child(
+                    div()
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(msg),
+                )
+            })
+        })
+        .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
+        .when(shown_images.len() > 1, |b| {
             b.child(
                 div()
                     .grid()
                     .grid_cols(3)
                     .gap_2()
-                    .children(images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+                    .children(shown_images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
             )
         })
-        .when(!others.is_empty(), |b| {
-            b.child(div().flex().flex_wrap().gap(px(6.)).children(others.iter().map(|file| {
-                let kind_icon = match file.kind {
-                    SentFileKind::Image => "image",
-                    SentFileKind::Video => "film",
-                    SentFileKind::File => "file-text",
-                };
-                file_chip(kind_icon, &file.path, scale)
-            })))
+        .when(!chips.is_empty(), |b| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(chips.iter().enumerate().map(|(i, file)| {
+                        let kind_icon = match file.kind {
+                            SentFileKind::Image => "image",
+                            SentFileKind::Video => "film",
+                            SentFileKind::File => "file-text",
+                        };
+                        let saving = detail
+                            .saving_file
+                            .as_ref()
+                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
+                        let can_save = online && detail.saving_file.is_none();
+                        file_chip(
+                            &format!("{key}-file-{i}"),
+                            kind_icon,
+                            &file.path,
+                            can_save,
+                            saving,
+                            scale,
+                            cx,
+                        )
+                    })),
+            )
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(
@@ -1057,12 +1154,22 @@ fn render_sent(
 }
 
 fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\']).find(|n| !n.is_empty()).unwrap_or(path)
+    gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// A file Claude sent, by its name.
-fn file_chip(kind_icon: &'static str, path: &str, scale: f32) -> impl IntoElement + use<> {
+/// A file Claude sent, by its name. Clicking it while the working server is online opens a save dialog.
+fn file_chip(
+    id: &str,
+    kind_icon: &'static str,
+    path: &str,
+    can_save: bool,
+    saving: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let target = path.to_owned();
     div()
+        .id(SharedString::from(id.to_owned()))
         .flex()
         .flex_none()
         .max_w_full()
@@ -1075,8 +1182,25 @@ fn file_chip(kind_icon: &'static str, path: &str, scale: f32) -> impl IntoElemen
         .border_color(fold_border())
         .bg(rgba(0xffffff0f))
         .text_size(chat_px(12., scale))
+        .when(can_save, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)).border_color(border_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx)))
+        })
+        .when(saving, |b| b.opacity(0.6))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
         .child(div().min_w_0().truncate().child(file_name(path).to_owned()))
+        .when(saving, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(chat_px(11., scale))
+                    .text_color(rgb(MUTED_FG))
+                    .child("保存中…"),
+            )
+        })
+        .when(can_save && !saving, |b| b.child(icon("download", 13., rgb(MUTED_FG))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1174,7 +1298,7 @@ fn render_image(
 }
 
 /// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
-pub fn render_viewer(detail: &Detail, viewer: &Viewer, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let image = match detail.media.get(&path) {
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
@@ -1225,6 +1349,19 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, cx: &Context<Root>) -> im
                         viewer.index + 1,
                         viewer.paths.len()
                     )))
+                })
+                .when(!path.is_empty() && online, |b| {
+                    let save_path = path.clone();
+                    let saving = detail.saving_file.is_some();
+                    b.child(
+                        round("viewer-download", "download")
+                            .when(saving, |b| b.opacity(0.5))
+                            .when(!saving, |b| {
+                                b.on_click(
+                                    cx.listener(move |this, _, _, cx| this.save_sent_file(save_path.clone(), cx)),
+                                )
+                            }),
+                    )
                 })
                 .child(round("viewer-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
         )

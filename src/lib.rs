@@ -1,6 +1,7 @@
 //! Gasho's native app. It is to talk to gasho-hub as the screens do (`/api/`, `/ws/client`, a device's token from pairing),
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
+pub mod attachment;
 pub mod config;
 pub mod dashboard;
 pub mod file_text;
