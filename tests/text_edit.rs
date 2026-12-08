@@ -1,0 +1,434 @@
+use gasho_gpui::text_edit::TextBuffer;
+
+fn single(text: &str) -> TextBuffer {
+    let mut buffer = TextBuffer::new(false);
+    buffer.set_text(text);
+    buffer
+}
+
+fn multi(text: &str) -> TextBuffer {
+    let mut buffer = TextBuffer::new(true);
+    buffer.set_text(text);
+    buffer
+}
+
+#[test]
+fn file_editor_preserves_indentation_in_existing_and_pasted_text() {
+    let mut buffer = TextBuffer::file();
+    buffer.set_text("\t既存の行\r\n");
+    buffer.paste("\t追加した行\r");
+    assert_eq!(buffer.text(), "\t既存の行\n\t追加した行\n");
+}
+
+// --- UTF-8 ⇔ UTF-16 ---
+
+#[test]
+fn ascii_offsets_are_the_same_in_utf8_and_utf16() {
+    let buffer = single("abc");
+    for i in 0..=3 {
+        assert_eq!(buffer.offset_to_utf16(i), i);
+        assert_eq!(buffer.offset_from_utf16(i), i);
+    }
+}
+
+#[test]
+fn japanese_takes_three_bytes_and_one_utf16_unit() {
+    let buffer = single("日本語");
+    assert_eq!(buffer.offset_to_utf16(3), 1);
+    assert_eq!(buffer.offset_to_utf16(9), 3);
+    assert_eq!(buffer.offset_from_utf16(1), 3);
+    assert_eq!(buffer.offset_from_utf16(2), 6);
+    assert_eq!(buffer.range_from_utf16(&(1..3)), 3..9);
+    assert_eq!(buffer.range_to_utf16(&(3..9)), 1..3);
+}
+
+#[test]
+fn emoji_takes_four_bytes_and_two_utf16_units() {
+    let buffer = single("a😀b");
+    assert_eq!(buffer.offset_to_utf16(1), 1);
+    assert_eq!(buffer.offset_to_utf16(5), 3);
+    assert_eq!(buffer.offset_from_utf16(3), 5);
+    assert_eq!(buffer.offset_from_utf16(4), 6);
+}
+
+#[test]
+fn every_offset_round_trips_through_utf16_on_a_char_boundary() {
+    let text = "aあ😀\nb語🎉c";
+    let buffer = multi(text);
+    let utf16_len = text.encode_utf16().count();
+    for utf16 in 0..=utf16_len + 2 {
+        let utf8 = buffer.offset_from_utf16(utf16);
+        assert!(text.is_char_boundary(utf8), "{utf16} → {utf8}");
+    }
+    for (utf8, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        let utf16 = buffer.offset_to_utf16(utf8);
+        assert_eq!(buffer.offset_from_utf16(utf16), utf8);
+    }
+}
+
+#[test]
+fn an_offset_inside_a_surrogate_pair_goes_back_to_the_emoji() {
+    let buffer = single("a😀b");
+    // 2 is between the halves of 😀.
+    assert_eq!(buffer.offset_from_utf16(2), 1);
+    // 3 is inside 😀's bytes.
+    assert_eq!(buffer.offset_to_utf16(3), 1);
+}
+
+#[test]
+fn an_offset_past_the_end_stops_at_the_end() {
+    let buffer = single("あ😀");
+    assert_eq!(buffer.offset_from_utf16(100), 7);
+    assert_eq!(buffer.offset_to_utf16(100), 3);
+    assert_eq!(buffer.range_from_utf16(&(1..100)), 3..7);
+}
+
+#[test]
+fn a_reversed_range_is_put_in_order() {
+    let buffer = single("abc");
+    let reversed = std::ops::Range { start: 2, end: 1 };
+    assert_eq!(buffer.range_from_utf16(&reversed), 1..2);
+}
+
+#[test]
+fn text_for_range_tells_the_range_it_took() {
+    let buffer = single("a😀b");
+    let (text, actual) = buffer.text_for_range(&(2..4));
+    assert_eq!(text, "😀b");
+    assert_eq!(actual, 1..4);
+}
+
+// --- editing ---
+
+#[test]
+fn typing_inserts_at_the_cursor() {
+    let mut buffer = TextBuffer::new(false);
+    buffer.replace_text_in_range(None, "a");
+    buffer.replace_text_in_range(None, "あ");
+    buffer.replace_text_in_range(None, "😀");
+    assert_eq!(buffer.text(), "aあ😀");
+    assert_eq!(buffer.cursor(), 8);
+    buffer.move_left(false);
+    buffer.replace_text_in_range(None, "b");
+    assert_eq!(buffer.text(), "aあb😀");
+}
+
+#[test]
+fn backspace_deletes_one_character_before() {
+    let mut buffer = single("aあ😀");
+    buffer.backspace();
+    assert_eq!(buffer.text(), "aあ");
+    buffer.backspace();
+    assert_eq!(buffer.text(), "a");
+    buffer.backspace();
+    buffer.backspace();
+    assert_eq!(buffer.text(), "");
+    assert_eq!(buffer.cursor(), 0);
+}
+
+#[test]
+fn delete_deletes_one_character_after() {
+    let mut buffer = single("😀あb");
+    buffer.move_home(false);
+    buffer.delete();
+    assert_eq!(buffer.text(), "あb");
+    buffer.delete();
+    assert_eq!(buffer.text(), "b");
+    buffer.move_end(false);
+    buffer.delete();
+    assert_eq!(buffer.text(), "b");
+}
+
+#[test]
+fn backspace_and_delete_take_the_selection_when_there_is_one() {
+    let mut buffer = single("abcd");
+    buffer.move_left(true);
+    buffer.move_left(true);
+    buffer.backspace();
+    assert_eq!(buffer.text(), "ab");
+    buffer.select_all();
+    buffer.delete();
+    assert_eq!(buffer.text(), "");
+}
+
+#[test]
+fn moving_steps_over_whole_characters() {
+    let mut buffer = single("a😀あ");
+    buffer.move_home(false);
+    assert_eq!(buffer.cursor(), 0);
+    buffer.move_right(false);
+    assert_eq!(buffer.cursor(), 1);
+    buffer.move_right(false);
+    assert_eq!(buffer.cursor(), 5);
+    buffer.move_right(false);
+    assert_eq!(buffer.cursor(), 8);
+    buffer.move_right(false);
+    assert_eq!(buffer.cursor(), 8);
+    buffer.move_left(false);
+    assert_eq!(buffer.cursor(), 5);
+    buffer.move_end(false);
+    assert_eq!(buffer.cursor(), 8);
+}
+
+#[test]
+fn shift_moves_extend_the_selection_both_ways() {
+    let mut buffer = single("abcd");
+    buffer.move_left(false);
+    buffer.move_left(true);
+    assert_eq!(buffer.selected_range(), 2..3);
+    assert!(buffer.selection_reversed());
+    assert_eq!(buffer.cursor(), 2);
+    buffer.move_right(true);
+    buffer.move_right(true);
+    assert_eq!(buffer.selected_range(), 3..4);
+    assert!(!buffer.selection_reversed());
+    buffer.move_home(true);
+    assert_eq!(buffer.selected_range(), 0..3);
+    assert!(buffer.selection_reversed());
+    assert_eq!(buffer.selected_text(), Some("abc"));
+}
+
+#[test]
+fn moving_without_shift_ends_the_selection_at_its_side() {
+    let mut buffer = single("abcd");
+    buffer.select_all();
+    buffer.move_left(false);
+    assert_eq!(buffer.selected_range(), 0..0);
+    buffer.select_all();
+    buffer.move_right(false);
+    assert_eq!(buffer.selected_range(), 4..4);
+}
+
+#[test]
+fn moving_to_an_offset_inside_a_character_goes_to_its_start() {
+    let mut buffer = single("a😀b");
+    buffer.move_to(3, false);
+    assert_eq!(buffer.cursor(), 1);
+    buffer.move_to(100, true);
+    assert_eq!(buffer.selected_range(), 1..6);
+}
+
+#[test]
+fn select_all_takes_everything() {
+    let mut buffer = single("あい");
+    buffer.select_all();
+    assert_eq!(buffer.selected_range(), 0..6);
+    assert_eq!(buffer.selected_text(), Some("あい"));
+}
+
+#[test]
+fn typing_replaces_the_selection() {
+    let mut buffer = single("hello");
+    buffer.move_left(true);
+    buffer.move_left(true);
+    buffer.replace_text_in_range(None, "p!");
+    assert_eq!(buffer.text(), "help!");
+    assert_eq!(buffer.selected_range(), 5..5);
+}
+
+#[test]
+fn copy_cut_and_paste() {
+    let mut buffer = single("日本語");
+    assert_eq!(buffer.selected_text(), None);
+    assert_eq!(buffer.cut(), None);
+    buffer.move_left(true);
+    assert_eq!(buffer.selected_text(), Some("語"));
+    assert_eq!(buffer.cut().as_deref(), Some("語"));
+    assert_eq!(buffer.text(), "日本");
+    buffer.move_home(false);
+    buffer.paste("語");
+    assert_eq!(buffer.text(), "語日本");
+    assert_eq!(buffer.cursor(), 3);
+}
+
+#[test]
+fn set_text_and_clear_put_the_cursor_at_the_end() {
+    let mut buffer = single("");
+    buffer.replace_and_mark_text_in_range(None, "か", None);
+    buffer.set_text("abc");
+    assert_eq!(buffer.cursor(), 3);
+    assert!(!buffer.is_composing());
+    buffer.clear();
+    assert_eq!(buffer.text(), "");
+    assert_eq!(buffer.selected_range(), 0..0);
+}
+
+#[test]
+fn replacing_a_utf16_range_replaces_those_characters() {
+    let mut buffer = single("a😀b");
+    buffer.replace_text_in_range(Some(1..3), "x");
+    assert_eq!(buffer.text(), "axb");
+    assert_eq!(buffer.cursor(), 2);
+}
+
+// --- IME ---
+
+#[test]
+fn composing_then_committing() {
+    let mut buffer = single("私は");
+    buffer.replace_and_mark_text_in_range(None, "に", None);
+    assert!(buffer.is_composing());
+    assert_eq!(buffer.marked_range(), Some(6..9));
+    buffer.replace_and_mark_text_in_range(None, "にほ", None);
+    assert_eq!(buffer.text(), "私はにほ");
+    assert_eq!(buffer.marked_range(), Some(6..12));
+    buffer.replace_and_mark_text_in_range(None, "日本", Some(0..2));
+    assert_eq!(buffer.text(), "私は日本");
+    assert_eq!(buffer.selected_range(), 6..12);
+    buffer.replace_text_in_range(None, "日本");
+    assert!(!buffer.is_composing());
+    assert_eq!(buffer.text(), "私は日本");
+    assert_eq!(buffer.cursor(), 12);
+}
+
+#[test]
+fn the_selection_in_the_composed_text_is_counted_in_utf16() {
+    let mut buffer = single("x");
+    buffer.replace_and_mark_text_in_range(None, "😀あ", Some(2..3));
+    assert_eq!(buffer.marked_range(), Some(1..8));
+    assert_eq!(buffer.selected_range(), 5..8);
+}
+
+#[test]
+fn composing_replaces_the_selection() {
+    let mut buffer = single("abc");
+    buffer.select_all();
+    buffer.replace_and_mark_text_in_range(None, "か", None);
+    assert_eq!(buffer.text(), "か");
+    assert_eq!(buffer.marked_range(), Some(0..3));
+}
+
+#[test]
+fn unmark_keeps_the_composed_text() {
+    let mut buffer = single("");
+    buffer.replace_and_mark_text_in_range(None, "かな", None);
+    buffer.unmark_text();
+    assert!(!buffer.is_composing());
+    assert_eq!(buffer.text(), "かな");
+}
+
+#[test]
+fn cancelling_the_composition_removes_its_text() {
+    let mut buffer = single("ab");
+    buffer.replace_and_mark_text_in_range(None, "かな", None);
+    buffer.replace_and_mark_text_in_range(None, "", None);
+    assert!(!buffer.is_composing());
+    assert_eq!(buffer.text(), "ab");
+    assert_eq!(buffer.cursor(), 2);
+}
+
+#[test]
+fn a_marked_utf16_range_is_replaced_on_delete_text() {
+    let mut buffer = single("ab");
+    buffer.replace_and_mark_text_in_range(None, "😀", None);
+    let marked = buffer.marked_range().map(|r| buffer.range_to_utf16(&r));
+    assert_eq!(marked, Some(2..4));
+    buffer.replace_text_in_range(marked, "");
+    assert_eq!(buffer.text(), "ab");
+    assert!(!buffer.is_composing());
+}
+
+#[test]
+fn enter_is_left_to_the_ime_while_it_composes() {
+    // TextInput sends on Enter only when `is_composing` is false.
+    let mut buffer = multi("");
+    buffer.replace_and_mark_text_in_range(None, "へんかん", None);
+    assert!(buffer.is_composing());
+    buffer.replace_text_in_range(None, "変換");
+    assert!(!buffer.is_composing());
+}
+
+// --- one line and many ---
+
+#[test]
+fn a_single_line_buffer_drops_line_breaks_and_controls() {
+    let mut buffer = single("a\r\nb\rc\nd\te");
+    assert_eq!(buffer.text(), "abcde");
+    buffer.paste("x\ny");
+    assert_eq!(buffer.text(), "abcdexy");
+    buffer.insert("\n");
+    assert_eq!(buffer.text(), "abcdexy");
+    buffer.replace_text_in_range(None, "\r\n");
+    assert_eq!(buffer.text(), "abcdexy");
+}
+
+#[test]
+fn a_multiline_buffer_keeps_line_breaks_as_newlines() {
+    let mut buffer = multi("a\r\nb\rc\nd\te\u{7}");
+    assert_eq!(buffer.text(), "a\nb\nc\nde");
+    buffer.paste("x\r\ny");
+    assert_eq!(buffer.text(), "a\nb\nc\ndex\ny");
+}
+
+#[test]
+fn shift_enter_inserts_a_newline_in_a_multiline_buffer() {
+    let mut buffer = multi("ab");
+    buffer.move_left(false);
+    buffer.insert("\n");
+    assert_eq!(buffer.text(), "a\nb");
+    assert_eq!(buffer.cursor(), 2);
+}
+
+#[test]
+fn home_and_end_go_to_the_ends_of_the_line() {
+    let mut buffer = multi("ab\ncde\nf");
+    buffer.move_left(false);
+    buffer.move_left(false);
+    buffer.move_left(false);
+    assert_eq!(buffer.cursor(), 5);
+    buffer.move_home(false);
+    assert_eq!(buffer.cursor(), 3);
+    buffer.move_end(false);
+    assert_eq!(buffer.cursor(), 6);
+    buffer.move_home(true);
+    assert_eq!(buffer.selected_text(), Some("cde"));
+}
+
+#[test]
+fn moving_and_deleting_cross_line_breaks() {
+    let mut buffer = multi("あ\nい");
+    buffer.move_home(false);
+    buffer.move_left(false);
+    assert_eq!(buffer.cursor(), 3);
+    buffer.move_right(false);
+    assert_eq!(buffer.cursor(), 4);
+    buffer.backspace();
+    assert_eq!(buffer.text(), "あい");
+    assert_eq!(buffer.cursor(), 3);
+    buffer.insert("\n");
+    buffer.move_left(false);
+    buffer.delete();
+    assert_eq!(buffer.text(), "あい");
+}
+
+// --- edges ---
+
+#[test]
+fn an_empty_buffer_does_nothing_and_does_not_panic() {
+    let mut buffer = TextBuffer::new(true);
+    buffer.move_left(true);
+    buffer.move_right(true);
+    buffer.move_home(true);
+    buffer.move_end(true);
+    buffer.backspace();
+    buffer.delete();
+    buffer.select_all();
+    assert_eq!(buffer.cut(), None);
+    buffer.unmark_text();
+    assert_eq!(buffer.offset_from_utf16(5), 0);
+    assert_eq!(buffer.offset_to_utf16(5), 0);
+    assert_eq!(buffer.text_for_range(&(0..5)), (String::new(), 0..0));
+    buffer.replace_text_in_range(Some(3..9), "a");
+    assert_eq!(buffer.text(), "a");
+    assert_eq!(buffer.selected_range(), 1..1);
+}
+
+#[test]
+fn ranges_out_of_bounds_or_inside_a_character_are_clamped() {
+    let mut buffer = single("😀😀");
+    buffer.replace_text_in_range(Some(1..3), "x");
+    assert_eq!(buffer.text(), "x😀");
+    buffer.replace_and_mark_text_in_range(Some(50..60), "か", Some(7..9));
+    assert_eq!(buffer.text(), "x😀か");
+    assert_eq!(buffer.selected_range(), 8..8);
+}

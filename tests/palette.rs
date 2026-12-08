@@ -1,0 +1,89 @@
+use gasho_gpui::palette::{PaletteItem, fold, matches, shown, step};
+
+fn item(group: &str, label: &str, description: &str) -> PaletteItem {
+    PaletteItem {
+        group: group.into(),
+        label: label.into(),
+        description: description.into(),
+    }
+}
+
+fn items() -> Vec<PaletteItem> {
+    vec![
+        item("ページ", "ホーム", ""),
+        item(
+            "worktree",
+            "feat/31-web-parity",
+            "Gasho.GPUI · /home/me/Projects/Gasho.GPUI",
+        ),
+        item("操作", "新しいセッション…", ""),
+        item("worktree", "main", "Gasho.Epic"),
+        item("セッション", "ビルド実行中セッション", "Gasho.Epic · main"),
+        item("操作", "ログアウト", ""),
+    ]
+}
+
+fn labels(query: &str) -> Vec<String> {
+    let items = items();
+    shown(&items, query)
+        .into_iter()
+        .map(|i| items[i].label.clone())
+        .collect()
+}
+
+#[test]
+fn an_empty_query_shows_everything_with_the_rows_of_a_group_together() {
+    assert_eq!(
+        labels(""),
+        [
+            "ホーム",
+            "feat/31-web-parity",
+            "main",
+            "新しいセッション…",
+            "ログアウト",
+            "ビルド実行中セッション"
+        ]
+    );
+    assert_eq!(labels("   ").len(), 6);
+}
+
+#[test]
+fn case_does_not_matter_and_spaces_around_are_ignored() {
+    assert_eq!(labels("  GASHO.gpui  "), ["feat/31-web-parity"]);
+    assert_eq!(labels("Main"), ["main", "ビルド実行中セッション"]);
+}
+
+#[test]
+fn every_word_must_match_somewhere_in_the_label_the_line_under_it_or_the_group() {
+    assert_eq!(labels("epic main"), ["main", "ビルド実行中セッション"]);
+    assert_eq!(labels("epic セッション"), ["ビルド実行中セッション"]);
+    assert_eq!(labels("worktree epic"), ["main"]);
+    assert!(labels("epic parity").is_empty());
+}
+
+#[test]
+fn japanese_and_paths_are_found() {
+    assert_eq!(labels("ホーム"), ["ホーム"]);
+    assert_eq!(labels("/home/me/projects"), ["feat/31-web-parity"]);
+    assert_eq!(labels("ログ"), ["ログアウト"]);
+}
+
+#[test]
+fn full_width_letters_and_spaces_typed_with_an_input_method_match() {
+    assert_eq!(fold("ＧＡＳＨＯ\u{3000}Ｅｐｉｃ"), "gasho epic");
+    assert_eq!(labels("ｅｐｉｃ\u{3000}ｍａｉｎ"), ["main", "ビルド実行中セッション"]);
+}
+
+#[test]
+fn nothing_matching_shows_nothing() {
+    assert!(labels("存在しない").is_empty());
+    assert!(!matches(&item("g", "a", "b"), "c"));
+}
+
+#[test]
+fn the_highlight_goes_round_at_the_ends() {
+    assert_eq!(step(0, 3, 1), 1);
+    assert_eq!(step(2, 3, 1), 0);
+    assert_eq!(step(0, 3, -1), 2);
+    assert_eq!(step(0, 0, 1), 0);
+}

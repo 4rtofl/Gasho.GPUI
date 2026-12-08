@@ -1,0 +1,1315 @@
+//! The home screen as gasho-web's `views/home.tsx` draws it: a bento grid of tiles. The sessions by state and the
+//! instructions sent lately as number tiles, the sessions as the largest tile, the notifications beside it, the tokens
+//! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
+//! and their memory. As many columns as the home's width holds, from two to five.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gasho_gpui::dashboard::{
+    self, Heatmap, MemoryLevel, Trend, compact, home_sessions, memory_meter, operation_icon, operation_text,
+    recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend, usage_total,
+    waiting_text,
+};
+use gasho_gpui::launch::ago;
+use gasho_gpui::state::{GashoNotification, MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::worktree::{basename, shown_status};
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, PathBuilder, Rgba, SharedString, canvas, div, point, prelude::*, px, rgb,
+    rgba,
+};
+
+use super::icons::icon;
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SURFACE};
+use super::{Live, Root};
+
+/// The accent of a single series (`CHART_BLUE`).
+pub const CHART_BLUE: u32 = 0x3987e5;
+/// Tailwind 4's amber-500 and emerald-500, of the state dots.
+const DOT_AMBER: u32 = 0xfe9a00;
+const DOT_EMERALD: u32 = 0x00bc7d;
+/// amber-400: a count or a text that asks for attention.
+const AMBER_TEXT: u32 = 0xffb900;
+const NEUTRAL_400: u32 = 0xa3a3a3;
+const NEUTRAL_500: u32 = 0x737373;
+const NEUTRAL_600: u32 = 0x525252;
+const NEUTRAL_800: u32 = 0x262626;
+/// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
+const METER_AMBER: u32 = 0xf59e0b;
+const METER_EMERALD: u32 = 0x10b981;
+const GAP: f32 = 16.;
+/// The home's content is at most this wide (`max-w-7xl`), with 24 around it.
+const MAX_WIDTH: f32 = 1280.;
+const PADDING: f32 = 24.;
+/// Sessions shown before "すべて表示".
+const SESSIONS_SHOWN: usize = 9;
+const OPERATIONS_SHOWN: usize = 6;
+
+/// The kinds of tokens, in the order and colors of gasho-web's validated palette.
+const TOKEN_KINDS: [(&str, u32); 4] = [
+    ("入力", 0x3987e5),
+    ("出力", 0xd95926),
+    ("キャッシュへの書き込み", 0x199e70),
+    ("キャッシュからの読み込み", 0xc98500),
+];
+
+/// The levels of the heatmap: none, then Tailwind 4's blue-900, -700, -500 and -300.
+const HEAT: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0., |d| d.as_millis() as f64)
+}
+
+/// The home's content width when the right of the window is `main` wide.
+pub fn content_width(main: f32) -> f32 {
+    main.min(MAX_WIDTH) - 2. * PADDING
+}
+
+/// The columns of the grid: as many as hold 210 each with the gaps between them, two at the least.
+fn columns(width: f32) -> u16 {
+    match width {
+        w if w < 662. => 2,
+        w if w < 888. => 3,
+        w if w < 1114. => 4,
+        _ => 5,
+    }
+}
+
+/// The columns a tile takes, by its size.
+#[derive(Clone, Copy)]
+enum Size {
+    Stat,
+    Small,
+    Medium,
+    Large,
+}
+
+fn span(size: Size, columns: u16) -> u16 {
+    match (size, columns) {
+        (Size::Stat, _) => 1,
+        (Size::Small, 2) => 2,
+        (Size::Small, _) => 1,
+        (Size::Medium, _) => 2,
+        (Size::Large, 2 | 3) => 2,
+        (Size::Large, c) => c - 1,
+    }
+}
+
+fn white(alpha: u8) -> Rgba {
+    rgba(0xffffff00 | alpha as u32)
+}
+
+fn alpha(color: u32, alpha: u8) -> Rgba {
+    rgba((color << 8) | alpha as u32)
+}
+
+pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let machines = &live.machines.list;
+    let now = now();
+    let width = content_width(main_width);
+    let columns = columns(width);
+    let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
+    let tile_width = |size: Size| {
+        let n = span(size, columns) as f32;
+        column_width * n + GAP * (n - 1.)
+    };
+    let tile_inner = |size: Size| tile_width(size) - 32.;
+    let rows = home_sessions(machines);
+    let summary = status_summary(machines);
+    let sent = sent_trend(&live.machines.operations, now);
+    let tokens = token_trend(&rows, now);
+    let unread: Vec<&GashoNotification> = live
+        .machines
+        .notifications
+        .iter()
+        .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
+        .collect();
+
+    let header = div()
+        .flex()
+        .flex_wrap()
+        .items_end()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
+                .child(div().text_sm().text_color(rgb(MUTED_FG)).child(format!(
+                    "{} 台の working server・{} セッション",
+                    machines.len(),
+                    rows.len()
+                ))),
+        )
+        .child(
+            div()
+                .id("home-launch")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px_3()
+                .py(px(6.))
+                .rounded(px(RADIUS_LG))
+                .bg(rgb(PRIMARY))
+                .text_color(rgb(PRIMARY_FG))
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(|b| b.opacity(0.9))
+                .child(icon("plus", 16., rgb(PRIMARY_FG)))
+                .child("新しいセッション")
+                .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+        );
+
+    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
+        stat_card(StatCard {
+            label,
+            icon: name,
+            value: count.count.to_string(),
+            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_TEXT),
+            period: count.names.clone(),
+            meter: Some((count.count, summary.online, color)),
+            trend: None,
+        })
+    };
+    let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
+        (
+            Size::Stat,
+            false,
+            "busy",
+            stat("作業中", "zap", &summary.busy, METER_AMBER),
+        ),
+        (
+            Size::Stat,
+            false,
+            "waiting",
+            stat("確認待ち", "hand", &summary.waiting, METER_AMBER),
+        ),
+        (
+            Size::Stat,
+            false,
+            "idle",
+            stat("待機中", "moon", &summary.idle, METER_EMERALD),
+        ),
+        (
+            Size::Stat,
+            false,
+            "sent",
+            stat_card(StatCard {
+                label: "送った指示",
+                icon: "send",
+                value: sent.total.to_string(),
+                value_color: None,
+                period: "過去24時間".into(),
+                meter: None,
+                trend: Some(&sent),
+            }),
+        ),
+    ];
+    tiles.push((
+        Size::Large,
+        false,
+        "sessions",
+        tile(Some(("layers", "セッション")))
+            .child(render_sessions(
+                &rows,
+                now,
+                tile_inner(Size::Large),
+                live.machines.received,
+                cx,
+            ))
+            .into_any_element(),
+    ));
+    tiles.push((
+        Size::Small,
+        columns >= 3,
+        "notifications",
+        tile(None)
+            .child(render_notifications(&unread, now, cx))
+            .into_any_element(),
+    ));
+    let token_steps = Trend {
+        total: tokens.total,
+        steps: tokens.steps.clone(),
+        previous: tokens.previous,
+    };
+    tiles.push((
+        Size::Small,
+        false,
+        "tokens",
+        stat_card(StatCard {
+            label: "トークン",
+            icon: "cpu",
+            value: compact(tokens.total),
+            value_color: None,
+            period: "過去24時間（サブエージェントを含む）".into(),
+            meter: None,
+            trend: Some(&token_steps),
+        }),
+    ));
+    tiles.push((
+        Size::Medium,
+        false,
+        "token-breakdown",
+        tile(Some(("cpu", "トークンの内訳（過去24時間）")))
+            .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
+            .into_any_element(),
+    ));
+    tiles.push((
+        Size::Large,
+        false,
+        "token-heatmap",
+        tile(Some(("calendar-days", "トークンのヒートマップ")))
+            .child(render_heatmap(live, now, tile_inner(Size::Large)))
+            .into_any_element(),
+    ));
+    tiles.push((
+        Size::Medium,
+        false,
+        "operations",
+        tile(Some(("circle-dot", "最近の操作")))
+            .child(render_operations(live, now, cx))
+            .into_any_element(),
+    ));
+    tiles.push((
+        Size::Small,
+        false,
+        "machines",
+        tile(Some(("server", "working server")))
+            .child(render_machines(machines, now))
+            .into_any_element(),
+    ));
+    tiles.push((
+        Size::Small,
+        false,
+        "memory",
+        tile(Some(("memory-stick", "メモリ")))
+            .child(render_memory(live))
+            .into_any_element(),
+    ));
+
+    let grid = div()
+        .grid()
+        .grid_cols(columns)
+        .gap(px(GAP))
+        .children(tiles.into_iter().map(|(size, tall, id, content)| {
+            div()
+                .id(id)
+                .relative()
+                // GPUI shapes truncated text during measurement, so give each tile its track width upfront.
+                .w(px(tile_width(size)))
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .col_span(span(size, columns))
+                .when(tall, |b| b.row_span(2))
+                .child(content)
+                .child(
+                    // The handle the tiles are moved by on gasho-web, at the middle of the top edge.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .h(px(20.))
+                                .w(px(40.))
+                                .pt(px(2.))
+                                .flex()
+                                .justify_center()
+                                .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500))),
+                        ),
+                )
+        }));
+    div().id("home").size_full().overflow_y_scroll().child(
+        div()
+            .w_full()
+            .max_w(px(MAX_WIDTH))
+            .mx_auto()
+            .p(px(PADDING))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(header)
+            .child(grid),
+    )
+}
+
+/// The surface of every tile: as the page's ground, with a shadow only.
+fn tile_surface() -> gpui::Div {
+    div()
+        // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
+        .w_full()
+        .flex_grow()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_2XL))
+        .bg(rgb(BACKGROUND))
+        .text_color(rgb(0xd4d4d4))
+        .shadow_sm()
+}
+
+/// A tile under its title, if it has one.
+fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
+    tile_surface().p_4().when_some(title, |b, (name, title)| {
+        b.child(
+            div()
+                .mb_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(0xf5f5f5))
+                .child(icon(name, 16., rgb(NEUTRAL_500)))
+                .child(title),
+        )
+    })
+}
+
+struct StatCard<'a> {
+    label: &'static str,
+    icon: &'static str,
+    value: String,
+    value_color: Option<u32>,
+    period: String,
+    /// Without a trend: `value` out of a total, in a color.
+    meter: Option<(usize, usize, u32)>,
+    trend: Option<&'a Trend>,
+}
+
+/// A number tile (EasyUI's Stat Card): its label, the number, what it counts, and a meter or the trend's sparkline.
+fn stat_card(card: StatCard) -> AnyElement {
+    let spark = card.trend.filter(|t| t.steps.len() > 1).cloned();
+    tile_surface()
+        .overflow_hidden()
+        .pt_4()
+        .when(spark.is_none(), |b| b.pb_4())
+        .child(
+            div()
+                .px_4()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .text_color(rgb(NEUTRAL_500))
+                .child(icon(card.icon, 14., rgb(NEUTRAL_500)))
+                .child(card.label),
+        )
+        .child(
+            div()
+                .mt(px(6.))
+                .px_4()
+                .text_size(px(28.))
+                .line_height(px(28.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(card.value_color.unwrap_or(0xfafafa)))
+                .child(card.value),
+        )
+        .child(
+            div()
+                .mt(px(6.))
+                .px_4()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(rgb(NEUTRAL_500))
+                .child(card.period),
+        )
+        .when_some(card.meter.filter(|_| spark.is_none()), |b, (value, total, color)| {
+            let share = if total > 0 { value as f32 / total as f32 } else { 0. };
+            b.child(
+                div().mt_auto().px_4().pt_3().child(
+                    div()
+                        .h(px(6.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(alpha(color, 0x29))
+                        .child(div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(color))),
+                ),
+            )
+        })
+        .when_some(spark, |b, trend| {
+            b.child(div().mt_auto().pt_3().h(px(64.)).child(sparkline(trend.steps)))
+        })
+        .into_any_element()
+}
+
+/// The trend as a line from a common baseline, with its latest point: 52 high, as wide as the tile.
+fn sparkline(steps: Vec<u64>) -> impl IntoElement {
+    const H: f32 = 52.;
+    const TOP: f32 = 8.;
+    const BOTTOM: f32 = 6.;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let n = steps.len();
+            let min = steps.iter().copied().min().unwrap_or(0) as f32;
+            let span = (steps.iter().copied().max().unwrap_or(1) as f32 - min).max(1.);
+            let width = f32::from(bounds.size.width);
+            let step = width / (n - 1) as f32;
+            let at = |i: usize| {
+                let y = TOP + (1. - (steps[i] as f32 - min) / span) * (H - TOP - BOTTOM);
+                point(bounds.origin.x + px(i as f32 * step), bounds.origin.y + px(y))
+            };
+            let mut line = PathBuilder::stroke(px(2.));
+            line.move_to(at(0));
+            for i in 1..n {
+                line.line_to(at(i));
+            }
+            if let Ok(path) = line.build() {
+                window.paint_path(path, rgb(CHART_BLUE));
+            }
+            // The latest point, ringed in the ground.
+            let last = at(n - 1);
+            for (r, color) in [(6., BACKGROUND), (4., CHART_BLUE)] {
+                let mut dot = PathBuilder::fill();
+                dot.move_to(point(last.x - px(r), last.y));
+                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x + px(r), last.y));
+                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x - px(r), last.y));
+                if let Ok(path) = dot.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            }
+        },
+    )
+    .w_full()
+    .h(px(H))
+}
+
+/// A state as a session card shows it: a dot, or a pill while it waits.
+fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
+    if !machine.connected {
+        return div()
+            .flex_none()
+            .whitespace_nowrap()
+            .child("オフライン")
+            .into_any_element();
+    }
+    let status = shown_status(s);
+    if s.hibernation.as_deref() == Some("resuming") {
+        return pill("再開中", NEUTRAL_400, white(0x0f));
+    }
+    match status {
+        SessionStatus::Waiting => pill("確認待ち", AMBER_TEXT, alpha(DOT_AMBER, 0x1a)),
+        SessionStatus::Busy | SessionStatus::Idle => div()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(rgb(if status == SessionStatus::Busy {
+                        DOT_AMBER
+                    } else {
+                        DOT_EMERALD
+                    })),
+            )
+            .into_any_element(),
+        SessionStatus::Unknown => pill("不明", NEUTRAL_400, white(0x0f)),
+    }
+}
+
+fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(10.))
+        .rounded_full()
+        .bg(ground)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(color))
+        .child(
+            div()
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(if color == AMBER_TEXT { DOT_AMBER } else { color })),
+        )
+        .child(label)
+        .into_any_element()
+}
+
+fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(6.))
+        .bg(ground)
+        .text_color(rgb(color))
+        .child(label.into())
+}
+
+fn effort_name(effort: &str) -> Option<&'static str> {
+    Some(match effort {
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "xHigh",
+        "max" => "Max",
+        _ => return None,
+    })
+}
+
+fn render_sessions(
+    rows: &[(&MachineInfo, &SessionInfo)],
+    now: f64,
+    width: f32,
+    received: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
+    if rows.is_empty() {
+        return div()
+            .flex_grow()
+            .min_h(px(160.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_dashed()
+            .border_color(white(0x1a))
+            .child(div().text_sm().text_color(rgb(MUTED_FG)).child(if received {
+                "Gasho から起動したセッションはまだありません。"
+            } else {
+                "一覧を待っています…"
+            }))
+            .child(
+                div()
+                    .id("home-launch-empty")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_color(white(0x1a))
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|b| b.border_color(white(0x38)))
+                    .child(icon("rocket", 16., rgb(FOREGROUND)))
+                    .child("セッションを起動する")
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+            )
+            .into_any_element();
+    }
+    let per_row = match width {
+        w if w >= 896. => 3,
+        w if w >= 512. => 2,
+        _ => 1,
+    };
+    let shown = rows.len().min(SESSIONS_SHOWN);
+    let card_width = (width - 12. * f32::from(per_row - 1)) / f32::from(per_row);
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div().grid().grid_cols(per_row).gap_3().children(
+                rows[..shown]
+                    .iter()
+                    .map(|(m, s)| session_card(m, s, now, card_width, cx)),
+            ),
+        )
+        .when(rows.len() > SESSIONS_SHOWN, |b| {
+            b.child(
+                div()
+                    .mt_3()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(format!("ほか {} 件", rows.len() - SESSIONS_SHOWN)),
+            )
+        })
+        .into_any_element()
+}
+
+fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx: &Context<Root>) -> AnyElement {
+    let waiting = machine.connected && s.status == SessionStatus::Waiting;
+    let repo = s
+        .github
+        .as_ref()
+        .map_or_else(|| basename(&s.cwd).to_owned(), |g| format!("{}/{}", g.owner, g.name));
+    let branch = s.git_branch.clone().filter(|b| !(b == "HEAD" && s.github.is_none()));
+    let place = [Some(repo), branch, Some(machine.name.clone())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
+    let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
+    let muted = rgb(MUTED_FG);
+    div()
+        .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
+        // GPUI shapes truncated text during measurement, so give it the track width from the first pass.
+        .w(px(width))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .map(|b| {
+            if waiting {
+                b.bg(alpha(METER_AMBER, 0x0f))
+                    .border_color(alpha(METER_AMBER, 0x66))
+                    .hover(|b| b.border_color(alpha(METER_AMBER, 0x99)))
+            } else {
+                b.bg(white(0x08))
+                    .border_color(white(0x0f))
+                    .hover(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+            }
+        })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine_id, &session_id, cx)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(status_badge(machine, s))
+                .child(
+                    div()
+                        .flex_none()
+                        .child(s.last_activity_at.map_or_else(|| "-".to_owned(), |at| ago(at, now))),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .child(session_label(s)),
+                )
+                .child(div().w_full().truncate().text_xs().text_color(muted).child(place)),
+        )
+        .when(waiting, |b| {
+            b.child(div().text_xs().text_color(rgb(AMBER_TEXT)).child(waiting_text(s)))
+        })
+        .child(
+            div()
+                .mt_auto()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(11.))
+                .text_color(muted)
+                .when_some(s.model.clone(), |b, model| {
+                    let model = model.trim_end_matches(" (default)").to_owned();
+                    b.child(chip(model, white(0x0f), MUTED_FG))
+                })
+                .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
+                    b.child(chip(effort, white(0x0f), MUTED_FG))
+                })
+                .when(s.ultracode, |b| {
+                    b.child(chip("Ultracode", alpha(0x8b5cf6, 0x26), 0xddd6fe))
+                })
+                .when(s.pending_inputs > 0, |b| {
+                    b.child(chip(
+                        format!("送信待ち {}", s.pending_inputs),
+                        alpha(METER_AMBER, 0x1a),
+                        0xfcd34d,
+                    ))
+                })
+                .child(div().flex_1())
+                .when_some(tokens, |b, t| b.child(format!("{} トークン", compact(t))))
+                .when_some(s.cost_usd, |b, cost| b.child(format!("${cost:.2}"))),
+        )
+        .into_any_element()
+}
+
+fn render_notifications(unread: &[&GashoNotification], now: f64, cx: &Context<Root>) -> AnyElement {
+    let header = div()
+        .px_1()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(NEUTRAL_400))
+        .child(icon("bell", 14., rgb(NEUTRAL_600)))
+        .child(format!("通知（{}）", unread.len()));
+    let body = if unread.is_empty() {
+        div()
+            .p_6()
+            .flex()
+            .justify_center()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(rgb(NEUTRAL_800))
+            .bg(rgb(SURFACE))
+            .text_xs()
+            .text_color(rgb(NEUTRAL_500))
+            .child("新しい通知はありません")
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(unread.iter().map(|n| {
+                let (icon_name, color) = match n.kind.as_str() {
+                    "done" => ("check", FOREGROUND),
+                    "permission" | "error" => ("triangle-alert", AMBER_TEXT),
+                    _ => ("message-circle-question", 0xe5e5e5),
+                };
+                let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
+                let dismiss = n.id.clone();
+                div()
+                    .id(SharedString::from(format!("notification-{}", n.id)))
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .p(px(14.))
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(rgb(NEUTRAL_800))
+                    .bg(rgb(SURFACE))
+                    .cursor_pointer()
+                    .hover(|b| b.border_color(rgb(0x404040)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_notification(&id, &machine, &session, cx)))
+                    .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(0xfafafa))
+                                            .child(n.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(NEUTRAL_500))
+                                            .child(ago(n.at, now)),
+                                    ),
+                            )
+                            .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
+                                b.child(
+                                    div()
+                                        .mt(px(2.))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(NEUTRAL_400))
+                                        .line_clamp(2)
+                                        .child(body),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("notification-read-{}", n.id)))
+                            .flex_none()
+                            .p(px(2.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .child(icon("x", 14., rgb(NEUTRAL_600)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.mark_read(vec![dismiss.clone()], cx);
+                                cx.stop_propagation();
+                            })),
+                    )
+            }))
+            .into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+/// The last day's tokens by kind (a bar of the whole, then each kind) and by session (bars from a common baseline).
+fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
+    if tokens.total == 0 {
+        return div()
+            .text_sm()
+            .text_color(rgb(MUTED_FG))
+            .child("過去24時間に使ったトークンはありません。")
+            .into_any_element();
+    }
+    let kinds = [
+        tokens.by_kind.input,
+        tokens.by_kind.output,
+        tokens.by_kind.cache_write,
+        tokens.by_kind.cache_read,
+    ];
+    let whole = div()
+        .flex()
+        .h(px(8.))
+        .gap(px(2.))
+        .rounded_full()
+        .overflow_hidden()
+        .children(
+            kinds
+                .iter()
+                .zip(TOKEN_KINDS)
+                .filter(|(n, _)| **n > 0)
+                .map(|(n, (_, color))| {
+                    div()
+                        .flex_grow()
+                        .flex_basis(px(*n as f32 / tokens.total as f32 * width))
+                        .bg(rgb(color))
+                }),
+        );
+    let legend = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .text_xs()
+        .children(kinds.iter().zip(TOKEN_KINDS).map(|(n, (name, color))| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(MUTED_FG))
+                        .child(name),
+                )
+                .child(div().text_color(rgb(FOREGROUND)).child(compact(*n)))
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex()
+                        .justify_end()
+                        .text_color(rgb(MUTED_FG))
+                        .child(share(*n, tokens.total)),
+                )
+        }));
+    let max = tokens.by_session.first().map_or(0, |t| t.total);
+    let sessions = div().flex().flex_col().gap_2().children(tokens.top(5).iter().map(|t| {
+        let fill = if max > 0 {
+            (t.total as f32 / max as f32).max(0.02)
+        } else {
+            0.
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(MUTED_FG))
+                            .child(t.label.clone()),
+                    )
+                    .child(div().flex_none().text_color(rgb(FOREGROUND)).child(compact(t.total))),
+            )
+            .child(
+                div().h(px(8.)).rounded_r(px(4.)).bg(white(0x0a)).child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(fill))
+                        .rounded_r(px(4.))
+                        .bg(rgb(CHART_BLUE)),
+                ),
+            )
+    }));
+    let kinds = div().flex().flex_col().gap_3().child(whole).child(legend).child(
+        div()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED_FG))
+            .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
+    );
+    // Side by side from 576 wide (`@xl`).
+    div()
+        .grid()
+        .grid_cols(if width >= 576. { 2 } else { 1 })
+        .gap(px(20.))
+        .child(kinds)
+        .child(sessions)
+        .into_any_element()
+}
+
+fn render_heatmap(live: &Live, now: f64, width: f32) -> AnyElement {
+    let text = |t: &'static str| div().text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
+    let Some(days) = &live.machines.token_days else {
+        return text("読み込んでいます…");
+    };
+    if days.values().all(|d| d.iter().all(|d| d.1 == 0)) {
+        return text(if live.machines.token_days_reported {
+            "まだトークンの使用量はありません。Gasho から起動したセッションで使うと、ここに日ごとの量が出ます。"
+        } else {
+            "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
+        });
+    }
+    const LABEL: f32 = 20.;
+    const CELL_GAP: f32 = 3.;
+    const MIN_CELL: f32 = 11.;
+    let inner = (width - LABEL).max(40.);
+    let columns = (((inner + CELL_GAP) / (MIN_CELL + CELL_GAP)).floor() as usize).clamp(4, 53);
+    let cell = ((inner - (columns - 1) as f32 * CELL_GAP) / columns as f32).min(16.);
+    let map: Heatmap = dashboard::heatmap(days, &token_day_of(now), columns);
+    let span = if columns >= 52 {
+        "過去1年".to_owned()
+    } else if columns >= 8 {
+        format!("過去 {} か月", (columns as f32 / 4.345).round())
+    } else {
+        format!("過去 {columns} 週間")
+    };
+    let summary = format!("{span}で {} トークン", compact(map.total));
+    let pitch = cell + CELL_GAP;
+    let months = div()
+        .relative()
+        .h(px(18.))
+        .children(map.months.iter().map(|(column, name)| {
+            div()
+                .absolute()
+                .left(px(LABEL + *column as f32 * pitch))
+                .top_0()
+                .text_size(px(11.))
+                .text_color(rgb(NEUTRAL_500))
+                .child(name.clone())
+        }));
+    let weekdays =
+        div()
+            .w(px(LABEL))
+            .flex()
+            .flex_col()
+            .gap(px(CELL_GAP))
+            .children(["", "月", "", "水", "", "金", ""].map(|d| {
+                div()
+                    .h(px(cell))
+                    .flex()
+                    .items_center()
+                    .text_size(px(10.))
+                    .text_color(rgb(NEUTRAL_500))
+                    .child(d)
+            }));
+    let grid = div().flex().gap(px(CELL_GAP)).children((0..columns).map(|column| {
+        div().flex().flex_col().gap(px(CELL_GAP)).children(
+            map.cells
+                .iter()
+                .filter(|c| c.column == column)
+                .map(|c| div().size(px(cell)).rounded(px(2.)).bg(rgb(HEAT[c.level as usize]))),
+        )
+    }));
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .mb_3()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .justify_between()
+                .gap_x_4()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xf5f5f5))
+                        .child(summary),
+                )
+                .when_some(map.best.clone(), |b, (date, value)| {
+                    b.child(div().text_size(px(12.)).text_color(rgb(NEUTRAL_500)).child(format!(
+                        "最も多い日 {} · {}",
+                        japanese_date(&date),
+                        compact(value)
+                    )))
+                }),
+        )
+        .child(months)
+        .child(div().flex().child(weekdays).child(grid))
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(11.))
+                .text_color(rgb(MUTED_FG))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
+                )
+                .child(div().flex_none().whitespace_nowrap().child("少"))
+                .children(HEAT.map(|c| div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
+                .child(div().flex_none().whitespace_nowrap().child("多")),
+        )
+        .into_any_element()
+}
+
+/// "2026-12-08" → "2026年12月8日".
+fn japanese_date(date: &str) -> String {
+    let mut parts = date.split('-').map(|p| p.trim_start_matches('0'));
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(y), Some(m), Some(d)) => format!("{y}年{m}月{d}日"),
+        _ => date.to_owned(),
+    }
+}
+
+fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
+    let items = recent_operations(&live.machines.operations, OPERATIONS_SHOWN);
+    if items.is_empty() {
+        return div()
+            .text_sm()
+            .text_color(rgb(MUTED_FG))
+            .child("まだ操作はありません。")
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .children(items.into_iter().enumerate().map(|(i, e)| {
+            let machine = live.machines.list.iter().find(|m| m.id == e.machine);
+            let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == e.session_id));
+            let place = match session {
+                Some(s) => session_label(s),
+                None if e.session_id.is_empty() || e.event == "Gasho:session.remove" => {
+                    machine.map(|m| m.name.clone()).unwrap_or_else(|| {
+                        if e.event.starts_with("Gasho:plugin.") {
+                            "プラグイン".into()
+                        } else {
+                            String::new()
+                        }
+                    })
+                }
+                None => "終了したセッション".into(),
+            };
+            let row = div()
+                .id(("operation", i))
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .px_2()
+                .py(px(6.))
+                .rounded(px(RADIUS_LG))
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .child(icon(operation_icon(&e.event).unwrap_or("send"), 14., rgb(NEUTRAL_500))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(rgb(FOREGROUND))
+                                .child(operation_text(e)),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(MUTED_FG))
+                                .child(format!("{place} · {}", ago(e.at, now))),
+                        ),
+                );
+            match (machine, session) {
+                (Some(m), Some(s)) => {
+                    let (machine_id, session_id) = (m.id.clone(), s.session_id.clone());
+                    row.cursor_pointer()
+                        .hover(|b| b.bg(white(0x0a)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine_id, &session_id, cx)))
+                        .into_any_element()
+                }
+                _ => row.into_any_element(),
+            }
+        }))
+        .into_any_element()
+}
+
+fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
+    if machines.is_empty() {
+        return div()
+            .text_sm()
+            .text_color(rgb(MUTED_FG))
+            .child("登録された working server はありません。")
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children(machines.iter().map(|m| {
+            let shown = m.sessions.iter().filter(|s| s.managed).count();
+            let facts = if m.connected {
+                format!(
+                    "接続中・セッション {shown}{}",
+                    m.daemon_version
+                        .as_ref()
+                        .map(|v| format!("・gasho-daemon {v}"))
+                        .unwrap_or_default()
+                )
+            } else {
+                format!(
+                    "オフライン・最後の接続 {}",
+                    m.last_seen.map_or_else(|| "-".to_owned(), |at| ago(at, now))
+                )
+            };
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .size(px(8.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(rgb(if m.connected { DOT_EMERALD } else { NEUTRAL_600 })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(FOREGROUND))
+                                .child(m.name.clone()),
+                        )
+                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(facts)),
+                )
+        }))
+        .into_any_element()
+}
+
+fn render_memory(live: &Live) -> AnyElement {
+    let machines = &live.machines.list;
+    if machines.is_empty() {
+        return div()
+            .text_sm()
+            .text_color(rgb(MUTED_FG))
+            .child("登録された working server はありません。")
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(machines.iter().map(|m| {
+            let name = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(FOREGROUND))
+                .child(m.name.clone());
+            let Some(memory) = live.machines.memory.get(&m.id).filter(|_| m.connected) else {
+                return div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap_2()
+                    .child(name)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(if m.connected { "未対応" } else { "オフライン" }),
+                    );
+            };
+            let meter = memory_meter(memory);
+            let (color, text): (u32, Hsla) = match meter.level {
+                MemoryLevel::Normal => (CHART_BLUE, rgb(FOREGROUND).into()),
+                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_TEXT).into()),
+                MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(name)
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_baseline()
+                                .gap(px(6.))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text)
+                                .when_some(meter.level.word(), |b, word| b.child(div().text_xs().child(word)))
+                                .child(format!("{}%", meter.percent)),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(white(0x0f))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(meter.percent as f32 / 100.))
+                                .rounded_full()
+                                .bg(rgb(color)),
+                        ),
+                )
+                .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
+        }))
+        .into_any_element()
+}

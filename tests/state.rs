@@ -1,0 +1,1715 @@
+use gasho_gpui::state::{
+    AskedOption, AskedQuestion, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation,
+    PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles,
+    SessionInfo, SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    WorktreeChanges, display_name,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+fn read(json: &str) -> HubToClient {
+    serde_json::from_str(json).unwrap()
+}
+
+fn machine(id: &str, name: &str) -> MachineInfo {
+    MachineInfo {
+        id: id.into(),
+        name: name.into(),
+        connected: true,
+        ..MachineInfo::default()
+    }
+}
+
+fn session(cwd: &str) -> SessionInfo {
+    SessionInfo {
+        session_id: "s1".into(),
+        cwd: cwd.into(),
+        status: SessionStatus::Idle,
+        ..SessionInfo::default()
+    }
+}
+
+/// A snapshot of these machines and nothing else.
+fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
+    HubToClient::Snapshot {
+        machines,
+        heartbeat: false,
+        notifications: vec![],
+        events: vec![],
+        operations: vec![],
+        memory: HashMap::new(),
+        usage: HashMap::new(),
+        server: None,
+        latest: None,
+    }
+}
+
+#[test]
+fn reads_a_snapshot_as_gasho_hub_sends_it() {
+    let message = read(
+        r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true,"lastSeen":1700000000000,
+        "daemonVersion":"0.9.0","sessions":[{"sessionId":"s1","cwd":"/home/a/web","status":"waiting",
+        "waitingFor":"permission","gitBranch":"main","rcMode":"none","prLinks":[],"lastActivityAt":1700000000000,
+        "agent":"codex","title":"Fix the build"}]}],"notifications":[],"events":[],"heartbeat":true}"#,
+    );
+    let HubToClient::Snapshot {
+        machines, heartbeat, ..
+    } = message
+    else {
+        panic!("{message:?}");
+    };
+    assert!(heartbeat);
+    assert_eq!(
+        machines[0].sessions[0],
+        SessionInfo {
+            session_id: "s1".into(),
+            agent: Some("codex".into()),
+            cwd: "/home/a/web".into(),
+            name: None,
+            title: Some("Fix the build".into()),
+            status: SessionStatus::Waiting,
+            waiting_for: Some("permission".into()),
+            git_branch: Some("main".into()),
+            last_activity_at: Some(1_700_000_000_000.0),
+            ..SessionInfo::default()
+        }
+    );
+}
+
+#[test]
+fn reads_an_empty_snapshot_from_an_older_hub_without_heartbeat() {
+    assert_eq!(read(r#"{"type":"snapshot","machines":[]}"#), snapshot(vec![]));
+}
+
+#[test]
+fn reads_a_machine_without_sessions_and_a_session_without_optional_fields() {
+    let HubToClient::Machine { machine } =
+        read(r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":false}}"#)
+    else {
+        panic!()
+    };
+    assert!(machine.sessions.is_empty() && !machine.connected);
+    let session: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
+    assert_eq!(session.status, SessionStatus::Unknown);
+    assert_eq!(session.agent, None);
+}
+
+#[test]
+fn reads_machine_removed_and_pong() {
+    assert_eq!(
+        read(r#"{"type":"machine.removed","id":"m1"}"#),
+        HubToClient::MachineRemoved { id: "m1".into() }
+    );
+    assert_eq!(read(r#"{"type":"pong"}"#), HubToClient::Pong);
+}
+
+#[test]
+fn an_unknown_type_is_unrecognized() {
+    assert_eq!(
+        read(r#"{"type":"future.message","anything":[1,2]}"#),
+        HubToClient::Unrecognized
+    );
+    assert_eq!(read(r#"{"type":"plugins","plugins":[]}"#), HubToClient::Unrecognized);
+}
+
+#[test]
+fn every_status_is_read_and_an_unknown_one_is_unknown() {
+    for (json, status) in [
+        ("busy", SessionStatus::Busy),
+        ("waiting", SessionStatus::Waiting),
+        ("idle", SessionStatus::Idle),
+        ("unknown", SessionStatus::Unknown),
+        ("future_state", SessionStatus::Unknown),
+    ] {
+        let read: SessionStatus = serde_json::from_str(&format!("\"{json}\"")).unwrap();
+        assert_eq!(read, status, "{json}");
+    }
+}
+
+#[test]
+fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
+    let mut machines = Machines::default();
+    assert!(!machines.received);
+    machines.apply(&HubToClient::Machine {
+        machine: machine("old", "old"),
+    });
+    machines.apply(&snapshot(vec![
+        machine("m1", "first"),
+        machine("m2", "b"),
+        machine("m1", "second"),
+    ]));
+    assert!(machines.received);
+    assert_eq!(machines.list, vec![machine("m1", "second"), machine("m2", "b")]);
+
+    machines.apply(&snapshot(vec![]));
+    assert!(machines.list.is_empty() && machines.received);
+}
+
+#[test]
+fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(&HubToClient::Machine {
+        machine: machine("m1", "renamed"),
+    });
+    machines.apply(&HubToClient::Machine {
+        machine: machine("m3", "c"),
+    });
+    assert_eq!(
+        machines.list,
+        vec![machine("m1", "renamed"), machine("m2", "b"), machine("m3", "c")]
+    );
+}
+
+#[test]
+fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
+    assert_eq!(machines.list, vec![machine("m2", "b")]);
+    let before = machines.clone();
+    machines.apply(&HubToClient::MachineRemoved { id: "none".into() });
+    machines.apply(&HubToClient::Pong);
+    machines.apply(&HubToClient::Unrecognized);
+    assert_eq!(machines, before);
+}
+
+#[test]
+fn a_session_is_named_by_name_then_title_then_its_folder() {
+    let mut s = session("/home/a/web");
+    s.name = Some("mine".into());
+    s.title = Some("Fix the build".into());
+    assert_eq!(display_name(&s), "mine");
+    s.name = Some("  ".into());
+    assert_eq!(display_name(&s), "Fix the build");
+    s.title = Some(String::new());
+    assert_eq!(display_name(&s), "web");
+}
+
+#[test]
+fn the_folder_is_read_from_unix_and_windows_paths() {
+    for (cwd, name) in [
+        ("/home/a/web", "web"),
+        ("/home/a/web/", "web"),
+        ("C:\\Users\\a\\api", "api"),
+        ("C:\\Users\\a\\api\\", "api"),
+        ("relative", "relative"),
+    ] {
+        assert_eq!(display_name(&session(cwd)), name, "{cwd}");
+    }
+}
+
+#[test]
+fn a_session_with_no_folder_name_falls_back_to_its_cwd_or_id() {
+    assert_eq!(display_name(&session("/")), "/");
+    assert_eq!(display_name(&session("")), "s1");
+}
+
+fn sent(message: &ClientToHub) -> Value {
+    serde_json::to_value(message).unwrap()
+}
+
+#[test]
+fn writes_update_and_default_commands() {
+    for (command, expected) in [
+        (ClientToHub::LatestCheck, json!({"type":"latest.check"})),
+        (
+            ClientToHub::HubUpdate {
+                request_id: "r".into(),
+                version: "1.2.0".into(),
+            },
+            json!({"type":"hub.update","requestId":"r","version":"1.2.0"}),
+        ),
+        (
+            ClientToHub::DaemonUpdate {
+                request_id: "r".into(),
+                machine: "m1".into(),
+                version: "1.3.0".into(),
+            },
+            json!({"type":"daemon.update","requestId":"r","machine":"m1","version":"1.3.0"}),
+        ),
+        (
+            ClientToHub::DefaultAgentSet {
+                request_id: "r".into(),
+                agent: "claude".into(),
+            },
+            json!({"type":"defaultAgent.set","requestId":"r","agent":"claude"}),
+        ),
+        (
+            ClientToHub::DefaultEffortSet {
+                request_id: "r".into(),
+                effort: Some("xhigh".into()),
+            },
+            json!({"type":"defaultEffort.set","requestId":"r","effort":"xhigh"}),
+        ),
+        (
+            ClientToHub::DefaultEffortSet {
+                request_id: "r".into(),
+                effort: None,
+            },
+            json!({"type":"defaultEffort.set","requestId":"r"}),
+        ),
+        (
+            ClientToHub::DefaultModelSet {
+                request_id: "r".into(),
+                model: Some("opus".into()),
+            },
+            json!({"type":"defaultModel.set","requestId":"r","model":"opus"}),
+        ),
+        (
+            ClientToHub::DefaultModelSet {
+                request_id: "r".into(),
+                model: None,
+            },
+            json!({"type":"defaultModel.set","requestId":"r"}),
+        ),
+    ] {
+        assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
+fn retains_server_default_and_update_information() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true,"claudeSubscriptionType":"pro",
+        "daemonVersion":"1.1.0","update":{"canUpdate":true,"installed":["1.0.0","1.1.0"],"previous":"1.0.0",
+        "progress":{"version":"1.2.0","step":"wait","at":100},"trialMs":30000}}],
+        "server":{"version":"1.0.0","update":{"canUpdate":false,"reason":"手動で更新",
+        "command":"gasho-hub service install"}}}"#,
+    ));
+    let server = machines.server.as_ref().unwrap();
+    let update = server.update.as_ref().unwrap();
+    assert!(!update.can_update);
+    assert_eq!(update.command.as_deref(), Some("gasho-hub service install"));
+    let machine = &machines.list[0];
+    assert_eq!(machine.claude_subscription_type.as_deref(), Some("pro"));
+    let update = machine.update.as_ref().unwrap();
+    assert!(update.can_update);
+    assert_eq!(update.installed, ["1.0.0", "1.1.0"]);
+    assert_eq!(update.previous.as_deref(), Some("1.0.0"));
+    assert_eq!(update.trial_ms, Some(30_000.0));
+    let progress = update.progress.as_ref().unwrap();
+    assert_eq!(
+        (progress.version.as_str(), progress.step.as_str(), progress.at),
+        ("1.2.0", "wait", 100.0)
+    );
+
+    machines.apply(&read(
+        r#"{"type":"server","server":{"version":"1.2.0","defaultAgent":"codex","defaultEffort":"xhigh",
+        "defaultModel":"opus","update":{"canUpdate":true,"failed":{"version":"1.3.0","error":"failed","at":1000},
+        "rolledBack":{"from":"1.2.1","to":"1.2.0","at":2000}}}}"#,
+    ));
+    let server = machines.server.as_ref().unwrap();
+    assert_eq!(server.default_agent.as_deref(), Some("codex"));
+    assert_eq!(server.default_effort.as_deref(), Some("xhigh"));
+    assert_eq!(server.default_model.as_deref(), Some("opus"));
+    let update = server.update.as_ref().unwrap();
+    assert_eq!(update.failed.as_ref().unwrap().error, "failed");
+    assert_eq!(update.rolled_back.as_ref().unwrap().to, "1.2.0");
+}
+
+#[test]
+fn transcript_get_leaves_before_out_unless_given() {
+    let mut get = ClientToHub::TranscriptGet {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        before: None,
+        limit: 50,
+    };
+    assert_eq!(
+        sent(&get),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","limit":50})
+    );
+    if let ClientToHub::TranscriptGet { before, .. } = &mut get {
+        *before = Some(120);
+    }
+    assert_eq!(
+        sent(&get),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","before":120,"limit":50})
+    );
+}
+
+#[test]
+fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
+    assert_eq!(
+        sent(&ClientToHub::SessionInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            text: "hello".into(),
+            model: None,
+            effort: None,
+            ultracode: None,
+            files: None,
+        }),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
+    );
+    for (decision, json) in [
+        (PermissionDecision::Allow, "allow"),
+        (PermissionDecision::Always, "always"),
+        (PermissionDecision::Deny, "deny"),
+    ] {
+        assert_eq!(
+            sent(&ClientToHub::PermissionAnswer {
+                request_id: "r2".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                permission_id: "p1".into(),
+                decision,
+                answers: None,
+                mode: None,
+                message: None,
+            }),
+            json!({"type":"permission.answer","requestId":"r2","machine":"m1","sessionId":"s1",
+                "permissionId":"p1","decision":json})
+        );
+    }
+}
+
+fn entry(uuid: &str, text: &str) -> TranscriptEntry {
+    TranscriptEntry {
+        uuid: uuid.into(),
+        ts: None,
+        role: TranscriptRole::User,
+        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+        interrupted: false,
+        is_sidechain: false,
+        compaction: None,
+    }
+}
+
+fn uuids(transcript: &Transcript) -> Vec<&str> {
+    transcript.entries.iter().map(|e| e.uuid.as_str()).collect()
+}
+
+#[test]
+fn reads_a_transcript_page_with_every_block() {
+    let message = read(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","requestId":"x","start":10,"total":12,
+        "entries":[
+          {"uuid":"u1","ts":"2026-01-01T00:00:00Z","role":"user","blocks":[{"type":"text","text":"hi"}],"isSidechain":false},
+          {"uuid":"u2","role":"assistant","blocks":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls","sent":{"files":[]}},
+            {"type":"tool_result","toolUseId":"t1","content":"no such file","isError":true},
+            {"type":"image"},
+            {"type":"thinking","thinking":"..."}],"interrupted":true}]}"#,
+    );
+    let HubToClient::TranscriptPage {
+        machine,
+        session_id,
+        entries,
+        start,
+        total,
+        error,
+    } = message
+    else {
+        panic!("{message:?}");
+    };
+    assert_eq!(
+        (machine.as_str(), session_id.as_str(), start, total, error),
+        ("m1", "s1", 10, 12, None)
+    );
+    assert_eq!(entries[0], {
+        let mut e = entry("u1", "hi");
+        e.ts = Some("2026-01-01T00:00:00Z".into());
+        e
+    });
+    assert_eq!(entries[1].role, TranscriptRole::Assistant);
+    assert!(entries[1].interrupted);
+    assert_eq!(
+        entries[1].blocks,
+        vec![
+            TranscriptBlock::ToolUse {
+                id: Some("t1".into()),
+                name: "Bash".into(),
+                input: "{}".into(),
+                summary: Some("ls".into()),
+                sent: Some(SentFiles {
+                    files: vec![],
+                    caption: None,
+                    attach: false,
+                }),
+            },
+            TranscriptBlock::ToolResult {
+                tool_use_id: Some("t1".into()),
+                content: "no such file".into(),
+                is_error: true,
+            },
+            TranscriptBlock::Image,
+            TranscriptBlock::Unrecognized,
+        ]
+    );
+}
+
+#[test]
+fn reads_a_transcript_page_with_an_error() {
+    assert_eq!(
+        read(r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","error":"no transcript"}"#),
+        HubToClient::TranscriptPage {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            entries: vec![],
+            start: 0,
+            total: 0,
+            error: Some("no transcript".into()),
+        }
+    );
+}
+
+#[test]
+fn an_unknown_role_is_unknown_and_reads_the_rest() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+        {"uuid":"u1","role":"tool","blocks":[{"type":"text","text":"x"}]},{"uuid":"u2"}]}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(entries[0].role, TranscriptRole::Unknown);
+    assert_eq!(entries[0].blocks, vec![TranscriptBlock::Text { text: "x".into() }]);
+    assert_eq!(entries[1].role, TranscriptRole::Unknown);
+    assert!(entries[1].blocks.is_empty());
+}
+
+#[test]
+fn reads_command_results() {
+    assert_eq!(
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,"queued":true}}"#),
+        HubToClient::CommandResult {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            result: CommandResult {
+                ok: true,
+                error: None,
+                queued: true,
+                ..CommandResult::default()
+            },
+        }
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":false,"error":"not managed","warning":"w"}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: false,
+            error: Some("not managed".into()),
+            warning: Some("w".into()),
+            ..CommandResult::default()
+        }
+    );
+}
+
+#[test]
+fn reads_managed_and_permission_requests_of_a_session() {
+    let session: SessionInfo = serde_json::from_str(
+        r#"{"sessionId":"s1","cwd":"/a","managed":true,"permissionRequests":[
+        {"id":"p1","toolName":"Bash","input":"{\"command\":\"npm test\"}","summary":"npm test","at":1700000000000,
+         "always":"Bash(npm test:*)","caption":"x"},
+        {"id":"p2","toolName":"Edit","input":"{}"}]}"#,
+    )
+    .unwrap();
+    assert!(session.managed);
+    assert_eq!(
+        session.permission_requests,
+        vec![
+            PermissionRequestInfo {
+                id: "p1".into(),
+                tool_name: "Bash".into(),
+                input: r#"{"command":"npm test"}"#.into(),
+                summary: Some("npm test".into()),
+                at: Some(1_700_000_000_000.0),
+                always: Some("Bash(npm test:*)".into()),
+                questions: None,
+                plan: None,
+                answer_as_message: false,
+            },
+            PermissionRequestInfo {
+                id: "p2".into(),
+                tool_name: "Edit".into(),
+                input: "{}".into(),
+                summary: None,
+                at: None,
+                always: None,
+                questions: None,
+                plan: None,
+                answer_as_message: false,
+            },
+        ]
+    );
+    let empty: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a","permissionRequests":[]}"#).unwrap();
+    let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
+    for session in [empty, absent] {
+        assert!(!session.managed && session.permission_requests.is_empty());
+    }
+}
+
+#[test]
+fn the_first_page_replaces_the_entries_without_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    assert!(t.apply_page(
+        "m1",
+        "s1",
+        &[entry("a", "1"), entry("b", "2"), entry("a", "again")],
+        40,
+        42,
+        None,
+        false
+    ));
+    assert_eq!(uuids(&t), ["a", "b"]);
+    assert_eq!((t.start, t.total, t.loaded), (40, 42, true));
+    assert_eq!(t.entries[0], entry("a", "1"));
+    t.apply_page("m1", "s1", &[entry("c", "3")], 42, 43, None, false);
+    assert_eq!(uuids(&t), ["c"]);
+}
+
+#[test]
+fn entries_appended_before_the_first_page_stay_after_it() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_append("m1", "s1", &[entry("b", "2"), entry("new", "x")]);
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 0, 2, None, false);
+    assert_eq!(uuids(&t), ["a", "b", "new"]);
+    assert_eq!((t.start, t.total), (0, 3));
+}
+
+#[test]
+fn entries_without_a_uuid_are_never_taken_for_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page(
+        "m1",
+        "s1",
+        &[entry("", "1"), entry("", "2"), entry("c", "3")],
+        2,
+        5,
+        None,
+        false,
+    );
+    assert_eq!(t.entries.len(), 3);
+    t.apply_page("m1", "s1", &[entry("", "0"), entry("c", "3")], 0, 5, None, true);
+    assert_eq!(uuids(&t), ["", "", "", "c"]);
+    t.apply_append("m1", "s1", &[entry("", "4"), entry("", "5")]);
+    assert_eq!(t.entries.len(), 6);
+    assert_eq!(t.entries[5], entry("", "5"));
+    assert_eq!(t.total, 7);
+}
+
+#[test]
+fn reads_the_questions_of_a_permission_request() {
+    let request: PermissionRequestInfo = serde_json::from_str(
+        r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","questions":[{"question":"Which?","options":[]}]}"#,
+    )
+    .unwrap();
+    let questions = request.questions.unwrap();
+    assert_eq!(
+        (questions[0].question.as_str(), questions[0].options.len()),
+        ("Which?", 0)
+    );
+}
+
+#[test]
+fn an_older_page_goes_before_without_duplicates() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("c", "3"), entry("d", "4")], 2, 4, None, false);
+    t.apply_page(
+        "m1",
+        "s1",
+        &[entry("a", "1"), entry("b", "2"), entry("b", "2"), entry("c", "3")],
+        0,
+        4,
+        None,
+        true,
+    );
+    assert_eq!(uuids(&t), ["a", "b", "c", "d"]);
+    assert_eq!((t.start, t.total), (0, 4));
+}
+
+#[test]
+fn appended_entries_go_at_the_end_once() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 8, 10, None, false);
+    assert!(t.apply_append("m1", "s1", &[entry("b", "2"), entry("c", "3"), entry("c", "3")]));
+    assert_eq!(uuids(&t), ["a", "b", "c"]);
+    assert_eq!(t.total, 11);
+}
+
+#[test]
+fn pages_and_appends_of_another_machine_or_session_are_ignored() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 1, None, false);
+    let before = t.clone();
+    assert!(!t.apply_page("m2", "s1", &[entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_page("m1", "s2", &[entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_append("m2", "s1", &[entry("x", "x")]));
+    assert!(!t.apply_append("m1", "s2", &[entry("x", "x")]));
+    assert_eq!(t, before);
+}
+
+#[test]
+fn a_page_with_an_error_keeps_the_entries() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 5, 7, None, false);
+    assert!(t.apply_page("m1", "s1", &[], 0, 0, Some("gone"), true));
+    assert_eq!(uuids(&t), ["a", "b"]);
+    assert_eq!((t.start, t.total), (5, 7));
+    assert_eq!(t.error.as_deref(), Some("gone"));
+    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 7, None, true);
+    assert_eq!(t.error, None);
+}
+
+#[test]
+fn finds_a_session_by_machine_and_id() {
+    let mut machines = Machines::default();
+    let mut m = machine("m1", "desk");
+    m.sessions.push(session("/a"));
+    machines.apply(&snapshot(vec![m]));
+    assert!(machines.session("m1", "s1").is_some());
+    assert!(machines.session("m1", "s2").is_none());
+    assert!(machines.session("m2", "s1").is_none());
+}
+
+#[test]
+fn reads_what_a_machine_can_launch_and_resume() {
+    let full: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"canLaunch":true,"folders":["/a","/b"],"canResume":true,
+        "canEnd":true,"folderRepos":[]}"#,
+    )
+    .unwrap();
+    assert!(full.can_launch && full.can_resume);
+    assert_eq!(full.folders, vec!["/a", "/b"]);
+    let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
+    let null: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"canLaunch":null,"folders":null,"canResume":null}"#,
+    )
+    .unwrap();
+    for read in [absent, null] {
+        assert_eq!(read, machine("m1", "desk"));
+    }
+}
+
+#[test]
+fn reads_questions_plans_and_answers_as_a_message() {
+    let request: PermissionRequestInfo = serde_json::from_str(
+        r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","answerAsMessage":true,"questions":[
+        {"question":"Which auth?","header":"Auth","multiSelect":true,"options":[
+          {"label":"OAuth","description":"Sign in with a provider","preview":"GET /login"},
+          {"label":"Password"}]},
+        {"question":"Ship?","options":null}]}"#,
+    )
+    .unwrap();
+    assert!(request.answer_as_message);
+    assert_eq!(request.plan, None);
+    assert_eq!(
+        request.questions,
+        Some(vec![
+            AskedQuestion {
+                question: "Which auth?".into(),
+                header: Some("Auth".into()),
+                options: vec![
+                    AskedOption {
+                        label: "OAuth".into(),
+                        description: Some("Sign in with a provider".into()),
+                        preview: Some("GET /login".into()),
+                    },
+                    AskedOption {
+                        label: "Password".into(),
+                        description: None,
+                        preview: None,
+                    },
+                ],
+                multi_select: true,
+            },
+            AskedQuestion {
+                question: "Ship?".into(),
+                header: None,
+                options: vec![],
+                multi_select: false,
+            },
+        ])
+    );
+
+    let plan: PermissionRequestInfo = serde_json::from_str(
+        r##"{"id":"p2","toolName":"ExitPlanMode","input":"{}","plan":"# Plan\n1. Do it","questions":null,
+        "answerAsMessage":null}"##,
+    )
+    .unwrap();
+    assert_eq!(plan.plan.as_deref(), Some("# Plan\n1. Do it"));
+    assert_eq!(plan.questions, None);
+    assert!(!plan.answer_as_message);
+}
+
+#[test]
+fn reads_the_results_of_launch_and_history() {
+    let HubToClient::CommandResult { result, .. } =
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,"sessionId":"s9"}}"#)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: true,
+            session_id: Some("s9".into()),
+            ..CommandResult::default()
+        }
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":false,"error":"trust",
+        "needsTrust":true,"trustWarnings":["allows Bash(rm:*)"]}}"#,
+    ) else {
+        panic!()
+    };
+    assert!(result.needs_trust);
+    assert_eq!(result.trust_warnings, vec!["allows Bash(rm:*)"]);
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r3","machine":"m1","result":{"ok":true,"history":[
+        {"sessionId":"c1","title":"Fix login","cwd":"/a","lastActivityAt":1700000000000},
+        {"sessionId":"c2","cwd":"/a/b","lastActivityAt":1690000000000.5}]}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result.history,
+        Some(vec![
+            PastConversation {
+                session_id: "c1".into(),
+                title: Some("Fix login".into()),
+                cwd: "/a".into(),
+                last_activity_at: 1_700_000_000_000.0,
+            },
+            PastConversation {
+                session_id: "c2".into(),
+                title: None,
+                cwd: "/a/b".into(),
+                last_activity_at: 1_690_000_000_000.5,
+            },
+        ])
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r4","machine":"m1","result":{"ok":true,"needsTrust":null,
+        "trustWarnings":null,"history":null}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result,
+        CommandResult {
+            ok: true,
+            ..CommandResult::default()
+        }
+    );
+}
+
+#[test]
+fn session_commands_are_written_as_the_protocol_has_them() {
+    let launch = |name: Option<&str>, trust: Option<bool>| ClientToHub::SessionLaunch {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        cwd: "/a".into(),
+        name: name.map(Into::into),
+        trust,
+    };
+    assert_eq!(
+        sent(&launch(None, None)),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a"})
+    );
+    assert_eq!(
+        sent(&launch(Some("web"), Some(true))),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","name":"web","trust":true})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionInterrupt {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.interrupt","requestId":"r2","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionRename {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: "new".into(),
+        }),
+        json!({"type":"session.rename","requestId":"r3","machine":"m1","sessionId":"s1","name":"new"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionRemove {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.remove","requestId":"r4","machine":"m1","sessionId":"s1"})
+    );
+    let history = |subfolders| ClientToHub::SessionHistory {
+        request_id: "r5".into(),
+        machine: "m1".into(),
+        cwd: "/a".into(),
+        subfolders,
+    };
+    assert_eq!(
+        sent(&history(None)),
+        json!({"type":"session.history","requestId":"r5","machine":"m1","cwd":"/a"})
+    );
+    assert_eq!(
+        sent(&history(Some(true))),
+        json!({"type":"session.history","requestId":"r5","machine":"m1","cwd":"/a","subfolders":true})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionResume {
+            request_id: "r6".into(),
+            machine: "m1".into(),
+            session_id: "c1".into(),
+        }),
+        json!({"type":"session.resume","requestId":"r6","machine":"m1","sessionId":"c1"})
+    );
+}
+
+#[test]
+fn permission_answer_carries_answers_a_mode_or_a_message() {
+    let answer = |decision, answers, mode, message| ClientToHub::PermissionAnswer {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        permission_id: "p1".into(),
+        decision,
+        answers,
+        mode,
+        message,
+    };
+    let base = json!({"type":"permission.answer","requestId":"r1","machine":"m1","sessionId":"s1","permissionId":"p1"});
+    let with = |extra: Value| {
+        let mut all = base.clone();
+        all.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        all
+    };
+    assert_eq!(
+        sent(&answer(
+            PermissionDecision::Allow,
+            Some(vec![
+                QuestionAnswer {
+                    picked: vec![0, 2],
+                    text: None,
+                },
+                QuestionAnswer {
+                    picked: vec![],
+                    text: Some("other".into()),
+                },
+            ]),
+            None,
+            None,
+        )),
+        with(json!({"decision":"allow","answers":[{"picked":[0,2]},{"picked":[],"text":"other"}]}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Allow, None, Some(PlanMode::Auto), None)),
+        with(json!({"decision":"allow","mode":"auto"}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Allow, None, Some(PlanMode::Default), None)),
+        with(json!({"decision":"allow","mode":"default"}))
+    );
+    assert_eq!(
+        sent(&answer(
+            PermissionDecision::Deny,
+            None,
+            None,
+            Some("split step 2".into())
+        )),
+        with(json!({"decision":"deny","message":"split step 2"}))
+    );
+    assert_eq!(
+        sent(&answer(PermissionDecision::Deny, None, None, None)),
+        with(json!({"decision":"deny"}))
+    );
+}
+
+#[test]
+fn reads_the_warning_of_a_result_and_a_blank_or_null_one_as_none() {
+    let result = |json: &str| match read(&format!(
+        r#"{{"type":"command.result","requestId":"r1","machine":"m1","result":{json}}}"#
+    )) {
+        HubToClient::CommandResult { result, .. } => result,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        result(r#"{"ok":true,"sessionId":"s1","warning":"the model could not be switched"}"#),
+        CommandResult {
+            ok: true,
+            session_id: Some("s1".into()),
+            warning: Some("the model could not be switched".into()),
+            ..CommandResult::default()
+        }
+    );
+    for none in [
+        r#"{"ok":true}"#,
+        r#"{"ok":true,"warning":null}"#,
+        r#"{"ok":true,"warning":"  "}"#,
+    ] {
+        assert_eq!(result(none).warning, None, "{none}");
+    }
+}
+
+fn tool_use(json: &str) -> TranscriptBlock {
+    serde_json::from_str(json).unwrap()
+}
+
+fn sent_of(block: TranscriptBlock) -> Option<SentFiles> {
+    match block {
+        TranscriptBlock::ToolUse { sent, .. } => sent,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reads_the_files_a_send_user_file_call_sent() {
+    let sent = sent_of(tool_use(
+        r#"{"type":"tool_use","id":"t1","name":"SendUserFile","input":"{}","sent":{
+          "files":[{"path":"/a/shot.png","kind":"image"},{"path":"/a/demo.mp4","kind":"video"},
+                   {"path":"/a/notes.txt","kind":"file"},{"path":"/a/x.bin","kind":"hologram"},{"path":"rel"}],
+          "caption":"見てください","attach":true}}"#,
+    ));
+    assert_eq!(
+        sent,
+        Some(SentFiles {
+            files: vec![
+                SentFile {
+                    path: "/a/shot.png".into(),
+                    kind: SentFileKind::Image
+                },
+                SentFile {
+                    path: "/a/demo.mp4".into(),
+                    kind: SentFileKind::Video
+                },
+                SentFile {
+                    path: "/a/notes.txt".into(),
+                    kind: SentFileKind::File
+                },
+                // A kind a newer gasho-daemon gives, and none, are files.
+                SentFile {
+                    path: "/a/x.bin".into(),
+                    kind: SentFileKind::File
+                },
+                SentFile {
+                    path: "rel".into(),
+                    kind: SentFileKind::File
+                },
+            ],
+            caption: Some("見てください".into()),
+            attach: true,
+        })
+    );
+}
+
+#[test]
+fn reads_sent_files_without_caption_and_attach() {
+    let sent = sent_of(tool_use(
+        r#"{"type":"tool_use","name":"SendUserFile","sent":{"files":[{"path":"/a.png","kind":"image"}]}}"#,
+    ))
+    .unwrap();
+    assert_eq!((sent.caption, sent.attach, sent.files.len()), (None, false, 1));
+    let empty = sent_of(tool_use(r#"{"type":"tool_use","name":"SendUserFile","sent":{}}"#)).unwrap();
+    assert!(empty.files.is_empty());
+}
+
+// An older gasho-daemon does not say, and a call that sent nothing may say null.
+#[test]
+fn reads_a_tool_use_without_sent_or_with_null() {
+    for json in [
+        r#"{"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls"}"#,
+        r#"{"type":"tool_use","id":"t1","name":"Bash","input":"{}","summary":"ls","sent":null}"#,
+    ] {
+        assert_eq!(
+            tool_use(json),
+            TranscriptBlock::ToolUse {
+                id: Some("t1".into()),
+                name: "Bash".into(),
+                input: "{}".into(),
+                summary: Some("ls".into()),
+                sent: None,
+            },
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn reads_every_field_gasho_web_sends_of_a_session() {
+    let session: SessionInfo = serde_json::from_value(json!({
+        "sessionId": "s1", "cwd": "/r/app/src", "status": "idle", "rcMode": "none",
+        "worktree": {"path": "/r/app", "repo": "/r/app", "branch": "main"},
+        "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"},
+        "prLinks": [{"number": 30, "url": "https://github.com/4rtofl/Gasho.GPUI/pull/30", "repository": "4rtofl/Gasho.GPUI"}],
+        "model": "Opus 5.5", "effort": "high", "ultracode": true, "costUSD": 0.42,
+        "tokens": {"input": 1, "output": 2, "cacheWrite": 3, "cacheRead": 4},
+        "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
+        "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
+        "background": [{"id": "b1", "kind": "shell", "title": "npm test", "command": "npm test", "startedAt": 5}],
+        "hibernation": "hibernated", "resumeError": "no claude",
+        "launchedBy": {"sessionId": "p1", "cwd": "/r/app"},
+        "previousSessionIds": ["s0"]
+    }))
+    .unwrap();
+    let worktree = session.worktree.as_ref().unwrap();
+    assert_eq!(
+        (
+            worktree.path.as_str(),
+            worktree.repo.as_str(),
+            worktree.branch.as_deref()
+        ),
+        ("/r/app", "/r/app", Some("main"))
+    );
+    assert_eq!(session.github.as_ref().unwrap().name, "Gasho.GPUI");
+    assert_eq!(session.pr_links[0].number, 30);
+    assert_eq!(session.pr_links[0].repository, "4rtofl/Gasho.GPUI");
+    assert_eq!(session.model.as_deref(), Some("Opus 5.5"));
+    assert_eq!(session.effort.as_deref(), Some("high"));
+    assert!(session.ultracode);
+    assert_eq!(session.cost_usd, Some(0.42));
+    let tokens = session.tokens.as_ref().unwrap();
+    assert_eq!(
+        (tokens.input, tokens.output, tokens.cache_write, tokens.cache_read),
+        (1, 2, 3, 4)
+    );
+    let context = session.context.as_ref().unwrap();
+    assert_eq!((context.used, context.size, context.percent), (64000, 200000, 32.));
+    let limits = session.limits.as_ref().unwrap();
+    assert_eq!(limits.five_hour.as_ref().unwrap().percent, 28.);
+    assert!(limits.seven_day.is_none());
+    assert_eq!(session.background[0].command.as_deref(), Some("npm test"));
+    assert_eq!(session.hibernation.as_deref(), Some("hibernated"));
+    assert_eq!(session.resume_error.as_deref(), Some("no claude"));
+    assert_eq!(session.launched_by.as_ref().unwrap().cwd, "/r/app");
+    assert_eq!(session.previous_session_ids, ["s0"]);
+}
+
+#[test]
+fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
+    let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
+    let null: SessionInfo = serde_json::from_value(json!({
+        "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
+        "effort": null, "ultracode": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
+        "background": null, "hibernation": null, "resumeError": null, "launchedBy": null, "previousSessionIds": null
+    }))
+    .unwrap();
+    for session in [absent, null] {
+        assert_eq!(
+            session,
+            SessionInfo {
+                session_id: "s1".into(),
+                cwd: "/a".into(),
+                ..SessionInfo::default()
+            }
+        );
+    }
+}
+
+#[test]
+fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
+    let full: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "lastSeen": 1700000000000.0, "daemonVersion": "0.9.0",
+        "repos": [{"path": "/r/app", "github": {"owner": "o", "name": "app", "url": ""},
+                   "worktrees": [{"path": "/r/app", "branch": "main"}, {"path": "/r/app-wt"}], "error": null}],
+        "worktreeNames": {"/r/app": "本体"},
+        "models": [{"id": "opus", "name": "Opus 5.5"}],
+        "features": ["model", "effort", "files"],
+        "canEnd": true, "canRemoveWorktree": true, "canListSkills": true, "canReadUsage": true
+    }))
+    .unwrap();
+    assert_eq!(full.daemon_version.as_deref(), Some("0.9.0"));
+    assert_eq!(full.last_seen, Some(1_700_000_000_000.0));
+    assert_eq!(full.repos[0].worktrees[1].branch, None);
+    assert_eq!(full.repos[0].github.as_ref().unwrap().name, "app");
+    assert_eq!(full.worktree_names["/r/app"], "本体");
+    assert_eq!(full.models[0].name, "Opus 5.5");
+    assert_eq!(full.features, ["model", "effort", "files"]);
+    assert!(full.can_end && full.can_remove_worktree && full.can_list_skills && full.can_read_usage);
+
+    let null: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "lastSeen": null, "daemonVersion": null, "repos": null,
+        "worktreeNames": null, "models": null, "features": null, "canEnd": null, "canRemoveWorktree": null,
+        "canListSkills": null, "canReadUsage": null
+    }))
+    .unwrap();
+    let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
+    assert_eq!(null, machine("m1", "desk"));
+    assert_eq!(absent, machine("m1", "desk"));
+}
+
+#[test]
+fn reads_what_a_snapshot_tells_besides_the_machines() {
+    let message = read(
+        r#"{"type":"snapshot","machines":[],"heartbeat":true,
+        "notifications":[{"id":"n1","machine":"m1","sessionId":"s1","at":5,"kind":"done","title":"終わりました","read":false}],
+        "events":[{"machine":"m1","sessionId":"s1","event":"Stop","at":4,"cwd":"/a","automatic":true}],
+        "operations":[{"machine":"m1","sessionId":"s1","event":"Gasho:launch","at":3}],
+        "memory":{"m1":{"total":32000000000,"used":17000000000}},
+        "usage":{"m1":{"usage":{"at":1,"available":true,"fiveHour":{"percent":28},"models":[{"name":"Fable","percent":3,"resetsAt":9}]},"reading":false}},
+        "server":{"version":"1.4.0","update":{"canUpdate":false},"defaultAgent":"claude"},
+        "latest":{"daemon":"0.9.1","hub":"1.4.1","checking":false}}"#,
+    );
+    let HubToClient::Snapshot {
+        heartbeat,
+        notifications,
+        events,
+        operations,
+        memory,
+        usage,
+        server,
+        latest,
+        ..
+    } = &message
+    else {
+        panic!("{message:?}");
+    };
+    assert!(heartbeat);
+    assert_eq!(notifications[0].title, "終わりました");
+    assert!(!notifications[0].read);
+    assert!(events[0].automatic);
+    assert_eq!(events[0].cwd.as_deref(), Some("/a"));
+    assert_eq!(operations[0].event, "Gasho:launch");
+    assert_eq!(memory["m1"].used, 17e9);
+    let plan = usage["m1"].usage.as_ref().unwrap();
+    assert_eq!(plan.five_hour.as_ref().unwrap().resets_at, None);
+    assert_eq!(plan.models[0].name, "Fable");
+    let server = server.as_ref().unwrap();
+    assert_eq!(server.version, "1.4.0");
+    assert_eq!(server.default_agent.as_deref(), Some("claude"));
+    assert_eq!(latest.as_ref().unwrap().hub.as_deref(), Some("1.4.1"));
+
+    let mut machines = Machines::default();
+    machines.apply(&message);
+    assert_eq!(machines.unread(), 1);
+    assert_eq!(machines.memory["m1"].total, 32e9);
+    assert!(machines.usage.contains_key("m1"));
+    assert_eq!(machines.server.as_ref().unwrap().version, "1.4.0");
+
+    let nulls = read(
+        r#"{"type":"snapshot","machines":[],"notifications":null,"events":null,"operations":null,"memory":null,
+        "usage":null,"server":null,"latest":null}"#,
+    );
+    assert_eq!(nulls, snapshot(vec![]));
+}
+
+#[test]
+fn reads_the_messages_that_change_what_a_snapshot_told() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine("m1", "desk")]));
+    for json in [
+        r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
+        r#"{"type":"machine.usage","machine":"m1","usage":{"error":"no login"}}"#,
+        r#"{"type":"notification","notification":{"id":"n1","machine":"m1","sessionId":"s1","at":1,"kind":"permission","title":"a","read":false}}"#,
+        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","at":2,"kind":"done","title":"b","read":false}}"#,
+        r#"{"type":"server","server":{"version":"2.0.0"}}"#,
+        r#"{"type":"latest","latest":{"hub":"2.0.1"}}"#,
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":3}}"#,
+    ] {
+        machines.apply(&read(json));
+    }
+    assert_eq!(machines.memory["m1"].used, 2.);
+    assert_eq!(machines.usage["m1"].error.as_deref(), Some("no login"));
+    assert_eq!(machines.unread(), 2);
+    assert_eq!(machines.server.as_ref().unwrap().version, "2.0.0");
+    assert_eq!(machines.latest.as_ref().unwrap().hub.as_deref(), Some("2.0.1"));
+
+    machines.apply(&read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
+    assert_eq!(machines.unread(), 1);
+    // The same id again replaces it in place.
+    machines.apply(&read(
+        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","kind":"done","title":"b2","read":true}}"#,
+    ));
+    assert_eq!(machines.notifications.len(), 2);
+    assert_eq!((machines.notifications[1].title.as_str(), machines.unread()), ("b2", 0));
+
+    machines.apply(&read(r#"{"type":"machine.memory","machine":"m1"}"#));
+    assert!(!machines.memory.contains_key("m1"));
+    machines.apply(&read(r#"{"type":"machine.usage","machine":"m1","usage":null}"#));
+    assert!(!machines.usage.contains_key("m1"));
+
+    machines.apply(&read(
+        r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
+    ));
+    machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
+    assert!(machines.memory.is_empty() && machines.list.is_empty());
+}
+
+#[test]
+fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
+    assert_eq!(
+        sent(&ClientToHub::SessionInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            text: "hi".into(),
+            model: Some("opus".into()),
+            effort: Some("xhigh".into()),
+            ultracode: Some(true),
+            files: Some(vec![gasho_gpui::state::InputFile {
+                name: "a.txt".into(),
+                data: "aGk=".into(),
+            }]),
+        }),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
+            "effort":"xhigh","ultracode":true,"files":[{"name":"a.txt","data":"aGk="}]})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: None,
+        }),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: Some("copy".into()),
+        }),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1","name":"copy"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionStopTask {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            task_id: Some("t1".into()),
+        }),
+        json!({"type":"session.stopTask","requestId":"r3","machine":"m1","sessionId":"s1","taskId":"t1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionStopTask {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            task_id: None,
+        }),
+        json!({"type":"session.stopTask","requestId":"r3","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionSkills {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.skills","requestId":"r4","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionWake {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        }),
+        json!({"type":"session.wake","requestId":"r5","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::UsageGet {
+            machine: "m1".into(),
+            max_age_ms: 60_000,
+        }),
+        json!({"type":"usage.get","machine":"m1","maxAgeMs":60000})
+    );
+}
+
+#[test]
+fn reads_the_skills_of_a_command_result() {
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,
+        "skills":[{"name":"impl-review","description":"Review"},{"name":"anthropic-skills:pdf"}]}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        result.skills,
+        Some(vec![
+            SkillInfo {
+                name: "impl-review".into(),
+                description: Some("Review".into()),
+            },
+            SkillInfo {
+                name: "anthropic-skills:pdf".into(),
+                description: None,
+            },
+        ])
+    );
+    let HubToClient::CommandResult { result, .. } =
+        read(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true}}"#)
+    else {
+        panic!()
+    };
+    assert_eq!(result.skills, None);
+}
+
+#[test]
+fn reads_sidechain_and_compaction_entries() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+          {"uuid":"u1","role":"assistant","blocks":[],"isSidechain":true},
+          {"uuid":"u2","role":"system","blocks":[],"compaction":"mark"},
+          {"uuid":"u3","role":"user","blocks":[{"type":"text","text":"sum"}],"compaction":"summary","isSidechain":null},
+          {"uuid":"u4","role":"user","blocks":[]}]}"#,
+    ) else {
+        panic!()
+    };
+    let read: Vec<(bool, Option<&str>)> = entries
+        .iter()
+        .map(|e| (e.is_sidechain, e.compaction.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (true, None),
+            (false, Some("mark")),
+            (false, Some("summary")),
+            (false, None)
+        ]
+    );
+}
+
+#[test]
+fn the_commands_of_the_dialogs_are_written_as_the_protocol_has_them() {
+    let written = |command: ClientToHub| serde_json::to_value(command).unwrap();
+    assert_eq!(
+        written(ClientToHub::FolderCreate {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            name: "work".into(),
+        }),
+        json!({"type":"folder.create","requestId":"r1","machine":"m1","parent":"/home/a","name":"work"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoClone {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            repo: "owner/web".into(),
+            name: None,
+        }),
+        json!({"type":"repo.clone","requestId":"r2","machine":"m1","parent":"/home/a","repo":"owner/web"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoClone {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            repo: "owner/web".into(),
+            name: Some("site".into()),
+        })["name"],
+        json!("site")
+    );
+    assert_eq!(
+        written(ClientToHub::RepoRegister {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            path: "/home/a/web".into(),
+        }),
+        json!({"type":"repo.register","requestId":"r3","machine":"m1","path":"/home/a/web"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoUnregister {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            path: "/home/a/web".into(),
+        }),
+        json!({"type":"repo.unregister","requestId":"r4","machine":"m1","path":"/home/a/web"})
+    );
+    // Without a name, the name is taken away.
+    assert_eq!(
+        written(ClientToHub::WorktreeName {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            name: None,
+        }),
+        json!({"type":"worktree.name","requestId":"r5","machine":"m1","path":"/home/a/web-x"})
+    );
+    assert_eq!(
+        written(ClientToHub::WorktreeRemove {
+            request_id: "r6".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            branch: None,
+            force: None,
+            pushed: None,
+        }),
+        json!({"type":"worktree.remove","requestId":"r6","machine":"m1","path":"/home/a/web-x"})
+    );
+    assert_eq!(
+        written(ClientToHub::WorktreeRemove {
+            request_id: "r7".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            branch: Some("feat/x".into()),
+            force: Some(true),
+            pushed: Some(vec!["abc".into()]),
+        }),
+        json!({"type":"worktree.remove","requestId":"r7","machine":"m1","path":"/home/a/web-x","branch":"feat/x",
+            "force":true,"pushed":["abc"]})
+    );
+    assert_eq!(
+        written(ClientToHub::SessionEnd {
+            request_id: "r8".into(),
+            machine: "m1".into(),
+            session_ids: vec!["s1".into(), "s2".into()],
+        }),
+        json!({"type":"session.end","requestId":"r8","machine":"m1","sessionIds":["s1","s2"]})
+    );
+    assert_eq!(
+        written(ClientToHub::NotificationRead { ids: vec!["n1".into()] }),
+        json!({"type":"notification.read","ids":["n1"]})
+    );
+    assert_eq!(written(ClientToHub::TokenDaysGet), json!({"type":"token.days.get"}));
+}
+
+#[test]
+fn reads_the_results_of_folders_worktrees_and_ended_sessions() {
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":false,"error":"changes",
+        "ended":["s1"],"changes":{"uncommitted":2,"unpushed":1}}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(result.ended, vec!["s1"]);
+    assert_eq!(
+        result.changes,
+        Some(WorktreeChanges {
+            uncommitted: 2,
+            unpushed: 1,
+        })
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":true,"path":"/home/a/web",
+        "ended":null}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(result.path.as_deref(), Some("/home/a/web"));
+    assert!(result.ended.is_empty() && result.changes.is_none());
+    assert_eq!(
+        read(r#"{"type":"server.result","requestId":"r3","result":{"ok":true}}"#),
+        HubToClient::ServerResult {
+            request_id: "r3".into(),
+            result: CommandResult {
+                ok: true,
+                ..CommandResult::default()
+            },
+        }
+    );
+}
+
+#[test]
+fn keeps_the_token_days_and_puts_the_changed_ones_in() {
+    let mut machines = Machines::default();
+    // The changed days alone are not the year: they wait for it.
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-08",5]]}"#,
+    ));
+    assert_eq!(machines.token_days, None);
+    machines.apply(&read(
+        r#"{"type":"token.days","days":{"m1":[["2026-12-07",10],["2026-12-08",20]]},"reported":false}"#,
+    ));
+    assert!(!machines.token_days_reported);
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-09",7],["2026-12-08",25]]}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m2","days":[["2026-12-01",3]]}"#,
+    ));
+    let days = machines.token_days.as_ref().unwrap();
+    assert_eq!(
+        days["m1"],
+        vec![
+            TokenDay("2026-12-07".into(), 10),
+            TokenDay("2026-12-08".into(), 25),
+            TokenDay("2026-12-09".into(), 7),
+        ]
+    );
+    assert_eq!(days["m2"], vec![TokenDay("2026-12-01".into(), 3)]);
+    assert!(machines.token_days_reported);
+    machines.apply(&read(r#"{"type":"machine.removed","id":"m2"}"#));
+    assert!(!machines.token_days.as_ref().unwrap().contains_key("m2"));
+}
+
+#[test]
+fn keeps_the_operations_of_the_snapshot_and_the_events_named_gasho() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"operations":[{"machine":"m1","sessionId":"s1",
+        "event":"Gasho:session.input","at":1}]}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":2}}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Gasho:session.rename","at":3}}"#,
+    ));
+    let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(events, ["Gasho:session.input", "Gasho:session.rename"]);
+    // An older gasho-hub tells them among its events.
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"events":[{"machine":"m1","sessionId":"s1","event":"Stop","at":1},
+        {"machine":"m1","sessionId":"","event":"Gasho:folder.create","at":2}]}"#,
+    ));
+    let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(events, ["Gasho:folder.create"]);
+}
+
+#[test]
+fn reads_the_tokens_of_each_hour() {
+    let HubToClient::Machine { machine } = read(
+        r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"sessions":[{"sessionId":"s1",
+        "cwd":"/a","tokenHours":[[1700000000000,{"input":1,"output":2,"cacheWrite":3,"cacheRead":4}]]}]}}"#,
+    ) else {
+        panic!()
+    };
+    let (hour, usage) = &machine.sessions[0].token_hours[0];
+    assert_eq!(*hour, 1_700_000_000_000.0);
+    assert_eq!(
+        (usage.input, usage.output, usage.cache_write, usage.cache_read),
+        (1, 2, 3, 4)
+    );
+}
+
+#[test]
+fn writes_dock_requests_with_protocol_field_names() {
+    let requests = [
+        (
+            ClientToHub::GitGraphGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                repo: None,
+            },
+            json!({"type":"git.graph.get","machine":"m1","sessionId":"s1"}),
+        ),
+        (
+            ClientToHub::GitGraphGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                repo: Some("nested/repo".into()),
+            },
+            json!({"type":"git.graph.get","machine":"m1","sessionId":"s1","repo":"nested/repo"}),
+        ),
+        (
+            ClientToHub::DirGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "".into(),
+            },
+            json!({"type":"dir.get","machine":"m1","sessionId":"s1","path":""}),
+        ),
+        (
+            ClientToHub::FileGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "src/main.rs".into(),
+            },
+            json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"src/main.rs"}),
+        ),
+        (
+            ClientToHub::FileWrite {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "src/main.rs".into(),
+                content: "hello\r\n".into(),
+                base_hash: Some("old".into()),
+                create: None,
+            },
+            json!({"type":"file.write","requestId":"r1","machine":"m1","sessionId":"s1","path":"src/main.rs",
+                "content":"hello\r\n","baseHash":"old"}),
+        ),
+        (
+            ClientToHub::FileWrite {
+                request_id: "r2".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "README.md".into(),
+                content: "".into(),
+                base_hash: None,
+                create: Some(true),
+            },
+            json!({"type":"file.write","requestId":"r2","machine":"m1","sessionId":"s1","path":"README.md",
+                "content":"","create":true}),
+        ),
+    ];
+    for (request, expected) in requests {
+        assert_eq!(serde_json::to_value(request).unwrap(), expected);
+    }
+}
+
+#[test]
+fn reads_dock_data_and_optional_fields() {
+    let HubToClient::GitGraph {
+        repo,
+        graph: Some(graph),
+        error: None,
+        ..
+    } = read(
+        r#"{"type":"git.graph","machine":"m1","sessionId":"s1","repo":"app","graph":{
+          "root":"/work/app","headHash":"abcd","branches":[{"name":"main","remote":false,"hash":"abcd",
+          "upstream":"origin/main","ahead":2,"behind":1,"upstreamGone":true},{"name":"origin/main","remote":true,"hash":"efgh"}],
+          "commits":[{"hash":"abcd","parents":["efgh"],"subject":"change","author":"A","at":1000,
+          "refs":[{"name":"main","kind":"local"}]}],"truncated":true,"changes":{"staged":1,"unstaged":2,"untracked":3},
+          "github":{"owner":"org","name":"app","url":"https://github.com/org/app"}}}"#,
+    )
+    else {
+        panic!("expected graph");
+    };
+    assert_eq!(repo.as_deref(), Some("app"));
+    assert!(graph.head.is_none());
+    assert_eq!(graph.head_hash.as_deref(), Some("abcd"));
+    assert!(graph.truncated);
+    assert_eq!(graph.changes.unwrap().untracked, 3);
+    assert_eq!(graph.github.unwrap().name, "app");
+    assert!(graph.branches[0].upstream_gone);
+    assert_eq!(graph.branches[0].ahead, Some(2));
+    assert!(!graph.branches[1].upstream_gone);
+    assert_eq!(graph.commits[0].refs[0].kind, "local");
+
+    let HubToClient::Dir { dir: Some(dir), .. } = read(
+        r#"{"type":"dir","machine":"m1","sessionId":"s1","path":"","dir":{"path":"","truncated":false,
+        "entries":[{"name":"src","kind":"dir"},{"name":"README.md","kind":"file","size":12,"mtime":1000,"link":true,"outside":true}]}}"#,
+    ) else {
+        panic!("expected directory");
+    };
+    assert_eq!(dir.entries[0].size, None);
+    assert!(!dir.entries[0].link);
+    assert_eq!(dir.entries[1].size, Some(12));
+    assert!(dir.entries[1].link && dir.entries[1].outside);
+
+    let HubToClient::File { file: Some(image), .. } = read(
+        r#"{"type":"file","machine":"m1","sessionId":"s1","path":"photo.png","file":{"path":"photo.png","mtime":1000,
+        "size":12,"image":{"mime":"image/png","data":"aW1hZ2U="},"writable":false}}"#,
+    ) else {
+        panic!("expected file");
+    };
+    assert_eq!(image.image.unwrap().mime, "image/png");
+    assert!(!image.writable && !image.binary && !image.too_large);
+
+    assert!(matches!(
+        read(r#"{"type":"file","machine":"m1","sessionId":"s1","path":"gone","error":"missing"}"#),
+        HubToClient::File { file: None, error: Some(error), .. } if error == "missing"
+    ));
+    let session: SessionInfo =
+        serde_json::from_str(r#"{"sessionId":"s1","cwd":"/work","repos":[{"path":"app","branch":"main"}]}"#).unwrap();
+    assert_eq!(session.repos[0].path, "app");
+    assert_eq!(session.repos[0].branch.as_deref(), Some("main"));
+}
+
+#[test]
+fn reads_write_stamps_and_conflicts_alongside_older_success_replies() {
+    let written: CommandResult =
+        serde_json::from_value(json!({"ok":true,"written":{"hash":"new","size":6,"mtime":1001}})).unwrap();
+    let stamp = written.written.unwrap();
+    assert_eq!((stamp.hash.as_str(), stamp.size, stamp.mtime), ("new", 6, 1001.));
+    assert!(!written.conflict);
+    let conflict: CommandResult = serde_json::from_value(json!({"ok":false,"conflict":true})).unwrap();
+    assert!(conflict.conflict && conflict.written.is_none());
+    let legacy: CommandResult = serde_json::from_value(json!({"ok":true})).unwrap();
+    assert!(!legacy.conflict && legacy.written.is_none());
+}

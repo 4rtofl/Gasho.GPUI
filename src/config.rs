@@ -1,0 +1,103 @@
+//! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Names the file in place of the one under the platform's configuration folder.
+pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
+
+pub const CHAT_TEXT_DEFAULT: u16 = 14;
+pub const CHAT_TEXT_MIN: u16 = 12;
+pub const CHAT_TEXT_MAX: u16 = 20;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    /// gasho-hub's base URL, as `/api/health` answered it, such as `http://127.0.0.1:7742`.
+    pub server: String,
+    /// Absent until the device pairs, and again after it logs out: the URL stays, so that it pairs again at the same hub.
+    #[serde(flatten)]
+    pub device: Option<Device>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_text_size: Option<u16>,
+}
+
+/// What `POST /api/pair` gave this device: sent back as the `gasho_device` cookie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub device_id: String,
+    pub token: String,
+    pub name: String,
+}
+
+/// The file for the platform `os` (as `std::env::consts::OS` names it), reading the environment through `var`. `None`
+/// when the variables it needs are missing.
+pub fn resolve_path(os: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let var = |name: &str| var(name).filter(|v| !v.is_empty());
+    if let Some(path) = var(PATH_VAR) {
+        return Some(path.into());
+    }
+    let dir = match os {
+        "windows" => PathBuf::from(var("APPDATA")?),
+        "macos" => PathBuf::from(var("HOME")?).join("Library").join("Application Support"),
+        _ => match var("XDG_CONFIG_HOME") {
+            Some(dir) => dir.into(),
+            None => PathBuf::from(var("HOME")?).join(".config"),
+        },
+    };
+    Some(dir.join("gasho").join("gpui.json"))
+}
+
+/// The file for this machine.
+pub fn path() -> io::Result<PathBuf> {
+    resolve_path(std::env::consts::OS, |name| std::env::var_os(name)).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("設定ファイルの場所が決められません（{PATH_VAR} を設定してください）"),
+        )
+    })
+}
+
+/// `None` when there is no file yet.
+pub fn load(path: &Path) -> io::Result<Option<Config>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device.
+pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        create_dir(dir)?;
+    }
+    let json = serde_json::to_vec_pretty(config)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        let file = options.open(path)?;
+        // `mode` applies only to a file it creates: one written before keeps its own until set here.
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        io::Write::write_all(&mut &file, &json)
+    }
+    #[cfg(not(unix))]
+    io::Write::write_all(&mut options.open(path)?, &json)
+}
+
+// Only the folders it creates get 0700: one that is there already (a GASHO_GPUI_CONFIG in /tmp) belongs to others too.
+fn create_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}

@@ -1,0 +1,475 @@
+//! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
+//! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
+
+use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
+use gpui::{
+    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
+};
+
+use super::dialogs::Menu;
+use super::icons::icon;
+use super::theme::{
+    AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
+    dot, kbd, shortcut,
+};
+use super::{Live, Root, Route, SidebarState};
+
+pub const WIDTH: f32 = 248.;
+pub const MIN_WIDTH: f32 = 200.;
+pub const MAX_WIDTH: f32 = 360.;
+pub const COLLAPSED: f32 = 56.;
+
+/// neutral-400: the text of a row that is not the open one.
+const ROW_TEXT: u32 = 0xa3a3a3;
+/// neutral-900: the ground of a row under the mouse.
+const ROW_HOVER: u32 = 0x171717;
+
+/// What the list shows, worked out once for the render and the keys that move through it.
+pub struct List<'a> {
+    pub entries: &'a [WorktreeEntry],
+    pub rows: &'a [Row],
+    /// The key of the worktree open on the right.
+    pub open: Option<&'a str>,
+    /// The repositories it can be narrowed to.
+    pub repos: &'a [String],
+}
+
+pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let collapsed = state.collapsed;
+    let width = if collapsed { COLLAPSED } else { state.width };
+    let header = div()
+        .h(px(56.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(18.))
+        .child(div().text_base().child("🙏"))
+        .when(!collapsed, |b| {
+            b.child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
+        });
+    let unread = live.machines.unread();
+    let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
+        let active = route_page(&live.route) == Some(id);
+        nav_row(SharedString::from(format!("nav-{id}")), active, collapsed)
+            .child(slot(icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))))
+            .when(!collapsed, |b| {
+                b.child(div().flex_1().min_w_0().truncate().child(label))
+                    .when_some(badge, |b, badge| b.child(count(badge)))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
+    };
+    let pages = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px_2()
+        .pt_2()
+        .child(page(
+            "home",
+            "ホーム",
+            "home",
+            Route::Home,
+            (unread > 0).then(|| unread.to_string()),
+        ))
+        .child(page("devices", "端末", "key-round", Route::Devices, None))
+        .child(page("settings", "設定", "settings", Route::Settings, None));
+    let heading = if collapsed {
+        div()
+            .mx(px(10.))
+            .my_2()
+            .h(px(1.))
+            .bg(rgb(SIDEBAR_BORDER))
+            .into_any_element()
+    } else {
+        let title = if state.repos.is_empty() {
+            "worktree".to_owned()
+        } else {
+            let mut picked: Vec<&String> = state.repos.iter().collect();
+            picked.sort();
+            format!(
+                "worktree · {}",
+                picked.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("、")
+            )
+        };
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pt_4()
+            .pb_1()
+            .pl(px(18.))
+            .pr(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child(title),
+            )
+            .child(
+                section_button(
+                    "repo-filter",
+                    "list-filter",
+                    state.filter_open || !state.repos.is_empty(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
+            )
+            .child(
+                section_button("repo-clone", "book-open", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_clone(window, cx))),
+            )
+            .child(
+                section_button("launch", "plus", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+            )
+            .when(state.filter_open, |b| b.child(render_filter(state, list.repos, cx)))
+            .into_any_element()
+    };
+    let several = live.machines.list.len() > 1;
+    let rows =
+        div()
+            .id("worktrees")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px_2()
+            .pt(px(2.))
+            .pb_2()
+            .when(list.rows.is_empty() && !collapsed, |b| {
+                b.child(div().px(px(10.)).py_2().text_xs().text_color(rgb(SUBTLE_FG)).child(
+                    if !live.machines.received {
+                        "一覧を待っています…"
+                    } else if !state.repos.is_empty() {
+                        "絞り込んだリポジトリに worktree はありません"
+                    } else {
+                        "worktree はまだありません"
+                    },
+                ))
+            })
+            .children(list.rows.iter().map(|row| {
+                let entry = &list.entries[row.index];
+                render_row(
+                    entry,
+                    row,
+                    list.open == Some(entry.key.as_str()),
+                    collapsed,
+                    several,
+                    cx,
+                )
+            }));
+    let footer = div()
+        .flex_none()
+        .border_t_1()
+        .border_color(rgb(SIDEBAR_BORDER))
+        .p_2()
+        .child(
+            nav_row("fold", false, collapsed)
+                .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
+                .when(!collapsed, |b| {
+                    b.child(div().flex_1().child("畳む")).child(kbd(shortcut("B")))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+        );
+    div()
+        .relative()
+        .w(px(width))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .border_r_1()
+        .border_color(rgb(SIDEBAR_BORDER))
+        .bg(rgb(SIDEBAR_BG))
+        .text_sm()
+        .child(header)
+        .child(pages)
+        .child(heading)
+        .child(rows)
+        .child(footer)
+        .when(!collapsed, |b| {
+            b.child(
+                div()
+                    .id("sidebar-resize")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(6.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(|b| b.bg(rgba(0xffffff14)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.start_resize(event.click_count, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+        })
+}
+
+/// Which page of the sidebar a route is, if one.
+fn route_page(route: &Route) -> Option<&'static str> {
+    match route {
+        Route::Home => Some("home"),
+        Route::Devices => Some("devices"),
+        Route::Settings => Some("settings"),
+        Route::Session { .. } | Route::Worktree { .. } => None,
+    }
+}
+
+/// A row of the sidebar: 36 high, its icon in a 20 square, the open one on a ground of its own.
+fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .min_h(px(36.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px(px(10.))
+        .rounded(px(RADIUS_MD))
+        .cursor_pointer()
+        .when(collapsed, |b| b.justify_center().px_0())
+        .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
+        .when(active, |b| b.bg(rgb(SECONDARY)))
+        .when(!active, |b| {
+            b.hover(|b| b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND)))
+        })
+}
+
+fn slot(child: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(child)
+}
+
+fn count(label: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(RADIUS_SM))
+        .bg(rgb(SECONDARY))
+        .text_size(px(11.))
+        .text_color(rgb(0xd4d4d4))
+        .child(label.into())
+}
+
+/// A button at the right of the list's title.
+fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_SM))
+        .cursor_pointer()
+        .when(on, |b| b.bg(rgb(SECONDARY)))
+        .hover(|b| b.bg(rgb(SECONDARY)))
+        .child(icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG })))
+}
+
+pub fn status_color(status: WorktreeStatus) -> u32 {
+    match status {
+        WorktreeStatus::Waiting | WorktreeStatus::Busy => AMBER,
+        WorktreeStatus::Idle => EMERALD,
+        WorktreeStatus::Unknown | WorktreeStatus::None => NEUTRAL_DOT,
+    }
+}
+
+fn render_row(
+    entry: &WorktreeEntry,
+    row: &Row,
+    open: bool,
+    collapsed: bool,
+    several: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let description = [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let badge = if !entry.connected {
+        Some("オフライン")
+    } else if entry.waits() || row.hidden_waiting {
+        Some("確認")
+    } else {
+        None
+    };
+    let key = entry.key.clone();
+    let menu_key = key.clone();
+    let id = SharedString::from(format!("worktree-{}", entry.key));
+    let button = nav_row(id, open, collapsed)
+        .py_1()
+        .child(slot(dot(status_color(entry.status()))))
+        .when(!collapsed, |b| {
+            b.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(entry.title().to_owned()))
+                    .when(!description.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .text_color(rgb(SUBTLE_FG))
+                                .child(description),
+                        )
+                    }),
+            )
+            .when_some(badge, |b, badge| b.child(count(badge)))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&key, cx)))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.open_menu(Menu::Worktree(menu_key.clone()), event.position, cx);
+            }),
+        );
+    if collapsed {
+        return button.into_any_element();
+    }
+    let fold = row.parent.then(|| {
+        let key = entry.key.clone();
+        div()
+            .id(SharedString::from(format!("fold-{}", entry.key)))
+            .absolute()
+            .left(px(-4.))
+            .top_0()
+            .bottom_0()
+            .w(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(icon(
+                if row.folded { "chevron-right" } else { "chevron-down" },
+                12.,
+                rgb(SUBTLE_FG),
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_fold_worktree(&key, cx);
+                cx.stop_propagation();
+            }))
+    });
+    // A nested row is one step in, with the line that joins it to its parent at its left.
+    div()
+        .relative()
+        .when(row.depth > 0, |b| {
+            b.ml(px(19. + 20. * (row.depth - 1) as f32))
+                .pl_1()
+                .border_l_1()
+                .border_color(rgb(SIDEBAR_BORDER))
+        })
+        .child(button)
+        .children(fold)
+        .into_any_element()
+}
+
+/// The repositories to narrow the list to, under the title.
+fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
+    let item = |id: SharedString, label: String, mark: Option<(&'static str, u32)>| {
+        div()
+            .id(id)
+            .h(px(32.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(|b| b.bg(rgb(SECONDARY)))
+            .child(
+                div()
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(mark, |b, (name, color)| b.child(icon(name, 14., rgb(color)))),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(label))
+    };
+    let check = |checked: bool| checked.then_some(("check", FOREGROUND));
+    deferred(
+        div()
+            .id("repo-filter-menu")
+            .occlude()
+            .absolute()
+            .top(px(40.))
+            .right(px(8.))
+            .w(px(224.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(rgb(SIDEBAR_BORDER))
+            .bg(rgb(super::theme::POPOVER))
+            .shadow_lg()
+            .text_sm()
+            .text_color(rgb(FOREGROUND))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child("リポジトリで絞り込む"),
+            )
+            .child(
+                item("repo-all".into(), "すべて".into(), check(state.repos.is_empty()))
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
+            )
+            .when(repos.is_empty(), |b| {
+                b.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(rgb(SUBTLE_FG))
+                        .child("リポジトリの worktree はありません"),
+                )
+            })
+            .children(repos.iter().map(|repo| {
+                let picked = repo.clone();
+                item(
+                    SharedString::from(format!("repo-{repo}")),
+                    repo.clone(),
+                    check(state.repos.contains(repo)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
+            }))
+            .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
+            .child(
+                item(
+                    "repo-manage".into(),
+                    "リポジトリを登録・解除…".into(),
+                    Some(("folder-git-2", SUBTLE_FG)),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx))),
+            ),
+    )
+    .with_priority(1)
+}

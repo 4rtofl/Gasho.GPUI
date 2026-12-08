@@ -1,0 +1,359 @@
+use std::collections::HashMap;
+
+use gasho_gpui::dashboard::{
+    MemoryLevel, compact, heatmap, home_sessions, memory_meter, operation_text, recent_operations, sent_trend, share,
+    status_summary, token_day_of, token_trend, waiting_text,
+};
+use gasho_gpui::state::{
+    BackgroundTask, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo, SessionStatus,
+    TokenDay, TokenUsage,
+};
+
+const HOUR: f64 = 3_600_000.;
+/// 2026-12-08 12:00 in Japan Standard Time.
+const NOW: f64 = 1_796_698_800_000.;
+
+fn session(id: &str, status: SessionStatus, at: f64) -> SessionInfo {
+    SessionInfo {
+        session_id: id.into(),
+        cwd: format!("/home/a/{id}"),
+        name: Some(id.into()),
+        status,
+        managed: true,
+        last_activity_at: Some(at),
+        ..SessionInfo::default()
+    }
+}
+
+fn machine(id: &str, connected: bool, sessions: Vec<SessionInfo>) -> MachineInfo {
+    MachineInfo {
+        id: id.into(),
+        name: id.into(),
+        connected,
+        sessions,
+        ..MachineInfo::default()
+    }
+}
+
+fn operation(event: &str, at: f64, summary: &str) -> MachineHookEvent {
+    MachineHookEvent {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        event: event.into(),
+        at,
+        summary: Some(summary.into()).filter(|s: &String| !s.is_empty()),
+        ..MachineHookEvent::default()
+    }
+}
+
+#[test]
+fn counts_the_sessions_online_by_state_with_their_names() {
+    let working_in_background = SessionInfo {
+        background: vec![BackgroundTask {
+            id: "t1".into(),
+            ..BackgroundTask::default()
+        }],
+        ..session("bg", SessionStatus::Idle, 5.)
+    };
+    let machines = [
+        machine(
+            "m1",
+            true,
+            vec![
+                session("a", SessionStatus::Busy, 1.),
+                working_in_background,
+                session("b", SessionStatus::Busy, 3.),
+                session("w", SessionStatus::Waiting, 2.),
+                // Not started from Gasho: not shown.
+                SessionInfo {
+                    managed: false,
+                    ..session("outside", SessionStatus::Idle, 9.)
+                },
+            ],
+        ),
+        // Offline: not counted.
+        machine("m2", false, vec![session("off", SessionStatus::Idle, 4.)]),
+    ];
+    let summary = status_summary(&machines);
+    assert_eq!(summary.online, 4);
+    assert_eq!(summary.busy.count, 3);
+    // The latest first, two named and the rest counted.
+    assert_eq!(summary.busy.names, "bg、b ほか 1 件");
+    assert_eq!((summary.waiting.count, summary.waiting.names.as_str()), (1, "w"));
+    assert_eq!((summary.idle.count, summary.idle.names.as_str()), (0, "なし"));
+}
+
+#[test]
+fn lists_waiting_then_working_then_idle_then_offline() {
+    let machines = [
+        machine("m2", false, vec![session("off", SessionStatus::Waiting, 9.)]),
+        machine(
+            "m1",
+            true,
+            vec![
+                session("idle", SessionStatus::Idle, 8.),
+                session("busy-old", SessionStatus::Busy, 1.),
+                session("busy-new", SessionStatus::Busy, 2.),
+                session("wait", SessionStatus::Waiting, 0.),
+            ],
+        ),
+    ];
+    let order: Vec<&str> = home_sessions(&machines)
+        .iter()
+        .map(|(_, s)| s.session_id.as_str())
+        .collect();
+    assert_eq!(order, ["wait", "busy-new", "busy-old", "idle", "off"]);
+}
+
+#[test]
+fn counts_the_instructions_sent_in_each_two_hours_and_the_day_before() {
+    let operations = [
+        operation("Gasho:session.input", NOW - 30. * HOUR, "older"),
+        operation("Gasho:session.input", NOW - 23. * HOUR, "first step"),
+        operation("Gasho:session.rename", NOW - 2. * HOUR, "not sent"),
+        operation("Gasho:session.input", NOW - HOUR, "last step"),
+        operation("Gasho:session.input", NOW - 0.5 * HOUR, "last step"),
+    ];
+    let trend = sent_trend(&operations, NOW);
+    assert_eq!(trend.total, 3);
+    assert_eq!(trend.steps.len(), 12);
+    assert_eq!((trend.steps[0], trend.steps[11]), (1, 2));
+    assert_eq!(trend.previous, Some(1));
+}
+
+fn usage(input: u64, output: u64, cache_write: u64, cache_read: u64) -> TokenUsage {
+    TokenUsage {
+        input,
+        output,
+        cache_write,
+        cache_read,
+    }
+}
+
+#[test]
+fn adds_the_tokens_of_the_last_day_by_kind_and_ranks_the_sessions() {
+    let hour_now = (NOW / HOUR).floor() * HOUR;
+    let with_hours = |id: &str, hours: Vec<(f64, TokenUsage)>| SessionInfo {
+        token_hours: hours,
+        ..session(id, SessionStatus::Idle, 0.)
+    };
+    let mut sessions = vec![
+        with_hours("small", vec![(hour_now, usage(1, 1, 0, 0))]),
+        with_hours(
+            "big",
+            vec![
+                (hour_now - 23. * HOUR, usage(100, 10, 5, 1000)),
+                // The day before: counted apart.
+                (hour_now - 30. * HOUR, usage(7, 0, 0, 0)),
+            ],
+        ),
+        with_hours("none", vec![]),
+    ];
+    for i in 0..5 {
+        sessions.push(with_hours(
+            &format!("s{i}"),
+            vec![(hour_now - HOUR, usage(10 + i, 0, 0, 0))],
+        ));
+    }
+    let machines = [machine("m1", true, sessions)];
+    let rows = home_sessions(&machines);
+    let trend = token_trend(&rows, NOW);
+    assert_eq!(trend.by_kind, usage(1 + 100 + 60, 1 + 10, 5, 1000));
+    assert_eq!(trend.total, 161 + 11 + 5 + 1000);
+    assert_eq!(trend.steps[0], 1115);
+    assert_eq!(trend.steps[11], 2 + 60);
+    assert_eq!(trend.previous, Some(7));
+    let top: Vec<(&str, u64)> = trend.top(5).iter().map(|t| (t.label.as_str(), t.total)).collect();
+    assert_eq!(top, [("big", 1115), ("s4", 14), ("s3", 13), ("s2", 12), ("s1", 11)]);
+    assert_eq!(trend.by_session.len(), 7);
+}
+
+#[test]
+fn no_tokens_used_makes_an_empty_trend() {
+    let machines = [machine("m1", true, vec![session("a", SessionStatus::Idle, 0.)])];
+    let trend = token_trend(&home_sessions(&machines), NOW);
+    assert_eq!((trend.total, trend.previous), (0, None));
+    assert!(trend.top(5).is_empty());
+}
+
+#[test]
+fn writes_numbers_in_japanese_at_a_glance() {
+    assert_eq!(compact(0), "0");
+    assert_eq!(compact(1_847), "1,847");
+    assert_eq!(compact(9_999), "9,999");
+    assert_eq!(compact(10_000), "1万");
+    assert_eq!(compact(75_808), "7.6万");
+    assert_eq!(compact(144_000), "14.4万");
+    assert_eq!(compact(140_000), "14万");
+    assert_eq!(compact(12_345_678), "1,234.6万");
+    assert_eq!(compact(99_999_999), "1億");
+    assert_eq!(compact(120_000_000), "1.2億");
+    assert_eq!(compact(3_000_000_000_000), "3兆");
+}
+
+#[test]
+fn writes_shares_with_one_decimal_and_never_a_small_one_as_zero() {
+    assert_eq!(share(1, 2), "50%");
+    assert_eq!(share(1, 3), "33.3%");
+    assert_eq!(share(1, 10_000), "0.1% 未満");
+    assert_eq!(share(0, 10), "0%");
+    assert_eq!(share(0, 0), "0%");
+}
+
+#[test]
+fn the_day_of_a_moment_is_that_of_japan() {
+    assert_eq!(token_day_of(NOW), "2026-12-08");
+    // 2026-12-08 23:30 UTC is already the 9th in Japan.
+    assert_eq!(token_day_of(1_796_772_600_000.), "2026-12-09");
+}
+
+#[test]
+fn a_heatmap_adds_the_working_servers_and_puts_each_day_in_one_of_five_levels() {
+    let days = HashMap::from([
+        (
+            "m1".to_owned(),
+            vec![
+                TokenDay("2026-12-01".into(), 10),
+                TokenDay("2026-12-02".into(), 20),
+                TokenDay("2026-12-03".into(), 30),
+                TokenDay("2026-12-04".into(), 40),
+                // Before the map: left out.
+                TokenDay("2025-01-01".into(), 999),
+            ],
+        ),
+        (
+            "m2".to_owned(),
+            vec![TokenDay("2026-12-04".into(), 60), TokenDay("2026-12-05".into(), 50)],
+        ),
+    ]);
+    // 2026-12-08 is a Tuesday: the last column holds Sunday to Tuesday.
+    let map = heatmap(&days, "2026-12-08", 52);
+    assert_eq!(map.columns, 52);
+    assert_eq!(map.cells.len(), 51 * 7 + 3);
+    let last = map.cells.last().unwrap();
+    assert_eq!((last.column, last.row, last.date.as_str()), (51, 2, "2026-12-08"));
+    let first = &map.cells[0];
+    assert_eq!((first.row, first.date.as_str()), (0, "2025-12-14"));
+    let level = |date: &str| map.cells.iter().find(|c| c.date == date).unwrap().level;
+    assert_eq!(
+        [
+            level("2026-12-01"),
+            level("2026-12-02"),
+            level("2026-12-03"),
+            level("2026-12-04"),
+            level("2026-12-05"),
+            level("2026-12-06")
+        ],
+        // Split at the quarters of the days with any: 20, 30 and 50.
+        [1, 1, 2, 4, 3, 0]
+    );
+    assert_eq!(map.total, 210);
+    assert_eq!(map.best, Some(("2026-12-04".into(), 100)));
+    assert!(map.months.iter().any(|(_, m)| m == "12月"));
+    assert!(map.months.windows(2).all(|w| w[1].0 - w[0].0 >= 3));
+}
+
+#[test]
+fn an_empty_heatmap_has_no_best_day() {
+    let map = heatmap(&HashMap::new(), "2026-12-08", 26);
+    assert_eq!((map.total, map.best.clone()), (0, None));
+    assert!(map.cells.iter().all(|c| c.level == 0));
+}
+
+#[test]
+fn memory_turns_amber_from_80_and_red_from_90_percent() {
+    const GB: f64 = 1024. * 1024. * 1024.;
+    let meter = |used: f64| {
+        memory_meter(&MachineMemory {
+            total: 16. * GB,
+            used: used * GB,
+        })
+    };
+    let normal = meter(9.9);
+    assert_eq!((normal.percent, normal.level), (62, MemoryLevel::Normal));
+    assert_eq!(normal.amount, "9.9 / 16.0 GB");
+    assert_eq!(meter(12.7).level, MemoryLevel::Normal);
+    let caution = meter(12.8);
+    assert_eq!((caution.percent, caution.level), (80, MemoryLevel::Caution));
+    assert_eq!(caution.level.word(), Some("注意"));
+    let warning = meter(14.4);
+    assert_eq!((warning.percent, warning.level), (90, MemoryLevel::Warning));
+    assert_eq!(warning.level.word(), Some("警告"));
+    assert_eq!(meter(20.).percent, 100);
+}
+
+#[test]
+fn says_what_a_session_waits_for() {
+    let request = |tool: &str| PermissionRequestInfo {
+        id: "p".into(),
+        tool_name: tool.into(),
+        input: String::new(),
+        summary: None,
+        at: None,
+        always: None,
+        questions: None,
+        plan: None,
+        answer_as_message: false,
+    };
+    let waiting = |requests: Vec<PermissionRequestInfo>, waiting_for: Option<&str>| SessionInfo {
+        permission_requests: requests,
+        waiting_for: waiting_for.map(str::to_owned),
+        ..session("s", SessionStatus::Waiting, 0.)
+    };
+    assert_eq!(
+        waiting_text(&waiting(vec![request("Bash"), request("ExitPlanMode")], None)),
+        "計画の承認を待っています"
+    );
+    assert_eq!(
+        waiting_text(&waiting(vec![request("AskUserQuestion")], None)),
+        "質問への回答を待っています"
+    );
+    assert_eq!(waiting_text(&waiting(vec![], Some("permission prompt"))), "権限の確認");
+    assert_eq!(waiting_text(&waiting(vec![], None)), "確認を待っています");
+}
+
+#[test]
+fn lists_the_latest_operations_in_words() {
+    let operations = [
+        operation("Gasho:session.launch", 1., "/home/a/web [trust] (by desk)"),
+        operation("Stop", 2., ""),
+        operation("Gasho:folder.create", 3., "/home/a/new"),
+        operation("Gasho:repo.clone", 4., "owner/web → /home/a/web"),
+        operation(
+            "Gasho:worktree.remove",
+            5.,
+            "/home/a/web-x [branch: x] [force] [sessions: s1]",
+        ),
+        operation("Gasho:permission.answer", 6., "[deny] ExitPlanMode Plan title"),
+        operation(
+            "Gasho:session.input",
+            7.,
+            "fix it [model: opus] [file: a.png] (by desk)",
+        ),
+        operation("Gasho:session.input", 8., "[file: a.png] [file: b.png]"),
+    ];
+    let texts: Vec<String> = recent_operations(&operations, 6)
+        .into_iter()
+        .map(operation_text)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "ファイルを 2 件送った",
+            "fix it",
+            "計画を承認せずに止めた：Plan title",
+            "worktree を削除（変更を捨てて）：web-x",
+            "clone：owner/web",
+            "フォルダーを作成：new",
+        ]
+    );
+    assert_eq!(operation_text(&operations[0]), "信頼して起動：web");
+    assert_eq!(
+        operation_text(&operation("Gasho:file.write", 0., "notes/a.md [new] [1KB]")),
+        "ファイルを作成：a.md"
+    );
+    assert_eq!(
+        operation_text(&operation("Gasho:permission.answer", 0., "[allow] Bash npm test")),
+        "許可：Bash npm test"
+    );
+}

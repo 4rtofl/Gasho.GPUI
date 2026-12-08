@@ -1,0 +1,176 @@
+// How release.ts apply writes the version, and what pack.ts builds and check-release.ts accepts, in a copy of this
+// repository's Cargo.toml and Cargo.lock with stand-ins for the programs: node --test scripts/*.test.ts
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { check } from "./check-release.ts";
+import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
+import { archiveName, gpuiVersion, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-pack-"));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+let roots = 0;
+
+/** A copy of the sources (Cargo.toml and Cargo.lock as they are here), with a stand-in program built for `platforms`. */
+function source(platforms = Object.keys(RELEASE_TARGETS)): string {
+  const root = path.join(dir, `root-${roots++}`);
+  fs.mkdirSync(path.join(root, "src"), { recursive: true });
+  for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
+  fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
+  writeVersion("1.8.0", root);
+  for (const platform of platforms) {
+    const native = path.join(root, "native", platform);
+    fs.mkdirSync(native, { recursive: true });
+    fs.writeFileSync(path.join(native, binaryName(platform)), `the program for ${platform}\n`.repeat(100));
+    fs.writeFileSync(path.join(native, SOURCE_FILE), `${sourceHash(root)}\n`);
+  }
+  return root;
+}
+
+test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock", () => {
+  const root = path.join(dir, "apply");
+  fs.mkdirSync(root);
+  for (const f of ["Cargo.toml", "Cargo.lock"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
+  writeVersion("1.8.3", root);
+  assert.equal(gpuiVersion(root), "1.8.3");
+  for (const [f, want] of [
+    ["Cargo.toml", 'version = "1.8.3"'],
+    ["Cargo.lock", 'version = "1.8.3"'],
+  ]) {
+    const before = fs.readFileSync(path.join(ROOT, f), "utf8").split("\n");
+    const now = fs.readFileSync(path.join(root, f), "utf8").split("\n");
+    assert.equal(now.length, before.length, f);
+    const changed = before.flatMap((line, i) => (line === now[i] ? [] : [i]));
+    assert.equal(changed.length, 1, `${f}: ${changed.map((i) => now[i]).join(", ")}`);
+    assert.equal(now[changed[0]], want, f);
+    if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
+  }
+  const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
+  assert.match(lock, /name = "libc"\nversion = "0\.2\.189"\n/);
+  assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
+});
+
+test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, which stay CRLF", () => {
+  const crlf = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r?\n/g, "\r\n");
+  const toml = crlf("Cargo.toml");
+  const lock = crlf("Cargo.lock");
+  assert.equal(readCargoVersion(toml), gpuiVersion());
+  const tomlNow = writeCargoVersion(toml, "1.8.3");
+  assert.equal(readCargoVersion(tomlNow), "1.8.3");
+  assert.equal(tomlNow, toml.replace(`version = "${gpuiVersion()}"\r\n`, 'version = "1.8.3"\r\n'));
+  const lockNow = writeLockVersion(lock, "1.8.3");
+  assert.equal(lockNow, lock.replace(`name = "gasho-gpui"\r\nversion = "${gpuiVersion()}"\r\n`, 'name = "gasho-gpui"\r\nversion = "1.8.3"\r\n'));
+  assert.notEqual(lockNow, lock);
+  assert.ok(!/[^\r]\n/.test(tomlNow) && !/[^\r]\n/.test(lockNow), "a line end lost its CR");
+});
+
+test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifest.json; check-release accepts them", () => {
+  const root = source();
+  const manifest = pack(root);
+  const out = outDir(root);
+  assert.equal(manifest.version, "1.8.0");
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ["darwin-arm64", "linux-x64", "windows-x64"]);
+  assert.deepEqual(
+    fs.readdirSync(out).sort(),
+    ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip", MANIFEST].sort(),
+  );
+  assert.deepEqual(readManifest(out), manifest);
+  for (const [platform, p] of Object.entries(manifest.platforms)) {
+    assert.equal(p.file, archiveName(platform));
+    assert.equal(p.sha256, sha256(path.join(out, p.file)));
+    assert.equal(p.size, fs.statSync(path.join(out, p.file)).size);
+  }
+  for (const platform of ["darwin-arm64", "linux-x64"]) {
+    const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim();
+    assert.match(listing, /^-rwxr-xr-x .* gasho-gpui$/);
+  }
+  const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
+  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe"]);
+  assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
+  assert.deepEqual(check(out, root), []);
+
+  // The same programs give the same archives.
+  const again = pack(root);
+  assert.deepEqual(again, manifest);
+});
+
+test("the .zip is one that unzip reads", (t) => {
+  if (spawnSync("unzip", ["-v"]).status !== 0) return t.skip("no unzip here");
+  const file = path.join(dir, "test.zip");
+  const data = Buffer.from("hello, gasho\n".repeat(50));
+  fs.writeFileSync(file, zip([{ name: "gasho-gpui.exe", data, mode: 0o755 }]));
+  execFileSync("unzip", ["-tq", file]);
+  assert.deepEqual(execFileSync("unzip", ["-p", file, "gasho-gpui.exe"]), data);
+});
+
+test("check-release refuses an archive changed by one byte", () => {
+  const root = source();
+  const manifest = pack(root);
+  const out = outDir(root);
+  for (const platform of Object.keys(RELEASE_TARGETS)) {
+    const file = path.join(out, manifest.platforms[platform].file);
+    const original = fs.readFileSync(file);
+    const bytes = Buffer.from(original);
+    bytes[Math.floor(bytes.length / 2)] ^= 0xff;
+    fs.writeFileSync(file, bytes);
+    const problems = check(out, root);
+    assert.ok(problems.some((p) => p.includes(`${platform}:`) && p.includes("sha256")), problems.join("\n"));
+    fs.writeFileSync(file, original);
+  }
+  assert.deepEqual(check(out, root), []);
+});
+
+test("check-release refuses a SHA-256 in manifest.json that does not match", () => {
+  const root = source();
+  const manifest = pack(root);
+  const out = outDir(root);
+  manifest.platforms["linux-x64"].sha256 = "0".repeat(64);
+  fs.writeFileSync(path.join(out, MANIFEST), JSON.stringify(manifest));
+  const problems = check(out, root);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0], /^linux-x64: .* sha256 /);
+});
+
+test("check-release refuses an archive missing, another version, and an archive with another program", () => {
+  const root = source();
+  pack(root);
+  const out = outDir(root);
+  fs.rmSync(path.join(out, "gasho-gpui-darwin-arm64.tar.gz"));
+  writeVersion("1.8.1", root);
+  const manifest = readManifest(out);
+  const wrong = zip([{ name: "gasho-gpui", data: Buffer.from("x"), mode: 0o755 }]);
+  fs.writeFileSync(path.join(out, "gasho-gpui-windows-x64.zip"), wrong);
+  manifest.platforms["windows-x64"] = { file: "gasho-gpui-windows-x64.zip", sha256: sha256(path.join(out, "gasho-gpui-windows-x64.zip")), size: wrong.length };
+  fs.writeFileSync(path.join(out, MANIFEST), JSON.stringify(manifest));
+  const problems = check(out, root).join("\n");
+  assert.match(problems, /darwin-arm64: .* is not there/);
+  assert.match(problems, /says 1\.8\.0, not 1\.8\.1/);
+  assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe alone/);
+});
+
+test("check-release refuses a manifest.json without all three machines", () => {
+  const root = source(["linux-x64"]);
+  pack(root);
+  assert.match(check(outDir(root), root).join("\n"), /no archive for darwin-arm64, windows-x64/);
+});
+
+test("with GASHO_NATIVE_REQUIRED=1, pack fails when one machine has no program", () => {
+  const root = source(["darwin-arm64", "linux-x64"]);
+  process.env.GASHO_NATIVE_REQUIRED = "1";
+  try {
+    assert.throws(() => pack(root), /no gasho-gpui built for windows-x64/);
+  } finally {
+    delete process.env.GASHO_NATIVE_REQUIRED;
+  }
+  assert.deepEqual(Object.keys(pack(root).platforms), ["darwin-arm64", "linux-x64"]);
+});
+
+test("pack refuses a program built from another source", () => {
+  const root = source();
+  fs.appendFileSync(path.join(root, "src/main.rs"), "// changed\n");
+  assert.throws(() => pack(root), /built from another source/);
+});

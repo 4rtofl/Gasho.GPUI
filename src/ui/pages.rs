@@ -1,0 +1,136 @@
+//! The worktree landing page and the connection banner.
+
+use gasho_gpui::worktree::WorktreeEntry;
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+
+use super::icons::icon;
+use super::theme::*;
+use super::{Link, Live, Popover, Root, Route, session_tabs};
+
+pub(super) fn render_worktree(
+    live: &Live,
+    entry: Option<&WorktreeEntry>,
+    popover: Option<Popover>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let machine = entry.and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id));
+    let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
+    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    div()
+        .flex_1().min_w_0().h_full().flex().flex_col()
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, cx)))
+        .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
+            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().text_sm().text_color(rgb(MUTED_FG))
+                .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()
+                    .text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
+                    .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
+                    .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
+                .when_none(&entry, |b| b.child(if live.machines.received {
+                    "この worktree はサイドバーにありません。"
+                } else {
+                    "読み込み中…"
+                }))
+                .when_some(entry, |b, entry| {
+                    b.child(div().min_w_0()
+                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
+                        .child(div().text_xs().child(worktree_place(entry))))
+                        .child("この worktree にセッションはありません。")
+                        .child(div().flex().flex_wrap().gap_2()
+                            .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
+                                .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                            .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
+                                .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
+                        .when_some(machine.and_then(|m| m.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))), |b, _| {
+                            let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
+                            b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
+                        })
+                })
+        ))
+}
+
+fn worktree_place(entry: &WorktreeEntry) -> String {
+    let place = format!("{} · {}", entry.machine_name, entry.path);
+    match (&entry.name, &entry.branch) {
+        (None, _) => place,
+        (Some(_), Some(branch)) => format!("ブランチ {branch} · {place}"),
+        (Some(_), None) => format!("フォルダー {} · {place}", entry.label),
+    }
+}
+
+fn link_text(link: &Link) -> (String, u32) {
+    match link {
+        Link::Connecting => ("接続中…".to_owned(), AMBER),
+        Link::Online => ("オンライン".to_owned(), EMERALD),
+        Link::Reconnecting(error) => (format!("再接続中（{error}）"), DESTRUCTIVE),
+        Link::Stopped => ("切断".to_owned(), NEUTRAL_DOT),
+    }
+}
+
+/// What is said above the page while the connection is not up, or after something failed.
+pub(super) fn render_banner(live: &Live, message: Option<SharedString>) -> Option<impl IntoElement + use<>> {
+    let link = match &live.link {
+        Link::Online => None,
+        other => Some(link_text(other)),
+    };
+    if link.is_none() && message.is_none() {
+        return None;
+    }
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_6()
+            .py_2()
+            .border_b_1()
+            .border_color(border())
+            .text_xs()
+            .when_some(link, |b, (text, color)| {
+                b.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(rgb(MUTED_FG))
+                        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
+                        .child(div().flex_1().min_w_0().child(text)),
+                )
+            })
+            .when_some(message, |b, message| {
+                b.child(div().text_color(rgb(DESTRUCTIVE)).child(message))
+            })
+            .text_color(rgb(FOREGROUND)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_place_includes_the_original_branch_or_folder_only_when_named() {
+        let mut entry = WorktreeEntry {
+            key: "m1\u{1f}/work/tree".into(),
+            machine_id: "m1".into(),
+            machine_name: "build".into(),
+            connected: true,
+            path: "/work/tree".into(),
+            label: "tree".into(),
+            name: Some("review".into()),
+            repo: Some("repo".into()),
+            branch: Some("topic".into()),
+            git: true,
+            repo_folder: None,
+            launched_from: None,
+            sessions: vec![],
+        };
+        assert_eq!(worktree_place(&entry), "ブランチ topic · build · /work/tree");
+
+        entry.branch = None;
+        assert_eq!(worktree_place(&entry), "フォルダー tree · build · /work/tree");
+
+        entry.name = None;
+        assert_eq!(worktree_place(&entry), "build · /work/tree");
+    }
+}

@@ -1,0 +1,727 @@
+//! Settings shared with gasho-hub and the conversation text size for this device.
+
+use std::f32::consts::PI;
+use std::time::Duration;
+
+use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::state::{ClientToHub, CommandResult};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
+    prelude::*, px, relative, rgb, rgba,
+};
+
+use super::composer::EFFORTS;
+use super::icons::icon;
+use super::theme::*;
+use super::{Live, Root, Screen, failed};
+
+const CLAUDE_DEFAULT: &str = "Claude Code の既定";
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
+const MODELS: [(&str, &str); 4] = [
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+    ("fable", "Fable"),
+];
+
+#[derive(Clone, Copy)]
+enum Section {
+    Text,
+    Model,
+    Effort,
+    Versions,
+}
+
+impl Section {
+    fn heading(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Text => (
+                "type",
+                "会話の文字の大きさ",
+                "セッション画面の会話の文字です。入力欄の文字は変わりません。",
+            ),
+            Self::Model => (
+                "cpu",
+                "既定のモデル",
+                concat!(
+                    "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。",
+                    "どの端末でも同じです。起動後は、入力欄でそのセッションだけ切り替えられます。",
+                    "Codex のセッションと、開き直し・フォークには使いません。"
+                ),
+            ),
+            Self::Effort => (
+                "gauge",
+                "既定の Effort",
+                concat!(
+                    "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）の Effort です。",
+                    "どの端末でも同じです。その Effort が使えないモデルでは、使える中で近い Effort で起動します。",
+                    "Codex のセッションと、開き直し・フォークには使いません。"
+                ),
+            ),
+            Self::Versions => (
+                "info",
+                "バージョン",
+                "いま動いている Gasho のバージョンです。不具合を伝えるときは、まとめてコピーして貼ってください。",
+            ),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Change {
+    pending: Option<PendingChange>,
+    error: Option<SharedString>,
+}
+
+struct PendingChange {
+    request_id: String,
+    _timeout: gpui::Task<()>,
+}
+
+#[derive(Default)]
+pub(super) struct Settings {
+    open: [bool; 4],
+    text_error: Option<SharedString>,
+    model: Change,
+    effort: Change,
+    copied: Option<gpui::Task<()>>,
+}
+
+impl Settings {
+    pub(super) fn result(&mut self, id: &str, result: &CommandResult) {
+        self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)));
+    }
+
+    fn timeout(&mut self, id: &str) -> bool {
+        self.finish(id, Some("設定の変更がタイムアウトしました。".into()))
+    }
+
+    fn finish(&mut self, id: &str, error: Option<SharedString>) -> bool {
+        for change in [&mut self.model, &mut self.effort] {
+            if change.pending.take_if(|pending| pending.request_id == id).is_some() {
+                change.error = error;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn connection_lost(&mut self) {
+        for change in [&mut self.model, &mut self.effort] {
+            if change.pending.take().is_some() {
+                change.error = Some("設定の変更中に接続が切れました。".into());
+            }
+        }
+    }
+}
+
+impl Root {
+    fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
+        if self.task.is_some() || self.chat_text_size == size {
+            return;
+        }
+        self.chat_text_size = size;
+        let save = || -> Result<(), String> {
+            let path = self.path.as_ref().map_err(Clone::clone)?;
+            let mut saved = config::load(path)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size);
+            config::save(path, &saved).map_err(|e| e.to_string())
+        };
+        self.settings.text_error = save()
+            .err()
+            .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+        cx.notify();
+    }
+
+    fn set_claude_default(&mut self, section: Section, value: Option<&str>, cx: &mut Context<Self>) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (change, message) = match section {
+            Section::Model => (
+                &mut self.settings.model,
+                ClientToHub::DefaultModelSet {
+                    request_id: request_id.clone(),
+                    model: value.map(str::to_owned),
+                },
+            ),
+            Section::Effort => (
+                &mut self.settings.effort,
+                ClientToHub::DefaultEffortSet {
+                    request_id: request_id.clone(),
+                    effort: value.map(str::to_owned),
+                },
+            ),
+            _ => return,
+        };
+        if change.pending.is_some() {
+            return;
+        }
+        change.error = None;
+        match live.send(&message) {
+            Ok(()) => {
+                let id = request_id.clone();
+                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
+                let timeout = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    this.update(cx, |this, cx| {
+                        if this.settings.timeout(&id) {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
+                change.pending = Some(PendingChange {
+                    request_id,
+                    _timeout: timeout,
+                });
+            }
+            Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
+        }
+        cx.notify();
+    }
+
+    fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let timer = cx.background_executor().timer(Duration::from_secs(2));
+        self.settings.copied = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.settings.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+}
+
+pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let server = live.machines.server.as_ref();
+    let machines = &live.machines.list;
+    let has_pro = machines
+        .iter()
+        .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
+    let offers_fable = machines.is_empty()
+        || machines
+            .iter()
+            .any(|m| m.claude_subscription_type.as_deref() != Some("pro"));
+    let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
+    let effort = server.and_then(|s| s.default_effort.as_deref());
+
+    div()
+        .id("settings")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(768.))
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(
+                    div()
+                        .child(
+                            div()
+                                .text_xl()
+                                .line_height(px(28.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("設定"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .line_height(px(20.))
+                                .text_color(rgb(MUTED_FG))
+                                .child("この端末で使う設定です。"),
+                        ),
+                )
+                .child(accordion(
+                    settings,
+                    Section::Text,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(format!(
+                            "{size}px{}",
+                            if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
+                        ))
+                        .when(size != CHAT_TEXT_DEFAULT, |b| {
+                            b.child(
+                                quiet_button("chat-text-reset", "標準に戻す", true)
+                                    .on_click(cx.listener(|this, _, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
+                            )
+                        })
+                        .into_any_element(),
+                    || text_size(size, cx).children(error(settings.text_error.as_ref())),
+                    cx,
+                ))
+                .when(server.is_some(), |b| {
+                    b.child(accordion(
+                        settings,
+                        Section::Model,
+                        div().child(model_name).into_any_element(),
+                        || model_choices(model, offers_fable, has_pro, &settings.model, cx),
+                        cx,
+                    ))
+                    .child(accordion(
+                        settings,
+                        Section::Effort,
+                        div()
+                            .child(
+                                EFFORTS
+                                    .iter()
+                                    .find(|(id, ..)| Some(*id) == effort)
+                                    .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
+                            )
+                            .into_any_element(),
+                        || effort_gauge(effort, &settings.effort, cx),
+                        cx,
+                    ))
+                })
+                .child(versions(live, settings, cx)),
+        )
+}
+
+fn accordion(
+    settings: &Settings,
+    section: Section,
+    action: AnyElement,
+    body: impl FnOnce() -> Div,
+    cx: &Context<Root>,
+) -> Div {
+    let (glyph, title, description) = section.heading();
+    let index = section as usize;
+    let open = settings.open[index];
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_2XL))
+        .bg(rgba(0x12121266))
+        .border_1()
+        .border_color(border())
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .p_4()
+                .child(
+                    div()
+                        .id(("settings-section", index))
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|b| b.text_color(rgb(PRIMARY)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings.open[index] = !this.settings.open[index];
+                            cx.notify();
+                        }))
+                        .child(icon(
+                            if open { "chevron-down" } else { "chevron-right" },
+                            16.,
+                            rgb(MUTED_FG),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(icon(glyph, 16., rgb(FOREGROUND)))
+                                        .child(div().flex_1().min_w_0().child(title)),
+                                )
+                                .child(
+                                    div()
+                                        .mt_1()
+                                        .text_xs()
+                                        .line_height(px(16.))
+                                        .text_color(rgb(MUTED_FG))
+                                        .child(description),
+                                ),
+                        ),
+                )
+                .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
+        )
+        .when(open, |b| b.child(div().px_4().pb_4().child(body())))
+}
+
+fn error(error: Option<&SharedString>) -> Option<Div> {
+    error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
+}
+
+fn text_size(size: u16, cx: &Context<Root>) -> Div {
+    let step = |label, next, can_change| {
+        quiet_button(("chat-text-step", usize::from(next)), label, can_change).when_else(
+            can_change,
+            |b| b.on_click(cx.listener(move |this, _, _, cx| this.set_text_size(next, cx))),
+            |b| b.opacity(0.4),
+        )
+    };
+    div().flex().flex_col().gap_3()
+        .child(div().flex().items_center().gap_2()
+            .child(step("−", size - 1, size > CHAT_TEXT_MIN))
+            .child(div().flex_1().flex().gap_1().children((CHAT_TEXT_MIN..=CHAT_TEXT_MAX).map(|value| {
+                div().id(("chat-text-size", usize::from(value))).flex_1().h(px(24.)).flex().items_center()
+                    .justify_center().cursor_pointer().rounded(px(RADIUS_SM))
+                    .bg(rgb(if value == size { PRIMARY } else { SURFACE_RAISED }))
+                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).text_xs().child(value.to_string())
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(value, cx)))
+            })))
+            .child(step("+", size + 1, size < CHAT_TEXT_MAX)))
+        .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
+            .flex().flex_col().gap_3().text_size(px(f32::from(size)))
+            .child(div().text_xs().text_color(rgb(MUTED_FG)).child("見本"))
+            .child(
+                div()
+                    .w_full()
+                    .pl(relative(0.15))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .child(
+                        div()
+                            .max_w_full()
+                            .bg(soft(PRIMARY))
+                            .rounded(px(RADIUS_XL))
+                            .px_3()
+                            .py_2()
+                            .child("ログインのボタンが押せないことがある。原因を調べて直して"),
+                    ),
+            )
+            .child("メールアドレスの前後に空白があると、形式が正しくないと判定されていました。前後の空白を除いてから判定するように直しました。"))
+}
+
+fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
+    MODELS
+        .into_iter()
+        .find(|(id, _)| Some(*id) == current && (*id != "fable" || offers_fable))
+        .map_or((None, CLAUDE_DEFAULT), |(id, name)| (Some(id), name))
+}
+
+fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, change: &Change, cx: &Context<Root>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div().flex().flex_wrap().gap_2().children(
+                std::iter::once((None, CLAUDE_DEFAULT))
+                    .chain(MODELS.into_iter().map(|(id, label)| (Some(id), label)))
+                    .enumerate()
+                    .map(|(index, (id, label))| {
+                        if id == Some("fable") && !offers_fable {
+                            return quiet_button(("settings-model", index), "Fable（Pro プランでは使えません）", false);
+                        }
+                        choice(
+                            ("settings-model", index),
+                            label,
+                            id == current,
+                            change,
+                            Section::Model,
+                            id,
+                            cx,
+                        )
+                    }),
+            ),
+        )
+        .when(has_pro, |b| {
+            b.child(
+                div().text_xs().text_color(rgb(MUTED_FG)).child(
+                    "Pro プランの working server では Fable の代わりに Claude Code の既定のモデルで起動します。",
+                ),
+            )
+        })
+        .children(error(change.error.as_ref()))
+}
+
+fn choice(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    selected: bool,
+    change: &Change,
+    section: Section,
+    value: Option<&'static str>,
+    cx: &Context<Root>,
+) -> Stateful<Div> {
+    (if selected {
+        button(id, label, change.pending.is_none())
+    } else {
+        quiet_button(id, label, change.pending.is_none())
+    })
+    .when(change.pending.is_none(), |b| {
+        b.on_click(cx.listener(move |this, _, _, cx| this.set_claude_default(section, value, cx)))
+    })
+}
+
+fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
+    let selected = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
+    let (name, description) = selected.map_or(
+        (CLAUDE_DEFAULT, "working server の Claude Code の設定を使います。"),
+        |i| (EFFORTS[i].1, EFFORTS[i].2),
+    );
+    let span = PI / EFFORTS.len() as f32;
+    let at = |radius: f32, angle: f32| point(px(160. + radius * angle.sin()), px(138. - radius * angle.cos()));
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .relative()
+                .w(px(320.))
+                .h(px(150.))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            for i in 0..EFFORTS.len() {
+                                let width = if selected == Some(i) { 18. } else { 14. };
+                                let filled = selected.is_some_and(|index| i <= index);
+                                let start = -PI / 2. + i as f32 * span + 0.105;
+                                let length = span - 0.210;
+                                let mut path = PathBuilder::stroke(px(width));
+                                path.move_to(bounds.origin + at(100., start));
+                                for step in 1..=16 {
+                                    path.line_to(bounds.origin + at(100., start + length * step as f32 / 16.));
+                                }
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, if filled { rgb(PRIMARY) } else { rgba(0xffffff12) });
+                                }
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+                .children(EFFORTS.iter().enumerate().map(|(i, (id, label, _))| {
+                    let angle = -PI / 2. + (i as f32 + 0.5) * span;
+                    let label_position = at(128., angle);
+                    let hit_position = at(99., angle);
+                    let active = selected == Some(i);
+                    div()
+                        .absolute()
+                        .top(label_position.y - px(12.))
+                        .left(label_position.x - px(27.))
+                        .w(px(54.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            choice(
+                                ("effort-label", i),
+                                label,
+                                active,
+                                change,
+                                Section::Effort,
+                                Some(id),
+                                cx,
+                            )
+                            .border_0()
+                            .bg(rgba(0x00000000))
+                            .text_color(rgb(if active { FOREGROUND } else { MUTED_FG })),
+                        )
+                        .child(
+                            div()
+                                .id(("effort-arc", i))
+                                .absolute()
+                                .size(px(36.))
+                                .left(hit_position.x - label_position.x + px(9.))
+                                .top(hit_position.y - label_position.y - px(6.))
+                                .when(change.pending.is_none(), |b| {
+                                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_claude_default(Section::Effort, Some(id), cx);
+                                    }))
+                                }),
+                        )
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .w_full()
+                        .text_center()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                ),
+        )
+        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description))
+        .child(choice(
+            "effort-default",
+            CLAUDE_DEFAULT,
+            selected.is_none(),
+            change,
+            Section::Effort,
+            None,
+            cx,
+        ))
+        .children(error(change.error.as_ref()))
+}
+
+fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
+    let hub = live.machines.server.as_ref();
+    let rows = [
+        (
+            "Gasho サーバー（gasho-hub）".into(),
+            hub.map(|s| s.version.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "不明".into()),
+        ),
+        ("gasho-gpui".into(), env!("CARGO_PKG_VERSION").into()),
+    ]
+    .into_iter()
+    .chain(live.machines.list.iter().map(|m| {
+        let version = m.daemon_version.as_deref().unwrap_or("不明");
+        (
+            format!("gasho-daemon（{}）", m.name),
+            if m.connected {
+                version.to_owned()
+            } else {
+                format!("{version}（オフライン）")
+            },
+        )
+    }))
+    .collect::<Vec<_>>();
+    let copied = settings.copied.is_some();
+    accordion(
+        settings,
+        Section::Versions,
+        {
+            let text = rows
+                .iter()
+                .map(|(name, version)| format!("{name}: {version}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            div()
+                .id("versions-copy")
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .text_xs()
+                .h(px(30.))
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(border())
+                .cursor_pointer()
+                .hover(|b| b.border_color(border_hover()))
+                .child(icon(if copied { "check" } else { "copy" }, 14., rgb(FOREGROUND)))
+                .child(if copied {
+                    "コピーしました"
+                } else {
+                    "バージョンをコピー"
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_versions(text.clone(), cx)))
+                .into_any_element()
+        },
+        || {
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(RADIUS_XL))
+                .bg(rgb(BACKGROUND))
+                .border_1()
+                .border_color(border())
+                .children(rows.into_iter().enumerate().map(|(i, (name, version))| {
+                    div()
+                        .p_3()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when(i != 0, |b| b.border_t_1().border_color(border()))
+                        .child(div().text_sm().child(name))
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_xs()
+                                .text_color(rgb(MUTED_FG))
+                                .child(version),
+                        )
+                }))
+        },
+        cx,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(request_id: &str) -> PendingChange {
+        PendingChange {
+            request_id: request_id.into(),
+            _timeout: gpui::Task::ready(()),
+        }
+    }
+
+    #[test]
+    fn timed_out_model_can_retry_without_disturbing_effort() {
+        let mut settings = Settings::default();
+        settings.model.pending = Some(pending("model"));
+        settings.effort.pending = Some(pending("effort"));
+
+        assert!(settings.timeout("model"));
+        assert!(settings.model.pending.is_none());
+        assert_eq!(
+            settings.model.error.as_ref().map(SharedString::as_str),
+            Some("設定の変更がタイムアウトしました。")
+        );
+        assert!(settings.effort.pending.is_some());
+
+        settings.model.pending = Some(pending("retry"));
+        let success = CommandResult {
+            ok: true,
+            ..Default::default()
+        };
+        settings.result("model", &success);
+        assert!(settings.model.pending.is_some());
+        settings.result("retry", &success);
+        assert!(settings.model.pending.is_none());
+        assert!(settings.model.error.is_none());
+        assert!(!settings.timeout("retry"));
+    }
+
+    #[test]
+    fn disconnect_clears_both_pending_changes() {
+        let mut settings = Settings::default();
+        settings.model.pending = Some(pending("model"));
+        settings.effort.pending = Some(pending("effort"));
+
+        settings.connection_lost();
+
+        for change in [&settings.model, &settings.effort] {
+            assert!(change.pending.is_none());
+            assert_eq!(
+                change.error.as_ref().map(SharedString::as_str),
+                Some("設定の変更中に接続が切れました。")
+            );
+        }
+        assert!(!settings.timeout("model"));
+        assert!(!settings.timeout("effort"));
+    }
+
+    #[test]
+    fn fable_selection_falls_back_when_unavailable() {
+        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT));
+        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
+        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
+        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
+    }
+}

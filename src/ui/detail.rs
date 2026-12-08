@@ -1,0 +1,1413 @@
+//! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
+//! column in the middle, the message box floating under it, and the footer.
+
+use gasho_gpui::markdown::{self, Block, Inline};
+use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
+use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
+use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gpui::{
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString,
+    StyledText, div, img, prelude::*, px, relative, rgb, rgba,
+};
+
+use super::icons::icon;
+use super::input::TextInput;
+use super::theme::*;
+use super::{
+    Detail, INPUT, Live, Loading, MediaEntry, Pending, PendingState, Popover, RENAME, Root, Viewer, composer, footer,
+    session_tabs,
+};
+
+/// The width of the transcript's column and of the message box (`max-w-3xl`).
+pub const COLUMN: f32 = 768.;
+
+/// What the screen shows that the open session's state does not hold.
+pub struct View<'a> {
+    pub header_open: bool,
+    pub popover: Option<Popover>,
+    /// The skills the "/" list shows, while it shows.
+    pub slash: Option<Vec<SkillInfo>>,
+    pub chat_text_size: u16,
+    pub pending: &'a [Pending],
+    pub sending: bool,
+}
+
+/// The borders and grounds of the folds of tool calls.
+fn fold_border() -> gpui::Rgba {
+    rgba(0xffffff0f)
+}
+
+fn fold_ground() -> gpui::Rgba {
+    rgba(0x12121299)
+}
+
+/// `bg-primary/10`: the ground of what the person sent.
+fn bubble_ground() -> gpui::Rgba {
+    rgba(0xe5e5e51a)
+}
+
+pub fn render(
+    live: &Live,
+    detail: &Detail,
+    inputs: &[Entity<TextInput>],
+    view: View<'_>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let open = live.open_session();
+    let online = open.is_some_and(|(m, _)| m.connected);
+    let scale = chat_scale(view.chat_text_size);
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.drop_paths(paths.paths().to_vec(), cx);
+        }))
+        .child(session_tabs::render_tabs(
+            live,
+            detail,
+            view.header_open,
+            view.popover,
+            cx,
+        ))
+        .when(view.header_open, |b| {
+            b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(render_transcript(detail, view.pending, online, scale, cx))
+                .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
+        )
+        .when_some(open, |b, (machine, session)| {
+            b.child(footer::render(live, machine, session, view.popover, cx))
+        })
+}
+
+fn chat_scale(chat_text_size: u16) -> f32 {
+    f32::from(chat_text_size) / f32::from(gasho_gpui::config::CHAT_TEXT_DEFAULT)
+}
+
+fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
+    px(size * scale)
+}
+
+fn render_transcript(
+    detail: &Detail,
+    pending: &[Pending],
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let transcript = &detail.transcript;
+    let loading_older = detail.loading == Some(Loading::Older);
+    let note = |text: &'static str| {
+        div()
+            .flex()
+            .justify_center()
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    // Always the first child, so that the items keep their index for scrolling when it changes.
+    let top = if !transcript.loaded && detail.loading.is_some() {
+        note("読み込み中…")
+    } else if !transcript.loaded {
+        // The first ask failed, or the connection was lost before its answer.
+        div()
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap_3()
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(MUTED_FG))
+            .child("会話を読み込めていません")
+            .child(pill_button("reload", "再読み込み", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+    } else if transcript.start > 0 {
+        div().flex().justify_center().child(
+            pill_button(
+                "older",
+                if loading_older {
+                    "読み込み中…"
+                } else {
+                    "過去の履歴を読み込む"
+                },
+                scale,
+            )
+            .when(!loading_older, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
+            }),
+        )
+    } else if transcript.entries.is_empty() && pending.is_empty() {
+        note("まだ会話がありません")
+    } else {
+        div()
+    };
+    let entries = &transcript.entries;
+    let items = transcript_group::group(entries);
+    let now = now_ms();
+    div()
+        .id("transcript")
+        .track_scroll(&detail.scroll)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_4()
+        // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
+        // under the permission requests.
+        .child(column(div().pt_4().child(top)))
+        .children(items.iter().map(|item| {
+            let entry = &entries[item.entry()];
+            let number = transcript.start + item.entry() as u64;
+            let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
+            column(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .when(sidechain, |b| {
+                        b.child(
+                            div()
+                                .text_size(chat_px(10., scale))
+                                .text_color(rgb(MUTED_FG))
+                                .child("サブエージェント"),
+                        )
+                    })
+                    .child(render_item(
+                        item,
+                        number,
+                        entries,
+                        transcript.start,
+                        now,
+                        detail,
+                        online,
+                        scale,
+                        cx,
+                    )),
+            )
+        }))
+        .children(pending.iter().map(|p| column(render_pending(p, scale))))
+        .child(div().flex_none().h(px(32.)))
+}
+
+/// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
+// Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
+fn column(content: impl IntoElement) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(div().flex_1().min_w_0().max_w(px(COLUMN)).px_6().child(content))
+}
+
+/// A small round button of words, for loading the transcript.
+fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .whitespace_nowrap()
+        .px(px(10.))
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .border_color(border())
+        .text_size(chat_px(12., scale))
+        .text_color(rgb(MUTED_FG))
+        .cursor_pointer()
+        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .child(label)
+}
+
+/// What a block is known by among the folds the user opened or closed: its place in the whole transcript, which
+/// tells apart even the entries with no `uuid` and the results with no `toolUseId`.
+pub(super) fn fold_key(number: u64, index: usize) -> String {
+    format!("{number}-{index}")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_item(
+    item: &Item,
+    number: u64,
+    entries: &[TranscriptEntry],
+    start: u64,
+    now: f64,
+    detail: &Detail,
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
+    match item {
+        Item::Message { entry, blocks } => render_message(&entries[*entry], blocks, number, now, detail, scale, cx),
+        Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
+        Item::ToolRun { calls, error_count, .. } => {
+            tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
+        }
+        Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
+                render_sent(&fold_key(number, at.block), sent, detail, online, scale, cx).into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Item::OrphanResult(at) => match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolResult { content, is_error, .. } => {
+                let key = fold_key(number, at.block);
+                let open = *is_error != detail.toggled.contains(&key);
+                fold_box(
+                    &key,
+                    open,
+                    false,
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(icon("wrench", 14., rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG })))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
+                                .child(if *is_error { "エラー" } else { "ツールの結果" }),
+                        ),
+                    vec![(if *is_error { "エラー" } else { "結果" }, content.clone(), *is_error)],
+                    scale,
+                    cx,
+                )
+                .into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Item::Shell { entry, command, output } => shell_card(
+            format!("shell-output-{number}").into(),
+            command.as_deref(),
+            output.as_ref(),
+            time_of(&entries[*entry], now),
+            scale,
+        )
+        .into_any_element(),
+        Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, scale, cx),
+    }
+}
+
+/// How long ago an entry was recorded.
+fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
+    entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
+}
+
+fn render_message(
+    entry: &TranscriptEntry,
+    blocks: &[usize],
+    number: u64,
+    now: f64,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let shown = blocks.iter().map(|&b| (b, &entry.blocks[b]));
+    let body = |key: String| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(shown.clone().filter_map(move |(b, block)| {
+                match block {
+                    TranscriptBlock::Text { text } => {
+                        Some(markdown_body(&format!("{key}-{b}"), text, detail, scale, cx).into_any_element())
+                    }
+                    TranscriptBlock::Image => Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(chat_px(12., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(icon("image", 14., rgb(MUTED_FG)))
+                            .child("画像")
+                            .into_any_element(),
+                    ),
+                    _ => None,
+                }
+            }))
+    };
+    let interrupted = entry.interrupted.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(0xfbbf24))
+            .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
+            .child("割り込まれました")
+            .children(time_of(entry, now).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
+    });
+    let key = format!("md-{number}");
+    match entry.role {
+        TranscriptRole::User if !blocks.is_empty() => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
+                // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
+                div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
+                    div()
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(16.))
+                        .rounded_br(px(6.))
+                        .bg(bubble_ground())
+                        .text_size(chat_px(14., scale))
+                        .child(body(key))
+                        .children(time_of(entry, now).map(|t| {
+                            div()
+                                .flex()
+                                .justify_end()
+                                .text_size(chat_px(10., scale))
+                                .text_color(rgb(MUTED_FG))
+                                .child(div().whitespace_nowrap().child(t))
+                        })),
+                ),
+            )
+            .children(interrupted)
+            .into_any_element(),
+        TranscriptRole::System | TranscriptRole::Unknown => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_size(chat_px(12., scale))
+            .italic()
+            .text_color(rgb(MUTED_FG))
+            .child(body(key))
+            .children(interrupted)
+            .into_any_element(),
+        _ => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_size(chat_px(14., scale))
+            .child(body(key))
+            .children(interrupted)
+            .into_any_element(),
+    }
+}
+
+/// An input sent and not in the transcript yet.
+fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
+    let shell = transcript_group::is_shell_input(&pending.text);
+    let state = match (pending.state, shell) {
+        (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
+        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
+        (PendingState::Sent, true) => "実行中…",
+        (PendingState::Sent, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
+        _ => "送信中…",
+    };
+    if shell {
+        let command = pending.text.trim_start().trim_start_matches('!').trim_start();
+        return shell_card(
+            "shell-pending".into(),
+            Some(command),
+            None,
+            Some(state.to_owned()),
+            scale,
+        )
+        .into_any_element();
+    }
+    div()
+        .w_full()
+        .pl(relative(0.15))
+        .flex()
+        .flex_col()
+        .items_end()
+        .child(
+            div()
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(16.))
+                .rounded_br(px(6.))
+                .bg(bubble_ground())
+                .text_size(chat_px(14., scale))
+                .when(!pending.text.is_empty(), |b| {
+                    b.child(div().min_w_0().child(pending.text.clone()))
+                })
+                .when(!pending.files.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .children(pending.files.iter().map(|name| {
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .max_w_full()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(RADIUS_MD))
+                                    .border_1()
+                                    .border_color(fold_border())
+                                    .bg(rgba(0xffffff0f))
+                                    .text_size(chat_px(12., scale))
+                                    .child(icon("file-text", 14., rgb(FOREGROUND)))
+                                    .child(div().min_w_0().truncate().child(name.clone()))
+                            })),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .text_size(chat_px(10., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(div().min_w_0().text_right().child(state)),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A command run in Claude Code's shell mode ("!") on the person's side, and what it printed under it.
+/// `key` tells the card's output from that of the others, so that each keeps its own scroll.
+fn shell_card(
+    key: SharedString,
+    command: Option<&str>,
+    output: Option<&ShellOutput>,
+    footer: Option<String>,
+    scale: f32,
+) -> impl IntoElement + use<> {
+    let command = command.map(str::to_owned);
+    let output = output.cloned();
+    div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(16.))
+            .rounded_br(px(6.))
+            .border_1()
+            .border_color(rgba(0xfbbf2466))
+            .bg(bubble_ground())
+            .text_size(chat_px(14., scale))
+            .when_some(command, |b, command| {
+                b.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .font_family(MONO)
+                        .text_size(chat_px(13., scale))
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xfbbf24))
+                                .child("!"),
+                        )
+                        .child(div().flex_1().min_w_0().child(command)),
+                )
+            })
+            .when_some(output, |b, output| {
+                b.child(
+                    div()
+                        .id(key)
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .px(px(14.))
+                        .py_2()
+                        .border_t_1()
+                        .border_color(fold_border())
+                        .bg(rgba(0x0000004d))
+                        .font_family(MONO)
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgba(0xfafafacc))
+                        .when(!output.stdout.is_empty(), |b| {
+                            b.child(div().child(output.stdout.clone()))
+                        })
+                        .when(!output.stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(0xfca5a5)).child(output.stderr.clone()))
+                        })
+                        .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
+                        }),
+                )
+            })
+            .when_some(footer, |b, footer| {
+                b.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px(px(14.))
+                        .pt_1()
+                        .pb_2()
+                        .text_size(chat_px(10., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(footer),
+                )
+            }),
+    )
+}
+
+/// Where Claude Code summarized the conversation: a line with its words, which opens on the summary.
+fn render_compaction(
+    number: u64,
+    summary: Option<&str>,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let key = format!("compaction-{number}");
+    let open = detail.toggled.contains(&key);
+    let line = || div().h(px(1.)).flex_1().bg(fold_border());
+    let toggle = key.clone();
+    let summary = summary.filter(|s| !s.trim().is_empty());
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .id(SharedString::from(key.clone()))
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .text_size(chat_px(12., scale))
+                .text_color(rgb(MUTED_FG))
+                .when(summary.is_some(), |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                })
+                .child(line())
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon("fold-vertical", 14., rgb(MUTED_FG)))
+                        .child("会話を要約しました")
+                        .when(summary.is_some(), |b| {
+                            b.child(icon(
+                                if open { "chevron-down" } else { "chevron-right" },
+                                14.,
+                                rgb(MUTED_FG),
+                            ))
+                        }),
+                )
+                .child(line()),
+        )
+        .when_some(summary.filter(|_| open), |b, summary| {
+            b.child(
+                div()
+                    .id(SharedString::from(format!("{key}-body")))
+                    .max_h(px(384.))
+                    .overflow_y_scroll()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(fold_border())
+                    .bg(fold_ground())
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgba(0xfafafacc))
+                    .child(markdown_body(&format!("{key}-md"), summary, detail, scale, cx)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The name and the summary of a tool call, in monospace.
+fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .font_family(MONO)
+        .child(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(0xfafafae6))
+                .child(name.to_owned()),
+        )
+        .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
+            b.child(div().flex_1().min_w_0().truncate().child(summary))
+        })
+}
+
+fn call_parts<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<(&'a str, Option<&'a str>, &'a str)> {
+    match &entries[call.at.entry].blocks[call.at.block] {
+        TranscriptBlock::ToolUse {
+            name, input, summary, ..
+        } => Some((name, summary.as_deref(), input)),
+        _ => None,
+    }
+}
+
+fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str> {
+    let at = call.result?;
+    match &entries[at.entry].blocks[at.block] {
+        TranscriptBlock::ToolResult { content, .. } => Some(content),
+        _ => None,
+    }
+}
+
+/// The labelled parts a tool call opens on: its input and its result.
+fn call_body(call: &Call, input: &str, entries: &[TranscriptEntry]) -> Vec<(&'static str, String, bool)> {
+    let mut parts = vec![("入力", input.to_owned(), false)];
+    if let Some(content) = result_of(call, entries) {
+        parts.push((
+            if call.is_error { "エラー" } else { "結果" },
+            content.to_owned(),
+            call.is_error,
+        ));
+    }
+    parts
+}
+
+/// A tool call alone, in one line that a click opens on its input and its result.
+fn tool_fold(
+    call: &Call,
+    key: &str,
+    entries: &[TranscriptEntry],
+    nested: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let (name, summary, input) = call_parts(call, entries).unwrap_or(("", None, ""));
+    let open = detail.toggled.contains(key);
+    let title = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .when(!nested, |b| {
+            b.child(icon(
+                "wrench",
+                14.,
+                rgb(if call.is_error { DESTRUCTIVE } else { MUTED_FG }),
+            ))
+        })
+        .child(tool_label(name, summary))
+        .when(call.is_error, |b| {
+            b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
+        });
+    fold_box(key, open, nested, title, call_body(call, input, entries), scale, cx)
+}
+
+/// Tool calls in a row: how many, with the latest while it is closed, opening on each of them.
+fn tools_fold(
+    calls: &[Call],
+    errors: usize,
+    entries: &[TranscriptEntry],
+    start: u64,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
+    let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
+    let open = detail.toggled.contains(&key);
+    let latest = calls.last().and_then(|c| call_parts(c, entries));
+    let toggle = key.clone();
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(fold_border())
+        .bg(fold_ground())
+        .text_size(chat_px(12., scale))
+        .child(
+            div()
+                .id(SharedString::from(key.clone()))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .child(icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    14.,
+                    rgb(MUTED_FG),
+                ))
+                .child(icon(
+                    "wrench",
+                    14.,
+                    rgb(if errors > 0 { DESTRUCTIVE } else { MUTED_FG }),
+                ))
+                .child(div().flex_none().child(format!("ツール {} 回", calls.len())))
+                .when_some(latest.filter(|_| !open), |b, (name, summary, _)| {
+                    b.child(div().min_w_0().flex_1().child(tool_label(name, summary)))
+                })
+                .when(errors > 0, |b| {
+                    b.child(
+                        div()
+                            .ml_auto()
+                            .flex_none()
+                            .text_color(rgb(DESTRUCTIVE))
+                            .child(format!("エラー {errors} 回")),
+                    )
+                }),
+        )
+        .when(open, |b| {
+            b.children(calls.iter().map(|call| {
+                let key = fold_key(start + call.at.entry as u64, call.at.block);
+                tool_fold(call, &key, entries, true, detail, scale, cx)
+            }))
+        })
+}
+
+/// A fold: its line, and when open, its labelled parts, each scrolled on its own.
+fn fold_box(
+    key: &str,
+    open: bool,
+    nested: bool,
+    title: gpui::Div,
+    parts: Vec<(&'static str, String, bool)>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let toggle = key.to_owned();
+    let key = key.to_owned();
+    div()
+        .flex()
+        .flex_col()
+        .text_size(chat_px(12., scale))
+        .when(nested, |b| b.border_t_1().border_color(fold_border()))
+        .when(!nested, |b| {
+            b.rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .bg(fold_ground())
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("fold-{key}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .when(nested, |b| b.pl(px(32.)))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .child(icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    14.,
+                    rgb(MUTED_FG),
+                ))
+                .child(title),
+        )
+        .when(open, |b| {
+            b.children(parts.into_iter().enumerate().map(|(i, (label, text, error))| {
+                div()
+                    .border_t_1()
+                    .border_color(fold_border())
+                    .when(nested, |b| b.ml(px(32.)))
+                    .child(
+                        div()
+                            .px_3()
+                            .pt_2()
+                            .text_size(chat_px(10.5, scale))
+                            .text_color(rgb(if error { DESTRUCTIVE } else { MUTED_FG }))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("fold-body-{key}-{i}")))
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .px_3()
+                            .pt_1()
+                            .pb_2()
+                            .font_family(MONO)
+                            .text_size(chat_px(11., scale))
+                            .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
+                            // A very long output would take long to lay out; the start of it says what it was.
+                            .child(clip(&text, 20_000)),
+                    )
+            }))
+        })
+}
+
+pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    markdown_body(key, text, detail, 1., cx)
+}
+
+fn markdown_body(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div().min_w_0().flex().flex_col().gap_3().children(
+        markdown::parse(text)
+            .iter()
+            .enumerate()
+            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, scale, cx)),
+    )
+}
+
+fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+    match block {
+        Block::Paragraph(spans) => div()
+            .min_w_0()
+            .line_height(px(22. * scale))
+            .child(styled(spans))
+            .into_any_element(),
+        Block::Heading { level, spans } => div()
+            .min_w_0()
+            .font_weight(FontWeight::SEMIBOLD)
+            .map(|b| match level {
+                1 => b.text_size(px(20. * scale)),
+                2 => b.text_size(px(18. * scale)),
+                _ => b.text_size(px(16. * scale)),
+            })
+            .child(styled(spans))
+            .into_any_element(),
+        Block::CodeBlock { lang, code } => {
+            let copied = detail.copied.as_deref() == Some(key);
+            let (copy_key, copy_code) = (key.to_owned(), code.clone());
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(CARD))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(border())
+                        .bg(rgb(SURFACE_RAISED))
+                        .text_size(px(12. * scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(lang.clone().unwrap_or_else(|| "text".into())),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("copy-{key}")))
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(RADIUS_SM))
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
+                                .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
+                                .child(if copied { "コピーしました" } else { "コピー" }),
+                        ),
+                )
+                // Long lines wrap: the pane may be narrow.
+                .child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .font_family(MONO)
+                        .text_size(px(12. * scale))
+                        .line_height(px(18. * scale))
+                        .text_color(rgb(FOREGROUND))
+                        .child(code.clone()),
+                )
+                .into_any_element()
+        }
+        Block::List { ordered, items } => div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(items.iter().map(|item| {
+                let mark = match (ordered, item.number) {
+                    (true, Some(n)) => format!("{n}."),
+                    _ => "•".to_owned(),
+                };
+                div()
+                    .flex()
+                    .gap_2()
+                    .pl(px(16. * item.depth.min(6) as f32))
+                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(MUTED_FG)).child(mark))
+                    .child(div().flex_1().min_w_0().child(styled(&item.spans)))
+            }))
+            .into_any_element(),
+        Block::Quote(blocks) => div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pl_3()
+            .border_l_2()
+            .border_color(border_hover())
+            .text_color(rgb(MUTED_FG))
+            .children(
+                blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, scale, cx)),
+            )
+            .into_any_element(),
+    }
+}
+
+/// One run of text with its inline code and bold, so that it wraps as one.
+fn styled(spans: &[Inline]) -> StyledText {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let start = text.len();
+        let style = match span {
+            Inline::Text(t) => {
+                text.push_str(t);
+                continue;
+            }
+            Inline::Code(t) => {
+                text.push_str(t);
+                HighlightStyle {
+                    color: Some(rgb(FOREGROUND).into()),
+                    background_color: Some(rgba(0xffffff14).into()),
+                    ..HighlightStyle::default()
+                }
+            }
+            Inline::Bold(t) => {
+                text.push_str(t);
+                HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                }
+            }
+        };
+        highlights.push((start..text.len(), style));
+    }
+    StyledText::new(text).with_highlights(highlights)
+}
+
+/// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
+fn render_sent(
+    key: &str,
+    sent: &SentFiles,
+    detail: &Detail,
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let images: Vec<&str> = sent
+        .files
+        .iter()
+        .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
+        .map(|f| f.path.as_str())
+        .collect();
+    let shown_images: Vec<&str> = images
+        .iter()
+        .copied()
+        .filter(|p| online || matches!(detail.media.get(*p), Some(MediaEntry::Loaded(_))))
+        .collect();
+    let unshown_images: Vec<_> = sent
+        .files
+        .iter()
+        .filter(|f| {
+            f.kind == SentFileKind::Image
+                && !sent.attach
+                && !online
+                && !matches!(detail.media.get(f.path.as_str()), Some(MediaEntry::Loaded(_)))
+        })
+        .collect();
+    let others: Vec<_> = sent
+        .files
+        .iter()
+        .filter(|f| f.kind != SentFileKind::Image || sent.attach)
+        .collect();
+    // What the viewer goes through: the images already read (accessible even if the working server disconnects later).
+    let viewable: Vec<String> = shown_images
+        .iter()
+        .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
+        .map(|p| (*p).to_owned())
+        .collect();
+    let picture = |i: usize, path: &str, cell: bool| {
+        let index = viewable.iter().position(|v| v == path);
+        render_image(
+            &format!("{key}-{i}"),
+            path,
+            detail.media.get(path),
+            cell,
+            viewable.clone(),
+            index,
+            scale,
+            cx,
+        )
+    };
+    let has_saveable = !others.is_empty();
+    let has_unloaded_images = !unshown_images.is_empty();
+    let mut chips: Vec<_> = others;
+    chips.extend(unshown_images);
+    let offline_note = match (has_unloaded_images, has_saveable) {
+        (true, true) => Some("working server がオフラインのため、画像の表示とファイルの保存ができません。"),
+        (true, false) => Some("working server がオフラインのため、画像を表示できません。"),
+        (false, true) => Some("working server がオフラインのため、ファイルを保存できません。"),
+        (false, false) => None,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .when(!online, |b| {
+            b.when_some(offline_note, |b, msg| {
+                b.child(
+                    div()
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(msg),
+                )
+            })
+        })
+        .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
+        .when(shown_images.len() > 1, |b| {
+            b.child(
+                div()
+                    .grid()
+                    .grid_cols(3)
+                    .gap_2()
+                    .children(shown_images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+            )
+        })
+        .when(!chips.is_empty(), |b| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(chips.iter().enumerate().map(|(i, file)| {
+                        let kind_icon = match file.kind {
+                            SentFileKind::Image => "image",
+                            SentFileKind::Video => "film",
+                            SentFileKind::File => "file-text",
+                        };
+                        let saving = detail
+                            .saving_file
+                            .as_ref()
+                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
+                        let can_save = online && detail.saving_file.is_none();
+                        file_chip(
+                            &format!("{key}-file-{i}"),
+                            kind_icon,
+                            &file.path,
+                            can_save,
+                            saving,
+                            scale,
+                            cx,
+                        )
+                    })),
+            )
+        })
+        .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
+            b.child(
+                div()
+                    .text_size(chat_px(13., scale))
+                    .line_height(chat_px(22., scale))
+                    .text_color(rgba(0xfafafacc))
+                    .child(caption),
+            )
+        })
+}
+
+fn file_name(path: &str) -> &str {
+    gasho_gpui::attachment::remote_file_name(path)
+}
+
+/// A file Claude sent, by its name. Clicking it while the working server is online opens a save dialog.
+fn file_chip(
+    id: &str,
+    kind_icon: &'static str,
+    path: &str,
+    can_save: bool,
+    saving: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let target = path.to_owned();
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(fold_border())
+        .bg(rgba(0xffffff0f))
+        .text_size(chat_px(12., scale))
+        .when(can_save, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)).border_color(border_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx)))
+        })
+        .when(saving, |b| b.opacity(0.6))
+        .child(icon(kind_icon, 14., rgb(FOREGROUND)))
+        .child(div().min_w_0().truncate().child(file_name(path).to_owned()))
+        .when(saving, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(chat_px(11., scale))
+                    .text_color(rgb(MUTED_FG))
+                    .child("保存中…"),
+            )
+        })
+        .when(can_save && !saving, |b| b.child(icon("download", 13., rgb(MUTED_FG))))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_image(
+    id: &str,
+    path: &str,
+    entry: Option<&MediaEntry>,
+    cell: bool,
+    viewable: Vec<String>,
+    index: Option<usize>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let height = if cell { 128. } else { 240. };
+    match entry {
+        None | Some(MediaEntry::Loading(_)) => div()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_MD))
+            .bg(rgba(0xffffff08))
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(MUTED_FG))
+            .child("画像を読み込み中…")
+            .into_any_element(),
+        Some(MediaEntry::Loaded(image)) => div()
+            .id(SharedString::from(format!("picture-{id}")))
+            .h(px(height))
+            .flex()
+            .items_center()
+            .when(cell, |b| b.justify_center().rounded(px(RADIUS_MD)).bg(rgba(0xffffff08)))
+            .cursor_pointer()
+            .when_some(index, |b, index| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(viewable.clone(), index, cx)))
+            })
+            .child(
+                img(image.clone())
+                    .max_w_full()
+                    .max_h_full()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(rgba(0xffffff18))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element(),
+        Some(MediaEntry::Unsupported(mime)) => {
+            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .text_size(chat_px(12., scale))
+                .text_color(rgb(MUTED_FG))
+                .child(icon("image", 16., rgb(MUTED_FG)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("{}（この形式は表示できません: {mime}）", file_name(path))),
+                )
+                .into_any_element()
+        }
+        Some(MediaEntry::Failed(error)) => {
+            let retry = path.to_owned();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .text_size(chat_px(12., scale))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rgb(DESTRUCTIVE))
+                        .child(format!("{}: 画像を読み込めませんでした: {error}", file_name(path))),
+                )
+                .child(
+                    quiet_button(SharedString::from(format!("media-retry-{id}")), "再読み込み", true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.retry_media(&retry, cx))),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
+pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
+    let image = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => Some(image.clone()),
+        _ => None,
+    };
+    let several = viewer.paths.len() > 1;
+    let round = |id: &'static str, name: &'static str| {
+        div()
+            .id(id)
+            .size(px(36.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|b| b.bg(rgba(0xffffff1a)))
+            .child(icon(name, 20., rgba(0xffffffd9)))
+    };
+    div()
+        .id("viewer")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .flex_col()
+        .bg(rgba(0x000000e6))
+        .text_color(rgb(0xffffff))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_3()
+                .py(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .px_1()
+                        .text_sm()
+                        .child(file_name(&path).to_owned()),
+                )
+                .when(several, |b| {
+                    b.child(div().px_1().text_xs().text_color(rgba(0xffffff99)).child(format!(
+                        "{} / {}",
+                        viewer.index + 1,
+                        viewer.paths.len()
+                    )))
+                })
+                .when(!path.is_empty() && online, |b| {
+                    let save_path = path.clone();
+                    let saving = detail.saving_file.is_some();
+                    b.child(
+                        round("viewer-download", "download")
+                            .when(saving, |b| b.opacity(0.5))
+                            .when(!saving, |b| {
+                                b.on_click(
+                                    cx.listener(move |this, _, _, cx| this.save_sent_file(save_path.clone(), cx)),
+                                )
+                            }),
+                    )
+                })
+                .child(round("viewer-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
+        )
+        .child(
+            div()
+                .id("viewer-stage")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_2()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_viewer(cx)))
+                .children(image.map(|image| img(image).max_w_full().max_h_full().object_fit(ObjectFit::Contain)))
+                .when(several, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .left_2()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                round("viewer-previous", "chevron-left")
+                                    .bg(rgba(0x00000066))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(-1, cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right_2()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                round("viewer-next", "chevron-right")
+                                    .bg(rgba(0x00000066))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(1, cx))),
+                            ),
+                    )
+                }),
+        )
+}
