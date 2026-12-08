@@ -647,7 +647,9 @@ fn download_media_times_out_stalled_body_and_preserves_existing_file() {
 
     let url = format!("http://{addr}");
     let agent = hub::download_agent_with_body_timeout(Duration::from_millis(120), Duration::from_millis(300));
+    let started = std::time::Instant::now();
     let err = hub::download_media(&agent, &url, &device(), "m1", "s1", "/work/existing.bin", &dest).unwrap_err();
+    let elapsed = started.elapsed();
 
     let (lock, cvar) = &*release;
     *lock.lock().unwrap() = true;
@@ -655,6 +657,10 @@ fn download_media_times_out_stalled_body_and_preserves_existing_file() {
     handle.join().unwrap();
 
     assert!(matches!(err, Error::Other(_)), "{err:?}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "expected client body timeout before server closed socket, took {elapsed:?}"
+    );
     assert_eq!(std::fs::read(&dest).unwrap(), b"keep-me");
     let entries: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()

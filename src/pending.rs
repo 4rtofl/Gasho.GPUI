@@ -21,163 +21,17 @@ fn entry_text(entry: &TranscriptEntry) -> String {
 }
 
 /// A pending message reference used for ordered one-to-one transcript matching.
+/// `after: None` means the session's initial transcript page had not loaded when this message was sent, so it will not
+/// be matched against historical entries until its baseline index is established.
 pub struct PendingRef<'a> {
     pub text: &'a str,
     pub files: &'a [String],
-    pub after: u64,
-}
-
-/// Composes common NFD sequences (macOS Japanese Kana dakuten/handakuten and Latin diacritics) into NFC so
-/// `saved_name` matches gasho-daemon's `safe_file_name`.
-fn nfc_compose(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(c) = chars.next() {
-        let composed = match chars.peek().copied() {
-            Some('\u{3099}') => compose_dakuten(c),
-            Some('\u{309A}') => compose_handakuten(c),
-            Some(mark) => compose_latin(c, mark),
-            None => None,
-        };
-        if let Some(ch) = composed {
-            chars.next();
-            out.push(ch);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn compose_dakuten(c: char) -> Option<char> {
-    Some(match c {
-        'か' => 'が',
-        'き' => 'ぎ',
-        'く' => 'ぐ',
-        'け' => 'げ',
-        'こ' => 'ご',
-        'さ' => 'ざ',
-        'し' => 'じ',
-        'す' => 'ず',
-        'せ' => 'ぜ',
-        'そ' => 'ぞ',
-        'た' => 'だ',
-        'ち' => 'ぢ',
-        'つ' => 'づ',
-        'て' => 'で',
-        'と' => 'ど',
-        'は' => 'ば',
-        'ひ' => 'び',
-        'ふ' => 'ぶ',
-        'へ' => 'べ',
-        'ほ' => 'ぼ',
-        'う' => 'ゔ',
-        'ゝ' => 'ゞ',
-        'カ' => 'ガ',
-        'キ' => 'ギ',
-        'ク' => 'グ',
-        'ケ' => 'ゲ',
-        'コ' => 'ゴ',
-        'サ' => 'ザ',
-        'シ' => 'ジ',
-        'ス' => 'ズ',
-        'セ' => 'ゼ',
-        'ソ' => 'ゾ',
-        'タ' => 'ダ',
-        'チ' => 'ヂ',
-        'ツ' => 'ヅ',
-        'テ' => 'デ',
-        'ト' => 'ド',
-        'ハ' => 'バ',
-        'ヒ' => 'ビ',
-        'フ' => 'ブ',
-        'ヘ' => 'ベ',
-        'ホ' => 'ボ',
-        'ウ' => 'ヴ',
-        'ワ' => 'ヷ',
-        'ヰ' => 'ヸ',
-        'ヱ' => 'ヹ',
-        'ヲ' => 'ヺ',
-        'ヽ' => 'ヾ',
-        _ => return None,
-    })
-}
-
-fn compose_handakuten(c: char) -> Option<char> {
-    Some(match c {
-        'は' => 'ぱ',
-        'ひ' => 'ぴ',
-        'ふ' => 'ぷ',
-        'へ' => 'ぺ',
-        'ほ' => 'ぽ',
-        'ハ' => 'パ',
-        'ヒ' => 'ピ',
-        'フ' => 'プ',
-        'ヘ' => 'ペ',
-        'ホ' => 'ポ',
-        _ => return None,
-    })
-}
-
-fn compose_latin(base: char, mark: char) -> Option<char> {
-    Some(match (base, mark) {
-        ('A', '\u{0300}') => 'À',
-        ('A', '\u{0301}') => 'Á',
-        ('A', '\u{0302}') => 'Â',
-        ('A', '\u{0303}') => 'Ã',
-        ('A', '\u{0308}') => 'Ä',
-        ('A', '\u{030A}') => 'Å',
-        ('C', '\u{0327}') => 'Ç',
-        ('E', '\u{0300}') => 'È',
-        ('E', '\u{0301}') => 'É',
-        ('E', '\u{0302}') => 'Ê',
-        ('E', '\u{0308}') => 'Ë',
-        ('I', '\u{0300}') => 'Ì',
-        ('I', '\u{0301}') => 'Í',
-        ('I', '\u{0302}') => 'Î',
-        ('I', '\u{0308}') => 'Ï',
-        ('N', '\u{0303}') => 'Ñ',
-        ('O', '\u{0300}') => 'Ò',
-        ('O', '\u{0301}') => 'Ó',
-        ('O', '\u{0302}') => 'Ô',
-        ('O', '\u{0303}') => 'Õ',
-        ('O', '\u{0308}') => 'Ö',
-        ('U', '\u{0300}') => 'Ù',
-        ('U', '\u{0301}') => 'Ú',
-        ('U', '\u{0302}') => 'Û',
-        ('U', '\u{0308}') => 'Ü',
-        ('a', '\u{0300}') => 'à',
-        ('a', '\u{0301}') => 'á',
-        ('a', '\u{0302}') => 'â',
-        ('a', '\u{0303}') => 'ã',
-        ('a', '\u{0308}') => 'ä',
-        ('a', '\u{030A}') => 'å',
-        ('c', '\u{0327}') => 'ç',
-        ('e', '\u{0300}') => 'è',
-        ('e', '\u{0301}') => 'é',
-        ('e', '\u{0302}') => 'ê',
-        ('e', '\u{0308}') => 'ë',
-        ('i', '\u{0300}') => 'ì',
-        ('i', '\u{0301}') => 'í',
-        ('i', '\u{0302}') => 'î',
-        ('i', '\u{0308}') => 'ï',
-        ('n', '\u{0303}') => 'ñ',
-        ('o', '\u{0300}') => 'ò',
-        ('o', '\u{0301}') => 'ó',
-        ('o', '\u{0302}') => 'ô',
-        ('o', '\u{0303}') => 'õ',
-        ('o', '\u{0308}') => 'ö',
-        ('u', '\u{0300}') => 'ù',
-        ('u', '\u{0301}') => 'ú',
-        ('u', '\u{0302}') => 'û',
-        ('u', '\u{0308}') => 'ü',
-        _ => return None,
-    })
+    pub after: Option<u64>,
 }
 
 /// Sanitizes a filename the same way gasho-daemon (`safeFileName`) and gasho-web (`savedName`) do.
 pub fn saved_name(name: &str) -> String {
-    let base = nfc_compose(name.rsplit(['/', '\\']).next().unwrap_or(""));
+    let base = crate::nfc::nfc(name.rsplit(['/', '\\']).next().unwrap_or(""));
     let mut cleaned = String::with_capacity(base.len());
     let mut prev_underscore = false;
     for ch in base.chars() {
@@ -274,7 +128,10 @@ pub fn match_recorded_from(
     let out: Vec<bool> = pending
         .iter()
         .map(|p| {
-            let abs_from = p.after.max(abs_cursor);
+            let Some(after) = p.after else {
+                return false;
+            };
+            let abs_from = after.max(abs_cursor);
             let from = abs_from.saturating_sub(start) as usize;
             for (i, e) in entries.iter().enumerate().skip(from) {
                 if e.is_sidechain {

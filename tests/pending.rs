@@ -93,12 +93,12 @@ fn match_recorded_tracks_multiple_attachment_messages_one_to_one() {
         PendingRef {
             text: "",
             files: &f_a,
-            after: 0,
+            after: Some(0),
         },
         PendingRef {
             text: "",
             files: &f_b,
-            after: 0,
+            after: Some(0),
         },
     ];
 
@@ -129,12 +129,12 @@ fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entr
         PendingRef {
             text: "見て",
             files: &f_a,
-            after: 0,
+            after: Some(0),
         },
         PendingRef {
             text: "見て",
             files: &f_b,
-            after: 0,
+            after: Some(0),
         },
     ];
     let entries = vec![text(
@@ -148,12 +148,12 @@ fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entr
         PendingRef {
             text: "",
             files: &f_a,
-            after: 0,
+            after: Some(0),
         },
         PendingRef {
             text: "",
             files: &f_a,
-            after: 0,
+            after: Some(0),
         },
     ];
     let one_entry = vec![text(
@@ -174,25 +174,63 @@ fn saved_name_matches_daemon_sanitization() {
     assert_eq!(saved_name("日本語.pdf"), "日本語.pdf");
     assert_eq!(saved_name("か\u{3099}.txt"), "が.txt");
     assert_eq!(saved_name("は\u{309A}ん.png"), "ぱん.png");
+    assert_eq!(saved_name("n\u{030C}.txt"), "ň.txt");
+    assert_eq!(saved_name("a\u{0302}\u{0301}.txt"), "ấ.txt");
+    assert_eq!(saved_name("\u{1112}\u{1161}\u{11AB}.txt"), "한.txt");
     assert_eq!(saved_name("..."), "file");
 }
 
 #[test]
 fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_nfd() {
     let nfd = vec!["か\u{3099}.txt".to_owned()];
+    let caron = vec!["n\u{030C}.txt".to_owned()];
     let mut cursor = 0u64;
 
+    // Messages sent before the initial transcript page loads (`after: None`) never match historical entries.
+    let before_load = vec![PendingRef {
+        text: "",
+        files: &caron,
+        after: None,
+    }];
+    let hist = vec![text(
+        TranscriptRole::User,
+        "@/home/me/.local/share/gasho/attachments/s1/20261112T130000-1-ň.txt",
+    )];
+    assert_eq!(match_recorded_from(&before_load, &hist, 0, &mut cursor), vec![false]);
+    assert_eq!(cursor, 0);
+
+    // Once the baseline is established (`after: Some(1)`), historical entry 0 is skipped and new entry 1 matches.
+    let after_baseline = vec![PendingRef {
+        text: "",
+        files: &caron,
+        after: Some(1),
+    }];
+    assert_eq!(match_recorded_from(&after_baseline, &hist, 0, &mut cursor), vec![false]);
+    let with_new = vec![
+        hist[0].clone(),
+        text(
+            TranscriptRole::User,
+            "@/home/me/.local/share/gasho/attachments/s1/20261112T130500-1-ň.txt",
+        ),
+    ];
+    assert_eq!(
+        match_recorded_from(&after_baseline, &with_new, 0, &mut cursor),
+        vec![true]
+    );
+    assert_eq!(cursor, 2);
+
     // Two identical NFD attachment sends with the same `after`.
+    cursor = 0;
     let both = vec![
         PendingRef {
             text: "",
             files: &nfd,
-            after: 0,
+            after: Some(0),
         },
         PendingRef {
             text: "",
             files: &nfd,
-            after: 0,
+            after: Some(0),
         },
     ];
     let first_entry = vec![text(
@@ -209,7 +247,7 @@ fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_n
     let remaining = vec![PendingRef {
         text: "",
         files: &nfd,
-        after: 0,
+        after: Some(0),
     }];
     assert_eq!(
         match_recorded_from(&remaining, &first_entry, 0, &mut cursor),

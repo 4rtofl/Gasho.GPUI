@@ -366,8 +366,9 @@ pub struct Pending {
     files: Vec<String>,
     state: PendingState,
     request_id: String,
-    /// How many entries the conversation had when it was sent: it is recorded after them.
-    after: u64,
+    /// How many entries the conversation had when it was sent (`None` if the transcript had not loaded yet, so
+    /// historical entries from the first page cannot clear it before the baseline is established).
+    after: Option<u64>,
     /// Typed into the session while it worked: stays shown until the session stops working or records it.
     while_working: bool,
     /// When it was typed into the session: a text Claude Code records otherwise (a slash command that only changes the
@@ -1353,9 +1354,29 @@ impl Root {
                     tab_launched = Some((machine, cwd, result.clone()));
                 }
                 let resent = live.resent_images(&message);
+                let was_loaded = live.detail.as_ref().is_some_and(|d| d.transcript.loaded);
                 let transcript_changed = live.message_for_detail(message);
+                let baseline_loaded = (!was_loaded)
+                    .then(|| {
+                        live.detail.as_ref().filter(|d| d.transcript.loaded).map(|d| {
+                            (
+                                (d.transcript.machine.clone(), d.transcript.session_id.clone()),
+                                d.transcript.start + d.transcript.entries.len() as u64,
+                            )
+                        })
+                    })
+                    .flatten();
                 live.follow_open_session();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
+                if let Some((key, baseline)) = baseline_loaded
+                    && let Some(list) = self.pending_inputs.get_mut(&key)
+                {
+                    for p in list.iter_mut() {
+                        if p.after.is_none() {
+                            p.after = Some(baseline);
+                        }
+                    }
+                }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
@@ -1856,7 +1877,10 @@ impl Root {
         let file_names = detail.attachments.names();
         let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
-        let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        let after = detail
+            .transcript
+            .loaded
+            .then(|| detail.transcript.start + detail.transcript.entries.len() as u64);
         let message = ClientToHub::SessionInput {
             request_id: request_id.clone(),
             machine: key.0.clone(),

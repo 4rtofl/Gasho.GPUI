@@ -11,6 +11,7 @@ pub mod hub;
 pub mod launch;
 pub mod markdown;
 pub mod model;
+mod nfc;
 pub mod palette;
 pub mod pending;
 pub mod question;
