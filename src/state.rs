@@ -2,7 +2,7 @@
 //! `HubToClient` and `ClientToHub` in gasho-web's `packages/protocol` (4rtofl/Gasho.GPUI#2), and the list and the
 //! transcript the screen shows from it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -128,11 +128,56 @@ pub enum HubToClient {
         /// gasho-hub answers `{"type":"ping"}` with `{"type":"pong"}` (absent from an older one, which ignores ping).
         #[serde(default)]
         heartbeat: bool,
+        #[serde(default, deserialize_with = "null_as_default")]
+        notifications: Vec<GashoNotification>,
+        /// The latest hook event of each kind.
+        #[serde(default, deserialize_with = "null_as_default")]
+        events: Vec<MachineHookEvent>,
+        /// What gasho-hub was asked to do in the last 48 hours, oldest first.
+        #[serde(default, deserialize_with = "null_as_default")]
+        operations: Vec<MachineHookEvent>,
+        /// By machine id.
+        #[serde(default, deserialize_with = "null_as_default")]
+        memory: HashMap<String, MachineMemory>,
+        /// By machine id.
+        #[serde(default, deserialize_with = "null_as_default")]
+        usage: HashMap<String, MachineUsage>,
+        #[serde(default)]
+        server: Option<Box<ServerInfo>>,
+        #[serde(default)]
+        latest: Option<Box<LatestVersions>>,
     },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
     #[serde(rename = "machine.removed")]
     MachineRemoved { id: String },
+    /// A working server's memory; absent once it is no longer known.
+    #[serde(rename = "machine.memory")]
+    MachineMemory {
+        machine: String,
+        #[serde(default)]
+        memory: Option<MachineMemory>,
+    },
+    /// What gasho-hub knows of a working server's plan usage; absent once the server is removed.
+    #[serde(rename = "machine.usage")]
+    MachineUsage {
+        machine: String,
+        #[serde(default)]
+        usage: Option<MachineUsage>,
+    },
+    #[serde(rename = "notification")]
+    Notification { notification: GashoNotification },
+    #[serde(rename = "notification.read")]
+    NotificationRead {
+        #[serde(default, deserialize_with = "null_as_default")]
+        ids: Vec<String>,
+    },
+    #[serde(rename = "event")]
+    Event { event: MachineHookEvent },
+    #[serde(rename = "server")]
+    Server { server: ServerInfo },
+    #[serde(rename = "latest")]
+    Latest { latest: LatestVersions },
     #[serde(rename = "pong")]
     Pong,
     /// The answer to `transcript.get`. `start` is the index of `entries[0]`; `total` counts all entries.
@@ -169,7 +214,7 @@ pub enum HubToClient {
 }
 
 /// A working server (gasho-daemon) gasho-hub knows.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineInfo {
     pub id: String,
@@ -186,9 +231,306 @@ pub struct MachineInfo {
     /// Whether it lists a folder's past conversations and opens one again (`session.history`, `session.resume`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_resume: bool,
+    #[serde(default)]
+    pub daemon_version: Option<String>,
+    /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub repos: Vec<RegisteredRepo>,
+    /// The names given to its worktrees, by the worktree's top folder.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub worktree_names: HashMap<String, String>,
+    /// Models as Claude Code's /model picker names them on it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<ModelOption>,
+    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "files").
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub features: Vec<String>,
+    /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_end: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_remove_worktree: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_list_skills: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_usage: bool,
+    /// ms since the epoch.
+    #[serde(default)]
+    pub last_seen: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// A repository registered with a working server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredRepo {
+    /// Its folder, as [`SessionWorktree::repo`] names it.
+    pub path: String,
+    #[serde(default)]
+    pub github: Option<GitHubRepo>,
+    /// As `git worktree list` gives them, the main one first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub worktrees: Vec<RepoWorktree>,
+    /// Why its worktrees could not be read.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoWorktree {
+    pub path: String,
+    /// Absent when HEAD is detached.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelOption {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// The git worktree a session's folder is in. Older gasho-daemons do not tell it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWorktree {
+    /// The worktree's top folder.
+    pub path: String,
+    /// The folder of the repository's main worktree, which its worktrees share.
+    #[serde(default)]
+    pub repo: String,
+    /// Absent when HEAD is detached.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepo {
+    pub owner: String,
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrLink {
+    pub number: u64,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub repository: String,
+}
+
+/// Tokens as Claude Code records them for each reply.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+}
+
+/// The context window, as Claude Code's status line last reported it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContextWindow {
+    pub used: u64,
+    pub size: u64,
+    /// 0-100.
+    pub percent: f64,
+    /// ms since the epoch, the working server's clock.
+    pub at: f64,
+}
+
+/// The Claude.ai plan's usage limits, as of the session's latest reply.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanLimits {
+    #[serde(default)]
+    pub five_hour: Option<UsageWindow>,
+    #[serde(default)]
+    pub seven_day: Option<UsageWindow>,
+    #[serde(default)]
+    pub at: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageWindow {
+    /// 0-100.
+    pub percent: f64,
+    /// ms since the epoch.
+    pub resets_at: f64,
+}
+
+/// Work Claude Code runs in the background for a session.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    pub id: String,
+    /// "shell", "monitor", "agent" or "workflow".
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<f64>,
+}
+
+/// The session whose Claude Code started a session with `gasho-daemon session launch`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionParent {
+    pub session_id: String,
+    /// The parent's folder when it started the session.
+    pub cwd: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GashoNotification {
+    pub id: String,
+    pub machine: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub at: f64,
+    /// "done", "permission", "idle" or "error".
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub read: bool,
+}
+
+/// A hook event of a session on a working server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineHookEvent {
+    pub machine: String,
+    pub session_id: String,
+    pub event: String,
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub notification_type: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Sent by Claude Code by itself, not for something the user typed.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub automatic: bool,
+}
+
+/// A working server's memory as a whole, in bytes.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MachineMemory {
+    pub total: f64,
+    pub used: f64,
+}
+
+/// What gasho-hub knows of a working server's plan usage.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineUsage {
+    #[serde(default)]
+    pub usage: Option<PlanUsage>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub reading: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanUsage {
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub available: bool,
+    #[serde(default)]
+    pub five_hour: Option<PlanUsageWindow>,
+    #[serde(default)]
+    pub seven_day: Option<PlanUsageWindow>,
+    #[serde(default)]
+    pub seven_day_sonnet: Option<PlanUsageWindow>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<ModelUsageWindow>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanUsageWindow {
+    #[serde(default)]
+    pub percent: f64,
+    #[serde(default)]
+    pub resets_at: Option<f64>,
+}
+
+/// The weekly limit of a single model, named as Claude.ai names it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageWindow {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub percent: f64,
+    #[serde(default)]
+    pub resets_at: Option<f64>,
+}
+
+/// gasho-hub itself.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub commit: Option<String>,
+    #[serde(default)]
+    pub plugin_api: Option<String>,
+    #[serde(default)]
+    pub web: Option<String>,
+    #[serde(default)]
+    pub default_agent: Option<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+/// The latest published versions, as gasho-hub last looked them up.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestVersions {
+    #[serde(default)]
+    pub daemon: Option<String>,
+    #[serde(default)]
+    pub hub: Option<String>,
+    #[serde(default)]
+    pub hub_error: Option<String>,
+    #[serde(default)]
+    pub checked_at: Option<f64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub checking: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub session_id: String,
@@ -216,6 +558,44 @@ pub struct SessionInfo {
     /// Waiting for an answer, oldest first.
     #[serde(default)]
     pub permission_requests: Vec<PermissionRequestInfo>,
+    /// Absent when the folder is not in a repository, and from an older gasho-daemon.
+    #[serde(default)]
+    pub worktree: Option<SessionWorktree>,
+    #[serde(default)]
+    pub github: Option<GitHubRepo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub pr_links: Vec<PrLink>,
+    /// As Claude Code names it ("Opus 5.5").
+    #[serde(default)]
+    pub model: Option<String>,
+    /// "low", "medium", "high", "xhigh" or "max".
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ultracode: bool,
+    #[serde(default, rename = "costUSD")]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub tokens: Option<TokenUsage>,
+    #[serde(default)]
+    pub context: Option<ContextWindow>,
+    #[serde(default)]
+    pub limits: Option<PlanLimits>,
+    /// Work run in the background for it, oldest first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub background: Vec<BackgroundTask>,
+    /// "hibernated" while its Claude Code does not run, "resuming" while it starts again.
+    #[serde(default)]
+    pub hibernation: Option<String>,
+    /// Why a hibernated session could not be brought back.
+    #[serde(default)]
+    pub resume_error: Option<String>,
+    /// The session whose Claude Code started this one (`gasho-daemon session launch`).
+    #[serde(default)]
+    pub launched_by: Option<SessionParent>,
+    /// The ids it had before /clear, oldest first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub previous_session_ids: Vec<String>,
 }
 
 /// A permission Claude Code asks for before using a tool.
@@ -429,32 +809,85 @@ pub enum SessionStatus {
     Unknown,
 }
 
-/// The machines as the messages so far leave them.
+/// The machines as the messages so far leave them, with what gasho-hub tells besides them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machines {
     pub list: Vec<MachineInfo>,
     /// Whether a `snapshot` has come: until then, no machines says nothing yet.
     pub received: bool,
+    pub notifications: Vec<GashoNotification>,
+    /// By machine id.
+    pub memory: HashMap<String, MachineMemory>,
+    /// By machine id.
+    pub usage: HashMap<String, MachineUsage>,
+    pub server: Option<ServerInfo>,
+    pub latest: Option<LatestVersions>,
 }
 
 impl Machines {
     pub fn apply(&mut self, message: &HubToClient) {
         match message {
-            HubToClient::Snapshot { machines, .. } => {
+            HubToClient::Snapshot {
+                machines,
+                notifications,
+                memory,
+                usage,
+                server,
+                latest,
+                ..
+            } => {
                 self.list.clear();
                 for machine in machines {
                     self.upsert(machine);
                 }
                 self.received = true;
+                self.notifications = notifications.clone();
+                self.memory = memory.clone();
+                self.usage = usage.clone();
+                self.server = server.as_deref().cloned();
+                self.latest = latest.as_deref().cloned();
             }
             HubToClient::Machine { machine } => self.upsert(machine),
-            HubToClient::MachineRemoved { id } => self.list.retain(|m| m.id != *id),
-            HubToClient::Pong
+            HubToClient::MachineRemoved { id } => {
+                self.list.retain(|m| m.id != *id);
+                self.memory.remove(id);
+                self.usage.remove(id);
+            }
+            HubToClient::MachineMemory { machine, memory } => match memory {
+                Some(memory) => _ = self.memory.insert(machine.clone(), memory.clone()),
+                None => _ = self.memory.remove(machine),
+            },
+            HubToClient::MachineUsage { machine, usage } => match usage {
+                Some(usage) => _ = self.usage.insert(machine.clone(), usage.clone()),
+                None => _ = self.usage.remove(machine),
+            },
+            HubToClient::Notification { notification } => {
+                match self.notifications.iter_mut().find(|n| n.id == notification.id) {
+                    Some(known) => *known = notification.clone(),
+                    None => self.notifications.push(notification.clone()),
+                }
+            }
+            HubToClient::NotificationRead { ids } => {
+                for n in &mut self.notifications {
+                    if ids.contains(&n.id) {
+                        n.read = true;
+                    }
+                }
+            }
+            HubToClient::Server { server } => self.server = Some(server.clone()),
+            HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
+            HubToClient::Event { .. }
+            | HubToClient::Pong
             | HubToClient::TranscriptPage { .. }
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
             | HubToClient::Unrecognized => {}
         }
+    }
+
+    /// The notifications not read yet.
+    pub fn unread(&self) -> usize {
+        self.notifications.iter().filter(|n| !n.read).count()
     }
 
     pub fn session(&self, machine: &str, session_id: &str) -> Option<(&MachineInfo, &SessionInfo)> {

@@ -1,10 +1,13 @@
-//! The window: pairing with gasho-hub, then the machines and their sessions on the left and the open session on
-//! the right.
+//! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
+//! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod auth;
 mod detail;
+pub mod icons;
 mod input;
 mod launcher;
+mod pages;
+mod palette;
 mod sidebar;
 mod theme;
 
@@ -15,19 +18,22 @@ use std::sync::Arc;
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
     QuestionAnswer, SentFileKind, SessionInfo, Transcript, TranscriptBlock, display_name,
 };
+use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseMoveEvent, ScrollHandle,
+    SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use input::{InputEvent, TextInput};
-use theme::{CANVAS, TEXT};
+use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -44,11 +50,68 @@ enum Screen {
     Connected(Box<Live>),
 }
 
+/// What the right of the window shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Route {
+    Home,
+    Session {
+        machine: String,
+        session_id: String,
+    },
+    /// A worktree with no session to open.
+    Worktree {
+        machine: String,
+        path: String,
+    },
+    Devices,
+    Settings,
+}
+
+/// How the sidebar is drawn, kept while the app runs.
+pub struct SidebarState {
+    /// Folded to its icons.
+    collapsed: bool,
+    width: f32,
+    /// Its right edge is being dragged.
+    resizing: bool,
+    /// The repositories to narrow the list to are being picked.
+    filter_open: bool,
+    /// The repositories the list is narrowed to; none narrows nothing.
+    repos: HashSet<String>,
+    /// The worktrees whose nested worktrees are folded, by key.
+    folded: HashSet<String>,
+}
+
+/// What a row of the command palette does.
+#[derive(Debug, Clone, PartialEq)]
+enum Command {
+    Sidebar,
+    Next,
+    Previous,
+    Launch,
+    Go(Route),
+    Worktree(String),
+    Session(String, String),
+    Logout,
+}
+
+/// A row of the command palette.
+pub struct PaletteEntry {
+    item: PaletteItem,
+    command: Command,
+    icon: &'static str,
+    /// In place of the icon: a worktree's state.
+    dot: Option<u32>,
+    /// The keys of its shortcut.
+    keys: Option<SharedString>,
+}
+
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
 struct Live {
     connected: Connected,
     link: Link,
     machines: Machines,
+    route: Route,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
     ws: Option<(ws::Client, Task<()>)>,
@@ -465,13 +528,29 @@ const INPUT: usize = 3;
 const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
 const RENAME: usize = 6;
+const PALETTE: usize = 7;
 
 pub struct Root {
     agent: ureq::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`] and [`RENAME`].
-    inputs: [Entity<TextInput>; 7],
+    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`] and
+    /// [`PALETTE`].
+    inputs: [Entity<TextInput>; 8],
+    /// Where the keys go while no field has them: the shortcuts are read from them here.
+    focus: FocusHandle,
+    sidebar: SidebarState,
+    /// The row of the open command palette that Enter runs.
+    palette: Option<usize>,
+    /// The search the palette's row was picked in: another one starts from the first row.
+    palette_query: String,
+    palette_scroll: ScrollHandle,
+    /// ↑↓ moved the palette's row: the list scrolls it into view.
+    palette_follow: bool,
+    /// Whether the pairing form shows the server's URL to change it.
+    show_server: bool,
+    /// The session each worktree had open last, by its key.
+    last_opened: HashMap<String, String>,
     message: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
@@ -491,11 +570,12 @@ impl Root {
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code()),
             cx.new(|cx| TextInput::new(true, "", "メッセージ（Enter で送信、Shift+Enter で改行）", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -509,6 +589,21 @@ impl Root {
             path,
             screen: Screen::Connecting,
             inputs,
+            focus: cx.focus_handle(),
+            sidebar: SidebarState {
+                collapsed: false,
+                width: sidebar::WIDTH,
+                resizing: false,
+                filter_open: false,
+                repos: HashSet::new(),
+                folded: HashSet::new(),
+            },
+            palette: None,
+            palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
+            palette_follow: false,
+            show_server: false,
+            last_opened: HashMap::new(),
             message: None,
             task: None,
             next_request: 0,
@@ -618,8 +713,9 @@ impl Root {
             return;
         }
         let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
-        if code.is_empty() {
-            self.message = Some("登録コードを入力してください".into());
+        let code = code.to_uppercase();
+        if code.is_empty() || name.is_empty() {
+            self.message = Some("登録コードと端末の名前を入力してください".into());
             cx.notify();
             return;
         }
@@ -632,9 +728,20 @@ impl Root {
                     this.set_value(CODE, "", cx);
                     this.connected(connected, cx);
                 }
-                Err(e) => this.message = Some(e.to_string().into()),
+                Err(e) => {
+                    this.message = Some(e.to_string().into());
+                    // The server may be the one wrong: its URL is shown to check.
+                    this.show_server = true;
+                }
             },
         );
+    }
+
+    /// Opens the server's URL on the pairing form, to change it.
+    fn show_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_server = true;
+        window.focus(&self.focus(URL, cx));
+        cx.notify();
     }
 
     fn logout(&mut self, cx: &mut Context<Self>) {
@@ -656,7 +763,10 @@ impl Root {
             session::logout(agent, path)
         };
         self.run(cx, logout, |this, result, cx| match result {
-            Ok(()) => this.screen = Screen::Pair,
+            Ok(()) => {
+                this.palette = None;
+                this.screen = Screen::Pair;
+            }
             Err(e) => {
                 this.message = Some(format!("ログアウトできませんでした: {e}").into());
                 this.open_ws(cx);
@@ -671,6 +781,7 @@ impl Root {
             connected,
             link: Link::Stopped,
             machines: Machines::default(),
+            route: Route::Home,
             ws: None,
             detail: None,
             launcher: None,
@@ -775,8 +886,29 @@ impl Root {
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
+                self.palette = None;
                 self.screen = Screen::Pair;
             }
+        }
+        // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
+        if let Screen::Connected(live) = &self.screen
+            && live.launcher.is_none()
+            && let Route::Worktree { machine, path } = &live.route
+        {
+            let key = worktree::key(machine, path);
+            if worktree::worktrees(&live.machines.list)
+                .iter()
+                .any(|e| e.key == key && !e.sessions.is_empty())
+            {
+                self.open_worktree(&key, cx);
+            }
+        }
+        // The open session was closed (removed): its page goes with it.
+        if let Screen::Connected(live) = &mut self.screen
+            && matches!(live.route, Route::Session { .. })
+            && live.detail.is_none()
+        {
+            live.route = Route::Home;
         }
         cx.notify();
     }
@@ -784,7 +916,9 @@ impl Root {
     /// The fields the screen shows, in Tab order.
     fn visible_fields(&self) -> &'static [usize] {
         match &self.screen {
-            Screen::Pair => &[URL, NAME, CODE],
+            _ if self.palette.is_some() => &[PALETTE],
+            Screen::Pair if self.show_server => &[CODE, NAME, URL],
+            Screen::Pair => &[CODE, NAME],
             Screen::Retry => &[URL],
             Screen::Connected(live) if live.launcher.is_some() => &[FOLDER, LAUNCH_NAME],
             Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => match &live.detail {
@@ -829,6 +963,11 @@ impl Root {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
+                PALETTE => {
+                    if let Some(row) = self.palette {
+                        self.run_palette_row(row, cx);
+                    }
+                }
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
@@ -851,10 +990,25 @@ impl Root {
             && detail.transcript.machine == machine
             && detail.transcript.session_id == session_id
         {
+            live.launcher = None;
+            live.route = Route::Session {
+                machine: machine.to_owned(),
+                session_id: session_id.to_owned(),
+            };
             self.reload(cx);
+            cx.notify();
             return;
         }
         let awaiting = live.machines.session(machine, session_id).is_none();
+        if let Some((_, session)) = live.machines.session(machine, session_id) {
+            let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+            self.last_opened
+                .insert(worktree::key(machine, path), session_id.to_owned());
+        }
+        live.route = Route::Session {
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+        };
         live.launcher = None;
         live.detail = Some(Detail {
             transcript: Transcript::new(machine, session_id),
@@ -1033,10 +1187,7 @@ impl Root {
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen {
-            live.detail = None;
-        }
-        cx.notify();
+        self.go(Route::Home, cx);
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -1136,8 +1287,17 @@ impl Root {
 fn default_name() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
-        .unwrap_or_else(|| "Gasho GPUI".into())
+        .find_map(|name| std::env::var(name).ok())
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        // As gasho-web names a browser by its OS when nothing else tells.
+        .unwrap_or_else(|| match std::env::consts::OS {
+            "macos" => "Mac".into(),
+            "windows" => "Windows".into(),
+            "linux" => "Linux".into(),
+            other => other.into(),
+        })
 }
 
 impl Render for Root {
@@ -1149,9 +1309,13 @@ impl Render for Root {
             && !self
                 .form_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
-            && let Some(&first) = visible.first()
         {
-            window.focus(&self.focus(first, cx));
+            match visible.first() {
+                Some(&first) => window.focus(&self.focus(first, cx)),
+                // No field: the window's keys come here, for the shortcuts.
+                None if !self.focus.is_focused(window) => window.focus(&self.focus),
+                None => {}
+            }
         }
         // What the fields of the forms hold now, for whether their answers can be sent.
         if let Screen::Connected(live) = &mut self.screen
@@ -1164,21 +1328,452 @@ impl Render for Root {
             }
         }
         let idle = self.task.is_none();
-        let page = div().size_full().flex().bg(rgb(CANVAS)).text_color(rgb(TEXT)).text_sm();
-        match &self.screen {
-            Screen::Connected(live) => {
-                let main = match (&live.launcher, &live.detail) {
-                    (Some(launcher), _) => launcher::render(live, launcher, &self.inputs, cx).into_any_element(),
-                    (None, Some(detail)) => detail::render(live, detail, &self.inputs, cx).into_any_element(),
-                    (None, None) => detail::render_empty(live).into_any_element(),
-                };
-                // Below this, the full sidebar would leave the session too little room for its input.
-                let narrow = window.viewport_size().width < px(880.);
-                page.child(sidebar::render(live, idle, narrow, self.message.clone(), cx))
-                    .child(main)
+        let query = self.inputs[PALETTE].read(cx).text().to_owned();
+        if query != self.palette_query {
+            self.palette_query = query.clone();
+            if let Some(active) = &mut self.palette {
+                *active = 0;
             }
-            screen => page.child(auth::render(self, screen, idle, cx)),
         }
+        let page = div()
+            .id("root")
+            .key_context("Gasho")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.resize_to(event, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.stop_resize(cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .bg(rgb(BACKGROUND))
+            .text_color(rgb(FOREGROUND))
+            .text_sm();
+        let follow = std::mem::take(&mut self.palette_follow);
+        let Screen::Connected(live) = &self.screen else {
+            return page.child(auth::render(self, &self.screen, idle, cx));
+        };
+        let (entries, rows) = self.sidebar_list(live);
+        let open = open_worktree_key(live, &entries);
+        let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
+        let main = match (&live.launcher, &live.route, &live.detail) {
+            (Some(launcher), _, _) => launcher::render(live, launcher, &self.inputs, cx).into_any_element(),
+            (None, Route::Session { .. }, Some(detail)) => {
+                detail::render(live, detail, &self.inputs, cx).into_any_element()
+            }
+            (None, Route::Worktree { machine, path }, _) => {
+                // From all of them: narrowing the sidebar leaves the page open as it is.
+                let key = worktree::key(machine, path);
+                let all = worktree::worktrees(&live.machines.list);
+                let entry = all.iter().find(|e| e.key == key);
+                pages::render_worktree(live, entry, path, cx).into_any_element()
+            }
+            (None, Route::Devices, _) => pages::render_devices(live).into_any_element(),
+            (None, Route::Settings, _) => pages::render_settings(live, idle, cx).into_any_element(),
+            (None, Route::Home | Route::Session { .. }, _) => pages::render_home(live, cx).into_any_element(),
+        };
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(pages::render_banner(live, self.message.clone()))
+            .child(div().flex_1().min_h_0().flex().child(main));
+        let palette = self.palette.map(|active| {
+            let items = self.palette_entries(live, &entries, &rows);
+            let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
+            let active = active.min(found.len().saturating_sub(1));
+            palette::render(
+                &items,
+                &found,
+                active,
+                self.inputs[PALETTE].clone(),
+                &self.palette_scroll,
+                follow,
+                cx,
+            )
+        });
+        let list = sidebar::List {
+            entries: &entries,
+            rows: &rows,
+            open: open.as_deref(),
+            repos: &repos,
+        };
+        page.child(sidebar::render(live, &self.sidebar, list, cx))
+            .child(main)
+            .children(palette)
+    }
+}
+
+/// The key of the worktree whose page or session is open, when the sidebar lists it.
+fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
+    match &live.route {
+        Route::Worktree { machine, path } => Some(worktree::key(machine, path)),
+        Route::Session { machine, session_id } => {
+            let (_, session) = live.machines.session(machine, session_id)?;
+            let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+            Some(worktree::key(machine, path))
+        }
+        Route::Home | Route::Devices | Route::Settings => None,
+    }
+    .filter(|key| entries.iter().any(|e| e.key == *key))
+}
+
+/// The sidebar, the shortcuts and the command palette.
+impl Root {
+    /// The worktrees of the sidebar, narrowed to the repositories picked, and their rows as they show.
+    fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
+        let entries = worktree::narrow(worktree::worktrees(&live.machines.list), &self.sidebar.repos);
+        let open = open_worktree_key(live, &entries);
+        let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
+        (entries, rows)
+    }
+
+    fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Route::Session { machine, session_id } = &route {
+            let (machine, session_id) = (machine.clone(), session_id.clone());
+            self.open_session(&machine, &session_id, cx);
+            return;
+        }
+        live.launcher = None;
+        live.detail = None;
+        live.route = route;
+        cx.notify();
+    }
+
+    /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
+    fn open_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let entries = worktree::worktrees(&live.machines.list);
+        let Some(entry) = entries.iter().find(|e| e.key == key) else {
+            return;
+        };
+        let route = match entry.session_to_open(self.last_opened.get(key).map(String::as_str)) {
+            Some(session_id) => Route::Session {
+                machine: entry.machine_id.clone(),
+                session_id: session_id.to_owned(),
+            },
+            None => Route::Worktree {
+                machine: entry.machine_id.clone(),
+                path: entry.path.clone(),
+            },
+        };
+        self.go(route, cx);
+    }
+
+    /// Opens the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the last
+    /// from elsewhere. It stops at the ends.
+    fn move_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (entries, rows) = self.sidebar_list(live);
+        let keys: Vec<&str> = rows.iter().map(|r| entries[r.index].key.as_str()).collect();
+        let at = open_worktree_key(live, &entries).and_then(|o| keys.iter().position(|k| *k == o));
+        let next = match at {
+            Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
+            None if step > 0 => keys.first(),
+            None => keys.last(),
+        };
+        if let Some(key) = next.map(|k| k.to_string()) {
+            self.open_worktree(&key, cx);
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.collapsed = !self.sidebar.collapsed;
+        self.sidebar.filter_open = false;
+        cx.notify();
+    }
+
+    fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.filter_open = !self.sidebar.filter_open;
+        cx.notify();
+    }
+
+    /// Narrows the list to a repository too, or no longer; `None` shows them all.
+    fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
+        match repo {
+            None => self.sidebar.repos.clear(),
+            Some(repo) => {
+                if !self.sidebar.repos.remove(repo) {
+                    self.sidebar.repos.insert(repo.to_owned());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_fold_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.sidebar.folded.remove(key) {
+            self.sidebar.folded.insert(key.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// The sidebar's edge was pressed: dragged to change its width, or, pressed twice, back to its own width.
+    fn start_resize(&mut self, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 {
+            self.sidebar.width = sidebar::WIDTH;
+            self.sidebar.resizing = false;
+        } else {
+            self.sidebar.resizing = true;
+        }
+        cx.notify();
+    }
+
+    fn resize_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.sidebar.resizing {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.sidebar.resizing = false;
+            return;
+        }
+        // The sidebar starts at the window's left edge.
+        let width = f32::from(event.position.x).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH);
+        if width != self.sidebar.width {
+            self.sidebar.width = width;
+            cx.notify();
+        }
+    }
+
+    fn stop_resize(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.sidebar.resizing) {
+            cx.notify();
+        }
+    }
+
+    /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
+    fn new_session(&mut self, at: Option<(&str, &str)>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (machine, folder) = match at {
+            Some((machine, folder)) => (machine.to_owned(), folder.to_owned()),
+            None => {
+                let machines = &live.machines.list;
+                let Some(machine) = machines
+                    .iter()
+                    .find(|m| m.connected && m.can_launch)
+                    .or_else(|| machines.first())
+                else {
+                    self.message = Some("セッションを起動できる working server がありません".into());
+                    cx.notify();
+                    return;
+                };
+                (machine.id.clone(), String::new())
+            }
+        };
+        self.sidebar.filter_open = false;
+        self.open_launcher(&machine, &folder, cx);
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // What the IME is converting takes the keys first.
+        if self.inputs.iter().any(|i| i.read(cx).is_composing()) {
+            return;
+        }
+        if !matches!(self.screen, Screen::Connected(_)) {
+            return;
+        }
+        let keystroke = &event.keystroke;
+        let m = keystroke.modifiers;
+        let only_secondary = m.secondary() && !m.alt && !m.shift;
+        let up = keystroke.key == "up";
+        match keystroke.key.as_str() {
+            "b" if only_secondary => self.toggle_sidebar(cx),
+            "k" if only_secondary => self.toggle_palette(window, cx),
+            "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
+            "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
+            "escape" if self.palette.is_some() => self.close_palette(cx),
+            "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(cx);
+            return;
+        }
+        self.sidebar.filter_open = false;
+        self.palette = Some(0);
+        self.palette_scroll = ScrollHandle::new();
+        self.set_value(PALETTE, "", cx);
+        window.focus(&self.focus(PALETTE, cx));
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette = None;
+        cx.notify();
+    }
+
+    fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.palette.is_some_and(|active| active != row) {
+            self.palette = Some(row);
+            cx.notify();
+        }
+    }
+
+    /// What the rows the palette shows now do, in their order.
+    fn palette_rows(&self, cx: &App) -> Vec<Command> {
+        let Screen::Connected(live) = &self.screen else {
+            return vec![];
+        };
+        let (entries, rows) = self.sidebar_list(live);
+        let items = self.palette_entries(live, &entries, &rows);
+        let query = self.inputs[PALETTE].read(cx).text();
+        let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), query);
+        found.into_iter().map(|i| items[i].command.clone()).collect()
+    }
+
+    fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
+        let len = self.palette_rows(cx).len();
+        if let Some(active) = &mut self.palette {
+            *active = step((*active).min(len.saturating_sub(1)), len, by);
+            self.palette_follow = true;
+        }
+        cx.notify();
+    }
+
+    /// Closes the palette and does what its row `row` does.
+    fn run_palette_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        // Rows may have gone since it was picked: the last one is run, as the palette shows it picked.
+        let mut rows = self.palette_rows(cx);
+        if rows.is_empty() {
+            return;
+        }
+        let command = rows.swap_remove(row.min(rows.len() - 1));
+        self.palette = None;
+        match command {
+            Command::Sidebar => self.toggle_sidebar(cx),
+            Command::Next => self.move_worktree(1, cx),
+            Command::Previous => self.move_worktree(-1, cx),
+            Command::Launch => self.new_session(None, cx),
+            Command::Go(route) => self.go(route, cx),
+            Command::Worktree(key) => self.open_worktree(&key, cx),
+            Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
+            Command::Logout => self.logout(cx),
+        }
+        cx.notify();
+    }
+
+    fn palette_entries(&self, live: &Live, entries: &[WorktreeEntry], rows: &[Row]) -> Vec<PaletteEntry> {
+        let entry =
+            |group: &str, label: &str, description: String, icon: &'static str, command: Command| PaletteEntry {
+                item: PaletteItem {
+                    group: group.into(),
+                    label: label.into(),
+                    description,
+                },
+                command,
+                icon,
+                dot: None,
+                keys: None,
+            };
+        let move_keys = |arrow: &str| {
+            SharedString::from(if cfg!(target_os = "macos") {
+                format!("⌥⌘{arrow}")
+            } else {
+                format!("Ctrl+Alt+{arrow}")
+            })
+        };
+        let sidebar = if self.sidebar.collapsed {
+            "サイドバーを開く"
+        } else {
+            "サイドバーを畳む"
+        };
+        let several = live.machines.list.len() > 1;
+        let mut items = vec![
+            PaletteEntry {
+                keys: Some(theme::shortcut("B").into()),
+                ..entry("操作", sidebar, String::new(), "panel-left", Command::Sidebar)
+            },
+            PaletteEntry {
+                keys: Some(move_keys("↓")),
+                ..entry(
+                    "操作",
+                    "1 つ下の worktree へ移る",
+                    String::new(),
+                    "arrow-down",
+                    Command::Next,
+                )
+            },
+            PaletteEntry {
+                keys: Some(move_keys("↑")),
+                ..entry(
+                    "操作",
+                    "1 つ上の worktree へ移る",
+                    String::new(),
+                    "arrow-up",
+                    Command::Previous,
+                )
+            },
+            entry("操作", "新しいセッション…", String::new(), "plus", Command::Launch),
+            entry("操作", "ログアウト", String::new(), "log-out", Command::Logout),
+            entry("ページ", "ホーム", String::new(), "home", Command::Go(Route::Home)),
+            entry(
+                "ページ",
+                "端末",
+                String::new(),
+                "key-round",
+                Command::Go(Route::Devices),
+            ),
+            entry(
+                "ページ",
+                "設定",
+                String::new(),
+                "settings",
+                Command::Go(Route::Settings),
+            ),
+        ];
+        for row in rows {
+            let w = &entries[row.index];
+            let description = [
+                w.repo.clone(),
+                several.then(|| w.machine_name.clone()),
+                Some(w.path.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            items.push(PaletteEntry {
+                dot: Some(sidebar::status_color(w.status())),
+                ..entry(
+                    "worktree",
+                    w.title(),
+                    description,
+                    "folder-git-2",
+                    Command::Worktree(w.key.clone()),
+                )
+            });
+        }
+        for machine in &live.machines.list {
+            for s in &machine.sessions {
+                let description = [Some(s.cwd.clone()), several.then(|| machine.name.clone())]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                items.push(entry(
+                    "セッション",
+                    &display_name(s),
+                    description,
+                    "terminal",
+                    Command::Session(machine.id.clone(), s.session_id.clone()),
+                ));
+            }
+        }
+        items
     }
 }
 
@@ -1191,15 +1786,22 @@ impl Root {
         }
     }
 
-    fn open_launcher(&mut self, machine: &str, cx: &mut Context<Self>) {
+    /// Opens the launcher for `machine`, with `folder` in its field.
+    fn open_launcher(&mut self, machine: &str, folder: &str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        live.detail = None;
         live.launcher = Some(Launcher::new(machine));
-        self.set_value(FOLDER, "", cx);
+        self.set_value(FOLDER, folder, cx);
         self.set_value(LAUNCH_NAME, "", cx);
         cx.notify();
+    }
+
+    /// Picks another machine in the open launcher.
+    fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
+        if self.launcher_mut().is_some_and(|l| !l.busy() && l.machine != machine) {
+            self.open_launcher(machine, "", cx);
+        }
     }
 
     fn close_launcher(&mut self, cx: &mut Context<Self>) {

@@ -1,246 +1,452 @@
-//! The left pane: the server and the device, the connection, and the sessions of each machine.
+//! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
+//! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
-use gpui::{Context, SharedString, div, prelude::*, px, rgb};
-
-use super::theme::{
-    ACCENT, ACCENT_SOFT, BORDER, CANVAS, ERROR, MUTED, ONLINE, SECONDARY, SURFACE, WAITING, WAITING_SOFT, badge, dot,
-    quiet_button,
+use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
+use gpui::{
+    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
 };
-use super::{Link, Live, Root};
 
-pub fn render(
-    live: &Live,
-    idle: bool,
-    narrow: bool,
-    message: Option<SharedString>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let (link, link_color) = match &live.link {
-        Link::Connecting => ("接続中…".to_owned(), MUTED),
-        Link::Online => ("オンライン".to_owned(), ONLINE),
-        Link::Reconnecting(error) => (format!("再接続中（{error}）"), ERROR),
-        Link::Stopped => ("切断".to_owned(), MUTED),
-    };
-    let top = div()
+use super::icons::icon;
+use super::theme::{
+    AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
+    dot, kbd, shortcut,
+};
+use super::{Live, Root, Route, SidebarState};
+
+pub const WIDTH: f32 = 248.;
+pub const MIN_WIDTH: f32 = 200.;
+pub const MAX_WIDTH: f32 = 360.;
+const COLLAPSED: f32 = 56.;
+
+/// neutral-400: the text of a row that is not the open one.
+const ROW_TEXT: u32 = 0xa3a3a3;
+/// neutral-900: the ground of a row under the mouse.
+const ROW_HOVER: u32 = 0x171717;
+
+/// What the list shows, worked out once for the render and the keys that move through it.
+pub struct List<'a> {
+    pub entries: &'a [WorktreeEntry],
+    pub rows: &'a [Row],
+    /// The key of the worktree open on the right.
+    pub open: Option<&'a str>,
+    /// The repositories it can be narrowed to.
+    pub repos: &'a [String],
+}
+
+pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let collapsed = state.collapsed;
+    let width = if collapsed { COLLAPSED } else { state.width };
+    let header = div()
+        .h(px(56.))
+        .flex_none()
         .flex()
-        .flex_col()
+        .items_center()
         .gap_2()
-        .p_4()
-        .border_b_1()
-        .border_color(rgb(BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().text_base().child("Gasho"))
-                .child(
-                    quiet_button("logout", "ログアウト", idle).on_click(cx.listener(|this, _, _, cx| this.logout(cx))),
-                ),
-        )
-        .child(row("サーバー", live.connected.server.clone()))
-        .child(row("端末名", live.connected.me.name.clone()))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(dot(link_color))
-                .child(div().min_w_0().text_xs().text_color(rgb(SECONDARY)).child(link)),
-        )
-        .when_some(message, |b, message| {
-            b.child(div().text_xs().text_color(rgb(ERROR)).child(message))
+        .px(px(18.))
+        .child(div().text_base().child("🙏"))
+        .when(!collapsed, |b| {
+            b.child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
         });
-    let open = live
-        .detail
-        .as_ref()
-        .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-    let machines = &live.machines;
-    let list = div()
-        .id("machines")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .py_2()
+    let unread = live.machines.unread();
+    let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
+        let active = route_page(&live.route) == Some(id);
+        nav_row(SharedString::from(format!("nav-{id}")), active, collapsed)
+            .child(slot(icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))))
+            .when(!collapsed, |b| {
+                b.child(div().flex_1().min_w_0().truncate().child(label))
+                    .when_some(badge, |b, badge| b.child(count(badge)))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
+    };
+    let pages = div()
         .flex()
         .flex_col()
-        .gap_2()
-        .when(machines.list.is_empty(), |b| {
-            b.child(
-                div()
-                    .px_4()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(if machines.received {
-                        "gasho-hub に登録されたマシンはありません"
-                    } else {
-                        "マシンの一覧を待っています…"
-                    }),
+        .gap(px(2.))
+        .px_2()
+        .pt_2()
+        .child(page(
+            "home",
+            "ホーム",
+            "home",
+            Route::Home,
+            (unread > 0).then(|| unread.to_string()),
+        ))
+        .child(page("devices", "端末", "key-round", Route::Devices, None))
+        .child(page("settings", "設定", "settings", Route::Settings, None));
+    let heading = if collapsed {
+        div()
+            .mx(px(10.))
+            .my_2()
+            .h(px(1.))
+            .bg(rgb(SIDEBAR_BORDER))
+            .into_any_element()
+    } else {
+        let title = if state.repos.is_empty() {
+            "worktree".to_owned()
+        } else {
+            let mut picked: Vec<&String> = state.repos.iter().collect();
+            picked.sort();
+            format!(
+                "worktree · {}",
+                picked.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("、")
             )
-        })
-        .children(
-            machines
-                .list
-                .iter()
-                .enumerate()
-                .map(|(i, m)| render_machine(i, m, open, cx)),
+        };
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pt_4()
+            .pb_1()
+            .pl(px(18.))
+            .pr(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child(title),
+            )
+            .child(
+                section_button(
+                    "repo-filter",
+                    "list-filter",
+                    state.filter_open || !state.repos.is_empty(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
+            )
+            .child(
+                section_button("launch", "plus", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+            )
+            .when(state.filter_open, |b| b.child(render_filter(state, list.repos, cx)))
+            .into_any_element()
+    };
+    let several = live.machines.list.len() > 1;
+    let rows =
+        div()
+            .id("worktrees")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px_2()
+            .pt(px(2.))
+            .pb_2()
+            .when(list.rows.is_empty() && !collapsed, |b| {
+                b.child(div().px(px(10.)).py_2().text_xs().text_color(rgb(SUBTLE_FG)).child(
+                    if !live.machines.received {
+                        "一覧を待っています…"
+                    } else if !state.repos.is_empty() {
+                        "絞り込んだリポジトリに worktree はありません"
+                    } else {
+                        "worktree はまだありません"
+                    },
+                ))
+            })
+            .children(list.rows.iter().map(|row| {
+                let entry = &list.entries[row.index];
+                render_row(
+                    entry,
+                    row,
+                    list.open == Some(entry.key.as_str()),
+                    collapsed,
+                    several,
+                    cx,
+                )
+            }));
+    let footer = div()
+        .flex_none()
+        .border_t_1()
+        .border_color(rgb(SIDEBAR_BORDER))
+        .p_2()
+        .child(
+            nav_row("fold", false, collapsed)
+                .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
+                .when(!collapsed, |b| {
+                    b.child(div().flex_1().child("畳む")).child(kbd(shortcut("B")))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
         );
     div()
-        .w(px(if narrow { 224. } else { 288. }))
+        .relative()
+        .w(px(width))
         .h_full()
         .flex_none()
         .flex()
         .flex_col()
+        .overflow_hidden()
         .border_r_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(SURFACE))
-        .child(top)
-        .child(list)
-}
-
-fn row(label: &'static str, value: String) -> impl IntoElement {
-    div()
-        .flex()
-        .gap_2()
-        .text_xs()
-        .child(div().flex_none().text_color(rgb(MUTED)).child(label))
-        .child(div().min_w_0().truncate().text_color(rgb(SECONDARY)).child(value))
-}
-
-fn render_machine(
-    index: usize,
-    machine: &MachineInfo,
-    open: Option<(&str, &str)>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let launch = machine.connected && machine.can_launch;
-    let id = machine.id.clone();
-    let (state, color) = if machine.connected {
-        ("オンライン", ONLINE)
-    } else {
-        ("オフライン", MUTED)
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py_1()
-                .child(dot(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(SECONDARY))
-                        .child(machine.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(format!("{state} ・ {} 件", machine.sessions.len())),
-                )
-                .when(launch, |b| {
-                    b.child(
-                        quiet_button(("launch", index), "＋ 新規", true)
-                            .h_6()
-                            .px_2()
-                            .text_xs()
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_launcher(&id, cx))),
-                    )
-                }),
-        )
-        .when(machine.sessions.is_empty(), |b| {
+        .border_color(rgb(SIDEBAR_BORDER))
+        .bg(rgb(SIDEBAR_BG))
+        .text_sm()
+        .child(header)
+        .child(pages)
+        .child(heading)
+        .child(rows)
+        .child(footer)
+        .when(!collapsed, |b| {
             b.child(
                 div()
-                    .px_4()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child("セッションはありません"),
+                    .id("sidebar-resize")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(6.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(|b| b.bg(rgba(0xffffff14)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.start_resize(event.click_count, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
             )
         })
-        .children(machine.sessions.iter().map(|s| {
-            let selected = open == Some((machine.id.as_str(), s.session_id.as_str()));
-            render_session(&machine.id, s, selected, cx)
-        }))
 }
 
-fn render_session(
-    machine: &str,
-    session: &SessionInfo,
-    selected: bool,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let waiting = session.status == SessionStatus::Waiting;
-    let permissions = session.permission_requests.len();
-    let (status, status_color) = match session.status {
-        SessionStatus::Waiting => ("確認待ち", WAITING),
-        SessionStatus::Busy => ("実行中", ACCENT),
-        SessionStatus::Idle => ("待機", MUTED),
-        SessionStatus::Unknown => ("不明", MUTED),
-    };
-    let place = match &session.git_branch {
-        Some(branch) => format!("{} ・ {branch}", session.cwd),
-        None => session.cwd.clone(),
-    };
-    let id = SharedString::from(format!("session-{machine}-{}", session.session_id));
-    let (machine, session_id) = (machine.to_owned(), session.session_id.clone());
+/// Which page of the sidebar a route is, if one.
+fn route_page(route: &Route) -> Option<&'static str> {
+    match route {
+        Route::Home => Some("home"),
+        Route::Devices => Some("devices"),
+        Route::Settings => Some("settings"),
+        Route::Session { .. } | Route::Worktree { .. } => None,
+    }
+}
+
+/// A row of the sidebar: 36 high, its icon in a 20 square, the open one on a ground of its own.
+fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .mx_2()
-        .px_2()
-        .py_2()
+        .min_h(px(36.))
         .flex()
-        .flex_col()
-        .gap_1()
-        .rounded_md()
-        .border_l_2()
-        .border_color(if selected {
-            rgb(ACCENT)
-        } else if waiting {
-            rgb(WAITING)
-        } else {
-            gpui::transparent_black().into()
-        })
+        .items_center()
+        .gap_3()
+        .px(px(10.))
+        .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .when(selected, |b| b.bg(rgb(ACCENT_SOFT)))
-        .when(!selected, |b| b.hover(|b| b.bg(rgb(CANVAS))))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session_id, cx)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().child(display_name(session)))
-                .when(permissions > 0, |b| {
-                    b.child(badge(format!("権限 {permissions}"), WAITING, WAITING_SOFT))
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .child(dot(status_color))
-                .child(
+        .when(collapsed, |b| b.justify_center().px_0())
+        .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
+        .when(active, |b| b.bg(rgb(SECONDARY)))
+        .when(!active, |b| {
+            b.hover(|b| b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND)))
+        })
+}
+
+fn slot(child: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(child)
+}
+
+fn count(label: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(RADIUS_SM))
+        .bg(rgb(SECONDARY))
+        .text_size(px(11.))
+        .text_color(rgb(0xd4d4d4))
+        .child(label.into())
+}
+
+/// A button at the right of the list's title.
+fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_SM))
+        .cursor_pointer()
+        .when(on, |b| b.bg(rgb(SECONDARY)))
+        .hover(|b| b.bg(rgb(SECONDARY)))
+        .child(icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG })))
+}
+
+pub fn status_color(status: WorktreeStatus) -> u32 {
+    match status {
+        WorktreeStatus::Waiting | WorktreeStatus::Busy => AMBER,
+        WorktreeStatus::Idle => EMERALD,
+        WorktreeStatus::Unknown | WorktreeStatus::None => NEUTRAL_DOT,
+    }
+}
+
+fn render_row(
+    entry: &WorktreeEntry,
+    row: &Row,
+    open: bool,
+    collapsed: bool,
+    several: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let description = [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let badge = if !entry.connected {
+        Some("オフライン")
+    } else if entry.waits() || row.hidden_waiting {
+        Some("確認")
+    } else {
+        None
+    };
+    let key = entry.key.clone();
+    let id = SharedString::from(format!("worktree-{}", entry.key));
+    let button = nav_row(id, open, collapsed)
+        .py_1()
+        .child(slot(dot(status_color(entry.status()))))
+        .when(!collapsed, |b| {
+            b.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(entry.title().to_owned()))
+                    .when(!description.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .text_color(rgb(SUBTLE_FG))
+                                .child(description),
+                        )
+                    }),
+            )
+            .when_some(badge, |b, badge| b.child(count(badge)))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&key, cx)));
+    if collapsed {
+        return button.into_any_element();
+    }
+    let fold = row.parent.then(|| {
+        let key = entry.key.clone();
+        div()
+            .id(SharedString::from(format!("fold-{}", entry.key)))
+            .absolute()
+            .left(px(-4.))
+            .top_0()
+            .bottom_0()
+            .w(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(icon(
+                if row.folded { "chevron-right" } else { "chevron-down" },
+                12.,
+                rgb(SUBTLE_FG),
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_fold_worktree(&key, cx);
+                cx.stop_propagation();
+            }))
+    });
+    // A nested row is one step in, with the line that joins it to its parent at its left.
+    div()
+        .relative()
+        .when(row.depth > 0, |b| {
+            b.ml(px(19. + 20. * (row.depth - 1) as f32))
+                .pl_1()
+                .border_l_1()
+                .border_color(rgb(SIDEBAR_BORDER))
+        })
+        .child(button)
+        .children(fold)
+        .into_any_element()
+}
+
+/// The repositories to narrow the list to, under the title.
+fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
+    let item = |id: SharedString, label: String, checked: bool| {
+        div()
+            .id(id)
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(|b| b.bg(rgb(SECONDARY)))
+            .child(
+                div()
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(checked, |b| b.child(icon("check", 14., rgb(FOREGROUND)))),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(label))
+    };
+    deferred(
+        div()
+            .id("repo-filter-menu")
+            .occlude()
+            .absolute()
+            .top(px(40.))
+            .right(px(8.))
+            .w(px(224.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(rgb(SIDEBAR_BORDER))
+            .bg(rgb(super::theme::POPOVER))
+            .shadow_lg()
+            .text_sm()
+            .text_color(rgb(FOREGROUND))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child("リポジトリで絞り込む"),
+            )
+            .child(
+                item("repo-all".into(), "すべて".into(), state.repos.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
+            )
+            .when(repos.is_empty(), |b| {
+                b.child(
                     div()
-                        .flex_none()
-                        .text_color(rgb(if waiting { WAITING } else { SECONDARY }))
-                        .child(status),
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(rgb(SUBTLE_FG))
+                        .child("リポジトリの worktree はありません"),
                 )
-                .when_some(session.waiting_for.clone(), |b, waiting_for| {
-                    b.child(div().min_w_0().truncate().text_color(rgb(WAITING)).child(waiting_for))
-                }),
-        )
-        .child(div().text_xs().text_color(rgb(MUTED)).truncate().child(place))
+            })
+            .children(repos.iter().map(|repo| {
+                let picked = repo.clone();
+                item(
+                    SharedString::from(format!("repo-{repo}")),
+                    repo.clone(),
+                    state.repos.contains(repo),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
+            })),
+    )
+    .with_priority(1)
 }

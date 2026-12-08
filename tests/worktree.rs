@@ -1,0 +1,427 @@
+use std::collections::{HashMap, HashSet};
+
+use gasho_gpui::state::{
+    GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo, SessionParent,
+    SessionStatus, SessionWorktree,
+};
+use gasho_gpui::worktree::{self, Row, WorktreeStatus, basename, key, narrow, parents, repo_choices, rows, worktrees};
+
+fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
+    MachineInfo {
+        id: id.into(),
+        name: format!("{id}-name"),
+        connected: true,
+        sessions,
+        ..MachineInfo::default()
+    }
+}
+
+fn session(id: &str, cwd: &str, last: Option<f64>) -> SessionInfo {
+    SessionInfo {
+        session_id: id.into(),
+        cwd: cwd.into(),
+        status: SessionStatus::Idle,
+        last_activity_at: last,
+        ..SessionInfo::default()
+    }
+}
+
+fn in_worktree(mut s: SessionInfo, path: &str, repo: &str, branch: Option<&str>) -> SessionInfo {
+    s.worktree = Some(SessionWorktree {
+        path: path.into(),
+        repo: repo.into(),
+        branch: branch.map(Into::into),
+    });
+    s
+}
+
+fn launched_from(mut s: SessionInfo, cwd: &str) -> SessionInfo {
+    s.launched_by = Some(SessionParent {
+        session_id: "parent".into(),
+        cwd: cwd.into(),
+    });
+    s
+}
+
+fn titles(entries: &[worktree::WorktreeEntry]) -> Vec<&str> {
+    entries.iter().map(|e| e.title()).collect()
+}
+
+#[test]
+fn sessions_are_gathered_by_worktree_on_each_machine_and_the_same_path_elsewhere_is_its_own() {
+    let a = machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/r/app/src", Some(1.)), "/r/app", "/r/app", Some("main")),
+            in_worktree(session("s2", "/r/app", Some(2.)), "/r/app", "/r/app", Some("main")),
+            session("s3", "/tmp/loose", Some(3.)),
+        ],
+    );
+    let b = machine(
+        "b",
+        vec![in_worktree(
+            session("s4", "/r/app", Some(0.5)),
+            "/r/app",
+            "/r/app",
+            Some("main"),
+        )],
+    );
+    let list = worktrees(&[a, b]);
+    assert_eq!(list.len(), 3);
+    let loose = &list[0];
+    assert_eq!(
+        (loose.path.as_str(), loose.label.as_str(), loose.git),
+        ("/tmp/loose", "loose", false)
+    );
+    assert_eq!(loose.repo, None);
+    let app = &list[1];
+    assert_eq!(app.key, key("a", "/r/app"));
+    assert_eq!(
+        app.sessions.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(),
+        ["s1", "s2"]
+    );
+    assert_eq!(
+        (app.label.as_str(), app.repo.as_deref(), app.git),
+        ("main", Some("app"), true)
+    );
+    assert_eq!(list[2].key, key("b", "/r/app"));
+    assert_eq!(list[2].machine_name, "b-name");
+}
+
+#[test]
+fn registered_repositories_add_their_other_worktrees_after_those_with_sessions() {
+    let mut m = machine(
+        "a",
+        vec![in_worktree(
+            session("s1", "/r/app", Some(5.)),
+            "/r/app",
+            "/r/app",
+            Some("old"),
+        )],
+    );
+    m.repos = vec![RegisteredRepo {
+        path: "/r/app".into(),
+        github: Some(GitHubRepo {
+            owner: "4rtofl".into(),
+            name: "Gasho.GPUI".into(),
+            url: String::new(),
+        }),
+        worktrees: vec![
+            RepoWorktree {
+                path: "/r/app".into(),
+                branch: Some("main".into()),
+            },
+            RepoWorktree {
+                path: "/r/app-wt/feat".into(),
+                branch: None,
+            },
+        ],
+        error: None,
+    }];
+    let list = worktrees(&[m]);
+    assert_eq!(titles(&list), ["main", "feat"]);
+    assert_eq!(list[1].repo.as_deref(), Some("Gasho.GPUI"));
+    assert!(list[1].sessions.is_empty());
+    assert_eq!(list[1].status(), WorktreeStatus::None);
+}
+
+#[test]
+fn the_worktree_used_last_comes_first_absent_activity_is_zero_and_ties_keep_their_order() {
+    let m = machine(
+        "a",
+        vec![
+            session("s1", "/w/none", None),
+            session("s2", "/w/first-tie", Some(10.)),
+            session("s3", "/w/newest", Some(30.)),
+            session("s4", "/w/second-tie", Some(10.)),
+            session("s5", "/w/zero", Some(0.)),
+        ],
+    );
+    assert_eq!(
+        titles(&worktrees(&[m])),
+        ["newest", "first-tie", "second-tie", "none", "zero"]
+    );
+}
+
+#[test]
+fn a_worktree_shows_its_given_name_then_its_branch_then_its_folder() {
+    let mut m = machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/r/named", Some(4.)), "/r/named", "/r/x", Some("feat/a")),
+            in_worktree(session("s2", "/r/blank", Some(3.)), "/r/blank", "/r/x", Some("feat/b")),
+            in_worktree(
+                session("s3", "C:\\work\\detached\\", Some(2.)),
+                "C:\\work\\detached\\",
+                "C:\\work\\x.git",
+                None,
+            ),
+            session("s4", "/home/me/mixed\\dir/", Some(1.)),
+        ],
+    );
+    m.worktree_names = HashMap::from([
+        ("/r/named".to_owned(), "  レビュー用  ".to_owned()),
+        ("/r/blank".to_owned(), "   ".to_owned()),
+    ]);
+    let list = worktrees(&[m]);
+    assert_eq!(titles(&list), ["レビュー用", "feat/b", "detached", "dir"]);
+    // A bare repository's folder, without ".git".
+    assert_eq!(list[2].repo.as_deref(), Some("x"));
+    assert_eq!(basename("/a/b/"), "b");
+    assert_eq!(basename("C:\\a\\b"), "b");
+}
+
+#[test]
+fn narrowing_keeps_the_worktrees_of_the_repositories_picked_by_their_exact_name() {
+    let github = |name: &str| GitHubRepo {
+        owner: "o".into(),
+        name: name.into(),
+        url: String::new(),
+    };
+    let mut s1 = in_worktree(session("s1", "/r/a", Some(3.)), "/r/a", "/r/a", Some("main"));
+    s1.github = Some(github("Gasho"));
+    let mut s2 = in_worktree(session("s2", "/r/b", Some(2.)), "/r/b", "/r/b", Some("main"));
+    s2.github = Some(github("Gasho.GPUI"));
+    let mut s3 = in_worktree(session("s3", "/r/c", Some(1.)), "/r/c", "/r/c", Some("dev"));
+    s3.github = Some(github("Other"));
+    let s4 = session("s4", "/loose", Some(0.));
+    let list = worktrees(&[machine("a", vec![s1, s2, s3, s4])]);
+    assert_eq!(repo_choices(&list), ["Gasho", "Gasho.GPUI", "Other"]);
+
+    assert_eq!(narrow(list.clone(), &HashSet::new()).len(), 4);
+    let picked = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<HashSet<_>>();
+    let one = narrow(list.clone(), &picked(&["Gasho"]));
+    assert_eq!(one.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/r/a"]);
+    let two = narrow(list.clone(), &picked(&["Gasho.GPUI", "Other"]));
+    assert_eq!(
+        two.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        ["/r/b", "/r/c"]
+    );
+    assert!(narrow(list, &picked(&["gasho"])).is_empty());
+}
+
+#[test]
+fn the_status_is_that_of_the_most_pressing_session_and_waits_are_counted() {
+    let mut waiting = session("s1", "/w", Some(1.));
+    waiting.permission_requests = vec![PermissionRequestInfo {
+        id: "p".into(),
+        tool_name: "Bash".into(),
+        input: String::new(),
+        summary: None,
+        at: None,
+        always: None,
+        questions: None,
+        plan: None,
+        answer_as_message: false,
+    }];
+    let mut busy = session("s2", "/w", Some(2.));
+    busy.status = SessionStatus::Busy;
+    let mut asked = session("s3", "/w", Some(3.));
+    asked.status = SessionStatus::Waiting;
+    let list = worktrees(&[machine("a", vec![waiting.clone(), busy.clone(), asked])]);
+    assert_eq!(list[0].status(), WorktreeStatus::Waiting);
+    assert_eq!(list[0].waiting(), 2);
+
+    let list = worktrees(&[machine("a", vec![session("s4", "/w", None), busy])]);
+    assert_eq!(list[0].status(), WorktreeStatus::Busy);
+    assert_eq!(list[0].waiting(), 0);
+
+    // Work running in the background after the turn ended shows as working.
+    let mut background = session("s5", "/w", None);
+    background.background = vec![Default::default()];
+    assert_eq!(
+        worktrees(&[machine("a", vec![background])])[0].status(),
+        WorktreeStatus::Busy
+    );
+
+    let idle = worktrees(&[machine("a", vec![session("s6", "/w", None)])]);
+    assert_eq!(idle[0].status(), WorktreeStatus::Idle);
+
+    let mut offline = machine("a", vec![waiting]);
+    offline.connected = false;
+    let list = worktrees(&[offline]);
+    assert_eq!(list[0].status(), WorktreeStatus::Unknown);
+    assert!(!list[0].waits());
+}
+
+#[test]
+fn the_session_to_open_is_the_one_open_last_while_it_is_there_else_the_one_used_last() {
+    let list = worktrees(&[machine(
+        "a",
+        vec![
+            session("old", "/w", Some(1.)),
+            session("new", "/w", Some(9.)),
+            session("none", "/w", None),
+        ],
+    )]);
+    assert_eq!(list[0].session_to_open(None), Some("new"));
+    assert_eq!(list[0].session_to_open(Some("old")), Some("old"));
+    assert_eq!(list[0].session_to_open(Some("gone")), Some("new"));
+}
+
+/// The worktrees `/p` (parent), `/c` (started from `/p`) and `/g` (started from inside `/c`, a git worktree).
+fn family() -> Vec<worktree::WorktreeEntry> {
+    worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(session("p", "/p", Some(3.)), "/p", "/repo", Some("main")),
+            launched_from(
+                in_worktree(session("c", "/c", Some(2.)), "/c", "/repo", Some("child")),
+                "/p",
+            ),
+            launched_from(
+                in_worktree(session("g", "/g", Some(1.)), "/g", "/repo", Some("grand")),
+                "/c/src",
+            ),
+        ],
+    )])
+}
+
+fn shape(entries: &[worktree::WorktreeEntry], rows: &[Row]) -> Vec<(String, usize)> {
+    rows.iter()
+        .map(|r| (entries[r.index].title().to_owned(), r.depth))
+        .collect()
+}
+
+#[test]
+fn worktrees_nest_under_the_one_they_were_started_from() {
+    let list = family();
+    let shown = rows(&list, &HashSet::new(), None);
+    assert_eq!(
+        shape(&list, &shown),
+        [("main".into(), 0), ("child".into(), 1), ("grand".into(), 2)]
+    );
+    assert!(shown[0].parent && shown[1].parent && !shown[2].parent);
+}
+
+#[test]
+fn a_worktree_whose_parent_is_not_listed_or_on_another_machine_stays_at_the_top() {
+    let other = machine("b", vec![launched_from(session("x", "/x", Some(5.)), "/p")]);
+    let mut machines = vec![other];
+    machines.push(machine(
+        "a",
+        vec![
+            in_worktree(session("p", "/p", Some(3.)), "/p", "/repo", Some("main")),
+            launched_from(session("o", "/o", Some(2.)), "/gone"),
+        ],
+    ));
+    let list = worktrees(&machines);
+    let shown = rows(&list, &HashSet::new(), None);
+    assert!(shown.iter().all(|r| r.depth == 0));
+    assert!(parents(&list).is_empty());
+
+    // Narrowed out, the parent leaves its child at the top.
+    let list = family();
+    let without_parent: Vec<_> = list.into_iter().skip(1).collect();
+    let shown = rows(&without_parent, &HashSet::new(), None);
+    assert_eq!(
+        shape(&without_parent, &shown),
+        [("child".into(), 0), ("grand".into(), 1)]
+    );
+}
+
+#[test]
+fn a_loop_of_worktrees_is_cut_at_one_link_and_none_is_lost() {
+    let list = worktrees(&[machine(
+        "a",
+        vec![
+            launched_from(session("1", "/one", Some(3.)), "/two"),
+            launched_from(session("2", "/two", Some(2.)), "/one"),
+            launched_from(session("3", "/self", Some(1.)), "/self"),
+        ],
+    )]);
+    // The first of the loop in the list loses its parent; the other keeps it.
+    let found = parents(&list);
+    assert_eq!(found, HashMap::from([(key("a", "/two"), key("a", "/one"))]));
+    let shown = rows(&list, &HashSet::new(), None);
+    assert_eq!(
+        shape(&list, &shown),
+        [("one".into(), 0), ("two".into(), 1), ("self".into(), 0)]
+    );
+}
+
+#[test]
+fn a_folded_parent_hides_its_children_and_tells_that_one_of_them_waits() {
+    let mut machines = vec![machine(
+        "a",
+        vec![
+            in_worktree(session("p", "/p", Some(3.)), "/p", "/repo", Some("main")),
+            launched_from(
+                in_worktree(session("c", "/c", Some(2.)), "/c", "/repo", Some("child")),
+                "/p",
+            ),
+            launched_from(
+                in_worktree(session("g", "/g", Some(1.)), "/g", "/repo", Some("grand")),
+                "/c",
+            ),
+        ],
+    )];
+    machines[0].sessions[2].status = SessionStatus::Waiting;
+    let list = worktrees(&machines);
+    let folded = HashSet::from([key("a", "/p")]);
+    let shown = rows(&list, &folded, None);
+    assert_eq!(shape(&list, &shown), [("main".into(), 0)]);
+    assert!(shown[0].folded && shown[0].hidden_waiting);
+
+    // Unfolded, the parent tells nothing: the child shows it.
+    let shown = rows(&list, &HashSet::new(), None);
+    assert!(!shown[0].hidden_waiting);
+}
+
+#[test]
+fn a_folded_parent_still_shows_the_way_to_the_open_worktree() {
+    let list = family();
+    let folded = HashSet::from([key("a", "/p")]);
+    let open = key("a", "/g");
+    let shown = rows(&list, &folded, Some(&open));
+    assert_eq!(
+        shape(&list, &shown),
+        [("main".into(), 0), ("child".into(), 1), ("grand".into(), 2)]
+    );
+    assert!(shown[0].folded);
+    // Nothing else is hidden under it.
+    assert!(!shown[0].hidden_waiting);
+}
+
+#[test]
+fn a_registered_worktree_lends_its_branch_to_its_own_entry_after_the_sort_reorders_them() {
+    // Listed older first: the sort puts "/r/new" before "/r/old".
+    let mut m = machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/r/old", Some(1.)), "/r/old", "/r", Some("old-session")),
+            in_worktree(session("s2", "/r/new", Some(2.)), "/r/new", "/r", Some("new-session")),
+        ],
+    );
+    m.repos = vec![RegisteredRepo {
+        path: "/r".into(),
+        worktrees: vec![
+            RepoWorktree {
+                path: "/r/old".into(),
+                branch: Some("old".into()),
+            },
+            RepoWorktree {
+                path: "/r/new".into(),
+                branch: Some("new".into()),
+            },
+        ],
+        ..RegisteredRepo::default()
+    }];
+    let list = worktrees(&[m]);
+    let shown: Vec<(&str, Option<&str>)> = list.iter().map(|e| (e.path.as_str(), e.branch.as_deref())).collect();
+    assert_eq!(shown, [("/r/new", Some("new")), ("/r/old", Some("old"))]);
+    assert_eq!(titles(&list), ["new", "old"]);
+}
+
+#[test]
+fn a_session_working_in_the_background_shows_as_working_unless_hibernated() {
+    let mut s = session("s", "/w", None);
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Idle);
+    s.background = vec![Default::default()];
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Busy);
+    s.hibernation = Some("hibernated".into());
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Idle);
+    s.hibernation = None;
+    s.status = SessionStatus::Waiting;
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Waiting);
+}

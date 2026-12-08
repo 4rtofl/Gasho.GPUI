@@ -4,6 +4,7 @@ use gasho_gpui::state::{
     SessionInfo, SessionStatus, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 fn read(json: &str) -> HubToClient {
     serde_json::from_str(json).unwrap()
@@ -14,26 +15,31 @@ fn machine(id: &str, name: &str) -> MachineInfo {
         id: id.into(),
         name: name.into(),
         connected: true,
-        sessions: vec![],
-        can_launch: false,
-        folders: vec![],
-        can_resume: false,
+        ..MachineInfo::default()
     }
 }
 
 fn session(cwd: &str) -> SessionInfo {
     SessionInfo {
         session_id: "s1".into(),
-        agent: None,
         cwd: cwd.into(),
-        name: None,
-        title: None,
         status: SessionStatus::Idle,
-        waiting_for: None,
-        git_branch: None,
-        last_activity_at: None,
-        managed: false,
-        permission_requests: vec![],
+        ..SessionInfo::default()
+    }
+}
+
+/// A snapshot of these machines and nothing else.
+fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
+    HubToClient::Snapshot {
+        machines,
+        heartbeat: false,
+        notifications: vec![],
+        events: vec![],
+        operations: vec![],
+        memory: HashMap::new(),
+        usage: HashMap::new(),
+        server: None,
+        latest: None,
     }
 }
 
@@ -45,7 +51,10 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
         "waitingFor":"permission","gitBranch":"main","rcMode":"none","prLinks":[],"lastActivityAt":1700000000000,
         "agent":"codex","title":"Fix the build"}]}],"notifications":[],"events":[],"heartbeat":true}"#,
     );
-    let HubToClient::Snapshot { machines, heartbeat } = message else {
+    let HubToClient::Snapshot {
+        machines, heartbeat, ..
+    } = message
+    else {
         panic!("{message:?}");
     };
     assert!(heartbeat);
@@ -61,21 +70,14 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
             waiting_for: Some("permission".into()),
             git_branch: Some("main".into()),
             last_activity_at: Some(1_700_000_000_000.0),
-            managed: false,
-            permission_requests: vec![],
+            ..SessionInfo::default()
         }
     );
 }
 
 #[test]
 fn reads_an_empty_snapshot_from_an_older_hub_without_heartbeat() {
-    assert_eq!(
-        read(r#"{"type":"snapshot","machines":[]}"#),
-        HubToClient::Snapshot {
-            machines: vec![],
-            heartbeat: false
-        }
-    );
+    assert_eq!(read(r#"{"type":"snapshot","machines":[]}"#), snapshot(vec![]));
 }
 
 #[test]
@@ -107,7 +109,7 @@ fn an_unknown_type_is_unrecognized() {
         HubToClient::Unrecognized
     );
     assert_eq!(
-        read(r#"{"type":"machine.usage","machine":"m1"}"#),
+        read(r#"{"type":"token.days","days":{},"reported":true}"#),
         HubToClient::Unrecognized
     );
 }
@@ -133,27 +135,22 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
     machines.apply(&HubToClient::Machine {
         machine: machine("old", "old"),
     });
-    machines.apply(&HubToClient::Snapshot {
-        machines: vec![machine("m1", "first"), machine("m2", "b"), machine("m1", "second")],
-        heartbeat: false,
-    });
+    machines.apply(&snapshot(vec![
+        machine("m1", "first"),
+        machine("m2", "b"),
+        machine("m1", "second"),
+    ]));
     assert!(machines.received);
     assert_eq!(machines.list, vec![machine("m1", "second"), machine("m2", "b")]);
 
-    machines.apply(&HubToClient::Snapshot {
-        machines: vec![],
-        heartbeat: false,
-    });
+    machines.apply(&snapshot(vec![]));
     assert!(machines.list.is_empty() && machines.received);
 }
 
 #[test]
 fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
     let mut machines = Machines::default();
-    machines.apply(&HubToClient::Snapshot {
-        machines: vec![machine("m1", "a"), machine("m2", "b")],
-        heartbeat: false,
-    });
+    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
     machines.apply(&HubToClient::Machine {
         machine: machine("m1", "renamed"),
     });
@@ -169,10 +166,7 @@ fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
 #[test]
 fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
     let mut machines = Machines::default();
-    machines.apply(&HubToClient::Snapshot {
-        machines: vec![machine("m1", "a"), machine("m2", "b")],
-        heartbeat: false,
-    });
+    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
     machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
     assert_eq!(machines.list, vec![machine("m2", "b")]);
     let before = machines.clone();
@@ -565,10 +559,7 @@ fn finds_a_session_by_machine_and_id() {
     let mut machines = Machines::default();
     let mut m = machine("m1", "desk");
     m.sessions.push(session("/a"));
-    machines.apply(&HubToClient::Snapshot {
-        machines: vec![m],
-        heartbeat: false,
-    });
+    machines.apply(&snapshot(vec![m]));
     assert!(machines.session("m1", "s1").is_some());
     assert!(machines.session("m1", "s2").is_none());
     assert!(machines.session("m2", "s1").is_none());
@@ -938,4 +929,204 @@ fn reads_a_tool_use_without_sent_or_with_null() {
             "{json}"
         );
     }
+}
+
+#[test]
+fn reads_every_field_gasho_web_sends_of_a_session() {
+    let session: SessionInfo = serde_json::from_value(json!({
+        "sessionId": "s1", "cwd": "/r/app/src", "status": "idle", "rcMode": "none",
+        "worktree": {"path": "/r/app", "repo": "/r/app", "branch": "main"},
+        "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"},
+        "prLinks": [{"number": 30, "url": "https://github.com/4rtofl/Gasho.GPUI/pull/30", "repository": "4rtofl/Gasho.GPUI"}],
+        "model": "Opus 5.5", "effort": "high", "ultracode": true, "costUSD": 0.42,
+        "tokens": {"input": 1, "output": 2, "cacheWrite": 3, "cacheRead": 4},
+        "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
+        "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
+        "background": [{"id": "b1", "kind": "shell", "title": "npm test", "command": "npm test", "startedAt": 5}],
+        "hibernation": "hibernated", "resumeError": "no claude",
+        "launchedBy": {"sessionId": "p1", "cwd": "/r/app"},
+        "previousSessionIds": ["s0"]
+    }))
+    .unwrap();
+    let worktree = session.worktree.as_ref().unwrap();
+    assert_eq!(
+        (
+            worktree.path.as_str(),
+            worktree.repo.as_str(),
+            worktree.branch.as_deref()
+        ),
+        ("/r/app", "/r/app", Some("main"))
+    );
+    assert_eq!(session.github.as_ref().unwrap().name, "Gasho.GPUI");
+    assert_eq!(session.pr_links[0].number, 30);
+    assert_eq!(session.pr_links[0].repository, "4rtofl/Gasho.GPUI");
+    assert_eq!(session.model.as_deref(), Some("Opus 5.5"));
+    assert_eq!(session.effort.as_deref(), Some("high"));
+    assert!(session.ultracode);
+    assert_eq!(session.cost_usd, Some(0.42));
+    let tokens = session.tokens.as_ref().unwrap();
+    assert_eq!(
+        (tokens.input, tokens.output, tokens.cache_write, tokens.cache_read),
+        (1, 2, 3, 4)
+    );
+    let context = session.context.as_ref().unwrap();
+    assert_eq!((context.used, context.size, context.percent), (64000, 200000, 32.));
+    let limits = session.limits.as_ref().unwrap();
+    assert_eq!(limits.five_hour.as_ref().unwrap().percent, 28.);
+    assert!(limits.seven_day.is_none());
+    assert_eq!(session.background[0].command.as_deref(), Some("npm test"));
+    assert_eq!(session.hibernation.as_deref(), Some("hibernated"));
+    assert_eq!(session.resume_error.as_deref(), Some("no claude"));
+    assert_eq!(session.launched_by.as_ref().unwrap().cwd, "/r/app");
+    assert_eq!(session.previous_session_ids, ["s0"]);
+}
+
+#[test]
+fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
+    let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
+    let null: SessionInfo = serde_json::from_value(json!({
+        "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
+        "effort": null, "ultracode": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
+        "background": null, "hibernation": null, "resumeError": null, "launchedBy": null, "previousSessionIds": null
+    }))
+    .unwrap();
+    for session in [absent, null] {
+        assert_eq!(
+            session,
+            SessionInfo {
+                session_id: "s1".into(),
+                cwd: "/a".into(),
+                ..SessionInfo::default()
+            }
+        );
+    }
+}
+
+#[test]
+fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
+    let full: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "lastSeen": 1700000000000.0, "daemonVersion": "0.9.0",
+        "repos": [{"path": "/r/app", "github": {"owner": "o", "name": "app", "url": ""},
+                   "worktrees": [{"path": "/r/app", "branch": "main"}, {"path": "/r/app-wt"}], "error": null}],
+        "worktreeNames": {"/r/app": "本体"},
+        "models": [{"id": "opus", "name": "Opus 5.5"}],
+        "features": ["model", "effort", "files"],
+        "canEnd": true, "canRemoveWorktree": true, "canListSkills": true, "canReadUsage": true
+    }))
+    .unwrap();
+    assert_eq!(full.daemon_version.as_deref(), Some("0.9.0"));
+    assert_eq!(full.last_seen, Some(1_700_000_000_000.0));
+    assert_eq!(full.repos[0].worktrees[1].branch, None);
+    assert_eq!(full.repos[0].github.as_ref().unwrap().name, "app");
+    assert_eq!(full.worktree_names["/r/app"], "本体");
+    assert_eq!(full.models[0].name, "Opus 5.5");
+    assert_eq!(full.features, ["model", "effort", "files"]);
+    assert!(full.can_end && full.can_remove_worktree && full.can_list_skills && full.can_read_usage);
+
+    let null: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "lastSeen": null, "daemonVersion": null, "repos": null,
+        "worktreeNames": null, "models": null, "features": null, "canEnd": null, "canRemoveWorktree": null,
+        "canListSkills": null, "canReadUsage": null
+    }))
+    .unwrap();
+    let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
+    assert_eq!(null, machine("m1", "desk"));
+    assert_eq!(absent, machine("m1", "desk"));
+}
+
+#[test]
+fn reads_what_a_snapshot_tells_besides_the_machines() {
+    let message = read(
+        r#"{"type":"snapshot","machines":[],"heartbeat":true,
+        "notifications":[{"id":"n1","machine":"m1","sessionId":"s1","at":5,"kind":"done","title":"終わりました","read":false}],
+        "events":[{"machine":"m1","sessionId":"s1","event":"Stop","at":4,"cwd":"/a","automatic":true}],
+        "operations":[{"machine":"m1","sessionId":"s1","event":"Gasho:launch","at":3}],
+        "memory":{"m1":{"total":32000000000,"used":17000000000}},
+        "usage":{"m1":{"usage":{"at":1,"available":true,"fiveHour":{"percent":28},"models":[{"name":"Fable","percent":3,"resetsAt":9}]},"reading":false}},
+        "server":{"version":"1.4.0","update":{"canUpdate":false},"defaultAgent":"claude"},
+        "latest":{"daemon":"0.9.1","hub":"1.4.1","checking":false}}"#,
+    );
+    let HubToClient::Snapshot {
+        heartbeat,
+        notifications,
+        events,
+        operations,
+        memory,
+        usage,
+        server,
+        latest,
+        ..
+    } = &message
+    else {
+        panic!("{message:?}");
+    };
+    assert!(heartbeat);
+    assert_eq!(notifications[0].title, "終わりました");
+    assert!(!notifications[0].read);
+    assert!(events[0].automatic);
+    assert_eq!(events[0].cwd.as_deref(), Some("/a"));
+    assert_eq!(operations[0].event, "Gasho:launch");
+    assert_eq!(memory["m1"].used, 17e9);
+    let plan = usage["m1"].usage.as_ref().unwrap();
+    assert_eq!(plan.five_hour.as_ref().unwrap().resets_at, None);
+    assert_eq!(plan.models[0].name, "Fable");
+    let server = server.as_ref().unwrap();
+    assert_eq!(server.version, "1.4.0");
+    assert_eq!(server.default_agent.as_deref(), Some("claude"));
+    assert_eq!(latest.as_ref().unwrap().hub.as_deref(), Some("1.4.1"));
+
+    let mut machines = Machines::default();
+    machines.apply(&message);
+    assert_eq!(machines.unread(), 1);
+    assert_eq!(machines.memory["m1"].total, 32e9);
+    assert!(machines.usage.contains_key("m1"));
+    assert_eq!(machines.server.as_ref().unwrap().version, "1.4.0");
+
+    let nulls = read(
+        r#"{"type":"snapshot","machines":[],"notifications":null,"events":null,"operations":null,"memory":null,
+        "usage":null,"server":null,"latest":null}"#,
+    );
+    assert_eq!(nulls, snapshot(vec![]));
+}
+
+#[test]
+fn reads_the_messages_that_change_what_a_snapshot_told() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine("m1", "desk")]));
+    for json in [
+        r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
+        r#"{"type":"machine.usage","machine":"m1","usage":{"error":"no login"}}"#,
+        r#"{"type":"notification","notification":{"id":"n1","machine":"m1","sessionId":"s1","at":1,"kind":"permission","title":"a","read":false}}"#,
+        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","at":2,"kind":"done","title":"b","read":false}}"#,
+        r#"{"type":"server","server":{"version":"2.0.0"}}"#,
+        r#"{"type":"latest","latest":{"hub":"2.0.1"}}"#,
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":3}}"#,
+    ] {
+        machines.apply(&read(json));
+    }
+    assert_eq!(machines.memory["m1"].used, 2.);
+    assert_eq!(machines.usage["m1"].error.as_deref(), Some("no login"));
+    assert_eq!(machines.unread(), 2);
+    assert_eq!(machines.server.as_ref().unwrap().version, "2.0.0");
+    assert_eq!(machines.latest.as_ref().unwrap().hub.as_deref(), Some("2.0.1"));
+
+    machines.apply(&read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
+    assert_eq!(machines.unread(), 1);
+    // The same id again replaces it in place.
+    machines.apply(&read(
+        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","kind":"done","title":"b2","read":true}}"#,
+    ));
+    assert_eq!(machines.notifications.len(), 2);
+    assert_eq!((machines.notifications[1].title.as_str(), machines.unread()), ("b2", 0));
+
+    machines.apply(&read(r#"{"type":"machine.memory","machine":"m1"}"#));
+    assert!(!machines.memory.contains_key("m1"));
+    machines.apply(&read(r#"{"type":"machine.usage","machine":"m1","usage":null}"#));
+    assert!(!machines.usage.contains_key("m1"));
+
+    machines.apply(&read(
+        r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
+    ));
+    machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
+    assert!(machines.memory.is_empty() && machines.list.is_empty());
 }

@@ -52,6 +52,8 @@ impl Default for Options {
     }
 }
 
+// Not boxed: each event is moved once, through the channel to the screen, where a snapshot is taken apart.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The first attempt has begun.
