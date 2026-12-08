@@ -1,0 +1,391 @@
+//! The sidebar's list: the sessions of all working servers by the worktree they are in, and the worktrees of the
+//! repositories registered with each, as gasho-web's `lib/sessions.ts` and `lib/worktree-nesting.ts` make it.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::state::{MachineInfo, SessionInfo, SessionStatus};
+
+/// A worktree's state in the sidebar: that of its most pressing session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeStatus {
+    /// A session waits for an answer.
+    Waiting,
+    Busy,
+    Idle,
+    /// Its working server is offline, or its sessions' state is not known.
+    Unknown,
+    /// No session runs in it.
+    None,
+}
+
+/// A session of a worktree, as much of it as the list needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorktreeSession {
+    pub session_id: String,
+    pub status: SessionStatus,
+    /// `last_activity_at`, 0 when absent.
+    pub last_used: f64,
+    /// It waits for an answer: its status says so, or it has permission requests.
+    pub waiting: bool,
+}
+
+/// A row of the sidebar: a worktree on a working server and the sessions in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorktreeEntry {
+    /// Unique among all working servers ([`key`]).
+    pub key: String,
+    pub machine_id: String,
+    pub machine_name: String,
+    pub connected: bool,
+    /// Its top folder: where a session is started in it.
+    pub path: String,
+    /// The branch, or the folder's name when no branch is checked out or the folder is not in a repository.
+    pub label: String,
+    /// The name given to it (`worktreeNames`), shown in place of `label`.
+    pub name: Option<String>,
+    /// The repository's name: its GitHub repository's, or its folder's.
+    pub repo: Option<String>,
+    pub branch: Option<String>,
+    /// A git worktree, whose sessions may run in the folders inside `path` too.
+    pub git: bool,
+    /// The folder the first of its sessions started by another session's Claude Code was started from.
+    pub launched_from: Option<String>,
+    /// In the order the working servers list them.
+    pub sessions: Vec<WorktreeSession>,
+}
+
+impl WorktreeEntry {
+    /// What it shows as: the name given to it, or its branch (or its folder's name).
+    pub fn title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.label)
+    }
+
+    /// When its session used last was; 0 without sessions.
+    pub fn last_used(&self) -> f64 {
+        self.sessions.iter().map(|s| s.last_used).fold(0., f64::max)
+    }
+
+    /// How many of its sessions wait for an answer.
+    pub fn waiting(&self) -> usize {
+        self.sessions.iter().filter(|s| s.waiting).count()
+    }
+
+    /// Whether it tells that a session waits for an answer: not while its working server is offline.
+    pub fn waits(&self) -> bool {
+        self.connected && self.waiting() > 0
+    }
+
+    pub fn status(&self) -> WorktreeStatus {
+        if !self.connected {
+            return WorktreeStatus::Unknown;
+        }
+        if self.sessions.is_empty() {
+            return WorktreeStatus::None;
+        }
+        [
+            (SessionStatus::Waiting, WorktreeStatus::Waiting),
+            (SessionStatus::Busy, WorktreeStatus::Busy),
+            (SessionStatus::Idle, WorktreeStatus::Idle),
+        ]
+        .into_iter()
+        .find(|(status, _)| {
+            self.sessions
+                .iter()
+                .any(|s| s.status == *status || (*status == SessionStatus::Waiting && s.waiting))
+        })
+        .map_or(WorktreeStatus::Unknown, |(_, shown)| shown)
+    }
+
+    /// The session to open for it: `last` (the one it had open last) while it is in it, else the one used last.
+    pub fn session_to_open(&self, last: Option<&str>) -> Option<&str> {
+        if let Some(last) = last.and_then(|l| self.sessions.iter().find(|s| s.session_id == l)) {
+            return Some(&last.session_id);
+        }
+        let mut latest: Option<&WorktreeSession> = None;
+        for s in &self.sessions {
+            if latest.is_none_or(|l| s.last_used > l.last_used) {
+                latest = Some(s);
+            }
+        }
+        latest.map(|s| s.session_id.as_str())
+    }
+}
+
+/// A worktree's key: its working server's id and its folder.
+pub fn key(machine: &str, path: &str) -> String {
+    format!("{machine}\u{1f}{path}")
+}
+
+/// The last folder of a path, Unix's or Windows'.
+pub fn basename(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(trimmed)
+}
+
+/// A repository's name: its GitHub repository's, or its folder's (without ".git", for a bare one).
+fn repo_name(folder: &str, github: Option<&crate::state::GitHubRepo>) -> String {
+    match github {
+        Some(github) => github.name.clone(),
+        None => {
+            let name = basename(folder);
+            name.strip_suffix(".git").unwrap_or(name).to_owned()
+        }
+    }
+}
+
+/// The state shown for a session: one whose turn has ended while work it started runs on in the background, or one
+/// coming back from hibernation, is shown as working.
+fn shown_status(s: &SessionInfo) -> SessionStatus {
+    let hibernation = s.hibernation.as_deref();
+    if hibernation == Some("resuming")
+        || (s.status == SessionStatus::Idle && hibernation != Some("hibernated") && !s.background.is_empty())
+    {
+        SessionStatus::Busy
+    } else {
+        s.status
+    }
+}
+
+/// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
+/// servers list them in when used at the same time), then the other worktrees of the registered repositories.
+pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
+    let mut list: Vec<WorktreeEntry> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for machine in machines {
+        for s in &machine.sessions {
+            let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
+            let k = key(&machine.id, path);
+            let session = WorktreeSession {
+                session_id: s.session_id.clone(),
+                status: shown_status(s),
+                last_used: s.last_activity_at.unwrap_or(0.),
+                waiting: s.status == SessionStatus::Waiting || !s.permission_requests.is_empty(),
+            };
+            let launched_from = s.launched_by.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty());
+            if let Some(&i) = at.get(&k) {
+                let entry = &mut list[i];
+                entry.sessions.push(session);
+                if entry.launched_from.is_none() {
+                    entry.launched_from = launched_from;
+                }
+                continue;
+            }
+            let worktree = s.worktree.as_ref();
+            let repo = match worktree {
+                Some(w) => Some(repo_name(&w.repo, s.github.as_ref())),
+                None => s.github.as_ref().map(|g| g.name.clone()),
+            };
+            let branch = worktree.and_then(|w| w.branch.clone());
+            at.insert(k.clone(), list.len());
+            list.push(WorktreeEntry {
+                key: k,
+                machine_id: machine.id.clone(),
+                machine_name: machine.name.clone(),
+                connected: machine.connected,
+                path: path.to_owned(),
+                label: branch.clone().unwrap_or_else(|| basename(path).to_owned()),
+                name: None,
+                repo,
+                branch,
+                git: worktree.is_some(),
+                launched_from,
+                sessions: vec![session],
+            });
+        }
+    }
+    list.sort_by(|a, b| b.last_used().total_cmp(&a.last_used()));
+    for machine in machines {
+        for repo in &machine.repos {
+            for t in &repo.worktrees {
+                let k = key(&machine.id, &t.path);
+                let label = t.branch.clone().unwrap_or_else(|| basename(&t.path).to_owned());
+                if let Some(&i) = at.get(&k) {
+                    // git's list is read more often than a session's worktree.
+                    let entry = &mut list[i];
+                    entry.label = label;
+                    entry.branch = t.branch.clone();
+                    entry.git = true;
+                    continue;
+                }
+                at.insert(k.clone(), list.len());
+                list.push(WorktreeEntry {
+                    key: k,
+                    machine_id: machine.id.clone(),
+                    machine_name: machine.name.clone(),
+                    connected: machine.connected,
+                    path: t.path.clone(),
+                    label,
+                    name: None,
+                    repo: Some(repo_name(&repo.path, repo.github.as_ref())),
+                    branch: t.branch.clone(),
+                    git: true,
+                    launched_from: None,
+                    sessions: vec![],
+                });
+            }
+        }
+    }
+    for entry in &mut list {
+        let machine = machines.iter().find(|m| m.id == entry.machine_id);
+        entry.name = machine
+            .and_then(|m| m.worktree_names.get(&entry.path))
+            .map(|n| n.trim())
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned);
+    }
+    list
+}
+
+/// The repositories of these worktrees, by name, for narrowing the list to.
+pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<String> {
+    let mut names: Vec<String> = entries.iter().filter_map(|e| e.repo.clone()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The worktrees in the repositories `picked`, in the order given; all of them when none is picked.
+pub fn narrow(entries: Vec<WorktreeEntry>, picked: &HashSet<String>) -> Vec<WorktreeEntry> {
+    if picked.is_empty() {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .filter(|e| e.repo.as_ref().is_some_and(|r| picked.contains(r)))
+        .collect()
+}
+
+/// Whether `path` is `folder` or inside it.
+fn within(path: &str, folder: &str) -> bool {
+    let folder = folder.trim_end_matches(['/', '\\']);
+    path == folder
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with(['/', '\\']))
+}
+
+/// The worktree each worktree was started from, by key: the worktree of the same working server whose folder is the
+/// one it was started from, or holds it (a git worktree; the deepest one). A loop is cut at its links.
+pub fn parents(entries: &[WorktreeEntry]) -> HashMap<String, String> {
+    let mut parents = HashMap::new();
+    for w in entries {
+        let Some(cwd) = &w.launched_from else {
+            continue;
+        };
+        let best = entries
+            .iter()
+            .filter(|x| x.key != w.key && x.machine_id == w.machine_id)
+            .filter(|x| x.path == *cwd || (x.git && within(cwd, &x.path)))
+            .max_by_key(|x| x.path.len());
+        if let Some(best) = best {
+            parents.insert(w.key.clone(), best.key.clone());
+        }
+    }
+    // In the list's order, so that the same link of a loop is cut each time.
+    for k in entries
+        .iter()
+        .map(|e| e.key.clone())
+        .filter(|k| parents.contains_key(k))
+        .collect::<Vec<_>>()
+    {
+        let mut seen = HashSet::from([k.clone()]);
+        let mut at = parents.get(&k).cloned();
+        while let Some(next) = at.clone() {
+            if !seen.insert(next.clone()) {
+                break;
+            }
+            at = parents.get(&next).cloned();
+        }
+        // Only a worktree in the loop: one whose parents lead into it keeps its parent.
+        if at.as_deref() == Some(k.as_str()) {
+            parents.remove(&k);
+        }
+    }
+    parents
+}
+
+/// A row of the sidebar's list as it shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Into the entries given.
+    pub index: usize,
+    /// How far it is nested.
+    pub depth: usize,
+    /// It has worktrees nested under it, which a mark at its left folds.
+    pub parent: bool,
+    pub folded: bool,
+    /// Folded, a worktree hidden under it waits for an answer.
+    pub hidden_waiting: bool,
+}
+
+/// The rows of `entries` (in the order given) nested under those they were started from. A folded parent still shows
+/// the way to `open`; one whose parent is not among them stays at the top.
+pub fn rows(entries: &[WorktreeEntry], folded: &HashSet<String>, open: Option<&str>) -> Vec<Row> {
+    let parents = parents(entries);
+    let index: HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.key.as_str(), i)).collect();
+    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut roots = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        match parents.get(&e.key).and_then(|p| index.get(p.as_str())) {
+            Some(&p) => children.entry(p).or_default().push(i),
+            None => roots.push(i),
+        }
+    }
+    let open = open.and_then(|k| index.get(k).copied());
+    let mut out = Vec::new();
+    for root in roots {
+        push_rows(entries, &children, folded, open, root, 0, &mut out);
+    }
+    out
+}
+
+fn descendants(children: &HashMap<usize, Vec<usize>>, at: usize) -> Vec<usize> {
+    children
+        .get(&at)
+        .into_iter()
+        .flatten()
+        .flat_map(|&c| std::iter::once(c).chain(descendants(children, c)))
+        .collect()
+}
+
+fn push_rows(
+    entries: &[WorktreeEntry],
+    children: &HashMap<usize, Vec<usize>>,
+    folded: &HashSet<String>,
+    open: Option<usize>,
+    at: usize,
+    depth: usize,
+    out: &mut Vec<Row>,
+) {
+    let under = children.get(&at).map(Vec::as_slice).unwrap_or_default();
+    let is_folded = !under.is_empty() && folded.contains(&entries[at].key);
+    let shown: Vec<usize> = if is_folded {
+        under
+            .iter()
+            .copied()
+            .filter(|&c| Some(c) == open || open.is_some_and(|o| descendants(children, c).contains(&o)))
+            .collect()
+    } else {
+        under.to_vec()
+    };
+    // A child shown while folded tells of those under it itself.
+    let hidden_waiting = under
+        .iter()
+        .filter(|c| !shown.contains(c))
+        .flat_map(|&c| std::iter::once(c).chain(descendants(children, c)))
+        .any(|d| entries[d].waits());
+    out.push(Row {
+        index: at,
+        depth,
+        parent: !under.is_empty(),
+        folded: is_folded,
+        hidden_waiting,
+    });
+    for c in shown {
+        push_rows(entries, children, folded, open, c, depth + 1, out);
+    }
+}

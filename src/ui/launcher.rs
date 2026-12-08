@@ -4,13 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::launch::{LaunchFlow, ago};
 use gasho_gpui::state::PastConversation;
-use gpui::{Context, Entity, SharedString, div, prelude::*, rgb};
+use gpui::{Context, Entity, SharedString, div, prelude::*, px, rgb};
 
 use super::input::TextInput;
-use super::theme::{
-    ACCENT, ACCENT_SOFT, BORDER, CANVAS, ERROR, MUTED, SECONDARY, SURFACE, WAITING, WAITING_SOFT, button, clip,
-    quiet_button,
-};
+use super::theme::*;
 use super::{FOLDER, LAUNCH_NAME, Launcher, Live, Root};
 
 pub fn render(
@@ -28,7 +25,7 @@ pub fn render(
         .px_6()
         .py_4()
         .border_b_1()
-        .border_color(rgb(BORDER))
+        .border_color(border())
         .bg(rgb(SURFACE))
         .child(
             div()
@@ -42,6 +39,36 @@ pub fn render(
             quiet_button("launcher-close", "閉じる", true)
                 .on_click(cx.listener(|this, _, _, cx| this.close_launcher(cx))),
         );
+    // With several working servers, the one to start the session on is picked here.
+    let machines = &live.machines.list;
+    let picker = (machines.len() > 1).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .px_6()
+            .pt_4()
+            .children(machines.iter().enumerate().map(|(i, m)| {
+                let picked = m.id == launcher.machine;
+                let id = m.id.clone();
+                div()
+                    .id(("launch-machine", i))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(if picked { border_hover() } else { border() })
+                    .when(picked, |b| b.bg(rgb(SURFACE_HOVER)))
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.launcher_machine(&id, cx)))
+                    .child(dot(if m.connected { EMERALD } else { NEUTRAL_DOT }))
+                    .child(m.name.clone())
+            }))
+    });
     let body = div()
         .id("launcher")
         .flex_1()
@@ -53,13 +80,13 @@ pub fn render(
         .flex_col()
         .gap_4()
         .when_some(launcher.error.clone(), |b, error| {
-            b.child(div().text_xs().text_color(rgb(ERROR)).child(error))
+            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(error))
         })
         .when_some(launcher.notice.clone(), |b, notice| {
-            b.child(div().text_xs().text_color(rgb(SECONDARY)).child(notice))
+            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(notice))
         });
     let body = match (machine, &launcher.flow) {
-        (None, _) => body.child(div().text_color(rgb(MUTED)).child("このマシンは一覧から外れました")),
+        (None, _) => body.child(div().text_color(rgb(SUBTLE_FG)).child("このマシンは一覧から外れました")),
         (Some(_), LaunchFlow::NeedsTrust { launch, warnings }) => {
             body.child(render_trust(&launch.cwd, warnings, !launcher.busy(), cx))
         }
@@ -73,7 +100,7 @@ pub fn render(
                 b.child(
                     div()
                         .text_xs()
-                        .text_color(rgb(ERROR))
+                        .text_color(rgb(DESTRUCTIVE))
                         .child("このマシンはオフラインです"),
                 )
             })
@@ -92,14 +119,14 @@ pub fn render(
                                         .id(("folder", i))
                                         .px_2()
                                         .py_1()
-                                        .rounded_md()
+                                        .rounded(px(RADIUS_MD))
                                         .border_1()
-                                        .border_color(rgb(BORDER))
-                                        .bg(rgb(CANVAS))
+                                        .border_color(border())
+                                        .bg(rgb(BACKGROUND))
                                         .text_xs()
-                                        .text_color(rgb(SECONDARY))
+                                        .text_color(rgb(MUTED_FG))
                                         .cursor_pointer()
-                                        .hover(|b| b.bg(rgb(ACCENT_SOFT)).text_color(rgb(ACCENT)))
+                                        .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
                                         .child(clip(path, 80))
                                 })),
@@ -127,6 +154,7 @@ pub fn render(
         .flex()
         .flex_col()
         .child(header)
+        .children(picker)
         .child(body)
 }
 
@@ -135,7 +163,7 @@ fn section(label: &'static str) -> gpui::Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_xs().text_color(rgb(SECONDARY)).child(label))
+        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(label))
 }
 
 /// Claude Code asks whether to trust the folder: the launch is sent again with `trust` only when the person agrees.
@@ -145,18 +173,18 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded_md()
+        .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(rgb(WAITING))
-        .bg(rgb(WAITING_SOFT))
-        .child(div().text_color(rgb(WAITING)).child("このフォルダーを信頼しますか？"))
-        .child(div().text_xs().text_color(rgb(SECONDARY)).child(format!(
+        .border_color(rgb(AMBER))
+        .bg(soft(AMBER))
+        .child(div().text_color(rgb(AMBER)).child("このフォルダーを信頼しますか？"))
+        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
             "Claude Code は、まだ信頼していないフォルダー {cwd} で起動してよいかを聞いています。信頼すると、フォルダーにある設定や許可がそのまま使われます。"
         )))
         .children(
             warnings
                 .iter()
-                .map(|w| div().text_xs().text_color(rgb(ERROR)).child(format!("・{w}"))),
+                .map(|w| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(format!("・{w}"))),
         )
         .child(
             div()
@@ -184,7 +212,7 @@ fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> imp
     let section = section("過去の会話から再開")
         .pt_4()
         .border_t_1()
-        .border_color(rgb(BORDER))
+        .border_color(border())
         .child(
             div()
                 .flex()
@@ -210,7 +238,7 @@ fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> imp
                         .flex()
                         .gap_1()
                         .text_xs()
-                        .text_color(rgb(SECONDARY))
+                        .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_subfolders(cx)))
                         .child(if launcher.subfolders { "☑" } else { "☐" })
@@ -224,7 +252,7 @@ fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> imp
         return section.child(
             div()
                 .text_xs()
-                .text_color(rgb(MUTED))
+                .text_color(rgb(SUBTLE_FG))
                 .child(format!("{cwd} に再開できる会話はありません")),
         );
     }
@@ -257,9 +285,9 @@ fn render_past(
         .gap_3()
         .px_3()
         .py_2()
-        .rounded_md()
+        .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(rgb(BORDER))
+        .border_color(border())
         .bg(rgb(SURFACE))
         .child(
             div()
@@ -269,7 +297,7 @@ fn render_past(
                 .flex_col()
                 .gap_1()
                 .child(div().truncate().child(title))
-                .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(format!(
+                .child(div().truncate().text_xs().text_color(rgb(SUBTLE_FG)).child(format!(
                     "{} ・ {}",
                     past.cwd,
                     ago(past.last_activity_at, now)

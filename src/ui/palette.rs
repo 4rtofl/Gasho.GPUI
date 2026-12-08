@@ -1,0 +1,199 @@
+//! The command palette (Ctrl+K / ⌘K), as gasho-web's `command-palette.tsx`: a search box over the pages, the
+//! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it.
+
+use gpui::{Context, Entity, MouseButton, SharedString, div, prelude::*, px, rgb, rgba};
+
+use super::icons::icon;
+use super::input::TextInput;
+use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut};
+use super::{PaletteEntry, Root};
+
+pub fn render(
+    entries: &[PaletteEntry],
+    shown: &[usize],
+    active: usize,
+    query: &str,
+    input: Entity<TextInput>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let mut list = div()
+        .id("palette-list")
+        .max_h(px(416.))
+        .overflow_y_scroll()
+        .p(px(6.))
+        .flex()
+        .flex_col();
+    let mut group: Option<&str> = None;
+    for (row, &i) in shown.iter().enumerate() {
+        let entry = &entries[i];
+        if group != Some(entry.item.group.as_str()) {
+            group = Some(&entry.item.group);
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .pt_2()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(MUTED_FG))
+                    .child(entry.item.group.clone()),
+            );
+        }
+        let mark = match entry.dot {
+            Some(color) => div().size(px(8.)).rounded_full().bg(rgb(color)).into_any_element(),
+            None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
+        };
+        list = list.child(
+            div()
+                .id(("palette-row", row))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px(px(10.))
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .cursor_pointer()
+                .when(row == active, |b| b.bg(rgb(SURFACE_RAISED)))
+                .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_palette_row(row, cx)))
+                .child(
+                    div()
+                        .size(px(20.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(mark),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().text_sm().child(entry.item.label.clone()))
+                        .when(!entry.item.description.is_empty(), |b| {
+                            b.child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(entry.item.description.clone()),
+                            )
+                        }),
+                )
+                .when_some(entry.keys.clone(), |b, keys| b.child(keycap(keys))),
+        );
+    }
+    if shown.is_empty() {
+        list = list.child(
+            div()
+                .px_3()
+                .py_8()
+                .flex()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(format!("「{}」に合うものがありません", query.trim())),
+        );
+    }
+    let card = div()
+        .id("palette")
+        .occlude()
+        .w(px(520.))
+        .mt(px(96.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(16.))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(CARD))
+        .shadow_2xl()
+        .text_color(rgb(FOREGROUND))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .border_b_1()
+                .border_color(border())
+                .child(icon("search", 16., rgb(MUTED_FG)))
+                .child(
+                    // The field without its own box: the palette's top is the box.
+                    div().flex_1().min_w_0().py_2().child(input),
+                )
+                .child(keycap("esc".into())),
+        )
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .px_4()
+                .py_2()
+                .border_t_1()
+                .border_color(border())
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(keycap("↑↓".into()))
+                        .child("移動"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(keycap("↵".into()))
+                        .child("実行"),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(keycap(shortcut("K").into()))
+                        .child("開く・閉じる"),
+                ),
+        );
+    div()
+        .id("palette-overlay")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .items_start()
+        .bg(rgba(0x00000080))
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_palette(cx)))
+        .child(card)
+}
+
+fn keycap(label: SharedString) -> impl IntoElement {
+    div()
+        .flex_none()
+        .h(px(20.))
+        .min_w(px(20.))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(BACKGROUND))
+        .text_size(px(11.))
+        .text_color(rgb(MUTED_FG))
+        .child(label)
+}

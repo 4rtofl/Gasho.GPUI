@@ -12,7 +12,7 @@ use gpui::{
     relative, rgb, rgba, size,
 };
 
-use super::theme::{ACCENT, BORDER, MUTED, SURFACE, TEXT};
+use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
@@ -34,6 +34,10 @@ pub struct TextInput {
     scroll: ScrollHandle,
     /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
     follow_cursor: bool,
+    /// A code to type exactly: larger, in monospace.
+    code: bool,
+    /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
+    bare: bool,
 }
 
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
@@ -122,7 +126,21 @@ impl TextInput {
             selecting: false,
             scroll: ScrollHandle::new(),
             follow_cursor: false,
+            code: false,
+            bare: false,
         }
+    }
+
+    /// Drawn without a box of its own.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// The field of a code to type exactly: larger, in monospace.
+    pub fn code(mut self) -> Self {
+        self.code = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -246,7 +264,7 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let runs = vec![run(placeholder.len(), MUTED)];
+            let runs = vec![run(placeholder.len(), SUBTLE_FG)];
             return (placeholder, runs, true);
         }
         let selected = self.buffer.selected_range();
@@ -259,13 +277,13 @@ impl TextInput {
             .windows(2)
             .map(|cut| {
                 let (start, end) = (cut[0], cut[1]);
-                let mut run = run(end - start, TEXT);
+                let mut run = run(end - start, FOREGROUND);
                 if selected.start <= start && end <= selected.end {
-                    run.background_color = Some(rgba(0x2f6fde33).into());
+                    run.background_color = Some(rgba(0xffffff33).into());
                 }
                 if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
                     run.underline = Some(UnderlineStyle {
-                        color: Some(rgb(TEXT).into()),
+                        color: Some(rgb(FOREGROUND).into()),
                         thickness: px(1.),
                         wavy: false,
                     });
@@ -386,12 +404,16 @@ impl Render for TextInput {
             .min_w_0()
             .px_3()
             .py_2()
-            .rounded_md()
+            .rounded(px(RADIUS_MD))
             .border_1()
-            .border_color(rgb(if focused { ACCENT } else { BORDER }))
-            .bg(rgb(SURFACE))
-            .text_color(rgb(TEXT))
+            .border_color(if focused { border_hover() } else { input_border() })
+            .bg(rgb(BACKGROUND))
+            .text_color(rgb(FOREGROUND))
             .text_sm()
+            .when(self.code, |b| b.text_lg().font_family(MONO))
+            .when(self.bare, |b| {
+                b.px_0().border_0().bg(gpui::transparent_black()).text_base()
+            })
             .when(multiline, |b| {
                 b.max_h(px(160.)).overflow_y_scroll().track_scroll(&self.scroll)
             })
@@ -482,7 +504,10 @@ impl Element for TextElement {
         };
         let cursor = input.buffer.selected_range().is_empty().then(|| {
             let at = layout.position(input.buffer.cursor());
-            fill(Bounds::new(bounds.origin + at, size(px(2.), line_height)), rgb(ACCENT))
+            fill(
+                Bounds::new(bounds.origin + at, size(px(1.5), line_height)),
+                rgb(FOREGROUND),
+            )
         });
         Prepaint { lines, cursor }
     }
