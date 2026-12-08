@@ -87,7 +87,7 @@ pub(super) fn render(
                                 .gap_2()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(icon("git-branch", 16., rgb(FOREGROUND)))
-                                .child("Git グラフ"),
+                                .child(div().flex_1().min_w_0().truncate().child("Git グラフ")),
                         )
                         .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(root)),
                 )
@@ -464,10 +464,11 @@ fn commit_row(
                         .gap_1()
                         .pr_4()
                         .children(refs(commit, head, graph.head.as_deref(), upstreams))
-                        .child(div().flex_none().child(commit.subject.clone()))
+                        .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
                         .child(
                             div()
                                 .flex_none()
+                                .whitespace_nowrap()
                                 .pl_2()
                                 .text_xs()
                                 .text_color(rgb(MUTED_FG))
@@ -479,6 +480,7 @@ fn commit_row(
             div()
                 .w(px(64.))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_right()
                 .text_xs()
                 .text_color(rgb(MUTED_FG))
@@ -577,7 +579,7 @@ fn badge(label: String, tone: &str, on_remote: bool) -> Div {
         .text_color(rgb(color))
         .when(tone == "head", |pill| pill.bg(rgb(EMERALD)).text_color(rgb(0x022c22)))
         .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(color))))
-        .child(div().font_family(MONO).child(label))
+        .child(div().whitespace_nowrap().font_family(MONO).child(label))
         .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(color))))
 }
 

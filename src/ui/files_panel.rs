@@ -561,7 +561,7 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
                                         .items_center()
                                         .gap_2()
                                         .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                        .child(div().min_w_0().truncate().text_base().child(title.to_owned())),
+                                        .child(div().flex_1().min_w_0().truncate().text_base().child(title.to_owned())),
                                 )
                                 .when_some(subtitle, |b, subtitle| {
                                     b.child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
@@ -819,9 +819,15 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
                             })
                             .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
                             .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
-                            .when(dirty, |b| b.child(message("未保存", AMBER)))
-                            .when_some(status, |b, status| b.child(message(status, MUTED_FG)))
-                            .when_some(metadata, |b, metadata| b.child(message(metadata, MUTED_FG)))
+                            .when(dirty, |b| {
+                                b.child(message("未保存", AMBER).flex_none().whitespace_nowrap())
+                            })
+                            .when_some(status, |b, status| {
+                                b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
+                            })
+                            .when_some(metadata, |b, metadata| {
+                                b.child(message(metadata, MUTED_FG).flex_none().whitespace_nowrap())
+                            })
                     })),
             );
         }

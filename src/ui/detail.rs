@@ -151,47 +151,56 @@ fn render_transcript(detail: &Detail, scale: f32, cx: &Context<Root>) -> impl In
         .gap_4()
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
-        .child(column().pt_4().child(top))
+        .child(column(div().pt_4().child(top)))
         .children(items.iter().map(|item| {
             let entry = &entries[item.entry()];
             let number = transcript.start + item.entry() as u64;
             let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            column()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .when(sidechain, |b| {
-                    b.child(
-                        div()
-                            .text_size(chat_px(10., scale))
-                            .text_color(rgb(MUTED_FG))
-                            .child("サブエージェント"),
-                    )
-                })
-                .child(render_item(
-                    item,
-                    number,
-                    entries,
-                    transcript.start,
-                    now,
-                    detail,
-                    scale,
-                    cx,
-                ))
+            column(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .when(sidechain, |b| {
+                        b.child(
+                            div()
+                                .text_size(chat_px(10., scale))
+                                .text_color(rgb(MUTED_FG))
+                                .child("サブエージェント"),
+                        )
+                    })
+                    .child(render_item(
+                        item,
+                        number,
+                        entries,
+                        transcript.start,
+                        now,
+                        detail,
+                        scale,
+                        cx,
+                    )),
+            )
         }))
-        .children(detail.pending.iter().map(|p| column().child(render_pending(p, scale))))
+        .children(detail.pending.iter().map(|p| column(render_pending(p, scale))))
         .child(div().flex_none().h(px(32.)))
 }
 
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
-fn column() -> gpui::Div {
-    div().w_full().max_w(px(COLUMN)).px_6()
+// Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
+fn column(content: impl IntoElement) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(div().flex_1().min_w_0().max_w(px(COLUMN)).px_6().child(content))
 }
 
 /// A small round button of words, for loading the transcript.
 fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .flex_none()
+        .whitespace_nowrap()
         .px(px(10.))
         .py(px(2.))
         .rounded_full()
@@ -251,6 +260,8 @@ fn render_item(
                         .child(icon("wrench", 14., rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG })))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .truncate()
                                 .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
                                 .child(if *is_error { "エラー" } else { "ツールの結果" }),
@@ -333,9 +344,11 @@ fn render_message(
             .flex_col()
             .gap_2()
             .child(
-                div().flex().justify_end().child(
+                // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
+                // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
+                div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
                     div()
-                        .max_w(relative(0.85))
+                        .max_w_full()
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -352,7 +365,7 @@ fn render_message(
                                 .justify_end()
                                 .text_size(chat_px(10., scale))
                                 .text_color(rgb(MUTED_FG))
-                                .child(t)
+                                .child(div().whitespace_nowrap().child(t))
                         })),
                 ),
             )
@@ -400,11 +413,14 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
         .into_any_element();
     }
     div()
+        .w_full()
+        .pl(relative(0.15))
         .flex()
-        .justify_end()
+        .flex_col()
+        .items_end()
         .child(
             div()
-                .max_w(relative(0.85))
+                .max_w_full()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -414,14 +430,14 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                 .rounded_br(px(6.))
                 .bg(bubble_ground())
                 .text_size(chat_px(14., scale))
-                .child(div().child(pending.text.clone()))
+                .child(div().min_w_0().child(pending.text.clone()))
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
                         .text_color(rgb(MUTED_FG))
-                        .child(state),
+                        .child(div().whitespace_nowrap().child(state)),
                 ),
         )
         .into_any_element()
@@ -438,10 +454,9 @@ fn shell_card(
 ) -> impl IntoElement + use<> {
     let command = command.map(str::to_owned);
     let output = output.cloned();
-    div().flex().justify_end().child(
+    div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
         div()
             .w_full()
-            .max_w(relative(0.85))
             .flex()
             .flex_col()
             .rounded(px(16.))
@@ -585,6 +600,7 @@ fn render_compaction(
 fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
     div()
         .flex()
+        .flex_1()
         .min_w_0()
         .items_center()
         .gap_2()
@@ -592,12 +608,13 @@ fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
         .child(
             div()
                 .flex_none()
+                .whitespace_nowrap()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgba(0xfafafae6))
                 .child(name.to_owned()),
         )
         .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
-            b.child(div().min_w_0().truncate().child(summary))
+            b.child(div().flex_1().min_w_0().truncate().child(summary))
         })
 }
 
@@ -859,10 +876,18 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
                         .bg(rgb(SURFACE_RAISED))
                         .text_size(px(12. * scale))
                         .text_color(rgb(MUTED_FG))
-                        .child(lang.clone().unwrap_or_else(|| "text".into()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(lang.clone().unwrap_or_else(|| "text".into())),
+                        )
                         .child(
                             div()
                                 .id(SharedString::from(format!("copy-{key}")))
+                                .flex_none()
+                                .whitespace_nowrap()
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -1051,7 +1076,7 @@ fn file_chip(kind_icon: &'static str, path: &str, scale: f32) -> impl IntoElemen
         .bg(rgba(0xffffff0f))
         .text_size(chat_px(12., scale))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
-        .child(div().truncate().child(file_name(path).to_owned()))
+        .child(div().min_w_0().truncate().child(file_name(path).to_owned()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1112,7 +1137,12 @@ fn render_image(
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(MUTED_FG))
                 .child(icon("image", 16., rgb(MUTED_FG)))
-                .child(format!("{}（この形式は表示できません: {mime}）", file_name(path)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("{}（この形式は表示できません: {mime}）", file_name(path))),
+                )
                 .into_any_element()
         }
         Some(MediaEntry::Failed(error)) => {

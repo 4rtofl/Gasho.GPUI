@@ -105,6 +105,8 @@ pub fn render(
     let opener = |id: &'static str| {
         div()
             .id(id)
+            .flex_none()
+            .whitespace_nowrap()
             .h(px(22.))
             .flex()
             .items_center()
@@ -238,7 +240,7 @@ fn heading(label: String, percent: Option<u32>, color: u32) -> impl IntoElement 
         .gap_3()
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().truncate().child(label))
         .children(percent.map(|p| div().flex_none().text_color(rgb(color)).child(format!("{p}%"))))
 }
 

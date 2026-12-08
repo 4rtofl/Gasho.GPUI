@@ -100,6 +100,7 @@ fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui
         .px_3()
         .flex()
         .flex_none()
+        .whitespace_nowrap()
         .items_center()
         .justify_center()
         .gap_1()
@@ -152,6 +153,7 @@ pub fn dot(color: u32) -> impl IntoElement {
 pub fn kbd(label: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex_none()
+        .whitespace_nowrap()
         .px(px(4.))
         .rounded(px(4.))
         .border_1()

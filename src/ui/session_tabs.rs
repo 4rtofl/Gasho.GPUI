@@ -411,6 +411,7 @@ pub fn render_header(
                 .gap_3()
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
@@ -456,6 +457,8 @@ pub fn render_header(
 fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
     if !machine.connected {
         return div()
+            .flex_none()
+            .whitespace_nowrap()
             .text_xs()
             .text_color(rgb(MUTED_FG))
             .child("オフライン")
@@ -464,6 +467,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
     let pill = |label: &'static str, color: u32| {
         div()
             .flex_none()
+            .whitespace_nowrap()
             .h(px(24.))
             .flex()
             .items_center()

@@ -135,7 +135,13 @@ pub fn render(
 }
 
 fn note(text: &'static str) -> impl IntoElement {
-    div().flex_1().py_2().text_xs().text_color(rgb(MUTED_FG)).child(text)
+    div()
+        .flex_1()
+        .min_w_0()
+        .py_2()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .child(text)
 }
 
 /// The buttons of the cards, as gasho-web's `permission-card.tsx` draws them.
@@ -156,6 +162,7 @@ fn card_button(
     let b = div()
         .id(id)
         .flex_none()
+        .whitespace_nowrap()
         .px_3()
         .py(px(6.))
         .rounded(px(RADIUS_LG))
@@ -237,7 +244,12 @@ fn render_permission(
                 .gap_2()
                 .px_3()
                 .pt(px(10.))
-                .child(div().mt(px(2.)).child(icon("shield-alert", 16., rgb(AMBER_400))))
+                .child(
+                    div()
+                        .flex_none()
+                        .mt(px(2.))
+                        .child(icon("shield-alert", 16., rgb(AMBER_400))),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -498,6 +510,7 @@ fn render_question(
                 })
                 .child(
                     div()
+                        .w_full()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .child(question.question.clone()),
@@ -527,9 +540,10 @@ fn render_question(
                         .cursor_pointer()
                         .when(!picked, |b| b.hover(|b| b.border_color(border_hover())))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, o, cx)))
-                        .child(div().mt(px(2.)).child(choice_mark(multi, picked)))
+                        .child(div().flex_none().mt(px(2.)).child(choice_mark(multi, picked)))
                         .child(
                             div()
+                                .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
@@ -711,6 +725,7 @@ fn render_background(
         div()
             .id(id)
             .flex_none()
+            .whitespace_nowrap()
             .h(px(32.))
             .flex()
             .items_center()
@@ -740,9 +755,10 @@ fn render_background(
                 .py_1()
                 .pl(px(14.))
                 .pr(px(6.))
-                .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
                 .child(
                     div()
+                        .min_w_0()
                         .truncate()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
@@ -751,6 +767,7 @@ fn render_background(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .px(px(6.))
                         .rounded_full()
                         .bg(rgba(0xffffff14))
@@ -914,6 +931,7 @@ fn render_hibernation(
                     div()
                         .id("wake")
                         .flex_none()
+                        .whitespace_nowrap()
                         .px_2()
                         .py_1()
                         .rounded(px(RADIUS_SM))
@@ -1391,6 +1409,7 @@ fn render_hints(
     };
     let left = if let Some(error) = detail.error.clone() {
         div()
+            .flex_1()
             .min_w_0()
             .truncate()
             .text_color(rgb(0xf43f5e))
@@ -1398,6 +1417,7 @@ fn render_hints(
             .into_any_element()
     } else if let Some(notice) = detail.notice.clone() {
         div()
+            .flex_1()
             .min_w_0()
             .truncate()
             .text_color(rgb(AMBER_400))
@@ -1405,19 +1425,22 @@ fn render_hints(
             .into_any_element()
     } else if session.managed {
         div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_1()
             .child(key(modifier))
             .child(key("↵"))
-            .child(if shell {
+            .child(div().min_w_0().truncate().child(if shell {
                 "でシェルのコマンドを実行"
             } else {
                 "で送信"
-            })
+            }))
             .into_any_element()
     } else {
         div()
+            .flex_1()
             .min_w_0()
             .truncate()
             .child("Gasho から起動したセッションではないため、入力を送信できません")
