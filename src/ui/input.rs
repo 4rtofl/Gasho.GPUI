@@ -51,6 +51,8 @@ pub struct TextInput {
     bare: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
+    /// A file editor, with the chosen line wrapping.
+    editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -146,6 +148,7 @@ impl TextInput {
             code: false,
             bare: false,
             prompt: false,
+            editor_wrap: None,
             send_with_modifier: false,
             intercept: false,
         }
@@ -156,6 +159,23 @@ impl TextInput {
         self.prompt = true;
         self.send_with_modifier = true;
         self
+    }
+
+    pub fn editor(text: &str, wrap: bool, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(true, "", "", cx);
+        input.buffer = TextBuffer::file();
+        input.buffer.set_text(text);
+        input.buffer.move_to(0, false);
+        input.editor_wrap = Some(wrap);
+        input
+    }
+
+    pub fn set_editor_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        self.editor_wrap = Some(wrap);
+        if wrap {
+            self.scroll.set_offset(point(px(0.), self.scroll.offset().y));
+        }
+        self.changed(cx);
     }
 
     /// Whether the keys of a list over the field go to the screen.
@@ -211,6 +231,7 @@ impl TextInput {
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if buffer.is_composing() => {}
+            "enter" if self.editor_wrap.is_some() && !secondary => buffer.insert("\n"),
             "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
             "enter" if self.send_with_modifier && buffer.is_multiline() => buffer.insert("\n"),
@@ -218,6 +239,13 @@ impl TextInput {
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "left" => buffer.move_left(shift),
             "right" => buffer.move_right(shift),
+            "up" | "down" if self.editor_wrap.is_some() => {
+                if let Some(layout) = &self.layout {
+                    let mut at = layout.position(buffer.cursor());
+                    at.y += layout.line_height * if keystroke.key == "up" { -1. } else { 1. };
+                    buffer.move_to(layout.offset(at), shift);
+                }
+            }
             "home" => buffer.move_home(shift),
             "end" => buffer.move_end(shift),
             "backspace" => buffer.backspace(),
@@ -251,14 +279,14 @@ impl TextInput {
     }
 
     /// Scrolls the field so that the line whose top is at `top`, as painted now, is in view, painting it again.
-    fn scroll_to(&self, top: Pixels, line_height: Pixels, window: &mut Window) {
+    fn scroll_to(&self, at: Point<Pixels>, line_height: Pixels, window: &mut Window) {
         let view = self.scroll.bounds();
         let mut offset = self.scroll.offset();
-        let before = offset.y;
-        if top + line_height > view.bottom() {
-            offset.y -= top + line_height - view.bottom() + px(8.);
-        } else if top < view.top() {
-            offset.y += view.top() - top + px(8.);
+        let before = offset;
+        if at.y + line_height > view.bottom() {
+            offset.y -= at.y + line_height - view.bottom() + px(8.);
+        } else if at.y < view.top() {
+            offset.y += view.top() - at.y + px(8.);
         }
         let lowest = -self.scroll.max_offset().height;
         if offset.y < lowest {
@@ -267,7 +295,15 @@ impl TextInput {
         if offset.y > px(0.) {
             offset.y = px(0.);
         }
-        if offset.y != before {
+        if self.editor_wrap == Some(false) {
+            if at.x + px(8.) > view.right() {
+                offset.x -= at.x + px(8.) - view.right();
+            } else if at.x < view.left() {
+                offset.x += view.left() - at.x + px(8.);
+            }
+            offset.x = offset.x.clamp(-self.scroll.max_offset().width, px(0.));
+        }
+        if offset != before {
             self.scroll.set_offset(offset);
             window.on_next_frame(|window, _| window.refresh());
         }
@@ -475,6 +511,14 @@ impl Render for TextInput {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
             })
+            .when_some(self.editor_wrap, |b, wrap| {
+                b.max_h(px(480.))
+                    .min_h(px(180.))
+                    .font_family(MONO)
+                    .text_xs()
+                    .line_height(px(20.))
+                    .when(!wrap, |b| b.overflow_x_scroll())
+            })
             .child(TextElement { input: cx.entity() })
     }
 }
@@ -516,22 +560,31 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let (text, runs, _) = self.input.read(cx).runs(window);
+        let input = self.input.read(cx);
+        let (text, runs, _) = input.runs(window);
+        let wrap = input.editor_wrap != Some(false);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut style = Style::default();
-        style.size.width = relative(1.).into();
+        if wrap {
+            style.size.width = relative(1.).into();
+        }
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let rows: usize = window
+            let lines = window
                 .text_system()
-                .shape_text(text.clone(), font_size, &runs, width, None)
-                .map(|lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum())
-                .unwrap_or(1);
-            size(width.unwrap_or_default(), line_height * rows.max(1) as f32)
+                .shape_text(text.clone(), font_size, &runs, width.filter(|_| wrap), None)
+                .unwrap_or_default();
+            let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
+            let content_width = if wrap {
+                width.unwrap_or_default()
+            } else {
+                lines.iter().map(|line| line.width()).max().unwrap_or_default() + px(2.)
+            };
+            size(content_width, line_height * rows.max(1) as f32)
         });
         (layout, ())
     }
@@ -551,7 +604,13 @@ impl Element for TextElement {
         let line_height = window.line_height();
         let lines = window
             .text_system()
-            .shape_text(text, font_size, &runs, Some(bounds.size.width), None)
+            .shape_text(
+                text,
+                font_size,
+                &runs,
+                (input.editor_wrap != Some(false)).then_some(bounds.size.width),
+                None,
+            )
             .map(|lines| lines.into_vec())
             .unwrap_or_default();
         let layout = Layout {
@@ -605,8 +664,8 @@ impl Element for TextElement {
         };
         self.input.update(cx, |input, _| {
             if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
-                let top = bounds.origin.y + layout.position(input.buffer.cursor()).y;
-                input.scroll_to(top, line_height, window);
+                let at = bounds.origin + layout.position(input.buffer.cursor());
+                input.scroll_to(at, line_height, window);
             }
             input.layout = Some(layout);
         });

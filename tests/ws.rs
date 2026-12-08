@@ -924,3 +924,104 @@ fn sends_the_commands_of_the_dialogs_and_takes_the_token_days() {
     assert!(matches!(message(&events), HubToClient::ServerResult { request_id, .. } if request_id == "r3"));
     client.join();
 }
+
+#[test]
+fn exchanges_graph_directory_file_and_write_messages() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let requests = [
+        (
+            ClientToHub::GitGraphGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                repo: Some("app".into()),
+            },
+            json!({"type":"git.graph.get","machine":"m1","sessionId":"s1","repo":"app"}),
+        ),
+        (
+            ClientToHub::DirGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "".into(),
+            },
+            json!({"type":"dir.get","machine":"m1","sessionId":"s1","path":""}),
+        ),
+        (
+            ClientToHub::FileGet {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "README.md".into(),
+            },
+            json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"README.md"}),
+        ),
+        (
+            ClientToHub::FileWrite {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "README.md".into(),
+                content: "# title\n".into(),
+                base_hash: Some("old".into()),
+                create: None,
+            },
+            json!({"type":"file.write","requestId":"r1","machine":"m1","sessionId":"s1","path":"README.md",
+                "content":"# title\n","baseHash":"old"}),
+        ),
+    ];
+    for (request, expected) in requests {
+        client.send(&request).unwrap();
+        assert_eq!(json_of(&conn.text()), expected);
+    }
+    conn.send(
+        r#"{"type":"git.graph","machine":"m1","sessionId":"s1","repo":"app","graph":{
+        "root":"/work/app","head":"main","branches":[],"commits":[],"truncated":false}}"#,
+    );
+    conn.send(
+        r#"{"type":"dir","machine":"m1","sessionId":"s1","path":"","dir":{"path":"","entries":[],"truncated":false}}"#,
+    );
+    conn.send(
+        r#"{"type":"file","machine":"m1","sessionId":"s1","path":"README.md","file":{"path":"README.md",
+        "size":0,"mtime":1001,"hash":"old","text":"","writable":true}}"#,
+    );
+    conn.send(r#"{"type":"command.result","machine":"m1","requestId":"r1","result":{"ok":false,"conflict":true}}"#);
+    assert!(
+        matches!(message(&events), HubToClient::GitGraph { repo: Some(repo), graph: Some(graph), .. }
+        if repo == "app" && graph.head.as_deref() == Some("main"))
+    );
+    assert!(matches!(message(&events), HubToClient::Dir { path, dir: Some(dir), .. }
+        if path.is_empty() && dir.entries.is_empty()));
+    assert!(
+        matches!(message(&events), HubToClient::File { path, file: Some(file), .. }
+        if path == "README.md" && file.hash.as_deref() == Some("old") && file.writable)
+    );
+    let (id, result) = result_of(&events);
+    assert_eq!(id, "r1");
+    assert!(result.conflict && result.written.is_none());
+
+    client
+        .send(&ClientToHub::FileWrite {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: "README.md".into(),
+            content: "# title\n".into(),
+            base_hash: None,
+            create: None,
+        })
+        .unwrap();
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"file.write","requestId":"r2","machine":"m1","sessionId":"s1","path":"README.md","content":"# title\n"})
+    );
+    conn.send(
+        r#"{"type":"command.result","machine":"m1","requestId":"r2","result":{"ok":true,
+        "written":{"hash":"new","size":8,"mtime":1002}}}"#,
+    );
+    let (id, result) = result_of(&events);
+    assert_eq!(id, "r2");
+    assert!(result.ok && !result.conflict);
+    assert_eq!(result.written.unwrap().hash, "new");
+    client.join();
+}

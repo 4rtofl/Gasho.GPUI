@@ -494,14 +494,24 @@ fn render_actions(machine: &MachineInfo, detail: &Detail, cx: &Context<Root>) ->
 /// What the session is in: why it waits, its repository, branch and pull requests, when it was last used, its cost.
 fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + use<> {
     let item = || div().flex().items_center().gap_1().flex_none();
-    let github = session.github.clone();
-    let branch = session
-        .worktree
-        .as_ref()
-        .and_then(|w| w.branch.clone())
-        .or_else(|| session.git_branch.clone());
+    let (github, branch) = match session.repos.as_slice() {
+        [] => (
+            session.github.clone(),
+            session
+                .worktree
+                .as_ref()
+                .and_then(|worktree| worktree.branch.clone())
+                .or_else(|| session.git_branch.clone())
+                .or_else(|| session.worktree.as_ref().map(|_| "HEAD".into())),
+        ),
+        [repo] => (
+            repo.github.clone(),
+            Some(repo.branch.clone().unwrap_or_else(|| repo.path.clone())),
+        ),
+        _ => (None, Some("ブランチ…".into())),
+    };
     let branch_url = match (&github, &branch) {
-        (Some(g), Some(b)) if !g.url.is_empty() => Some(hub::branch_url(&g.url, b)),
+        (Some(g), Some(b)) if !g.url.is_empty() && b != "HEAD" => Some(hub::branch_url(&g.url, b)),
         _ => None,
     };
     div()
@@ -536,8 +546,15 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
         .when_some(branch, |b, branch| {
             b.child(
                 item()
-                    .child(icon("git-branch", 14., rgb(MUTED_FG)))
-                    .child(branch)
+                    .child(
+                        item()
+                            .id("meta-branch-graph")
+                            .cursor_pointer()
+                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .child(icon("git-branch", 14., rgb(MUTED_FG)))
+                            .child(branch)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx))),
+                    )
                     .when_some(branch_url, |b, url| {
                         b.child(
                             div()
@@ -555,10 +572,12 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                     }),
             )
         })
-        // The files of the session's folder come with 4rtofl/Gasho.GPUI's next phase: shown, not opened yet.
         .child(
             item()
-                .opacity(0.8)
+                .id("meta-files")
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
                 .child(icon("folder-open", 14., rgb(MUTED_FG)))
                 .child("ファイル"),
         )

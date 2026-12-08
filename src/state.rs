@@ -19,6 +19,37 @@ pub enum ClientToHub {
         before: Option<u64>,
         limit: u64,
     },
+    #[serde(rename = "git.graph.get", rename_all = "camelCase")]
+    GitGraphGet {
+        machine: String,
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+    },
+    #[serde(rename = "dir.get", rename_all = "camelCase")]
+    DirGet {
+        machine: String,
+        session_id: String,
+        path: String,
+    },
+    #[serde(rename = "file.get", rename_all = "camelCase")]
+    FileGet {
+        machine: String,
+        session_id: String,
+        path: String,
+    },
+    #[serde(rename = "file.write", rename_all = "camelCase")]
+    FileWrite {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        path: String,
+        content: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_hash: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        create: Option<bool>,
+    },
     #[serde(rename = "session.input", rename_all = "camelCase")]
     SessionInput {
         request_id: String,
@@ -243,6 +274,30 @@ pub enum PermissionDecision {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum HubToClient {
+    #[serde(rename = "git.graph", rename_all = "camelCase")]
+    GitGraph {
+        machine: String,
+        session_id: String,
+        repo: Option<String>,
+        graph: Option<GitGraph>,
+        error: Option<String>,
+    },
+    #[serde(rename = "dir", rename_all = "camelCase")]
+    Dir {
+        machine: String,
+        session_id: String,
+        path: String,
+        dir: Option<DirListing>,
+        error: Option<String>,
+    },
+    #[serde(rename = "file", rename_all = "camelCase")]
+    File {
+        machine: String,
+        session_id: String,
+        path: String,
+        file: Option<FileContent>,
+        error: Option<String>,
+    },
     #[serde(rename = "snapshot")]
     Snapshot {
         machines: Vec<MachineInfo>,
@@ -466,6 +521,110 @@ pub struct GitHubRepo {
     pub name: String,
     #[serde(default)]
     pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitGraph {
+    pub root: String,
+    pub head: Option<String>,
+    pub head_hash: Option<String>,
+    pub branches: Vec<GitBranch>,
+    pub commits: Vec<GitCommit>,
+    pub truncated: bool,
+    pub changes: Option<GitChanges>,
+    pub github: Option<GitHubRepo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct GitChanges {
+    pub staged: u64,
+    pub unstaged: u64,
+    pub untracked: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranch {
+    pub name: String,
+    pub remote: bool,
+    pub hash: String,
+    pub upstream: Option<String>,
+    pub ahead: Option<u64>,
+    pub behind: Option<u64>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub upstream_gone: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GitCommit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub author: String,
+    pub at: f64,
+    pub refs: Vec<GitRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct GitRef {
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SessionRepo {
+    pub path: String,
+    pub branch: Option<String>,
+    pub github: Option<GitHubRepo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DirListing {
+    pub path: String,
+    pub entries: Vec<DirEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: String,
+    pub size: Option<u64>,
+    pub mtime: Option<f64>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub link: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub outside: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileContent {
+    pub path: String,
+    pub size: u64,
+    pub mtime: f64,
+    pub hash: Option<String>,
+    pub text: Option<String>,
+    pub image: Option<FileImage>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub binary: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub too_large: bool,
+    pub writable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileImage {
+    pub mime: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileStamp {
+    pub hash: String,
+    pub size: u64,
+    pub mtime: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -707,6 +866,8 @@ pub struct SessionInfo {
     pub waiting_for: Option<String>,
     #[serde(default)]
     pub git_branch: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub repos: Vec<SessionRepo>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_activity_at: Option<f64>,
@@ -937,6 +1098,9 @@ pub struct CommandResult {
     pub ok: bool,
     #[serde(default)]
     pub error: Option<String>,
+    pub written: Option<FileStamp>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub conflict: bool,
     /// `session.input`: the input waits for the session to become idle.
     #[serde(default)]
     pub queued: bool,
@@ -1134,6 +1298,9 @@ impl Machines {
                 }
             }
             HubToClient::Pong
+            | HubToClient::GitGraph { .. }
+            | HubToClient::Dir { .. }
+            | HubToClient::File { .. }
             | HubToClient::TranscriptPage { .. }
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }

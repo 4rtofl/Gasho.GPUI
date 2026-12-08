@@ -15,6 +15,7 @@ pub struct TextBuffer {
     /// The IME's text still being composed.
     marked_range: Option<Range<usize>>,
     multiline: bool,
+    keep_controls: bool,
 }
 
 impl TextBuffer {
@@ -22,6 +23,14 @@ impl TextBuffer {
     pub fn new(multiline: bool) -> Self {
         Self {
             multiline,
+            ..Self::default()
+        }
+    }
+
+    pub fn file() -> Self {
+        Self {
+            multiline: true,
+            keep_controls: true,
             ..Self::default()
         }
     }
@@ -260,9 +269,10 @@ impl TextBuffer {
         }
     }
 
-    /// `text` as this buffer keeps it: line breaks as `\n` in a multiline one, none in another, no other controls.
     fn clean(&self, text: &str) -> String {
-        if self.multiline {
+        if self.keep_controls {
+            crate::file_text::normalize_newlines(text).into_owned()
+        } else if self.multiline {
             text.replace("\r\n", "\n")
                 .chars()
                 .map(|c| if c == '\r' { '\n' } else { c })

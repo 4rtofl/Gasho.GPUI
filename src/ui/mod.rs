@@ -5,7 +5,10 @@ mod auth;
 mod composer;
 mod detail;
 mod dialogs;
+mod dock_panel;
+mod files_panel;
 mod footer;
+mod graph_panel;
 mod home;
 pub mod icons;
 mod input;
@@ -846,6 +849,14 @@ const CLONE_AS: usize = 10;
 const REPO_PATH: usize = 11;
 const WORKTREE_NAME: usize = 12;
 
+#[derive(PartialEq, Eq)]
+enum SidePanel {
+    None,
+    Graph { repo: Option<String> },
+    Folder { path: String },
+    File { path: String },
+}
+
 pub struct Root {
     agent: ureq::Agent,
     path: Result<PathBuf, String>,
@@ -887,6 +898,11 @@ pub struct Root {
     drafts: HashMap<(String, String), String>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
+    panel: SidePanel,
+    panel_width: f32,
+    panel_drag: Option<(f32, f32)>,
+    graph: graph_panel::GraphPanel,
+    files: files_panel::Files,
 }
 
 impl Root {
@@ -947,6 +963,11 @@ impl Root {
             slash_query: None,
             drafts: HashMap::new(),
             menu: None,
+            panel: SidePanel::None,
+            panel_width: dock_panel::DEFAULT_WIDTH,
+            panel_drag: None,
+            graph: graph_panel::GraphPanel::default(),
+            files: files_panel::Files::default(),
         };
         root.connect(cx);
         root
@@ -1100,9 +1121,12 @@ impl Root {
             }
             session::logout(agent, path)
         };
+        self.panel_connection_lost(cx);
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
+                this.close_panel(cx);
+                this.panel_file_logout(cx);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1175,8 +1199,23 @@ impl Root {
             ws::Event::Reconnecting { error } => {
                 live.link = Link::Reconnecting(error);
                 live.connection_lost();
+                self.panel_connection_lost(cx);
             }
             ws::Event::Message(message) => {
+                if matches!(
+                    message,
+                    HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
+                ) {
+                    self.panel_message(message, cx);
+                    return;
+                }
+                let snapshot = matches!(message, HubToClient::Snapshot { .. });
+                let panel_daemon_connected = match &message {
+                    HubToClient::Machine { machine } if machine.connected && self.panel != SidePanel::None => live
+                        .open_session()
+                        .is_some_and(|(old, _)| old.id == machine.id && !old.connected),
+                    _ => false,
+                };
                 live.machines.apply(&message);
                 if matches!(
                     message,
@@ -1191,7 +1230,7 @@ impl Root {
                     _ => None,
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
-                if let HubToClient::Snapshot { .. } = message {
+                if snapshot {
                     live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match (&message, &mut live.launcher) {
@@ -1267,11 +1306,17 @@ impl Root {
                 if let Some((request_id, result)) = answered {
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.panel_file_result(&request_id, &result, cx);
+                }
+                if snapshot || panel_daemon_connected {
+                    self.reload_panel(cx);
                 }
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.palette = None;
+                self.close_panel(cx);
+                self.panel_file_logout(cx);
                 self.screen = Screen::Pair;
             }
         }
@@ -1294,6 +1339,7 @@ impl Root {
             && live.detail.is_none()
         {
             live.route = Route::Home;
+            self.close_panel(cx);
         }
         cx.notify();
     }
@@ -1411,6 +1457,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
             self.keep_draft(cx);
+            self.close_panel(cx);
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1763,11 +1810,15 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
+        if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
+            self.focus_panel_file_input(window, cx);
+        }
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self
                 .form_fields()
+                .chain(self.active_panel_input())
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
         {
             match visible.first() {
@@ -1801,8 +1852,17 @@ impl Render for Root {
             .key_context("Gasho")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.resize_to(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.stop_resize(cx)))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.resize_to(event, cx);
+                this.resize_panel(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.stop_resize(cx);
+                    this.panel_drag = None;
+                }),
+            )
             .relative()
             .size_full()
             .flex()
@@ -1816,6 +1876,12 @@ impl Render for Root {
         let (entries, rows) = self.sidebar_list(live);
         let open = open_worktree_key(live, &entries);
         let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
+        let sidebar_width = if self.sidebar.collapsed {
+            sidebar::COLLAPSED
+        } else {
+            self.sidebar.width
+        };
+        let main_width = f32::from(window.viewport_size().width) - sidebar_width;
         let main = match (&live.route, &live.detail) {
             (Route::Session { .. }, Some(detail)) => {
                 let view = detail::View {
@@ -1834,16 +1900,9 @@ impl Render for Root {
             }
             (Route::Devices, _) => pages::render_devices(live).into_any_element(),
             (Route::Settings, _) => pages::render_settings(live, idle, cx).into_any_element(),
-            (Route::Home | Route::Session { .. }, _) => {
-                let sidebar = if self.sidebar.collapsed {
-                    sidebar::COLLAPSED
-                } else {
-                    self.sidebar.width
-                };
-                let main_width = f32::from(window.viewport_size().width) - sidebar;
-                home::render_home(live, main_width, cx).into_any_element()
-            }
+            (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
         };
+        let dock = self.docked_panel(main_width, cx);
         let main = div()
             .flex_1()
             .min_w_0()
@@ -1851,7 +1910,16 @@ impl Render for Root {
             .flex()
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
-            .child(div().flex_1().min_h_0().flex().child(main));
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .child(main)
+                    .children(dock),
+            );
         let palette = self.palette.map(|active| {
             let items = self.palette_entries(live, &entries, &rows);
             let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
@@ -1942,6 +2010,7 @@ impl Root {
             return;
         }
         self.keep_draft(cx);
+        self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -2081,12 +2150,23 @@ impl Root {
         self.open_launcher(&machine, &folder, cx);
     }
 
+    fn active_panel_input(&self) -> Option<&Entity<TextInput>> {
+        if self.palette.is_some() || self.modal_open() || self.detail_ref().is_some_and(|d| d.viewer.is_some()) {
+            return None;
+        }
+        self.panel_file_input()
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // What the IME is converting takes the keys first.
         if self
             .visible_fields(cx)
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
+            || self.form_fields().chain(self.active_panel_input()).any(|field| {
+                let field = field.read(cx);
+                field.focus_handle(cx).is_focused(window) && field.is_composing()
+            })
         {
             return;
         }
@@ -2112,6 +2192,19 @@ impl Root {
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            "escape" if self.panel != SidePanel::None => {
+                if !self.cancel_panel_creation(cx) {
+                    self.close_panel(cx);
+                }
+            }
+            "s" if only_secondary
+                && !viewing
+                && self.palette.is_none()
+                && !self.modal_open()
+                && matches!(self.panel, SidePanel::File { .. }) =>
+            {
+                self.save_panel_file(cx)
+            }
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
             _ => return,
