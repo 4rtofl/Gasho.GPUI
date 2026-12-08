@@ -758,8 +758,8 @@ fn render_background(
                 .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
                 .child(
                     div()
-                        .min_w_0()
-                        .truncate()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(0xa3a3a3))
@@ -1055,6 +1055,7 @@ fn render_prompt(
                 .gap_2()
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .flex()
                         .items_center()
@@ -1432,7 +1433,7 @@ fn render_hints(
             .gap_1()
             .child(key(modifier))
             .child(key("↵"))
-            .child(div().min_w_0().truncate().child(if shell {
+            .child(div().flex_1().min_w_0().truncate().child(if shell {
                 "でシェルのコマンドを実行"
             } else {
                 "で送信"
