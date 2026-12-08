@@ -1371,6 +1371,7 @@ impl Root {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
                     self.sending_inputs.remove(&key);
+                    self.prompt_histories.remove(&key);
                 }
                 if transcript_changed {
                     self.settle_open_pending();
@@ -1904,6 +1905,9 @@ impl Root {
             while_working: false,
             sent_at: None,
         });
+        if let Some(history) = self.prompt_histories.get_mut(&key) {
+            history.on_edit();
+        }
         self.sending_inputs.insert(
             key,
             Sending {
@@ -1996,6 +2000,13 @@ impl Root {
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
+            if !sending.text.is_empty() {
+                self.prompt_histories
+                    .entry(key.clone())
+                    .or_default()
+                    .push(&sending.text);
+            }
+            let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
             if let Some(list) = self.pending_inputs.get_mut(&key)
                 && let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id)
@@ -2022,7 +2033,7 @@ impl Root {
                         detail.picks = Picks::default();
                     }
                 }
-                if !sending.text.is_empty() && !self.inputs[INPUT].read(cx).is_composing() {
+                if !sending.text.is_empty() && !browsing_history && !self.inputs[INPUT].read(cx).is_composing() {
                     self.inputs[INPUT].update(cx, |input, cx| {
                         if input.text().trim() == sending.text {
                             input.set_text("", cx);
@@ -2035,7 +2046,7 @@ impl Root {
                 for id in &sending.attachment_ids {
                     draft.thumbs.remove(id);
                 }
-                if !sending.text.is_empty() && draft.text.trim() == sending.text {
+                if !sending.text.is_empty() && !browsing_history && draft.text.trim() == sending.text {
                     draft.text.clear();
                 }
                 if draft.text.trim().is_empty() && draft.attachments.is_empty() {
@@ -2679,7 +2690,7 @@ impl Render for Root {
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
-                pages::render_worktree(live, entry, self.popover, outside_banner, cx).into_any_element()
+                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),

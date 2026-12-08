@@ -26,16 +26,26 @@ impl PromptHistory {
     }
 
     /// Records a sent message at the front, deduplicating earlier identical entries and capping at [`MAX_HISTORY`].
+    /// If the user is currently browsing history (e.g. while an earlier send was in flight), keeps the active browsing
+    /// position on the same viewed entry and preserves the saved unsent draft.
     pub fn push(&mut self, text: &str) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return;
         }
+        let viewing = self.cursor.and_then(|i| self.entries.get(i).cloned());
         self.entries.retain(|e| e != trimmed);
         self.entries.insert(0, trimmed.to_owned());
         self.entries.truncate(MAX_HISTORY);
-        self.cursor = None;
-        self.unsent.clear();
+        if let Some(viewed) = viewing {
+            self.cursor = self.entries.iter().position(|e| e == &viewed);
+            if self.cursor.is_none() {
+                self.unsent.clear();
+            }
+        } else {
+            self.cursor = None;
+            self.unsent.clear();
+        }
     }
 
     /// Moves one step older in history, saving `current` as the unsent draft when starting from the live input.

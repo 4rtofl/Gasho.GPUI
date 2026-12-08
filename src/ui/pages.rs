@@ -9,14 +9,26 @@ use super::{Link, Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
 pub(super) fn render_worktree(
     live: &Live,
+    route_machine: &str,
+    route_path: &str,
     entry: Option<&WorktreeEntry>,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let machine = entry.and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id));
+    let machine = entry
+        .and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id))
+        .or_else(|| live.machines.list.iter().find(|m| m.id == route_machine));
     let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    let fallback_title = route_path
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(route_path)
+        .to_owned();
+    let fallback_place = machine
+        .map(|m| format!("{} · {route_path}", m.name))
+        .unwrap_or_else(|| route_path.to_owned());
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
@@ -27,11 +39,25 @@ pub(super) fn render_worktree(
                     .text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
                     .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
                     .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
-                .when_none(&entry, |b| b.child(if live.machines.received {
-                    "この worktree はサイドバーにありません。"
-                } else {
-                    "読み込み中…"
-                }))
+                .when_none(&entry, |b| {
+                    if machine.is_some() {
+                        b.child(div().min_w_0()
+                            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
+                            .child(div().text_xs().child(fallback_place)))
+                            .child("この worktree に開いているセッションはありません。")
+                            .child(div().flex().flex_wrap().gap_2()
+                                .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
+                                    .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                                .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
+                                    .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
+                    } else {
+                        b.child(if live.machines.received {
+                            "この worktree はサイドバーにありません。"
+                        } else {
+                            "読み込み中…"
+                        })
+                    }
+                })
                 .when_some(entry, |b, entry| {
                     b.child(div().min_w_0()
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))

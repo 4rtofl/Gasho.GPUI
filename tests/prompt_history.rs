@@ -64,7 +64,7 @@ fn recall_up_and_down_step_through_history_and_restore_draft() {
 }
 
 #[test]
-fn on_edit_and_push_exit_browsing() {
+fn on_edit_exits_browsing_while_async_push_preserves_active_browse() {
     let mut h = PromptHistory::default();
     h.push("first");
     h.push("second");
@@ -79,11 +79,16 @@ fn on_edit_and_push_exit_browsing() {
     assert_eq!(h.recall_up("edited draft"), Some("second"));
     assert_eq!(h.recall_down(), Some("edited draft"));
 
-    // Sending a message also resets browsing state.
-    assert_eq!(h.recall_up(""), Some("second"));
+    // Starting a browse while an earlier send is in flight: when that send completes and pushes,
+    // cursor shifts to keep viewing the same entry and the saved unsent draft is preserved.
+    assert_eq!(h.recall_up("new unsent"), Some("second"));
     h.push("third");
+    assert!(h.is_browsing());
+    assert_eq!(h.entries(), &["third", "second", "first"]);
+    // Moving Down steps from "second" (now index 1) to "third" (index 0), then restores "new unsent".
+    assert_eq!(h.recall_down(), Some("third"));
+    assert_eq!(h.recall_down(), Some("new unsent"));
     assert!(!h.is_browsing());
-    assert_eq!(h.recall_down(), None);
 }
 
 #[test]

@@ -102,6 +102,7 @@ pub struct WorktreeRemove {
 
 pub struct OutsideRow {
     pub session_id: String,
+    pub pid: Option<u32>,
     pub name: String,
     pub dot: u32,
     pub time: Option<String>,
@@ -112,10 +113,29 @@ pub struct OutsideRow {
 pub struct EndOutside {
     pub machine: String,
     pub machine_name: String,
+    pub worktree_path: String,
     pub worktree_key: String,
     pub sessions: Vec<OutsideRow>,
     pub busy: Option<String>,
     pub error: Option<SharedString>,
+}
+
+fn build_outside_rows(machine: &MachineInfo, worktree_path: &str, now: f64) -> Vec<OutsideRow> {
+    outside::outside_sessions(machine, worktree_path)
+        .into_iter()
+        .map(|s| {
+            let status = shown_status(s);
+            let at = s.last_activity_at.or(s.started_at);
+            OutsideRow {
+                session_id: s.session_id.clone(),
+                pid: s.pid,
+                name: display_name(s),
+                dot: session_dot(machine, s),
+                time: at.map(|t| relative_time(t, now)),
+                working: matches!(status, SessionStatus::Busy | SessionStatus::Waiting),
+            }
+        })
+        .collect()
 }
 
 impl Dialog {
@@ -1623,26 +1643,14 @@ impl Root {
             if !machine.connected || !machine.can_end {
                 return;
             }
-            let sessions: Vec<OutsideRow> = outside::outside_sessions(machine, worktree_path)
-                .into_iter()
-                .map(|s| {
-                    let status = shown_status(s);
-                    let at = s.last_activity_at.or(s.started_at);
-                    OutsideRow {
-                        session_id: s.session_id.clone(),
-                        name: display_name(s),
-                        dot: session_dot(machine, s),
-                        time: at.map(|t| relative_time(t, now)),
-                        working: matches!(status, SessionStatus::Busy | SessionStatus::Waiting),
-                    }
-                })
-                .collect();
+            let sessions = build_outside_rows(machine, worktree_path, now);
             if sessions.is_empty() {
                 return;
             }
             EndOutside {
                 machine: machine.id.clone(),
                 machine_name: machine.name.clone(),
+                worktree_path: worktree_path.to_owned(),
                 worktree_key: worktree::key(machine_id, worktree_path),
                 sessions,
                 busy: None,
@@ -1653,17 +1661,71 @@ impl Root {
     }
 
     fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
-            return;
+        let now = now_ms();
+        let (machine_id, worktree_path, confirmed) = {
+            let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+                return;
+            };
+            if d.busy.is_some() || d.sessions.is_empty() {
+                return;
+            }
+            let confirmed: Vec<(String, Option<u32>, bool)> = d
+                .sessions
+                .iter()
+                .map(|s| (s.session_id.clone(), s.pid, s.working))
+                .collect();
+            (d.machine.clone(), d.worktree_path.clone(), confirmed)
         };
-        if d.busy.is_some() || d.sessions.is_empty() {
-            return;
+        let refreshed = {
+            let Some(live) = self.live_mut() else {
+                return;
+            };
+            match live.machines.list.iter().find(|m| m.id == machine_id) {
+                None => Err("対象の working server が見つかりません。"),
+                Some(m) if !m.connected => Err("対象の working server がオフラインです。"),
+                Some(m) if !m.can_end => Err("この working server では外部セッションの終了に対応していません。"),
+                Some(m) => Ok(build_outside_rows(m, &worktree_path, now)),
+            }
+        };
+        match refreshed {
+            Err(msg) => {
+                if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                    d.error = Some(msg.into());
+                }
+                cx.notify();
+                return;
+            }
+            Ok(fresh) => {
+                let same = fresh.len() == confirmed.len()
+                    && fresh
+                        .iter()
+                        .zip(&confirmed)
+                        .all(|(f, (id, pid, working))| f.session_id == *id && f.pid == *pid && f.working == *working);
+                if fresh.is_empty() {
+                    if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                        d.sessions = fresh;
+                        d.error = Some("終了できる外部セッションはもうありません。".into());
+                    }
+                    cx.notify();
+                    return;
+                }
+                if !same {
+                    if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                        d.sessions = fresh;
+                        d.error = Some(
+                            "対象の会話や作業状態が変わりました。一覧を確認してから、もう一度「終了する」を押してください。"
+                                .into(),
+                        );
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
         }
-        let machine = d.machine.clone();
-        let session_ids: Vec<String> = d.sessions.iter().map(|s| s.session_id.clone()).collect();
+        let session_ids: Vec<String> = confirmed.into_iter().map(|(id, _, _)| id).collect();
         let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
             request_id,
-            machine,
+            machine: machine_id,
             session_ids,
         });
         if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
@@ -1818,10 +1880,29 @@ impl Root {
                     return;
                 }
                 if result.ok {
+                    let machine = d.machine.clone();
+                    let worktree_path = d.worktree_path.clone();
                     let worktree_key = d.worktree_key.clone();
                     let notice = outside::end_notice(result.ended.len(), result.warning.as_deref());
+                    let viewing_ended = matches!(
+                        &live.route,
+                        Route::Session { machine: m, session_id }
+                            if *m == machine && result.ended.contains(session_id)
+                    );
+                    if let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine) {
+                        m.sessions.retain(|s| !result.ended.contains(&s.session_id));
+                    }
                     live.dialog = None;
                     self.outside_notices.insert(worktree_key, notice.into());
+                    if viewing_ended {
+                        self.go(
+                            Route::Worktree {
+                                machine,
+                                path: worktree_path,
+                            },
+                            cx,
+                        );
+                    }
                 } else {
                     d.error = Some(failed("終了できませんでした", result));
                 }
