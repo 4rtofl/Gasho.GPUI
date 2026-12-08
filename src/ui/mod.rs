@@ -1161,6 +1161,7 @@ impl Root {
             session::logout(agent, path)
         };
         self.panel_connection_lost(cx);
+        self.settings.connection_lost();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
@@ -1368,6 +1369,7 @@ impl Root {
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
+                self.settings.connection_lost();
                 self.palette = None;
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
@@ -1872,8 +1874,7 @@ impl Render for Root {
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self
-                .form_fields()
-                .chain(self.active_panel_input())
+                .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
         {
             match visible.first() {
@@ -2217,11 +2218,17 @@ impl Root {
         self.open_launcher(&machine, &folder, cx);
     }
 
-    fn active_panel_input(&self) -> Option<&Entity<TextInput>> {
-        if self.palette.is_some() || self.modal_open() || self.detail_ref().is_some_and(|d| d.viewer.is_some()) {
-            return None;
-        }
-        self.panel_file_input()
+    fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        let unobscured =
+            self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
+        self.form_fields()
+            .chain(unobscured.then(|| self.panel_file_input()).flatten())
+            .chain(
+                (unobscured && self.devices_open())
+                    .then(|| self.devices.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2230,7 +2237,7 @@ impl Root {
             .visible_fields(cx)
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
-            || self.form_fields().chain(self.active_panel_input()).any(|field| {
+            || self.additional_fields().any(|field| {
                 let field = field.read(cx);
                 field.focus_handle(cx).is_focused(window) && field.is_composing()
             })
@@ -2254,6 +2261,7 @@ impl Root {
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
+            "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),

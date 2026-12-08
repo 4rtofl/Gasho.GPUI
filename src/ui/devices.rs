@@ -44,6 +44,17 @@ enum DeviceRequest {
     Revoke(String),
 }
 
+struct DeviceHttp {
+    listing: bool,
+    _task: Task<()>,
+}
+
+impl DeviceHttp {
+    fn blocks(&self, request: &DeviceRequest) -> bool {
+        !self.listing || matches!(request, DeviceRequest::List)
+    }
+}
+
 enum DeviceReply {
     List(Vec<DeviceInfo>),
     Pairing(PairingCode),
@@ -55,7 +66,7 @@ pub(super) struct Devices {
     rows: Option<Vec<DeviceInfo>>,
     code: Option<PairingCode>,
     error: Option<String>,
-    http: Option<Task<()>>,
+    http: Option<DeviceHttp>,
     reload: bool,
     clock: Option<Task<()>>,
     rename: Option<Rename>,
@@ -89,6 +100,10 @@ impl Devices {
         self.pending.clear();
     }
 
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        std::iter::once(&self.search).chain(self.rename.as_ref().map(|rename| &rename.input))
+    }
+
     fn change_sort(&mut self, sort: Sort) {
         self.reverse = self.sort == sort && !self.reverse;
         self.sort = sort;
@@ -102,7 +117,7 @@ impl Devices {
 }
 
 impl Root {
-    fn devices_open(&self) -> bool {
+    pub(super) fn devices_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.route == Route::Devices)
     }
 
@@ -152,9 +167,14 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if self.devices.http.is_some() || self.task.is_some() {
+        if self.task.is_some() || self.devices.http.as_ref().is_some_and(|http| http.blocks(&request)) {
             return;
         }
+        // The blocking GET can still finish, but its result could be stale after this action.
+        if self.devices.http.take().is_some() {
+            self.devices.reload = true;
+        }
+        let listing = matches!(request, DeviceRequest::List);
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let agent = self.agent.clone();
@@ -171,27 +191,25 @@ impl Root {
                 }
             }
         });
-        self.devices.http = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.devices.http = None;
-                let reload = std::mem::take(&mut this.devices.reload);
+                let reload = std::mem::take(&mut this.devices.reload) || matches!(result, Ok(DeviceReply::Changed));
+                if reload {
+                    this.devices_reload(cx);
+                }
                 match result {
                     Ok(DeviceReply::List(rows)) => this.devices.rows = Some(rows),
                     Ok(DeviceReply::Pairing(code)) => this.devices.code = Some(code),
-                    Ok(DeviceReply::Changed) => {
-                        this.devices.rename = None;
-                        this.devices_reload(cx);
-                    }
+                    Ok(DeviceReply::Changed) => this.devices.rename = None,
                     Err(error) => this.devices.error = Some(error.to_string()),
-                }
-                if reload && this.devices.http.is_none() {
-                    this.devices_reload(cx);
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.devices.http = Some(DeviceHttp { listing, _task: task });
         cx.notify();
     }
 
@@ -237,6 +255,14 @@ impl Root {
                 );
             }
         }
+    }
+
+    pub(super) fn cancel_device_rename(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.devices.rename.take().is_none() {
+            return false;
+        }
+        cx.notify();
+        true
     }
 
     fn confirm_device_action(&mut self, action: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -372,7 +398,8 @@ pub(super) fn render(
     width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let enabled = idle && devices.http.is_none();
+    let enabled = idle && devices.http.as_ref().is_none_or(|http| http.listing);
+    let http_idle = idle && devices.http.is_none();
     let now = now_ms();
     div()
         .id("devices")
@@ -406,8 +433,8 @@ pub(super) fn render(
                                 ),
                         )
                         .child(
-                            small_button("devices-reload", "更新", Some("refresh-cw"), false, enabled)
-                                .when(enabled, |b| {
+                            small_button("devices-reload", "更新", Some("refresh-cw"), false, http_idle)
+                                .when(http_idle, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| this.devices_reload(cx)))
                                 }),
                         ),
@@ -504,9 +531,15 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
                 .flex_wrap()
                 .justify_between()
                 .gap_3()
-                .child(div().child(title("key-round", "登録コード")).child(note(
-                    "新しいブラウザや working server を登録するときに使います。10分間有効で、1回だけ使えます。",
-                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(title("key-round", "登録コード"))
+                        .child(note(
+                            "新しいブラウザや working server を登録するときに使います。10分間有効で、1回だけ使えます。",
+                        )),
+                )
                 .child(
                     button(
                         "devices-code",
@@ -1102,8 +1135,7 @@ fn device_row(
             .child(
                 small_button(("device-cancel-name", i), "キャンセル", None, false, enabled).when(enabled, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| {
-                        this.devices.rename = None;
-                        cx.notify();
+                        this.cancel_device_rename(cx);
                     }))
                 }),
             )
@@ -1161,5 +1193,35 @@ fn device_row(
             .child(time("登録", Some(device.created_at)))
             .child(time("最後の接続", device.last_seen_at))
             .child(actions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_actions_can_supersede_a_list_but_cannot_be_superseded() {
+        let list = DeviceHttp {
+            listing: true,
+            _task: Task::ready(()),
+        };
+        let action = DeviceHttp {
+            listing: false,
+            _task: Task::ready(()),
+        };
+        assert!(list.blocks(&DeviceRequest::List));
+        assert!(action.blocks(&DeviceRequest::List));
+        for request in [
+            DeviceRequest::Pairing,
+            DeviceRequest::Rename {
+                id: "dev2".into(),
+                name: "build".into(),
+            },
+            DeviceRequest::Revoke("dev2".into()),
+        ] {
+            assert!(!list.blocks(&request));
+            assert!(action.blocks(&request));
+        }
     }
 }

@@ -31,12 +31,9 @@ pub(super) fn render_worktree(
                     "読み込み中…"
                 }))
                 .when_some(entry, |b, entry| {
-                    let origin = entry.repo.as_ref().filter(|_| entry.name.is_some());
-                    let place = [origin.map(String::as_str), Some(&entry.machine_name), Some(&entry.path)]
-                        .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                     b.child(div().min_w_0()
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
-                        .child(div().text_xs().child(place)))
+                        .child(div().text_xs().child(worktree_place(entry))))
                         .child("この worktree にセッションはありません。")
                         .child(div().flex().flex_wrap().gap_2()
                             .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
@@ -49,6 +46,15 @@ pub(super) fn render_worktree(
                         })
                 })
         ))
+}
+
+fn worktree_place(entry: &WorktreeEntry) -> String {
+    let place = format!("{} · {}", entry.machine_name, entry.path);
+    match (&entry.name, &entry.branch) {
+        (None, _) => place,
+        (Some(_), Some(branch)) => format!("ブランチ {branch} · {place}"),
+        (Some(_), None) => format!("フォルダー {} · {place}", entry.label),
+    }
 }
 
 fn link_text(link: &Link) -> (String, u32) {
@@ -96,4 +102,35 @@ pub(super) fn render_banner(live: &Live, message: Option<SharedString>) -> Optio
             })
             .text_color(rgb(FOREGROUND)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_place_includes_the_original_branch_or_folder_only_when_named() {
+        let mut entry = WorktreeEntry {
+            key: "m1\u{1f}/work/tree".into(),
+            machine_id: "m1".into(),
+            machine_name: "build".into(),
+            connected: true,
+            path: "/work/tree".into(),
+            label: "tree".into(),
+            name: Some("review".into()),
+            repo: Some("repo".into()),
+            branch: Some("topic".into()),
+            git: true,
+            repo_folder: None,
+            launched_from: None,
+            sessions: vec![],
+        };
+        assert_eq!(worktree_place(&entry), "ブランチ topic · build · /work/tree");
+
+        entry.branch = None;
+        assert_eq!(worktree_place(&entry), "フォルダー tree · build · /work/tree");
+
+        entry.name = None;
+        assert_eq!(worktree_place(&entry), "build · /work/tree");
+    }
 }

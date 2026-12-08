@@ -48,6 +48,7 @@ pub struct DeviceInfo {
     /// Milliseconds since the Unix epoch.
     pub created_at: f64,
     pub last_seen_at: Option<f64>,
+    #[serde(default)]
     pub current: bool,
 }
 

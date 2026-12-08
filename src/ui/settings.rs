@@ -16,6 +16,7 @@ use super::theme::*;
 use super::{Live, Root, Screen, failed};
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
 const MODELS: [(&str, &str); 4] = [
     ("opus", "Opus"),
     ("sonnet", "Sonnet"),
@@ -68,8 +69,13 @@ impl Section {
 
 #[derive(Default)]
 struct Change {
-    pending: Option<String>,
+    pending: Option<PendingChange>,
     error: Option<SharedString>,
+}
+
+struct PendingChange {
+    request_id: String,
+    _timeout: gpui::Task<()>,
 }
 
 #[derive(Default)]
@@ -83,12 +89,21 @@ pub(super) struct Settings {
 
 impl Settings {
     pub(super) fn result(&mut self, id: &str, result: &CommandResult) {
+        self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)));
+    }
+
+    fn timeout(&mut self, id: &str) -> bool {
+        self.finish(id, Some("設定の変更がタイムアウトしました。".into()))
+    }
+
+    fn finish(&mut self, id: &str, error: Option<SharedString>) -> bool {
         for change in [&mut self.model, &mut self.effort] {
-            if change.pending.take_if(|pending| pending == id).is_some() {
-                change.error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
-                break;
+            if change.pending.take_if(|pending| pending.request_id == id).is_some() {
+                change.error = error;
+                return true;
             }
         }
+        false
     }
 
     pub(super) fn connection_lost(&mut self) {
@@ -147,7 +162,23 @@ impl Root {
         }
         change.error = None;
         match live.send(&message) {
-            Ok(()) => change.pending = Some(request_id),
+            Ok(()) => {
+                let id = request_id.clone();
+                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
+                let timeout = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    this.update(cx, |this, cx| {
+                        if this.settings.timeout(&id) {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
+                change.pending = Some(PendingChange {
+                    request_id,
+                    _timeout: timeout,
+                });
+            }
             Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
         }
         cx.notify();
@@ -170,7 +201,15 @@ impl Root {
 
 pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<Root>) -> impl IntoElement + use<> {
     let server = live.machines.server.as_ref();
-    let models = server.and_then(|s| s.default_model.as_deref());
+    let machines = &live.machines.list;
+    let has_pro = machines
+        .iter()
+        .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
+    let offers_fable = machines.is_empty()
+        || machines
+            .iter()
+            .any(|m| m.claude_subscription_type.as_deref() != Some("pro"));
+    let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
     let effort = server.and_then(|s| s.default_effort.as_deref());
 
     div()
@@ -230,15 +269,8 @@ pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<R
                     b.child(accordion(
                         settings,
                         Section::Model,
-                        div()
-                            .child(
-                                MODELS
-                                    .iter()
-                                    .find(|(id, _)| Some(*id) == models)
-                                    .map_or(CLAUDE_DEFAULT, |(_, name)| *name),
-                            )
-                            .into_any_element(),
-                        || model_choices(live, models, &settings.model, cx),
+                        div().child(model_name).into_any_element(),
+                        || model_choices(model, offers_fable, has_pro, &settings.model, cx),
                         cx,
                     ))
                     .child(accordion(
@@ -361,12 +393,14 @@ fn text_size(size: u16, cx: &Context<Root>) -> Div {
             .child("メールアドレスの前後に空白があると、形式が正しくないと判定されていました。前後の空白を除いてから判定するように直しました。"))
 }
 
-fn model_choices(live: &Live, current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
-    let machines = &live.machines.list;
-    let offers_fable = machines.is_empty()
-        || machines
-            .iter()
-            .any(|m| m.claude_subscription_type.as_deref() != Some("pro"));
+fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
+    MODELS
+        .into_iter()
+        .find(|(id, _)| Some(*id) == current && (*id != "fable" || offers_fable))
+        .map_or((None, CLAUDE_DEFAULT), |(id, name)| (Some(id), name))
+}
+
+fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, change: &Change, cx: &Context<Root>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -374,19 +408,16 @@ fn model_choices(live: &Live, current: Option<&str>, change: &Change, cx: &Conte
         .child(
             div().flex().flex_wrap().gap_2().children(
                 std::iter::once((None, CLAUDE_DEFAULT))
-                    .chain(
-                        MODELS
-                            .into_iter()
-                            .filter(|(id, _)| *id != "fable" || offers_fable)
-                            .map(|(id, label)| (Some(id), label)),
-                    )
+                    .chain(MODELS.into_iter().map(|(id, label)| (Some(id), label)))
                     .enumerate()
                     .map(|(index, (id, label))| {
-                        let selected = id == current.filter(|s| *s != "default");
+                        if id == Some("fable") && !offers_fable {
+                            return quiet_button(("settings-model", index), "Fable（Pro プランでは使えません）", false);
+                        }
                         choice(
                             ("settings-model", index),
                             label,
-                            selected,
+                            id == current,
                             change,
                             Section::Model,
                             id,
@@ -395,16 +426,13 @@ fn model_choices(live: &Live, current: Option<&str>, change: &Change, cx: &Conte
                     }),
             ),
         )
-        .when(
-            machines
-                .iter()
-                .any(|m| m.claude_subscription_type.as_deref() == Some("pro")),
-            |b| {
-                b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(
+        .when(has_pro, |b| {
+            b.child(
+                div().text_xs().text_color(rgb(MUTED_FG)).child(
                     "Pro プランの working server では Fable の代わりに Claude Code の既定のモデルで起動します。",
-                ))
-            },
-        )
+                ),
+            )
+        })
         .children(error(change.error.as_ref()))
 }
 
@@ -615,4 +643,70 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
         },
         cx,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(request_id: &str) -> PendingChange {
+        PendingChange {
+            request_id: request_id.into(),
+            _timeout: gpui::Task::ready(()),
+        }
+    }
+
+    #[test]
+    fn timed_out_model_can_retry_without_disturbing_effort() {
+        let mut settings = Settings::default();
+        settings.model.pending = Some(pending("model"));
+        settings.effort.pending = Some(pending("effort"));
+
+        assert!(settings.timeout("model"));
+        assert!(settings.model.pending.is_none());
+        assert_eq!(
+            settings.model.error.as_ref().map(SharedString::as_str),
+            Some("設定の変更がタイムアウトしました。")
+        );
+        assert!(settings.effort.pending.is_some());
+
+        settings.model.pending = Some(pending("retry"));
+        let success = CommandResult {
+            ok: true,
+            ..Default::default()
+        };
+        settings.result("model", &success);
+        assert!(settings.model.pending.is_some());
+        settings.result("retry", &success);
+        assert!(settings.model.pending.is_none());
+        assert!(settings.model.error.is_none());
+        assert!(!settings.timeout("retry"));
+    }
+
+    #[test]
+    fn disconnect_clears_both_pending_changes() {
+        let mut settings = Settings::default();
+        settings.model.pending = Some(pending("model"));
+        settings.effort.pending = Some(pending("effort"));
+
+        settings.connection_lost();
+
+        for change in [&settings.model, &settings.effort] {
+            assert!(change.pending.is_none());
+            assert_eq!(
+                change.error.as_ref().map(SharedString::as_str),
+                Some("設定の変更中に接続が切れました。")
+            );
+        }
+        assert!(!settings.timeout("model"));
+        assert!(!settings.timeout("effort"));
+    }
+
+    #[test]
+    fn fable_selection_falls_back_when_unavailable() {
+        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT));
+        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
+        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
+        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
+    }
 }

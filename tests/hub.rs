@@ -277,6 +277,13 @@ fn logs_out_with_json_and_the_cookie() {
 }
 
 #[test]
+fn device_is_not_current_when_the_field_is_missing() {
+    let info: DeviceInfo =
+        serde_json::from_str(r#"{"id":"dev2","kind":"machine","name":"build","createdAt":1760000000100}"#).unwrap();
+    assert!(!info.current);
+}
+
+#[test]
 fn manages_devices_with_the_cookie_and_no_origin() {
     let server = Server::start(|r| match r.route().as_str() {
         "GET /api/devices" => Reply::json(
