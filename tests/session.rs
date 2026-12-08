@@ -49,12 +49,22 @@ fn pairs_connects_and_logs_out() {
     let agent = hub::agent();
 
     assert_eq!(session::connect(&agent, &path).unwrap(), None);
+    config::save(
+        &path,
+        &Config {
+            server: hub.url.clone(),
+            device: None,
+            chat_text_size: Some(18),
+        },
+    )
+    .unwrap();
     let paired = session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
     assert_eq!(paired.server, hub.url);
     assert_eq!(paired.device, device());
     assert_eq!(
         config::load(&path).unwrap(),
         Some(Config {
+            chat_text_size: Some(18),
             server: hub.url.clone(),
             device: Some(device())
         })
@@ -68,6 +78,7 @@ fn pairs_connects_and_logs_out() {
     assert_eq!(
         config::load(&path).unwrap(),
         Some(Config {
+            chat_text_size: Some(18),
             server: hub.url.clone(),
             device: None
         })
@@ -109,6 +120,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
     config::save(
         &path,
         &Config {
+            chat_text_size: None,
             server: web.url.clone(),
             device: Some(device()),
         },
@@ -120,6 +132,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
     assert_eq!(
         config::load(&path).unwrap(),
         Some(Config {
+            chat_text_size: None,
             server: hub.url.clone(),
             device: Some(device())
         })
@@ -131,6 +144,7 @@ fn a_revoked_token_is_unauthorized() {
     let hub = hub_server();
     let path = common::temp_dir("revoked").join("gpui.json");
     let saved = Config {
+        chat_text_size: None,
         server: hub.url.clone(),
         device: Some(device()),
     };
@@ -146,6 +160,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
     let agent = hub::agent();
     session::pair(&agent, &path, &hub.url, "desk", "ABCD").unwrap();
     let moved = Config {
+        chat_text_size: None,
         server: closed_url(),
         device: Some(device()),
     };
@@ -166,6 +181,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
     config::save(
         &path,
         &Config {
+            chat_text_size: None,
             server: hub.url.clone(),
             device: Some(device()),
         },
@@ -179,6 +195,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
 fn logging_out_where_nothing_answers_keeps_the_token() {
     let path = common::temp_dir("logout-closed").join("gpui.json");
     let saved = Config {
+        chat_text_size: None,
         server: closed_url(),
         device: Some(device()),
     };
@@ -202,6 +219,7 @@ fn logs_out_with_json_and_the_cookie() {
     config::save(
         &path,
         &Config {
+            chat_text_size: None,
             server: server.url.clone(),
             device: Some(device()),
         },

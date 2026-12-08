@@ -90,7 +90,7 @@ pub const MONO: &str = if cfg!(target_os = "macos") {
 } else if cfg!(target_os = "windows") {
     "Consolas"
 } else {
-    "DejaVu Sans Mono"
+    "Liberation Mono"
 };
 
 fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {

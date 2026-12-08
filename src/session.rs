@@ -57,6 +57,7 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
     let config = Config {
         server: server.clone(),
         device: Some(device.clone()),
+        chat_text_size: config::load(path).ok().flatten().and_then(|c| c.chat_text_size),
     };
     config::save(path, &config).map_err(file_error)?;
     Ok(Connected { server, me, device })

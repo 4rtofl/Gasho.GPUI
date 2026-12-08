@@ -11,6 +11,7 @@ fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> 
 
 fn paired() -> Config {
     Config {
+        chat_text_size: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
             device_id: "dev1".into(),
@@ -140,4 +141,22 @@ fn only_the_user_can_read_it() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     config::save(&path, &paired()).unwrap();
     assert_eq!(mode(&path), 0o600);
+}
+
+#[test]
+fn saves_chat_text_size_and_reads_old_configs() {
+    let dir = common::temp_dir("chat-text-size");
+    let path = dir.join("gpui.json");
+    let old = paired();
+    config::save(&path, &old).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("chatTextSize").is_none());
+    assert_eq!(config::load(&path).unwrap(), Some(old.clone()));
+
+    let sized = Config {
+        chat_text_size: Some(18),
+        ..old
+    };
+    config::save(&path, &sized).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(sized));
 }

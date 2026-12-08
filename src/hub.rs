@@ -1,5 +1,4 @@
-//! What the app is to read from gasho-hub before it opens `/ws/client`, written by hand until 4rtofl/Gasho.Hub#1 makes the
-//! protocol's types (4rtofl/Gasho.GPUI#2), and the requests that read it.
+//! HTTP requests to gasho-hub, including pairing, device management and fetching session media.
 
 use std::fmt;
 use std::io::Read;
@@ -38,6 +37,26 @@ pub struct WellKnown {
 pub struct Me {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    /// Milliseconds since the Unix epoch.
+    pub created_at: f64,
+    pub last_seen_at: Option<f64>,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingCode {
+    pub code: String,
+    /// Milliseconds since the Unix epoch.
+    pub expires_at: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,6 +265,70 @@ pub fn logout(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<(), Err
         return Err(status_error(&mut response));
     }
     Ok(())
+}
+
+pub fn list_devices(agent: &ureq::Agent, server: &str, device: &Device) -> Result<Vec<DeviceInfo>, Error> {
+    let mut response = device_response(
+        agent
+            .get(format!("{server}/api/devices"))
+            .header("cookie", cookie(device))
+            .call(),
+        200,
+    )?;
+    let body = read_body(&mut response).map_err(Error::Other)?;
+    serde_json::from_str(&body).map_err(|_| other("/api/devices の答えが gasho-hub の形ではありません"))
+}
+
+pub fn create_pairing_code(agent: &ureq::Agent, server: &str, device: &Device) -> Result<PairingCode, Error> {
+    let mut response = device_response(
+        agent
+            .post(format!("{server}/api/pairing-codes"))
+            .header("content-type", "application/json")
+            .header("cookie", cookie(device))
+            .send("{}"),
+        201,
+    )?;
+    let body = read_body(&mut response).map_err(Error::Other)?;
+    serde_json::from_str(&body).map_err(|_| other("/api/pairing-codes の答えが gasho-hub の形ではありません"))
+}
+
+pub fn rename_device(agent: &ureq::Agent, server: &str, device: &Device, id: &str, name: &str) -> Result<(), Error> {
+    let url = format!("{server}/api/devices/{}", encode_uri_component(id));
+    device_response(
+        agent
+            .patch(url)
+            .header("content-type", "application/json")
+            .header("cookie", cookie(device))
+            .send(serde_json::json!({ "name": name }).to_string()),
+        200,
+    )?;
+    Ok(())
+}
+
+pub fn revoke_device(agent: &ureq::Agent, server: &str, device: &Device, id: &str) -> Result<(), Error> {
+    let url = format!("{server}/api/devices/{}", encode_uri_component(id));
+    // gasho-hub requires application/json for DELETE as well.
+    device_response(
+        agent
+            .delete(url)
+            .header("content-type", "application/json")
+            .header("cookie", cookie(device))
+            .force_send_body()
+            .send("{}"),
+        200,
+    )?;
+    Ok(())
+}
+
+fn device_response(
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    expected: u16,
+) -> Result<ureq::http::Response<ureq::Body>, Error> {
+    let mut response = response.map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    if response.status().as_u16() != expected {
+        return Err(status_error(&mut response));
+    }
+    Ok(response)
 }
 
 /// The most of an image [`fetch_media`] reads: gasho-hub sends a whole file, of any size.

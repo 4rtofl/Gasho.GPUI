@@ -926,6 +926,76 @@ fn sends_the_commands_of_the_dialogs_and_takes_the_token_days() {
 }
 
 #[test]
+fn exchanges_release_checks_updates_and_launch_defaults() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    for (command, expected) in [
+        (ClientToHub::LatestCheck, json!({"type":"latest.check"})),
+        (
+            ClientToHub::HubUpdate {
+                request_id: "hub".into(),
+                version: "1.2.0".into(),
+            },
+            json!({"type":"hub.update","requestId":"hub","version":"1.2.0"}),
+        ),
+        (
+            ClientToHub::DaemonUpdate {
+                request_id: "daemon".into(),
+                machine: "m1".into(),
+                version: "1.3.0".into(),
+            },
+            json!({"type":"daemon.update","requestId":"daemon","machine":"m1","version":"1.3.0"}),
+        ),
+        (
+            ClientToHub::DefaultAgentSet {
+                request_id: "agent".into(),
+                agent: "codex".into(),
+            },
+            json!({"type":"defaultAgent.set","requestId":"agent","agent":"codex"}),
+        ),
+        (
+            ClientToHub::DefaultEffortSet {
+                request_id: "effort".into(),
+                effort: Some("high".into()),
+            },
+            json!({"type":"defaultEffort.set","requestId":"effort","effort":"high"}),
+        ),
+        (
+            ClientToHub::DefaultModelSet {
+                request_id: "model".into(),
+                model: None,
+            },
+            json!({"type":"defaultModel.set","requestId":"model"}),
+        ),
+    ] {
+        client.send(&command).unwrap();
+        assert_eq!(json_of(&conn.text()), expected);
+    }
+    conn.send(r#"{"type":"latest","latest":{"hub":"1.2.0","daemon":"1.3.0","checkedAt":1000}}"#);
+    conn.send(r#"{"type":"server","server":{"version":"1.2.0","defaultAgent":"codex","defaultEffort":"high"}}"#);
+    for id in ["hub", "agent", "effort", "model"] {
+        conn.send(&json!({"type":"server.result","requestId":id,"result":{"ok":true}}).to_string());
+    }
+    conn.send(r#"{"type":"command.result","requestId":"daemon","machine":"m1","result":{"ok":true}}"#);
+
+    assert!(matches!(message(&events), HubToClient::Latest { latest } if latest.daemon.as_deref() == Some("1.3.0")));
+    assert!(matches!(message(&events), HubToClient::Server { server }
+        if server.default_agent.as_deref() == Some("codex") && server.default_effort.as_deref() == Some("high")
+        && server.default_model.is_none()));
+    for id in ["hub", "agent", "effort", "model"] {
+        assert!(
+            matches!(message(&events), HubToClient::ServerResult { request_id, result } if request_id == id && result.ok)
+        );
+    }
+    let (id, result) = result_of(&events);
+    assert_eq!(id, "daemon");
+    assert!(result.ok);
+    client.join();
+}
+
+#[test]
 fn exchanges_graph_directory_file_and_write_messages() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());

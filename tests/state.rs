@@ -210,6 +210,106 @@ fn sent(message: &ClientToHub) -> Value {
 }
 
 #[test]
+fn writes_update_and_default_commands() {
+    for (command, expected) in [
+        (ClientToHub::LatestCheck, json!({"type":"latest.check"})),
+        (
+            ClientToHub::HubUpdate {
+                request_id: "r".into(),
+                version: "1.2.0".into(),
+            },
+            json!({"type":"hub.update","requestId":"r","version":"1.2.0"}),
+        ),
+        (
+            ClientToHub::DaemonUpdate {
+                request_id: "r".into(),
+                machine: "m1".into(),
+                version: "1.3.0".into(),
+            },
+            json!({"type":"daemon.update","requestId":"r","machine":"m1","version":"1.3.0"}),
+        ),
+        (
+            ClientToHub::DefaultAgentSet {
+                request_id: "r".into(),
+                agent: "claude".into(),
+            },
+            json!({"type":"defaultAgent.set","requestId":"r","agent":"claude"}),
+        ),
+        (
+            ClientToHub::DefaultEffortSet {
+                request_id: "r".into(),
+                effort: Some("xhigh".into()),
+            },
+            json!({"type":"defaultEffort.set","requestId":"r","effort":"xhigh"}),
+        ),
+        (
+            ClientToHub::DefaultEffortSet {
+                request_id: "r".into(),
+                effort: None,
+            },
+            json!({"type":"defaultEffort.set","requestId":"r"}),
+        ),
+        (
+            ClientToHub::DefaultModelSet {
+                request_id: "r".into(),
+                model: Some("opus".into()),
+            },
+            json!({"type":"defaultModel.set","requestId":"r","model":"opus"}),
+        ),
+        (
+            ClientToHub::DefaultModelSet {
+                request_id: "r".into(),
+                model: None,
+            },
+            json!({"type":"defaultModel.set","requestId":"r"}),
+        ),
+    ] {
+        assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
+fn retains_server_default_and_update_information() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true,"claudeSubscriptionType":"pro",
+        "daemonVersion":"1.1.0","update":{"canUpdate":true,"installed":["1.0.0","1.1.0"],"previous":"1.0.0",
+        "progress":{"version":"1.2.0","step":"wait","at":100},"trialMs":30000}}],
+        "server":{"version":"1.0.0","update":{"canUpdate":false,"reason":"手動で更新",
+        "command":"gasho-hub service install"}}}"#,
+    ));
+    let server = machines.server.as_ref().unwrap();
+    let update = server.update.as_ref().unwrap();
+    assert!(!update.can_update);
+    assert_eq!(update.command.as_deref(), Some("gasho-hub service install"));
+    let machine = &machines.list[0];
+    assert_eq!(machine.claude_subscription_type.as_deref(), Some("pro"));
+    let update = machine.update.as_ref().unwrap();
+    assert!(update.can_update);
+    assert_eq!(update.installed, ["1.0.0", "1.1.0"]);
+    assert_eq!(update.previous.as_deref(), Some("1.0.0"));
+    assert_eq!(update.trial_ms, Some(30_000.0));
+    let progress = update.progress.as_ref().unwrap();
+    assert_eq!(
+        (progress.version.as_str(), progress.step.as_str(), progress.at),
+        ("1.2.0", "wait", 100.0)
+    );
+
+    machines.apply(&read(
+        r#"{"type":"server","server":{"version":"1.2.0","defaultAgent":"codex","defaultEffort":"xhigh",
+        "defaultModel":"opus","update":{"canUpdate":true,"failed":{"version":"1.3.0","error":"failed","at":1000},
+        "rolledBack":{"from":"1.2.1","to":"1.2.0","at":2000}}}}"#,
+    ));
+    let server = machines.server.as_ref().unwrap();
+    assert_eq!(server.default_agent.as_deref(), Some("codex"));
+    assert_eq!(server.default_effort.as_deref(), Some("xhigh"));
+    assert_eq!(server.default_model.as_deref(), Some("opus"));
+    let update = server.update.as_ref().unwrap();
+    assert_eq!(update.failed.as_ref().unwrap().error, "failed");
+    assert_eq!(update.rolled_back.as_ref().unwrap().to, "1.2.0");
+}
+
+#[test]
 fn transcript_get_leaves_before_out_unless_given() {
     let mut get = ClientToHub::TranscriptGet {
         machine: "m1".into(),

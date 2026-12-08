@@ -235,6 +235,30 @@ pub enum ClientToHub {
     /// The last year's tokens per day, answered with `token.days`; `token.days.update` follows what changes.
     #[serde(rename = "token.days.get")]
     TokenDaysGet,
+    #[serde(rename = "latest.check")]
+    LatestCheck,
+    #[serde(rename = "hub.update", rename_all = "camelCase")]
+    HubUpdate { request_id: String, version: String },
+    #[serde(rename = "daemon.update", rename_all = "camelCase")]
+    DaemonUpdate {
+        request_id: String,
+        machine: String,
+        version: String,
+    },
+    #[serde(rename = "defaultAgent.set", rename_all = "camelCase")]
+    DefaultAgentSet { request_id: String, agent: String },
+    #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
+    DefaultEffortSet {
+        request_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+    #[serde(rename = "defaultModel.set", rename_all = "camelCase")]
+    DefaultModelSet {
+        request_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 /// A file sent with an input: its name and its bytes in base64.
@@ -401,7 +425,7 @@ pub enum HubToClient {
         #[serde(default, deserialize_with = "null_as_default")]
         days: Vec<TokenDay>,
     },
-    /// The answer to the commands gasho-hub carries out itself (`worktree.name`).
+    /// The answer to the commands gasho-hub carries out itself.
     #[serde(rename = "server.result", rename_all = "camelCase")]
     ServerResult { request_id: String, result: CommandResult },
     #[serde(other)]
@@ -428,6 +452,8 @@ pub struct MachineInfo {
     pub can_resume: bool,
     #[serde(default)]
     pub daemon_version: Option<String>,
+    #[serde(default)]
+    pub update: Option<UpdateInfo>,
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.
     #[serde(default, deserialize_with = "null_as_default")]
     pub repos: Vec<RegisteredRepo>,
@@ -440,6 +466,8 @@ pub struct MachineInfo {
     /// Models as Claude Code's /model picker names them on it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelOption>,
+    #[serde(default)]
+    pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "files").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
@@ -822,11 +850,50 @@ pub struct ServerInfo {
     #[serde(default)]
     pub web: Option<String>,
     #[serde(default)]
+    pub update: Option<UpdateInfo>,
+    #[serde(default)]
     pub default_agent: Option<String>,
     #[serde(default)]
     pub default_effort: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub can_update: bool,
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub installed: Vec<String>,
+    pub previous: Option<String>,
+    pub progress: Option<UpdateProgress>,
+    pub failed: Option<UpdateFailure>,
+    pub rolled_back: Option<UpdateRollback>,
+    pub trial_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UpdateProgress {
+    pub version: String,
+    pub step: String,
+    pub at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UpdateFailure {
+    pub version: String,
+    pub error: String,
+    pub at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UpdateRollback {
+    pub from: String,
+    pub to: String,
+    pub error: Option<String>,
+    pub at: f64,
 }
 
 /// The latest published versions, as gasho-hub last looked them up.

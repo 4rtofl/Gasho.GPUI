@@ -14,7 +14,7 @@ use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, Live, Popover, Root};
+use super::{Detail, History, Live, Popover, Root};
 
 /// A round button of an icon, in the muted color that brightens under the mouse.
 pub fn icon_button(
@@ -80,9 +80,63 @@ pub fn render_tabs(
             .total_cmp(&b.started_at.unwrap_or(0.))
             .then_with(|| a.session_id.cmp(&b.session_id))
     });
-    let can_launch = machine.is_some_and(|m| m.connected && m.can_launch) && live.tab_launch.is_none();
+    let sessions = div()
+        .id("tabs")
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap_1()
+        .overflow_x_scroll()
+        .children(tabs.into_iter().filter_map(|s| {
+            let m = machine?;
+            Some(render_tab(m, s, s.session_id == detail.transcript.session_id, live, cx))
+        }));
+    tab_bar(
+        live,
+        machine,
+        &detail.history,
+        popover,
+        Some(sessions.into_any_element()),
+        cx,
+    )
+    .child(
+        div().mr_2().child(
+            icon_button(
+                "tabs-header",
+                if header_open {
+                    "panel-top-close"
+                } else {
+                    "panel-top-open"
+                },
+                32.,
+                16.,
+            )
+            .rounded(px(RADIUS_LG))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
+        ),
+    )
+}
+
+pub(super) fn render_worktree_tabs(
+    live: &Live,
+    machine: &MachineInfo,
+    popover: Option<Popover>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    tab_bar(live, Some(machine), &live.worktree_history, popover, None, cx)
+}
+
+fn tab_bar(
+    live: &Live,
+    machine: Option<&MachineInfo>,
+    history: &History,
+    popover: Option<Popover>,
+    sessions: Option<AnyElement>,
+    cx: &Context<Root>,
+) -> gpui::Div {
+    let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
-    let history_open = popover == Some(Popover::History);
     div()
         .flex_none()
         .h(px(37.))
@@ -110,22 +164,11 @@ pub fn render_tabs(
                                     b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
                                 }),
                         )
-                        .when(history_open, |b| b.child(render_history(detail, cx))),
+                        .when(popover == Some(Popover::History), |b| {
+                            b.child(render_history(history, cx))
+                        }),
                 )
-                .child(
-                    div()
-                        .id("tabs")
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .overflow_x_scroll()
-                        .children(tabs.into_iter().filter_map(|s| {
-                            let m = machine?;
-                            Some(render_tab(m, s, s.session_id == detail.transcript.session_id, live, cx))
-                        })),
-                )
+                .children(sessions)
                 .child(
                     icon_button("tabs-launch", "plus", 36., 16.)
                         .when(!can_launch, |b| b.opacity(0.4))
@@ -133,22 +176,6 @@ pub fn render_tabs(
                             b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
                         }),
                 ),
-        )
-        .child(
-            div().mr_2().child(
-                icon_button(
-                    "tabs-header",
-                    if header_open {
-                        "panel-top-close"
-                    } else {
-                        "panel-top-open"
-                    },
-                    32.,
-                    16.,
-                )
-                .rounded(px(RADIUS_LG))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
-            ),
         )
 }
 
@@ -244,8 +271,7 @@ fn render_tab(
 }
 
 /// The worktree's past conversations, under the history button.
-fn render_history(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let history = &detail.history;
+fn render_history(history: &History, cx: &Context<Root>) -> impl IntoElement + use<> {
     let resuming = history.resuming.is_some();
     let body = if history.reading.is_some() {
         div()
