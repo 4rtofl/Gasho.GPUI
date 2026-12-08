@@ -244,6 +244,8 @@ fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, c
         .gap_3()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -576,7 +578,7 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                             .gap_2()
                             .font_weight(FontWeight::MEDIUM)
                             .child(icon("triangle-alert", 16., rgb(0xfde68a)))
-                            .child(what.clone()),
+                            .child(div().flex_1().min_w_0().child(what.clone())),
                     )
                     .when(!path.is_empty(), |b| {
                         b.child(div().font_family(MONO).text_xs().child(path.clone()))
@@ -872,6 +874,7 @@ fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoEl
                     })
                     .child(
                         div()
+                            .flex_none()
                             .size(px(16.))
                             .flex()
                             .items_center()
@@ -883,7 +886,7 @@ fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoEl
                                 b.bg(rgb(FOREGROUND)).child(icon("check", 12., rgb(BACKGROUND)))
                             }),
                     )
-                    .child(format!("ローカルのブランチ {branch} も消す")),
+                    .child(div().flex_1().min_w_0().child(format!("ローカルのブランチ {branch} も消す"))),
             )
         })
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))

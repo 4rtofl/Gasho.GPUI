@@ -424,6 +424,7 @@ pub(super) fn render(
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
                                 .child(
                                     div()
@@ -485,7 +486,7 @@ fn title(name: &'static str, label: &'static str) -> Div {
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(icon(name, 16., rgb(FOREGROUND)))
-        .child(label)
+        .child(div().flex_1().min_w_0().child(label))
 }
 
 fn note(text: impl Into<SharedString>) -> Div {
@@ -507,6 +508,7 @@ fn small_button(
     row()
         .id(id)
         .flex_none()
+        .whitespace_nowrap()
         .gap_1()
         .px_2()
         .py_1()
@@ -934,6 +936,7 @@ fn time_label(at: Option<f64>, now: f64) -> String {
 fn badge(label: &'static str, with_dot: bool) -> Div {
     row()
         .flex_none()
+        .whitespace_nowrap()
         .gap_1()
         .px_3()
         .py_1()
@@ -1108,7 +1111,9 @@ fn device_row(
             b.child(badge("この端末", false))
         });
     let kind = row()
-        .when(!narrow, |b| b.w(px(140.)).flex_none())
+        .flex_none()
+        .whitespace_nowrap()
+        .when(!narrow, |b| b.w(px(140.)))
         .when(online, |b| b.child(badge("接続中", true)))
         .when(!online, |b| b.child(note(kind_label(&device.kind).to_owned())));
     let time = |label, at| {

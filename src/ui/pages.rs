@@ -93,8 +93,8 @@ pub(super) fn render_banner(live: &Live, message: Option<SharedString>) -> Optio
                         .items_center()
                         .gap_2()
                         .text_color(rgb(MUTED_FG))
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
-                        .child(text),
+                        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
+                        .child(div().flex_1().min_w_0().child(text)),
                 )
             })
             .when_some(message, |b, message| {

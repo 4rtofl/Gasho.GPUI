@@ -7,7 +7,7 @@ use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px, relative, rgb, rgba,
 };
 
 use super::composer::EFFORTS;
@@ -345,7 +345,7 @@ fn accordion(
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(icon(glyph, 16., rgb(FOREGROUND)))
-                                        .child(title),
+                                        .child(div().flex_1().min_w_0().child(title)),
                                 )
                                 .child(
                                     div()
@@ -357,7 +357,7 @@ fn accordion(
                                 ),
                         ),
                 )
-                .child(div().flex_none().text_sm().child(action)),
+                .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
         )
         .when(open, |b| b.child(div().px_4().pb_4().child(body())))
 }
@@ -388,8 +388,23 @@ fn text_size(size: u16, cx: &Context<Root>) -> Div {
         .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
             .flex().flex_col().gap_3().text_size(px(f32::from(size)))
             .child(div().text_xs().text_color(rgb(MUTED_FG)).child("見本"))
-            .child(div().flex().justify_end().child(div().bg(soft(PRIMARY)).rounded(px(RADIUS_XL)).px_3().py_2()
-                .child("ログインのボタンが押せないことがある。原因を調べて直して")))
+            .child(
+                div()
+                    .w_full()
+                    .pl(relative(0.15))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .child(
+                        div()
+                            .max_w_full()
+                            .bg(soft(PRIMARY))
+                            .rounded(px(RADIUS_XL))
+                            .px_3()
+                            .py_2()
+                            .child("ログインのボタンが押せないことがある。原因を調べて直して"),
+                    ),
+            )
             .child("メールアドレスの前後に空白があると、形式が正しくないと判定されていました。前後の空白を除いてから判定するように直しました。"))
 }
 

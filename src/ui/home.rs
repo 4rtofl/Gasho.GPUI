@@ -485,7 +485,11 @@ fn sparkline(steps: Vec<u64>) -> impl IntoElement {
 /// A state as a session card shows it: a dot, or a pill while it waits.
 fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
     if !machine.connected {
-        return div().child("オフライン").into_any_element();
+        return div()
+            .flex_none()
+            .whitespace_nowrap()
+            .child("オフライン")
+            .into_any_element();
     }
     let status = shown_status(s);
     if s.hibernation.as_deref() == Some("resuming") {
@@ -514,6 +518,8 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
 
 fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
     div()
+        .flex_none()
+        .whitespace_nowrap()
         .h(px(24.))
         .flex()
         .items_center()
@@ -536,6 +542,8 @@ fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
 
 fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoElement {
     div()
+        .flex_none()
+        .whitespace_nowrap()
         .px(px(6.))
         .py(px(2.))
         .rounded(px(6.))
@@ -787,7 +795,7 @@ fn render_notifications(unread: &[&GashoNotification], now: f64, cx: &Context<Ro
                     .cursor_pointer()
                     .hover(|b| b.border_color(rgb(0x404040)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_notification(&id, &machine, &session, cx)))
-                    .child(div().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
+                    .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
                     .child(
                         div()
                             .flex_1()
@@ -799,6 +807,8 @@ fn render_notifications(unread: &[&GashoNotification], now: f64, cx: &Context<Ro
                                     .gap_2()
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .truncate()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -930,6 +940,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                     .text_xs()
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_color(rgb(MUTED_FG))
@@ -1065,11 +1076,12 @@ fn render_heatmap(live: &Live, now: f64, width: f32) -> AnyElement {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
                 )
-                .child("少")
-                .children(HEAT.map(|c| div().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
-                .child("多"),
+                .child(div().flex_none().whitespace_nowrap().child("少"))
+                .children(HEAT.map(|c| div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
+                .child(div().flex_none().whitespace_nowrap().child("多")),
         )
         .into_any_element()
 }
@@ -1200,6 +1212,7 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
                 )
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .child(
                             div()
@@ -1230,6 +1243,7 @@ fn render_memory(live: &Live) -> AnyElement {
         .gap_3()
         .children(machines.iter().map(|m| {
             let name = div()
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_sm()

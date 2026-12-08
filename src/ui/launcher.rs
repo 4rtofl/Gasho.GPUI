@@ -66,6 +66,8 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
         .gap_3()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -351,7 +353,7 @@ fn render_form(
                                 .gap(px(6.))
                                 .text_color(rgb(0x6ee7b7))
                                 .child(icon("check", 16., rgb(0x6ee7b7)))
-                                .child(text),
+                                .child(div().flex_1().min_w_0().child(text)),
                         )
                         .child(
                             div()
@@ -455,7 +457,12 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(0xfde68a))
                 .child(icon("triangle-alert", 16., rgb(0xfde68a)))
-                .child("このフォルダーは、まだ Claude Code に信頼されていません"),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child("このフォルダーは、まだ Claude Code に信頼されていません"),
+                ),
         )
         .child(div().font_family(MONO).text_xs().text_color(rgb(0xfde68a)).child(cwd.to_owned()))
         .child(text(
