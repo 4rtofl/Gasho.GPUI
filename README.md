@@ -62,6 +62,7 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 - 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
 - 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから gitlink のコミットまでに `src`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
 - 前のタグが gitlink のコミットの祖先でないとき（gitlink がタグより古いとき）は、何も公開せずに成功で終わります
+- gitlink のコミットがこの仕組みより前のとき（その `scripts/release.ts` が `GASHO_GITLINK_URL` を読まないとき）も、何も公開せずに成功で終わります。plan のあとの job は gitlink のコミットのスクリプトを動かすので、古いものだと版を main にコミットしてしまうためです
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます

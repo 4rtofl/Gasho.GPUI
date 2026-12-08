@@ -5,7 +5,8 @@
 # gitlink's commit gpui-v<version> as it is (only the tag is pushed: nothing is committed to main) and makes the release;
 # the version is written into Cargo.toml and Cargo.lock only to build it. It runs when started (workflow_dispatch): by
 # the Worker of 4rtofl/Gasho (infra/release-trigger) every 15 minutes, or by hand. A run with nothing to release (the
-# gitlink did not move, or is behind the last tag) does nothing and succeeds.
+# gitlink did not move, is behind the last tag, or is a commit from before this way of releasing, whose scripts the jobs
+# after plan would run) does nothing and succeeds.
 #
 # A release has gasho-gpui-darwin-arm64.tar.gz, gasho-gpui-linux-x64.tar.gz, gasho-gpui-windows-x64.zip and
 # manifest.json with the SHA-256 and size of each (scripts/pack.ts), and the provenance of each archive (artifact

@@ -39,6 +39,9 @@ function repo(tags: string[] = []): { root: string; git: (...args: string[]) => 
   fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion = "0.1.0"\n');
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.writeFileSync(path.join(root, "README.md"), "# Gasho.GPUI\n");
+  // A release.ts that releases from the gitlink (one from before it does not read GASHO_GITLINK_URL).
+  fs.mkdirSync(path.join(root, "scripts"));
+  fs.writeFileSync(path.join(root, "scripts/release.ts"), "process.env.GASHO_GITLINK_URL;\n");
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], {
       cwd: root,
@@ -251,6 +254,35 @@ test("a last tag that is not an ancestor of the gitlink releases nothing, and th
   change("README.md");
   const p2 = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8") });
   assert.equal(planOutputs(p2).todo, "false");
+});
+
+test("a gitlink from before releasing from the gitlink releases nothing, and the run succeeds", async () => {
+  const { root, git, change } = repo();
+  // The scripts of the gitlink's commit would commit the version to main: with no release.ts, or an old one.
+  git("rm", "-q", "scripts/release.ts");
+  git("commit", "-q", "-m", "no release.ts");
+  const none = git("rev-parse", "HEAD");
+  fs.mkdirSync(path.join(root, "scripts"));
+  fs.writeFileSync(path.join(root, "scripts/release.ts"), "// commits the version to main\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "old release.ts");
+  const old = git("rev-parse", "HEAD");
+  for (const gitlink of [none, old]) {
+    for (const published of [[], ["1.8.0"]]) {
+      if (published.length) git("tag", "-f", "gpui-v1.8.0", none);
+      const p = await planOf(root, { published, versionsUrl: series("1.9"), gitlinkUrl: gitlinkUrl(gitlink) });
+      assert.equal(p.base, gitlink);
+      assert.equal(p.release, undefined);
+      assert.equal(p.pending, undefined);
+      assert.equal(planOutputs(p).todo, "false");
+    }
+    git("tag", "-d", "gpui-v1.8.0");
+  }
+  // Once the gitlink has the new release.ts, it releases.
+  fs.writeFileSync(path.join(root, "scripts/release.ts"), "process.env.GASHO_GITLINK_URL;\n");
+  change("src/main.rs");
+  const p = await planOf(root, { published: [], versionsUrl: series("1.9") });
+  assert.equal(p.release?.version, "1.9.0");
 });
 
 test("a gitlink that cannot be read, or is not a commit here, stops the plan", async () => {

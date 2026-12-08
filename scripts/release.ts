@@ -6,7 +6,9 @@
 // ($GASHO_GITLINK_URL reads another: an http(s) URL answering {"sha": ...}, or a file: URL of a file with the sha or that
 // JSON); when it cannot be read, the plan stops. gasho-gpui is released when what goes into it changed between its last
 // tag (gpui-v<version>) and the gitlink, or when the series went up (below). When the last tag is not an ancestor of the
-// gitlink (the gitlink is behind it, as while moving to this way of releasing), nothing is released, and the run succeeds.
+// gitlink (the gitlink is behind it, as while moving to this way of releasing), or when the gitlink's commit is from before
+// this way of releasing (the jobs after plan run its scripts, whose release.ts would commit the version to main: it is
+// told by its scripts/release.ts not reading GASHO_GITLINK_URL), nothing is released, and the run succeeds.
 //
 // Versions are x.y.z. x.y is the series the apps of Gasho share (4rtofl/Gasho.Epic#6): it is read from versions.json
 // of 4rtofl/Gasho.Epic ({"series": "x.y", "issue": <the Gasho.Epic issue that made it so>}; $GASHO_VERSIONS_URL reads
@@ -272,6 +274,15 @@ function haveCommit(root: string, sha: string): void {
   if (!has()) fail(`gasho-gpui: the gitlink ${sha} is not a commit of this repository: nothing is released`);
 }
 
+/**
+ * Whether the release.ts of `sha` releases from the gitlink: the jobs after plan run the scripts of the commit they build,
+ * and one from before 4rtofl/Gasho.Epic#232 would commit the version to main.
+ */
+export function releasesFromGitlink(root: string, sha: string): boolean {
+  const r = spawnSync("git", ["cat-file", "-p", `${sha}:scripts/release.ts`], { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
+  return r.status === 0 && r.stdout.includes("GASHO_GITLINK_URL");
+}
+
 function isAncestor(root: string, ancestor: string, of: string): boolean {
   return spawnSync("git", ["merge-base", "--is-ancestor", ancestor, of], { cwd: root }).status === 0;
 }
@@ -281,6 +292,10 @@ export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
   const base = await gitlinkOrFail(options.gitlinkUrl);
   haveCommit(root, base);
   const short = base.slice(0, 7);
+  if (!releasesFromGitlink(root, base)) {
+    console.log(`::notice::gasho-gpui: the gitlink ${short} of ${EPIC_REPO}'s main is from before releasing from the gitlink (its scripts/release.ts does not read GASHO_GITLINK_URL); nothing is released until the gitlink passes it`);
+    return { base, ref: base };
+  }
   const epic = () => (options.epicPull ?? epicPullOf)(base);
   const tags = git(root, "tag", "--list", `${TAG_PREFIX}*`).split("\n").filter(Boolean);
   const tag = latestTag(tags, TAG_PREFIX);
