@@ -1939,6 +1939,7 @@ impl Render for Root {
                     header_open: self.header_open,
                     popover: self.popover,
                     slash: self.slash_matches(cx),
+                    chat_text_size: self.chat_text_size,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
