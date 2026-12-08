@@ -2,6 +2,8 @@
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
 pub mod config;
+pub mod dashboard;
+pub mod folders;
 pub mod hub;
 pub mod launch;
 pub mod markdown;

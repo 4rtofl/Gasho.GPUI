@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use super::dialogs::Menu;
 use super::icons::icon;
 use super::theme::{
     AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
@@ -16,7 +17,7 @@ use super::{Live, Root, Route, SidebarState};
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 360.;
-const COLLAPSED: f32 = 56.;
+pub const COLLAPSED: f32 = 56.;
 
 /// neutral-400: the text of a row that is not the open one.
 const ROW_TEXT: u32 = 0xa3a3a3;
@@ -116,6 +117,10 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                     state.filter_open || !state.repos.is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
+            )
+            .child(
+                section_button("repo-clone", "book-open", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_clone(window, cx))),
             )
             .child(
                 section_button("launch", "plus", false)
@@ -306,6 +311,7 @@ fn render_row(
         None
     };
     let key = entry.key.clone();
+    let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
     let button = nav_row(id, open, collapsed)
         .py_1()
@@ -331,7 +337,13 @@ fn render_row(
             )
             .when_some(badge, |b, badge| b.child(count(badge)))
         })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&key, cx)));
+        .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&key, cx)))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.open_menu(Menu::Worktree(menu_key.clone()), event.position, cx);
+            }),
+        );
     if collapsed {
         return button.into_any_element();
     }
@@ -374,10 +386,11 @@ fn render_row(
 
 /// The repositories to narrow the list to, under the title.
 fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
-    let item = |id: SharedString, label: String, checked: bool| {
+    let item = |id: SharedString, label: String, mark: Option<(&'static str, u32)>| {
         div()
             .id(id)
             .h(px(32.))
+            .flex_none()
             .flex()
             .items_center()
             .gap_2()
@@ -392,10 +405,11 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(checked, |b| b.child(icon("check", 14., rgb(FOREGROUND)))),
+                    .when_some(mark, |b, (name, color)| b.child(icon(name, 14., rgb(color)))),
             )
             .child(div().flex_1().min_w_0().truncate().child(label))
     };
+    let check = |checked: bool| checked.then_some(("check", FOREGROUND));
     deferred(
         div()
             .id("repo-filter-menu")
@@ -425,7 +439,7 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
                     .child("リポジトリで絞り込む"),
             )
             .child(
-                item("repo-all".into(), "すべて".into(), state.repos.is_empty())
+                item("repo-all".into(), "すべて".into(), check(state.repos.is_empty()))
                     .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
             )
             .when(repos.is_empty(), |b| {
@@ -443,10 +457,19 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
                 item(
                     SharedString::from(format!("repo-{repo}")),
                     repo.clone(),
-                    state.repos.contains(repo),
+                    check(state.repos.contains(repo)),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
-            })),
+            }))
+            .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
+            .child(
+                item(
+                    "repo-manage".into(),
+                    "リポジトリを登録・解除…".into(),
+                    Some(("folder-git-2", SUBTLE_FG)),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx))),
+            ),
     )
     .with_priority(1)
 }

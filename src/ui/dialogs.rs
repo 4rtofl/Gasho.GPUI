@@ -1,0 +1,1632 @@
+//! The dialogs besides the launcher's and the menus a right click opens, as gasho-web has them: registering
+//! repositories with each working server (`components/repos-dialog.tsx`), cloning one and registering it
+//! (`components/clone-repo-dialog.tsx`), naming and removing a worktree (`components/worktree-menu.tsx`), and the menus
+//! of the sidebar's worktrees and the session tabs (`components/session-menu.tsx`).
+
+use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, WorktreeChanges};
+use gasho_gpui::worktree::{self, basename, is_inside, remove_problem};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred, div,
+    prelude::*, px, rgb, rgba,
+};
+
+use super::icons::icon;
+use super::input::TextInput;
+use super::session_tabs::session_dot;
+use super::theme::*;
+use super::{CLONE_AS, CLONE_REPO, FOLDER, Live, REPO_PATH, Root, Route, Screen, WORKTREE_NAME, failed, with_warning};
+
+/// red-600, the ground of the button that removes.
+const DANGER: u32 = 0xdc2626;
+
+/// What the lost connection leaves untold.
+const LOST: &str = "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
+
+pub enum Dialog {
+    Repos(Repos),
+    Clone(CloneRepo),
+    WorktreeName(WorktreeName),
+    WorktreeRemove(WorktreeRemove),
+}
+
+/// Registering repositories with each working server and taking them off.
+#[derive(Default)]
+pub struct Repos {
+    /// The working server a folder typed in is registered with.
+    pub target: String,
+    busy: Option<RepoRequest>,
+    pub error: Option<SharedString>,
+    pub notice: Option<SharedString>,
+}
+
+struct RepoRequest {
+    request_id: String,
+    machine: String,
+    path: String,
+    action: RepoAction,
+}
+
+#[derive(Clone, Copy)]
+enum RepoAction {
+    Register { typed: bool },
+    Unregister,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneStep {
+    Clone,
+    Register,
+}
+
+/// Cloning a repository onto a working server, then registering it.
+pub struct CloneRepo {
+    pub machine: String,
+    /// The step that waits for its answer, with its `requestId`.
+    pub running: Option<(CloneStep, String)>,
+    /// Where the clone went, once it is known.
+    pub cloned: Option<String>,
+    pub error: Option<SharedString>,
+    /// Cloned or perhaps cloned, but not known to be registered: what to say, the folder and why.
+    pub unfinished: Option<(SharedString, String, SharedString)>,
+}
+
+pub struct WorktreeName {
+    pub machine: String,
+    pub path: String,
+    /// The name it has now.
+    pub current: Option<String>,
+    /// Its branch, or its folder's name, which it shows without a name.
+    pub label: String,
+    pub machine_name: String,
+    pub busy: Option<String>,
+    pub error: Option<SharedString>,
+}
+
+pub struct WorktreeRemove {
+    pub machine: String,
+    pub machine_name: String,
+    pub path: String,
+    pub branch: Option<String>,
+    /// The sessions it ends: their id, name and dot.
+    pub sessions: Vec<(String, String, u32)>,
+    pub delete_branch: bool,
+    pub busy: Option<String>,
+    pub error: Option<SharedString>,
+    /// What kept it from being removed: the next removal is with `force`.
+    pub changes: Option<WorktreeChanges>,
+}
+
+impl Dialog {
+    pub(super) fn visible_fields(&self, live: &Live) -> &'static [usize] {
+        match self {
+            Self::Repos(d) if live.machines.list.iter().any(|m| m.id == d.target && m.connected) => &[REPO_PATH],
+            Self::Clone(d) if d.unfinished.is_none() && d.selected_machine(live).is_some() => {
+                &[CLONE_REPO, FOLDER, CLONE_AS]
+            }
+            Self::WorktreeName(_) => &[WORKTREE_NAME],
+            _ => &[],
+        }
+    }
+
+    /// Whether something waits for its answer: the dialog stays open to show it.
+    pub fn busy(&self) -> bool {
+        match self {
+            Self::Repos(d) => d.busy.is_some(),
+            Self::Clone(d) => d.running.is_some(),
+            Self::WorktreeName(d) => d.busy.is_some(),
+            Self::WorktreeRemove(d) => d.busy.is_some(),
+        }
+    }
+
+    pub fn connection_lost(&mut self) {
+        match self {
+            Self::Repos(d) => {
+                if d.busy.take().is_some() {
+                    d.error = Some(LOST.into());
+                }
+            }
+            Self::Clone(d) => {
+                if let Some((step, _)) = d.running.take() {
+                    let (title, path) = match step {
+                        CloneStep::Clone => ("clone できたか分かりません", String::new()),
+                        CloneStep::Register => (
+                            "clone できましたが、登録できたか分かりません",
+                            d.cloned.clone().unwrap_or_default(),
+                        ),
+                    };
+                    d.unfinished = Some((
+                        title.into(),
+                        path,
+                        "途中で Gasho サーバーとの接続が切れました。working server では clone が続いていることがあります。絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。".into(),
+                    ));
+                }
+            }
+            Self::WorktreeName(d) => {
+                if d.busy.take().is_some() {
+                    d.error = Some(LOST.into());
+                }
+            }
+            Self::WorktreeRemove(d) => {
+                if d.busy.take().is_some() {
+                    d.error = Some(LOST.into());
+                }
+            }
+        }
+    }
+}
+
+/// What a right click opened a menu on.
+pub enum Menu {
+    /// A worktree of the sidebar, by its key.
+    Worktree(String),
+    /// A session's tab.
+    Session { machine: String, session_id: String },
+}
+
+pub struct OpenMenu {
+    pub menu: Menu,
+    /// Where it was clicked, in the window.
+    pub at: Point<Pixels>,
+}
+
+impl Menu {
+    pub(super) fn target_exists(&self, live: &Live) -> bool {
+        match self {
+            Self::Worktree(key) => worktree::worktrees(&live.machines.list)
+                .iter()
+                .any(|entry| entry.key == *key),
+            Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+        }
+    }
+}
+
+/// A label over what it names.
+pub fn field_label(label: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(label.into()))
+}
+
+/// A box in a color at 10%, for what is said of a result.
+pub fn notice_box(color: u32) -> gpui::Div {
+    div().px_3().py_2().rounded(px(RADIUS_LG)).bg(soft(color)).text_sm()
+}
+
+/// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
+/// which [`Root::close_modal`] tells).
+pub fn modal(id: &'static str, width: f32, panel: impl IntoElement, cx: &Context<Root>) -> AnyElement {
+    deferred(
+        div()
+            .id(SharedString::from(format!("{id}-overlay")))
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(rgba(0x00000080))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
+            .child(
+                div()
+                    .id(id)
+                    .occlude()
+                    .w(px(width))
+                    .max_w_full()
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .p_5()
+                    .rounded(px(RADIUS_2XL))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgb(SURFACE))
+                    .shadow_2xl()
+                    .text_color(rgb(FOREGROUND))
+                    .text_sm()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(panel),
+            ),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
+fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, cx: &Context<Root>) -> impl IntoElement {
+    div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(text))
+                .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description.into())),
+        )
+        .child(
+            div()
+                .id("dialog-close")
+                .flex_none()
+                .p_1()
+                .rounded(px(RADIUS_SM))
+                .when(busy, |b| b.opacity(0.4))
+                .when(!busy, |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                })
+                .child(icon("x", 16., rgb(MUTED_FG))),
+        )
+}
+
+fn secondary(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    quiet_button(id, label, enabled)
+        .h(px(36.))
+        .px(px(14.))
+        .rounded(px(RADIUS_LG))
+        .bg(rgba(0))
+        .border_1()
+        .border_color(border())
+        .when(enabled, |b| b.hover(|b| b.bg(rgb(SURFACE_RAISED))))
+}
+
+fn primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
+}
+
+fn danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(36.))
+        .px(px(14.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .bg(rgb(DANGER))
+        .text_color(rgb(0xffffff))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into())
+        .when(!enabled, |b| b.opacity(0.5))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0xef4444))))
+}
+
+fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
+    error.map(|e| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
+}
+
+pub fn render(live: &Live, dialog: &Dialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
+    match dialog {
+        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, inputs, cx), cx),
+        Dialog::Clone(d) => modal("clone", 512., render_clone(live, d, inputs, cx), cx),
+        Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), cx),
+        Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), cx),
+    }
+}
+
+fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+    let busy = d.busy.is_some();
+    let machines = &live.machines.list;
+    let typed = inputs[REPO_PATH].read(cx).text().trim().to_owned();
+    let composing = inputs[REPO_PATH].read(cx).is_composing();
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(title(
+            "リポジトリの登録",
+            "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
+            busy,
+            cx,
+        ))
+        .when(machines.is_empty(), |b| {
+            b.child(div().text_sm().text_color(rgb(MUTED_FG)).child("working server がありません。"))
+        })
+        .children(machines.iter().map(|m| {
+            let target = m.id == d.target;
+            let section = div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(m.name.clone())
+                        .when(!m.connected, |b| {
+                            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
+                        }),
+                );
+            let section = if m.repos.is_empty() {
+                section.child(div().text_xs().text_color(rgb(MUTED_FG)).child("登録したリポジトリはありません。"))
+            } else {
+                section.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .children(m.repos.iter().enumerate().map(|(i, r)| {
+                            let (machine, path) = (m.id.clone(), r.path.clone());
+                            let enabled = m.connected && !busy;
+                            let name = r.github.as_ref().map_or_else(
+                                || basename(&r.path).trim_end_matches(".git").to_owned(),
+                                |g| g.name.clone(),
+                            );
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_3()
+                                .py_2()
+                                .when(i > 0, |b| b.border_t_1().border_color(border()))
+                                .child(icon("folder-git-2", 16., rgb(MUTED_FG)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div().truncate().text_sm().child(name).child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(MUTED_FG))
+                                                    .child(format!(" · worktree {}", r.worktrees.len())),
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .font_family(MONO)
+                                                .text_xs()
+                                                .text_color(rgb(MUTED_FG))
+                                                .child(r.path.clone()),
+                                        )
+                                        .when_some(r.error.clone(), |b, e| {
+                                            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
+                                        }),
+                                )
+                                .child(
+                                    secondary(
+                                        SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
+                                        if d.busy.as_ref().is_some_and(|request| {
+                                            matches!(request.action, RepoAction::Unregister)
+                                                && request.machine == m.id
+                                                && request.path == r.path
+                                        }) {
+                                            "解除しています…"
+                                        } else {
+                                            "解除"
+                                        },
+                                        enabled,
+                                    )
+                                    .h(px(32.))
+                                    .px_3()
+                                    .when(enabled, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| this.unregister_repo(&machine, &path, cx)))
+                                    }),
+                                )
+                        })),
+                )
+            };
+            if !m.connected {
+                return section;
+            }
+            let taken: Vec<&str> = m.repos.iter().map(|r| r.path.as_str()).collect();
+            let offered: Vec<&gasho_gpui::state::FolderRepo> = m
+                .folder_repos
+                .iter()
+                .flatten()
+                .filter(|r| !taken.contains(&r.path.as_str()))
+                .collect();
+            let candidates = match &m.folder_repos {
+                None => div()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child("この working server の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。")
+                    .into_any_element(),
+                Some(_) if offered.is_empty() => div()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child("Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。")
+                    .into_any_element(),
+                Some(_) => div()
+                    .id(SharedString::from(format!("repo-candidates-{}", m.id)))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .max_h(px(208.))
+                    .overflow_y_scroll()
+                    .children(offered.into_iter().enumerate().map(|(i, r)| {
+                        let (machine, path) = (m.id.clone(), r.path.clone());
+                        div()
+                            .id(SharedString::from(format!("offer-{}-{}", m.id, r.path)))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .when(i > 0, |b| b.border_t_1().border_color(border()))
+                            .when(!busy, |b| {
+                                b.cursor_pointer()
+                                    .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.register_repo(&machine, &path, false, cx)
+                                    }))
+                            })
+                            .child(icon("plus", 14., rgb(MUTED_FG)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().text_sm().child(basename(&r.path).to_owned()))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_family(MONO)
+                                            .text_xs()
+                                            .text_color(rgb(MUTED_FG))
+                                            .child(r.path.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(format!("worktree {}", r.worktree_count)),
+                            )
+                    }))
+                    .into_any_element(),
+            };
+            let id = m.id.clone();
+            let ready = !busy && !typed.is_empty() && !composing;
+            section
+                .child(div().text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
+                .child(candidates)
+                .child(if target {
+                    field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(inputs[REPO_PATH].clone()))
+                                .child(
+                                    primary("register-typed", "登録する", ready)
+                                        .gap(px(6.))
+                                        .flex_row_reverse()
+                                        .child(icon("plus", 16., rgb(PRIMARY_FG)))
+                                        .when(ready, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| this.register_typed(cx)))
+                                        }),
+                                ),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .id(SharedString::from(format!("repos-target-{}", m.id)))
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .child("一覧に無いフォルダーを登録する…")
+                        .on_click(cx.listener(move |this, _, window, cx| this.repos_target(&id, window, cx)))
+                        .into_any_element()
+                })
+        }))
+        .children(error_text(d.error.clone()))
+        .when_some(d.notice.clone(), |b, notice| {
+            b.child(div().text_sm().text_color(rgb(0x34d399)).child(notice))
+        })
+}
+
+/// gasho-daemon 0.10.0 clones.
+fn can_clone(m: &MachineInfo) -> bool {
+    m.connected && daemon_at_least(m.daemon_version.as_deref(), 0, 10)
+}
+
+impl CloneRepo {
+    fn selected_machine<'a>(&self, live: &'a Live) -> Option<&'a MachineInfo> {
+        live.machines
+            .list
+            .iter()
+            .find(|m| !self.machine.is_empty() && m.id == self.machine)
+    }
+}
+
+fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+    let busy = d.running.is_some();
+    let header = title(
+        "リポジトリを clone",
+        "working server の GitHub CLI で gh repo clone し、サイドバーの一覧に出るように登録します。",
+        busy,
+        cx,
+    );
+    let panel = div().flex().flex_col().gap_4().child(header);
+    if let Some((what, path, reason)) = &d.unfinished {
+        return panel
+            .child(
+                notice_box(AMBER)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .text_color(rgb(0xfde68a))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(icon("triangle-alert", 16., rgb(0xfde68a)))
+                            .child(what.clone()),
+                    )
+                    .when(!path.is_empty(), |b| {
+                        b.child(div().font_family(MONO).text_xs().child(path.clone()))
+                    })
+                    .child(div().text_xs().child(reason.clone())),
+            )
+            .child(div().flex().justify_end().child(
+                secondary("clone-close", "閉じる", true).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+            ));
+    }
+    let candidates: Vec<&MachineInfo> = live.machines.list.iter().filter(|m| can_clone(m)).collect();
+    let machine = d.selected_machine(live);
+    let available = machine.is_some_and(can_clone);
+    let panel = panel.when(candidates.len() > 1 || (!available && !candidates.is_empty()), |b| {
+        b.child(
+            field_label("working server").child(div().flex().flex_wrap().gap_2().children(
+                candidates.iter().enumerate().map(|(i, m)| {
+                    let on = m.id == d.machine;
+                    let id = m.id.clone();
+                    div()
+                        .id(("clone-machine", i))
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(if on { border_hover() } else { border() })
+                        .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                        .when(!busy, |b| {
+                            b.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| this.clone_machine(&id, cx)))
+                        })
+                        .child(dot(EMERALD))
+                        .child(m.name.clone())
+                }),
+            )),
+        )
+    });
+    let Some(machine) = machine else {
+        return panel.child(div().text_sm().text_color(rgb(MUTED_FG)).child(if candidates.is_empty() {
+            "clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"
+        } else {
+            "clone する working server を選んでください。"
+        }));
+    };
+    let parent = inputs[FOLDER].read(cx).text().trim().to_owned();
+    let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
+    let name = inputs[CLONE_AS].read(cx).text().trim().to_owned();
+    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
+        .iter()
+        .any(|&i| inputs[i].read(cx).is_composing());
+    let folders = folder_choices(&machine.folders, &[], true);
+    let target = clone_path(&parent, &repo, &name);
+    let ready = !busy && available && !repo.is_empty() && !parent.is_empty() && !composing;
+    panel
+        .when(!available && !busy, |b| {
+            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
+                "{} では、いま clone できません（オフラインか、gasho-daemon が古いため）。つながるのを待つか、ほかの working server を選んでください。",
+                machine.name
+            )))
+        })
+        .child(field_label("clone するリポジトリ").child(inputs[CLONE_REPO].clone()))
+        .child(
+            field_label("clone 先のフォルダー")
+                .child(inputs[FOLDER].clone())
+                .child(div().flex().flex_wrap().gap_2().children(folders.iter().enumerate().map(|(i, f)| {
+                    let on = *f == parent;
+                    let picked = f.clone();
+                    div()
+                        .id(("clone-folder", i))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(RADIUS_MD))
+                        .border_1()
+                        .border_color(if on { border_hover() } else { border() })
+                        .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
+                        .font_family(MONO)
+                        .text_xs()
+                        .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                        .when(!busy, |b| {
+                            b.cursor_pointer()
+                                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
+                        })
+                        .child(clip(f, 80))
+                }))),
+        )
+        .child(field_label(format!(
+            "フォルダーの名前（任意。空なら {}）",
+            repo_folder_name(&repo).unwrap_or_else(|| "リポジトリの名前".into())
+        ))
+        .child(inputs[CLONE_AS].clone()))
+        .when_some(target, |b, target| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(RADIUS_LG))
+                    .bg(rgba(0x0a0a0a66))
+                    .child(div().text_xs().text_color(rgb(MUTED_FG)).child("clone される場所"))
+                    .child(div().font_family(MONO).text_xs().child(target)),
+            )
+        })
+        .when_some(d.running.as_ref().map(|(s, _)| *s), |b, step| {
+            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(match step {
+                CloneStep::Clone => {
+                    "clone しています。大きいリポジトリでは最長 10 分かかります。終わるまで、このダイアログは閉じられません。"
+                }
+                CloneStep::Register => "clone できました。リポジトリを登録しています。",
+            }))
+        })
+        .children(error_text(d.error.clone()))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("clone-cancel", "やめる", !busy)
+                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                )
+                .child(
+                    primary(
+                        "clone-run",
+                        match d.running.as_ref().map(|(s, _)| *s) {
+                            Some(CloneStep::Register) => "登録しています…",
+                            Some(CloneStep::Clone) => "clone しています…",
+                            None => "clone する",
+                        },
+                        ready,
+                    )
+                    .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.clone_repo(cx)))),
+                ),
+        )
+}
+
+fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+    let busy = d.busy.is_some();
+    let typed = inputs[WORKTREE_NAME].read(cx).text().trim().to_owned();
+    let unchanged = typed == d.current.clone().unwrap_or_default();
+    let ready = !busy && !unchanged && !inputs[WORKTREE_NAME].read(cx).is_composing();
+    div()
+        .flex()
+        .flex_col()
+        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
+        .child(div().mt_2().text_sm().text_color(rgb(MUTED_FG)).child(
+            "サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。",
+        ))
+        .child(
+            div()
+                .mt_3()
+                .truncate()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(format!("{} · {}", d.label, d.machine_name)),
+        )
+        .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
+        .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap_2()
+                .when(d.current.is_some(), |b| {
+                    b.child(
+                        secondary("worktree-name-clear", "名前を消す", !busy)
+                            .mr_auto()
+                            .when(!busy, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.save_worktree_name(true, cx)))
+                            }),
+                    )
+                })
+                .child(
+                    secondary("worktree-name-cancel", "キャンセル", !busy)
+                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                )
+                .child(
+                    primary("worktree-name-save", if busy { "変更しています…" } else { "変更する" }, ready)
+                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.save_worktree_name(false, cx)))),
+                ),
+        )
+}
+
+fn changes_text(c: &WorktreeChanges) -> String {
+    [
+        (c.uncommitted > 0).then(|| format!("未コミットの変更 {} 件", c.uncommitted)),
+        (c.unpushed > 0).then(|| format!("push していない commit {} 件", c.unpushed)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("、")
+}
+
+fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoElement {
+    let busy = d.busy.is_some();
+    let n = d.sessions.len();
+    let fact = |label: &'static str, value: String, mono: bool| {
+        div()
+            .flex()
+            .gap_3()
+            .text_xs()
+            .child(div().w(px(96.)).flex_none().text_color(rgb(MUTED_FG)).child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(mono, |b| b.font_family(MONO))
+                    .child(value),
+            )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("worktree を削除しますか？"),
+        )
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(if n > 0 {
+                    format!("中の {n} 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。")
+                } else {
+                    "worktree のフォルダーを削除します（git worktree remove）。".to_owned()
+                })
+                .when(n > 0, |b| b.child(format!("会話の記録は {} に残ります。", d.machine_name))),
+        )
+        .child(
+            div()
+                .mt_3()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(border())
+                .child(fact("フォルダー", d.path.clone(), true))
+                .child(fact("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()), true))
+                .child(fact("working server", d.machine_name.clone(), false)),
+        )
+        .when(n > 0, |b| {
+            b.child(
+                div()
+                    .mt_3()
+                    .flex()
+                    .flex_col()
+                    .p_1()
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_color(border())
+                    .children(d.sessions.iter().map(|(_, name, color)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py(px(6.))
+                            .child(dot(*color))
+                            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    })),
+            )
+        })
+        .when_some(d.branch.clone(), |b, branch| {
+            b.child(
+                div()
+                    .id("delete-branch")
+                    .mt_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(!busy, |b| {
+                        b.cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_delete_branch(cx)))
+                    })
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(border_hover())
+                            .when(d.delete_branch, |b| {
+                                b.bg(rgb(FOREGROUND)).child(icon("check", 12., rgb(BACKGROUND)))
+                            }),
+                    )
+                    .child(format!("ローカルのブランチ {branch} も消す")),
+            )
+        })
+        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("worktree-remove-cancel", "キャンセル", !busy)
+                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
+                )
+                .child(
+                    danger(
+                        "worktree-remove-run",
+                        if busy {
+                            "削除しています…"
+                        } else if d.changes.is_some() {
+                            "変更を捨てて削除"
+                        } else {
+                            "削除する"
+                        },
+                        !busy,
+                    )
+                    .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.remove_worktree(cx)))),
+                ),
+        )
+}
+
+fn menu_item(
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    enabled: bool,
+    destructive: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let color = if destructive { 0xf87171 } else { FOREGROUND };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .text_color(rgb(color))
+        .when(!enabled, |b| b.opacity(0.4))
+        .when(enabled, |b| {
+            b.cursor_pointer().hover(move |b| {
+                b.bg(if destructive {
+                    soft(0xef4444)
+                } else {
+                    rgb(SURFACE_RAISED)
+                })
+            })
+        })
+        .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG })))
+        .child(label)
+}
+
+pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyElement {
+    let header = |text: String| {
+        div()
+            .px(px(10.))
+            .pt_1()
+            .pb(px(6.))
+            .truncate()
+            .text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    let separator = || div().mx_1().my_1().h(px(1.)).bg(border());
+    let content = match &open.menu {
+        Menu::Worktree(key) => {
+            let entries = worktree::worktrees(&live.machines.list);
+            let Some(entry) = entries.iter().find(|e| e.key == *key) else {
+                return div().into_any_element();
+            };
+            let machine = live.machines.list.iter().find(|m| m.id == entry.machine_id);
+            let problem = machine.map_or_else(
+                || Some("working server が一覧から外れました。".to_owned()),
+                |m| remove_problem(m, entry),
+            );
+            let (rename_key, remove_key) = (key.clone(), key.clone());
+            div()
+                .child(header(entry.title().to_owned()))
+                .child(
+                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.menu = None;
+                            this.open_worktree_name(&rename_key, window, cx);
+                        },
+                    )),
+                )
+                .child(separator())
+                .child(
+                    menu_item("menu-worktree-remove", "trash-2", "削除…", problem.is_none(), true).when(
+                        problem.is_none(),
+                        |b| {
+                            b.on_click(cx.listener(move |this, _, _, cx| {
+                                this.menu = None;
+                                this.open_worktree_remove(&remove_key, cx);
+                            }))
+                        },
+                    ),
+                )
+                .when_some(problem, |b, problem| {
+                    b.child(
+                        div()
+                            .max_w(px(240.))
+                            .px(px(10.))
+                            .pt(px(6.))
+                            .pb_1()
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(problem),
+                    )
+                })
+        }
+        Menu::Session { machine, session_id } => {
+            let Some((m, s)) = live.machines.session(machine, session_id) else {
+                return div().into_any_element();
+            };
+            let unavailable = if !m.connected {
+                Some(format!("{} はオフラインです。", m.name))
+            } else if !daemon_at_least(m.daemon_version.as_deref(), 0, 9) {
+                Some(format!(
+                    "{} の gasho-daemon を 0.9.0 以上に更新すると使えます。",
+                    m.name
+                ))
+            } else {
+                None
+            };
+            let ok = unavailable.is_none() && s.managed;
+            let target = |action: SessionAction| {
+                let (machine, session_id) = (machine.clone(), session_id.clone());
+                cx.listener(
+                    move |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
+                        this.menu = None;
+                        this.session_action(&machine, &session_id, action, window, cx);
+                    },
+                )
+            };
+            div()
+                .child(header(gasho_gpui::dashboard::session_label(s)))
+                .child(
+                    menu_item("menu-session-rename", "pencil", "名前を変更…", ok, false)
+                        .when(ok, |b| b.on_click(target(SessionAction::Rename))),
+                )
+                .child(
+                    menu_item("menu-session-fork", "git-fork", "フォーク…", ok && m.can_launch, false)
+                        .when(ok && m.can_launch, |b| b.on_click(target(SessionAction::Fork))),
+                )
+                .child(separator())
+                .child(
+                    menu_item("menu-session-remove", "trash-2", "削除…", ok, true)
+                        .when(ok, |b| b.on_click(target(SessionAction::Remove))),
+                )
+                .when_some(unavailable, |b, text| {
+                    b.child(
+                        div()
+                            .max_w(px(240.))
+                            .px(px(10.))
+                            .pt(px(6.))
+                            .pb_1()
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(text),
+                    )
+                })
+        }
+    };
+    deferred(
+        anchored().position(open.at).snap_to_window_with_margin(px(8.)).child(
+            div()
+                .id("context-menu")
+                .occlude()
+                .min_w(px(208.))
+                .max_w(px(288.))
+                .p(px(6.))
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(SURFACE))
+                .shadow_xl()
+                .text_sm()
+                .text_color(rgb(FOREGROUND))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                .child(content),
+        ),
+    )
+    .with_priority(3)
+    .into_any_element()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAction {
+    Rename,
+    Fork,
+    Remove,
+}
+
+/// Opening, closing and answering the dialogs and the menus.
+impl Root {
+    fn live_mut(&mut self) -> Option<&mut Live> {
+        match &mut self.screen {
+            Screen::Connected(live) => Some(live),
+            _ => None,
+        }
+    }
+
+    /// Whether a dialog (or the launcher) is open over the screen.
+    pub(super) fn modal_open(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some() || live.launcher.is_some())
+    }
+
+    pub(super) fn clone_dialog_open(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Clone(_))))
+    }
+
+    /// Closes the dialog open, unless something waits for its answer.
+    pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        match &live.dialog {
+            Some(dialog) if !dialog.busy() => live.dialog = None,
+            Some(_) => {}
+            None => self.close_launcher(cx),
+        }
+        cx.notify();
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        live.launcher = None;
+        live.dialog = Some(dialog);
+        if let Some(detail) = &mut live.detail {
+            detail.viewer = None;
+        }
+        self.menu = None;
+        self.palette = None;
+        self.sidebar.filter_open = false;
+        cx.notify();
+    }
+
+    pub(super) fn open_menu(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.sidebar.filter_open = false;
+        self.menu = Some(OpenMenu { menu, at });
+        cx.notify();
+    }
+
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Sends a command built from a new `requestId`: the `requestId`, or why it could not be sent.
+    fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
+        let request_id = self.request_id();
+        let live = self
+            .live_mut()
+            .ok_or_else(|| SharedString::from("gasho-hub に接続していません"))?;
+        live.send(&build(request_id.clone()))
+            .map(|()| request_id)
+            .map_err(|e| e.to_string().into())
+    }
+
+    pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+            return;
+        };
+        let target = live
+            .machines
+            .list
+            .iter()
+            .find(|m| m.connected)
+            .or(live.machines.list.first())
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
+        self.set_value(REPO_PATH, "", cx);
+        self.open_dialog(
+            Dialog::Repos(Repos {
+                target,
+                ..Repos::default()
+            }),
+            cx,
+        );
+        if self.visible_fields(cx).contains(&REPO_PATH) {
+            window.focus(&self.focus(REPO_PATH, cx));
+        }
+    }
+
+    fn repos_target(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_none()
+        {
+            d.target = machine.to_owned();
+            if self.visible_fields(cx).contains(&REPO_PATH) {
+                window.focus(&self.focus(REPO_PATH, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn repos_send(&mut self, machine: &str, path: &str, action: RepoAction, cx: &mut Context<Self>) {
+        if !matches!(self.live_mut().and_then(|l| l.dialog.as_ref()), Some(Dialog::Repos(d)) if d.busy.is_none()) {
+            return;
+        }
+        let sent = self.send_command(|request_id| {
+            let machine = machine.to_owned();
+            let path = path.to_owned();
+            match action {
+                RepoAction::Register { .. } => ClientToHub::RepoRegister {
+                    request_id,
+                    machine,
+                    path,
+                },
+                RepoAction::Unregister => ClientToHub::RepoUnregister {
+                    request_id,
+                    machine,
+                    path,
+                },
+            }
+        });
+        if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            d.notice = None;
+            match sent {
+                Ok(request_id) => {
+                    d.busy = Some(RepoRequest {
+                        request_id,
+                        machine: machine.to_owned(),
+                        path: path.to_owned(),
+                        action,
+                    });
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        cx.notify();
+    }
+
+    fn register_repo(&mut self, machine: &str, path: &str, typed: bool, cx: &mut Context<Self>) {
+        if !path.starts_with('/') {
+            if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                d.error = Some("フォルダーを絶対パスで入れてください。".into());
+            }
+            cx.notify();
+            return;
+        }
+        self.repos_send(machine, path, RepoAction::Register { typed }, cx);
+    }
+
+    pub(super) fn register_typed(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[REPO_PATH], cx) {
+            return;
+        }
+        let path = self.value(REPO_PATH, cx);
+        let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            return;
+        };
+        let target = d.target.clone();
+        if !path.is_empty() {
+            self.register_repo(&target, &path, true, cx);
+        }
+    }
+
+    fn unregister_repo(&mut self, machine: &str, path: &str, cx: &mut Context<Self>) {
+        self.repos_send(machine, path, RepoAction::Unregister, cx);
+    }
+
+    pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+            return;
+        };
+        let machine = live.machines.list.iter().find(|m| can_clone(m));
+        let folder = machine
+            .and_then(|m| folder_choices(&m.folders, &[], true).into_iter().next())
+            .unwrap_or_default();
+        let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
+        for field in [CLONE_REPO, CLONE_AS] {
+            self.set_value(field, "", cx);
+        }
+        self.set_value(FOLDER, &folder, cx);
+        self.open_dialog(
+            Dialog::Clone(CloneRepo {
+                machine,
+                running: None,
+                cloned: None,
+                error: None,
+                unfinished: None,
+            }),
+            cx,
+        );
+        if self.visible_fields(cx).contains(&CLONE_REPO) {
+            window.focus(&self.focus(CLONE_REPO, cx));
+        }
+    }
+
+    fn clone_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let folder = live
+            .machines
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| folder_choices(&m.folders, &[], true).into_iter().next())
+            .unwrap_or_default();
+        if let Some(Dialog::Clone(d)) = &mut live.dialog
+            && d.running.is_none()
+        {
+            d.machine = machine.to_owned();
+            d.error = None;
+            self.set_value(FOLDER, &folder, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clone_repo(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[FOLDER, CLONE_REPO, CLONE_AS], cx) {
+            return;
+        }
+        let [parent, repo, name] = [FOLDER, CLONE_REPO, CLONE_AS].map(|i| self.value(i, cx));
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let Some(Dialog::Clone(d)) = &live.dialog else {
+            return;
+        };
+        let available = live.machines.list.iter().any(|m| m.id == d.machine && can_clone(m));
+        if d.running.is_some() || !available {
+            return;
+        }
+        let machine = d.machine.clone();
+        if let Some(problem) = clone_problem(&parent, &repo, &name) {
+            if let Some(Dialog::Clone(d)) = &mut live.dialog {
+                d.error = Some(problem.into());
+            }
+            cx.notify();
+            return;
+        }
+        let sent = self.send_command(|request_id| ClientToHub::RepoClone {
+            request_id,
+            machine,
+            parent,
+            repo,
+            name: Some(name).filter(|n| !n.is_empty()),
+        });
+        if let Some(Dialog::Clone(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            match sent {
+                Ok(request_id) => {
+                    d.running = Some((CloneStep::Clone, request_id));
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_worktree_name(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+            return;
+        };
+        let entries = worktree::worktrees(&live.machines.list);
+        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+            return;
+        };
+        self.set_value(WORKTREE_NAME, entry.name.as_deref().unwrap_or(""), cx);
+        self.open_dialog(
+            Dialog::WorktreeName(WorktreeName {
+                machine: entry.machine_id,
+                path: entry.path,
+                current: entry.name,
+                label: entry.label,
+                machine_name: entry.machine_name,
+                busy: None,
+                error: None,
+            }),
+            cx,
+        );
+        window.focus(&self.focus(WORKTREE_NAME, cx));
+    }
+
+    /// Names the worktree as written, or with `clear`, takes its name away.
+    pub(super) fn save_worktree_name(&mut self, clear: bool, cx: &mut Context<Self>) {
+        if self.composing(&[WORKTREE_NAME], cx) {
+            return;
+        }
+        let name = if clear {
+            String::new()
+        } else {
+            self.value(WORKTREE_NAME, cx)
+        };
+        let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            return;
+        };
+        if d.busy.is_some() || (!clear && name == d.current.clone().unwrap_or_default()) {
+            return;
+        }
+        let (machine, path) = (d.machine.clone(), d.path.clone());
+        let sent = self.send_command(|request_id| ClientToHub::WorktreeName {
+            request_id,
+            machine,
+            path,
+            name: Some(name).filter(|n| !n.is_empty()),
+        });
+        if let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            match sent {
+                Ok(request_id) => {
+                    d.busy = Some(request_id);
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_worktree_remove(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+            return;
+        };
+        let entries = worktree::worktrees(&live.machines.list);
+        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+            return;
+        };
+        let Some(machine) = live.machines.list.iter().find(|m| m.id == entry.machine_id) else {
+            return;
+        };
+        if remove_problem(machine, &entry).is_some() {
+            return;
+        }
+        let sessions = machine
+            .sessions
+            .iter()
+            .filter(|s| is_inside(&s.cwd, &entry.path))
+            .map(|s| {
+                (
+                    s.session_id.clone(),
+                    gasho_gpui::dashboard::session_label(s),
+                    session_dot(machine, s),
+                )
+            })
+            .collect();
+        self.open_dialog(
+            Dialog::WorktreeRemove(WorktreeRemove {
+                machine: entry.machine_id,
+                machine_name: entry.machine_name,
+                path: entry.path,
+                branch: entry.branch,
+                sessions,
+                delete_branch: true,
+                busy: None,
+                error: None,
+                changes: None,
+            }),
+            cx,
+        );
+    }
+
+    fn toggle_delete_branch(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_none()
+        {
+            d.delete_branch = !d.delete_branch;
+        }
+        cx.notify();
+    }
+
+    /// Removes the worktree; once it was kept for its changes, with `force`, dropping them.
+    fn remove_worktree(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            return;
+        };
+        if d.busy.is_some() {
+            return;
+        }
+        let (machine, path) = (d.machine.clone(), d.path.clone());
+        let branch = d.branch.clone().filter(|_| d.delete_branch);
+        let force = d.changes.is_some().then_some(true);
+        let sent = self.send_command(|request_id| ClientToHub::WorktreeRemove {
+            request_id,
+            machine,
+            path,
+            branch,
+            force,
+            pushed: None,
+        });
+        if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            match sent {
+                Ok(request_id) => {
+                    d.busy = Some(request_id);
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        cx.notify();
+    }
+
+    /// A session tab's menu: the session opens, and its header renames, forks or asks to remove it.
+    fn session_action(
+        &mut self,
+        machine: &str,
+        session_id: &str,
+        action: SessionAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_session(machine, session_id, cx);
+        match action {
+            SessionAction::Rename => {
+                self.header_open = true;
+                self.start_rename(window, cx);
+            }
+            SessionAction::Fork => self.fork(cx),
+            SessionAction::Remove => {
+                self.header_open = true;
+                self.ask_remove(cx);
+            }
+        }
+    }
+
+    /// What an answer changes in the dialog open.
+    pub(super) fn dialog_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let Some(dialog) = &mut live.dialog else {
+            return;
+        };
+        match dialog {
+            Dialog::Repos(d) => {
+                let Some(request) = d.busy.take_if(|r| r.request_id == request_id) else {
+                    return;
+                };
+                if result.ok {
+                    let notice = match request.action {
+                        RepoAction::Register { .. } => {
+                            let registered = result.path.as_deref().unwrap_or(&request.path);
+                            format!("登録しました：{registered}")
+                        }
+                        RepoAction::Unregister => format!("解除しました：{}", request.path),
+                    };
+                    d.notice = Some(with_warning(&notice, &result.warning));
+                    if matches!(request.action, RepoAction::Register { typed: true }) {
+                        self.set_value(REPO_PATH, "", cx);
+                    }
+                } else {
+                    d.error = Some(failed("できませんでした", result));
+                }
+            }
+            Dialog::Clone(d) => match d.running.take_if(|(_, r)| r == request_id) {
+                Some((CloneStep::Clone, _)) => match result.path.clone().filter(|_| result.ok) {
+                    None => d.error = Some(failed("clone できませんでした", result)),
+                    Some(path) => {
+                        d.cloned = Some(path.clone());
+                        let machine = d.machine.clone();
+                        let sent = self.send_command(|request_id| ClientToHub::RepoRegister {
+                            request_id,
+                            machine,
+                            path: path.clone(),
+                        });
+                        if let Some(Dialog::Clone(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                            match sent {
+                                Ok(request_id) => d.running = Some((CloneStep::Register, request_id)),
+                                Err(e) => {
+                                    d.unfinished = Some(("clone できましたが、登録できませんでした".into(), path, e))
+                                }
+                            }
+                        }
+                    }
+                },
+                Some((CloneStep::Register, _)) => {
+                    if result.ok {
+                        let path = result.path.clone().or(d.cloned.clone()).unwrap_or_default();
+                        live.dialog = None;
+                        self.message = Some(format!("clone して登録しました：{path}").into());
+                    } else {
+                        d.unfinished = Some((
+                            "clone できましたが、登録できませんでした".into(),
+                            d.cloned.clone().unwrap_or_default(),
+                            failed("登録できませんでした", result),
+                        ));
+                    }
+                }
+                None => return,
+            },
+            Dialog::WorktreeName(d) => {
+                if d.busy.take_if(|r| r == request_id).is_none() {
+                    return;
+                }
+                if result.ok {
+                    live.dialog = None;
+                } else {
+                    d.error = Some(failed("名前を変えられませんでした", result));
+                }
+            }
+            Dialog::WorktreeRemove(d) => {
+                if d.busy.take_if(|r| r == request_id).is_none() {
+                    return;
+                }
+                if result.ok {
+                    let (machine, path) = (d.machine.clone(), d.path.clone());
+                    let mut ended: Vec<String> = d.sessions.iter().map(|(id, _, _)| id.clone()).collect();
+                    ended.extend(result.ended.iter().cloned());
+                    live.dialog = None;
+                    let shows = match &live.route {
+                        Route::Worktree { machine: m, path: p } => *m == machine && *p == path,
+                        Route::Session { machine: m, session_id } => *m == machine && ended.contains(session_id),
+                        _ => false,
+                    };
+                    if let Some(warning) = result.warning.clone() {
+                        self.message = Some(warning.into());
+                    }
+                    if shows {
+                        self.go(Route::Home, cx);
+                    }
+                } else {
+                    d.sessions.retain(|(id, _, _)| !result.ended.contains(id));
+                    match result.changes {
+                        Some(changes) => {
+                            d.error = Some(
+                                format!(
+                                    "{}があるため、削除していません。削除すると、これらは失われます。",
+                                    changes_text(&changes)
+                                )
+                                .into(),
+                            );
+                            d.changes = Some(changes);
+                        }
+                        None => d.error = Some(failed("削除できませんでした", result)),
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+}

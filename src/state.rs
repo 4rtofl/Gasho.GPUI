@@ -137,6 +137,73 @@ pub enum ClientToHub {
     /// `max_age_ms`; the answer comes as `machine.usage`.
     #[serde(rename = "usage.get", rename_all = "camelCase")]
     UsageGet { machine: String, max_age_ms: u64 },
+    /// Makes the folder `name` inside the folder `parent`, answered with its `path`.
+    #[serde(rename = "folder.create", rename_all = "camelCase")]
+    FolderCreate {
+        request_id: String,
+        machine: String,
+        parent: String,
+        name: String,
+    },
+    /// Clones a GitHub repository ("owner/name" or its URL) into `parent` with the working server's `gh`, as the
+    /// folder `name` (by default, the repository's name), answered with its `path`.
+    #[serde(rename = "repo.clone", rename_all = "camelCase")]
+    RepoClone {
+        request_id: String,
+        machine: String,
+        parent: String,
+        repo: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
+    #[serde(rename = "repo.register", rename_all = "camelCase")]
+    RepoRegister {
+        request_id: String,
+        machine: String,
+        path: String,
+    },
+    #[serde(rename = "repo.unregister", rename_all = "camelCase")]
+    RepoUnregister {
+        request_id: String,
+        machine: String,
+        path: String,
+    },
+    /// Names a worktree for every client, or without `name` takes its name away; answered with `server.result`.
+    #[serde(rename = "worktree.name", rename_all = "camelCase")]
+    WorktreeName {
+        request_id: String,
+        machine: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Removes a worktree that is not the repository's main one, with the sessions in it. Without `force`, one with
+    /// changes is left as it is and the result says how many (`changes`). `branch` is deleted with it.
+    #[serde(rename = "worktree.remove", rename_all = "camelCase")]
+    WorktreeRemove {
+        request_id: String,
+        machine: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pushed: Option<Vec<String>>,
+    },
+    /// Ends the Claude Codes started outside Gasho that have these sessions open (`can_end`).
+    #[serde(rename = "session.end", rename_all = "camelCase")]
+    SessionEnd {
+        request_id: String,
+        machine: String,
+        session_ids: Vec<String>,
+    },
+    #[serde(rename = "notification.read")]
+    NotificationRead { ids: Vec<String> },
+    /// The last year's tokens per day, answered with `token.days`; `token.days.update` follows what changes.
+    #[serde(rename = "token.days.get")]
+    TokenDaysGet,
 }
 
 /// A file sent with an input: its name and its bytes in base64.
@@ -263,6 +330,25 @@ pub enum HubToClient {
         machine: String,
         result: CommandResult,
     },
+    /// The answer to `token.days.get`: the last year's tokens per day, by machine id. `reported`: a working server has
+    /// told its days (an older gasho-daemon does not).
+    #[serde(rename = "token.days")]
+    TokenDays {
+        #[serde(default, deserialize_with = "null_as_default")]
+        days: HashMap<String, Vec<TokenDay>>,
+        #[serde(default, deserialize_with = "null_as_default")]
+        reported: bool,
+    },
+    /// The days of a working server whose totals changed.
+    #[serde(rename = "token.days.update")]
+    TokenDaysUpdate {
+        machine: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        days: Vec<TokenDay>,
+    },
+    /// The answer to the commands gasho-hub carries out itself (`worktree.name`).
+    #[serde(rename = "server.result", rename_all = "camelCase")]
+    ServerResult { request_id: String, result: CommandResult },
     #[serde(other)]
     Unrecognized,
 }
@@ -290,6 +376,9 @@ pub struct MachineInfo {
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.
     #[serde(default, deserialize_with = "null_as_default")]
     pub repos: Vec<RegisteredRepo>,
+    /// The repositories of the folders Claude Code trusts there and of its sessions' folders, offered to register.
+    #[serde(default)]
+    pub folder_repos: Option<Vec<FolderRepo>>,
     /// The names given to its worktrees, by the worktree's top folder.
     #[serde(default, deserialize_with = "null_as_default")]
     pub worktree_names: HashMap<String, String>,
@@ -327,6 +416,16 @@ pub struct RegisteredRepo {
     /// Why its worktrees could not be read.
     #[serde(default)]
     pub error: Option<String>,
+}
+
+/// A repository a working server offers to register.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRepo {
+    pub path: String,
+    /// The main one too.
+    #[serde(default)]
+    pub worktree_count: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -488,6 +587,11 @@ pub struct MachineHookEvent {
     pub automatic: bool,
 }
 
+/// The tokens a working server's sessions started from Gasho used on a day: the day (YYYY-MM-DD, Japan Standard Time)
+/// and the tokens, as gasho-hub sends it (`[day, tokens]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TokenDay(pub String, pub u64);
+
 /// A working server's memory as a whole, in bytes.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -637,6 +741,10 @@ pub struct SessionInfo {
     pub cost_usd: Option<f64>,
     #[serde(default)]
     pub tokens: Option<TokenUsage>,
+    /// The tokens per hour over the last 48 hours, oldest first: the start of the hour (ms since the epoch) and the
+    /// tokens. Hours without use are left out.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub token_hours: Vec<(f64, TokenUsage)>,
     #[serde(default)]
     pub context: Option<ContextWindow>,
     #[serde(default)]
@@ -850,6 +958,26 @@ pub struct CommandResult {
     /// `session.skills`: what the session's Claude Code takes after "/".
     #[serde(default)]
     pub skills: Option<Vec<SkillInfo>>,
+    /// `folder.create`, `repo.clone`: the folder made (an absolute path). `repo.register`: the repository's folder.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `session.end`: the sessions whose Claude Code has ended. `worktree.remove`: the sessions it ended (also when it
+    /// then failed).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ended: Vec<String>,
+    /// `worktree.remove` without `force`: not removed because of these.
+    #[serde(default)]
+    pub changes: Option<WorktreeChanges>,
+}
+
+/// What keeps a worktree from being removed without `force`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct WorktreeChanges {
+    /// Files changed, staged or untracked.
+    pub uncommitted: u64,
+    /// Commits of its HEAD that no remote branch has.
+    pub unpushed: u64,
 }
 
 /// A skill or custom command that a session's Claude Code takes after "/".
@@ -901,6 +1029,19 @@ pub struct Machines {
     pub usage: HashMap<String, MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
+    /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`].
+    pub operations: Vec<MachineHookEvent>,
+    /// The tokens per day by machine id, once `token.days` has come.
+    pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
+    /// Whether a working server has told its days.
+    pub token_days_reported: bool,
+}
+
+/// The most operations kept, as gasho-web keeps them.
+pub const MAX_OPERATIONS: usize = 2000;
+
+fn is_operation(event: &MachineHookEvent) -> bool {
+    event.event.starts_with("Gasho:")
 }
 
 impl Machines {
@@ -909,6 +1050,8 @@ impl Machines {
             HubToClient::Snapshot {
                 machines,
                 notifications,
+                events,
+                operations,
                 memory,
                 usage,
                 server,
@@ -925,12 +1068,23 @@ impl Machines {
                 self.usage = usage.clone();
                 self.server = server.as_deref().cloned();
                 self.latest = latest.as_deref().cloned();
+                // An older gasho-hub tells its operations among the events.
+                let operations = if operations.is_empty() {
+                    events.iter().filter(|e| is_operation(e)).cloned().collect()
+                } else {
+                    operations.clone()
+                };
+                self.operations = operations;
+                self.trim_operations();
             }
             HubToClient::Machine { machine } => self.upsert(machine),
             HubToClient::MachineRemoved { id } => {
                 self.list.retain(|m| m.id != *id);
                 self.memory.remove(id);
                 self.usage.remove(id);
+                if let Some(days) = &mut self.token_days {
+                    days.remove(id);
+                }
             }
             HubToClient::MachineMemory { machine, memory } => match memory {
                 Some(memory) => _ = self.memory.insert(machine.clone(), memory.clone()),
@@ -955,13 +1109,42 @@ impl Machines {
             }
             HubToClient::Server { server } => self.server = Some(server.clone()),
             HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
-            HubToClient::Event { .. }
-            | HubToClient::Pong
+            HubToClient::Event { event } => {
+                if is_operation(event) {
+                    self.operations.push(event.clone());
+                    self.trim_operations();
+                }
+            }
+            HubToClient::TokenDays { days, reported } => {
+                self.token_days = Some(days.clone());
+                self.token_days_reported = *reported;
+            }
+            // Only once the whole year has come: the changed days alone would read as all there is.
+            HubToClient::TokenDaysUpdate { machine, days } => {
+                if let Some(known) = &mut self.token_days {
+                    let mine = known.entry(machine.clone()).or_default();
+                    for day in days {
+                        match mine.iter_mut().find(|d| d.0 == day.0) {
+                            Some(d) => d.1 = day.1,
+                            None => mine.push(day.clone()),
+                        }
+                    }
+                    mine.sort_by(|a, b| a.0.cmp(&b.0));
+                    self.token_days_reported = true;
+                }
+            }
+            HubToClient::Pong
             | HubToClient::TranscriptPage { .. }
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
+            | HubToClient::ServerResult { .. }
             | HubToClient::Unrecognized => {}
         }
+    }
+
+    fn trim_operations(&mut self) {
+        let over = self.operations.len().saturating_sub(MAX_OPERATIONS);
+        self.operations.drain(..over);
     }
 
     /// The notifications not read yet.

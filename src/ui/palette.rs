@@ -1,7 +1,7 @@
 //! The command palette (Ctrl+K / ⌘K), as gasho-web's `command-palette.tsx`: a search box over the pages, the
 //! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it.
 
-use gpui::{Context, Entity, MouseButton, ScrollHandle, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Entity, MouseButton, ScrollHandle, SharedString, deferred, div, prelude::*, px, rgb, rgba};
 
 use super::icons::icon;
 use super::input::TextInput;
@@ -65,7 +65,7 @@ pub fn render(
                 .cursor_pointer()
                 .when(row == active, |b| b.bg(rgb(SURFACE_RAISED)))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_palette_row(row, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.run_palette_row(row, window, cx)))
                 .child(
                     div()
                         .size(px(20.))
@@ -175,19 +175,22 @@ pub fn render(
                         .child("開く・閉じる"),
                 ),
         );
-    div()
-        .id("palette-overlay")
-        .occlude()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .justify_center()
-        .items_start()
-        .bg(rgba(0x00000080))
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_palette(cx)))
-        .child(card)
+    deferred(
+        div()
+            .id("palette-overlay")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_start()
+            .bg(rgba(0x00000080))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_palette(cx)))
+            .child(card),
+    )
+    .with_priority(4)
 }
 
 fn keycap(label: SharedString) -> impl IntoElement {
