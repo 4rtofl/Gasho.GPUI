@@ -1,5 +1,7 @@
 //! Messages sent from here that the conversation does not show yet, as gasho-web's `lib/pending.ts` tells when it does.
 
+use std::collections::HashSet;
+
 use crate::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
 
 /// The first characters of a message, spaces aside, that its entry in the conversation must hold.
@@ -20,13 +22,20 @@ fn entry_text(entry: &TranscriptEntry) -> String {
         .collect()
 }
 
+/// Position in the transcript after which a pending message is expected to appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingAfter {
+    /// Sent once the transcript had loaded: must match at or after this absolute entry index.
+    Loaded(u64),
+    /// Sent before the first `TranscriptPage` arrived, when this many pre-load appends were already buffered.
+    PreLoad(usize),
+}
+
 /// A pending message reference used for ordered one-to-one transcript matching.
-/// `after: None` means the session's initial transcript page had not loaded when this message was sent, so it will not
-/// be matched against historical entries until its baseline index is established.
 pub struct PendingRef<'a> {
     pub text: &'a str,
     pub files: &'a [String],
-    pub after: Option<u64>,
+    pub after: PendingAfter,
 }
 
 /// Sanitizes a filename the same way gasho-daemon (`safeFileName`) and gasho-web (`savedName`) do.
@@ -115,20 +124,93 @@ fn entry_matches(text: &str, files: &[String], entry: &TranscriptEntry) -> bool 
     }
 }
 
-/// Matches a sequence of pending messages (oldest first) one-to-one against transcript entries starting at or after
-/// `*matched_until`, advancing `*matched_until` past each consumed absolute entry index so repeated calls never reuse
-/// an already-matched transcript entry for a subsequent pending message.
+/// Computes the absolute transcript index (`PendingAfter::Loaded`) for a pending message that was sent while the
+/// transcript was not yet loaded (with `pre_load_len` entries already buffered) once the first `TranscriptPage`
+/// (`page_entries`) has been applied to produce `loaded_entries` starting at `start`.
+///
+/// Entries appended before send (`pre_load[..pre_load_len]`) and historical page entries are skipped; entries appended
+/// after send (`pre_load[pre_load_len..]`) remain eligible whether they were appended after the page or deduplicated
+/// into it by UUID.
+pub fn resolve_pre_load_after(
+    pre_load_len: usize,
+    pre_load: &[TranscriptEntry],
+    page_entries: &[TranscriptEntry],
+    loaded_entries: &[TranscriptEntry],
+    start: u64,
+) -> u64 {
+    let k = pre_load_len.min(pre_load.len());
+    let after_send = &pre_load[k..];
+    if after_send.is_empty() {
+        return start + loaded_entries.len() as u64;
+    }
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut page_dedup_len = 0usize;
+    for e in page_entries {
+        if e.uuid.is_empty() || seen.insert(e.uuid.as_str()) {
+            page_dedup_len += 1;
+        }
+    }
+    let mut before_k_appended = 0usize;
+    for e in &pre_load[..k] {
+        if e.uuid.is_empty() || seen.insert(e.uuid.as_str()) {
+            before_k_appended += 1;
+        }
+    }
+    let tail_start = page_dedup_len + before_k_appended;
+    let mut earliest: Option<usize> = None;
+    for e in after_send {
+        if e.uuid.is_empty() || seen.insert(e.uuid.as_str()) {
+            earliest = Some(earliest.map_or(tail_start, |cur| cur.min(tail_start)));
+        } else if let Some(pos) = loaded_entries.iter().position(|le| le.uuid == e.uuid) {
+            earliest = Some(earliest.map_or(pos, |cur| cur.min(pos)));
+        }
+    }
+    start + earliest.unwrap_or(loaded_entries.len()) as u64
+}
+
+/// Matches a sequence of pending messages (oldest first) one-to-one against transcript entries:
+/// - When `loaded == true`, matches `PendingAfter::Loaded(after)` starting at `after.max(*matched_until)` and advances
+///   `*matched_until` past each consumed absolute entry index.
+/// - When `loaded == false`, matches `PendingAfter::PreLoad(k)` against pre-load appended entries starting at
+///   `k.max(*pre_load_cursor)` and advances `*pre_load_cursor` without touching `*matched_until`.
 pub fn match_recorded_from(
     pending: &[PendingRef<'_>],
     entries: &[TranscriptEntry],
     start: u64,
+    loaded: bool,
     matched_until: &mut u64,
+    pre_load_cursor: &mut usize,
 ) -> Vec<bool> {
+    if !loaded {
+        let mut cursor = *pre_load_cursor;
+        let out: Vec<bool> = pending
+            .iter()
+            .map(|p| {
+                let PendingAfter::PreLoad(k) = p.after else {
+                    return false;
+                };
+                let from = k.max(cursor);
+                for (i, e) in entries.iter().enumerate().skip(from) {
+                    if e.is_sidechain {
+                        continue;
+                    }
+                    if entry_matches(p.text, p.files, e) {
+                        cursor = i + 1;
+                        return true;
+                    }
+                }
+                false
+            })
+            .collect();
+        *pre_load_cursor = (*pre_load_cursor).max(cursor);
+        return out;
+    }
+
     let mut abs_cursor = *matched_until;
     let out: Vec<bool> = pending
         .iter()
         .map(|p| {
-            let Some(after) = p.after else {
+            let PendingAfter::Loaded(after) = p.after else {
                 return false;
             };
             let abs_from = after.max(abs_cursor);
@@ -149,10 +231,11 @@ pub fn match_recorded_from(
     out
 }
 
-/// Convenience wrapper over [`match_recorded_from`] with a fresh watermark at `0`.
+/// Convenience wrapper over [`match_recorded_from`] for loaded transcripts with a fresh watermark at `0`.
 pub fn match_recorded(pending: &[PendingRef<'_>], entries: &[TranscriptEntry], start: u64) -> Vec<bool> {
     let mut watermark = 0;
-    match_recorded_from(pending, entries, start, &mut watermark)
+    let mut pre_cursor = 0;
+    match_recorded_from(pending, entries, start, true, &mut watermark, &mut pre_cursor)
 }
 
 /// Whether the conversation shows the message `text`: an entry recorded after the `after` entries it had when the

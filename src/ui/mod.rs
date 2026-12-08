@@ -366,9 +366,8 @@ pub struct Pending {
     files: Vec<String>,
     state: PendingState,
     request_id: String,
-    /// How many entries the conversation had when it was sent (`None` if the transcript had not loaded yet, so
-    /// historical entries from the first page cannot clear it before the baseline is established).
-    after: Option<u64>,
+    /// Position in the transcript after which this message is expected to appear.
+    after: pending::PendingAfter,
     /// Typed into the session while it worked: stays shown until the session stops working or records it.
     while_working: bool,
     /// When it was typed into the session: a text Claude Code records otherwise (a slash command that only changes the
@@ -379,9 +378,14 @@ pub struct Pending {
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
 const SENT_GRACE: Duration = Duration::from_secs(20);
 
-/// Drops the messages the conversation now shows (matched one-to-one in send order starting from `*matched_until`),
-/// advancing `*matched_until` past consumed entries so repeated calls never reuse an already-matched transcript entry.
-fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript, matched_until: &mut u64) {
+/// Drops the messages the conversation now shows (matched one-to-one in send order starting from `*matched_until` or
+/// `*pre_load_cursor`), advancing the cursor past consumed entries so repeated calls never reuse an already-matched entry.
+fn settle_pending_list(
+    pending: &mut Vec<Pending>,
+    transcript: &Transcript,
+    matched_until: &mut u64,
+    pre_load_cursor: &mut usize,
+) {
     let refs: Vec<pending::PendingRef<'_>> = pending
         .iter()
         .map(|p| pending::PendingRef {
@@ -390,7 +394,14 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript, matc
             after: p.after,
         })
         .collect();
-    let matched = pending::match_recorded_from(&refs, &transcript.entries, transcript.start, matched_until);
+    let matched = pending::match_recorded_from(
+        &refs,
+        &transcript.entries,
+        transcript.start,
+        transcript.loaded,
+        matched_until,
+        pre_load_cursor,
+    );
     let mut idx = 0;
     pending.retain(|p| {
         let is_recorded = matched.get(idx).copied().unwrap_or(false);
@@ -443,6 +454,8 @@ struct Detail {
     attachment_thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     /// Active attachment pick/read operation id on this view (serializes attachment reads and guards against stale completions).
     attaching: Option<u64>,
+    /// Pre-load append entries already consumed by pending messages before the first `TranscriptPage` arrives.
+    pre_load_cursor: usize,
     /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
     answering: Vec<(String, String)>,
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
@@ -520,6 +533,7 @@ impl Detail {
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
             attaching: None,
+            pre_load_cursor: 0,
             answering: vec![],
             forms: vec![],
             interrupting: None,
@@ -1354,26 +1368,43 @@ impl Root {
                     tab_launched = Some((machine, cwd, result.clone()));
                 }
                 let resent = live.resent_images(&message);
-                let was_loaded = live.detail.as_ref().is_some_and(|d| d.transcript.loaded);
+                let pre_load_snapshot = match (&live.detail, &message) {
+                    (
+                        Some(d),
+                        HubToClient::TranscriptPage {
+                            machine,
+                            session_id,
+                            entries,
+                            error: None,
+                            ..
+                        },
+                    ) if !d.transcript.loaded && d.transcript.is_for(machine, session_id) => {
+                        Some((d.transcript.entries.clone(), entries.clone()))
+                    }
+                    _ => None,
+                };
                 let transcript_changed = live.message_for_detail(message);
-                let baseline_loaded = (!was_loaded)
-                    .then(|| {
-                        live.detail.as_ref().filter(|d| d.transcript.loaded).map(|d| {
-                            (
-                                (d.transcript.machine.clone(), d.transcript.session_id.clone()),
-                                d.transcript.start + d.transcript.entries.len() as u64,
-                            )
-                        })
+                let resolved_page = pre_load_snapshot.and_then(|(pre_load, page_entries)| {
+                    live.detail.as_ref().filter(|d| d.transcript.loaded).map(|d| {
+                        (
+                            (d.transcript.machine.clone(), d.transcript.session_id.clone()),
+                            pre_load,
+                            page_entries,
+                            d.transcript.entries.clone(),
+                            d.transcript.start,
+                        )
                     })
-                    .flatten();
+                });
                 live.follow_open_session();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
-                if let Some((key, baseline)) = baseline_loaded
+                if let Some((key, pre_load, page_entries, loaded_entries, start)) = resolved_page
                     && let Some(list) = self.pending_inputs.get_mut(&key)
                 {
                     for p in list.iter_mut() {
-                        if p.after.is_none() {
-                            p.after = Some(baseline);
+                        if let pending::PendingAfter::PreLoad(k) = p.after {
+                            let resolved =
+                                pending::resolve_pre_load_after(k, &pre_load, &page_entries, &loaded_entries, start);
+                            p.after = pending::PendingAfter::Loaded(resolved);
                         }
                     }
                 }
@@ -1877,10 +1908,11 @@ impl Root {
         let file_names = detail.attachments.names();
         let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
-        let after = detail
-            .transcript
-            .loaded
-            .then(|| detail.transcript.start + detail.transcript.entries.len() as u64);
+        let after = if detail.transcript.loaded {
+            pending::PendingAfter::Loaded(detail.transcript.start + detail.transcript.entries.len() as u64)
+        } else {
+            pending::PendingAfter::PreLoad(detail.transcript.entries.len())
+        };
         let message = ClientToHub::SessionInput {
             request_id: request_id.clone(),
             machine: key.0.clone(),
@@ -1941,20 +1973,26 @@ impl Root {
     }
 
     fn settle_open_pending(&mut self) {
-        let Some((key, transcript)) = self.detail_ref().map(|d| {
+        let Some((key, transcript, mut pre_load_cursor)) = self.detail_ref().map(|d| {
             (
                 (d.transcript.machine.clone(), d.transcript.session_id.clone()),
                 d.transcript.clone(),
+                d.pre_load_cursor,
             )
         }) else {
             return;
         };
         if let Some(list) = self.pending_inputs.get_mut(&key) {
             let cursor = self.pending_cursor.entry(key.clone()).or_insert(0);
-            settle_pending_list(list, &transcript, cursor);
+            settle_pending_list(list, &transcript, cursor, &mut pre_load_cursor);
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
+        }
+        if let Some(detail) = self.detail_mut()
+            && detail.transcript.is_for(&key.0, &key.1)
+        {
+            detail.pre_load_cursor = pre_load_cursor;
         }
     }
 
@@ -2085,17 +2123,20 @@ impl Root {
                     (
                         (d.transcript.machine.clone(), d.transcript.session_id.clone()),
                         d.transcript.clone(),
+                        d.pre_load_cursor,
                     )
                 });
                 let keys: Vec<(String, String)> = this.pending_inputs.keys().cloned().collect();
+                let mut updated_pre_cursor = None;
                 for key in keys {
                     if let Some(list) = this.pending_inputs.get_mut(&key) {
                         let before = list.len();
-                        if let Some((ref open_key, ref transcript)) = open_transcript
+                        if let Some((ref open_key, ref transcript, mut pre_cursor)) = open_transcript
                             && *open_key == key
                         {
                             let cursor = this.pending_cursor.entry(key.clone()).or_insert(0);
-                            settle_pending_list(list, transcript, cursor);
+                            settle_pending_list(list, transcript, cursor, &mut pre_cursor);
+                            updated_pre_cursor = Some((key.clone(), pre_cursor));
                         } else {
                             list.retain(|p| p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE));
                         }
@@ -2106,6 +2147,12 @@ impl Root {
                             this.pending_inputs.remove(&key);
                         }
                     }
+                }
+                if let Some((key, pre_cursor)) = updated_pre_cursor
+                    && let Some(detail) = this.detail_mut()
+                    && detail.transcript.is_for(&key.0, &key.1)
+                {
+                    detail.pre_load_cursor = pre_cursor;
                 }
                 if changed {
                     cx.notify();

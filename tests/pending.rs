@@ -1,5 +1,8 @@
-use gasho_gpui::pending::{PendingRef, match_recorded, match_recorded_from, recorded, recorded_with_files, saved_name};
-use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+use gasho_gpui::pending::{
+    PendingAfter, PendingRef, match_recorded, match_recorded_from, recorded, recorded_with_files,
+    resolve_pre_load_after, saved_name,
+};
+use gasho_gpui::state::{Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole};
 
 fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
     TranscriptEntry {
@@ -93,12 +96,12 @@ fn match_recorded_tracks_multiple_attachment_messages_one_to_one() {
         PendingRef {
             text: "",
             files: &f_a,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
         PendingRef {
             text: "",
             files: &f_b,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
     ];
 
@@ -129,12 +132,12 @@ fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entr
         PendingRef {
             text: "見て",
             files: &f_a,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
         PendingRef {
             text: "見て",
             files: &f_b,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
     ];
     let entries = vec![text(
@@ -148,12 +151,12 @@ fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entr
         PendingRef {
             text: "",
             files: &f_a,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
         PendingRef {
             text: "",
             files: &f_a,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
     ];
     let one_entry = vec![text(
@@ -177,60 +180,28 @@ fn saved_name_matches_daemon_sanitization() {
     assert_eq!(saved_name("n\u{030C}.txt"), "ň.txt");
     assert_eq!(saved_name("a\u{0302}\u{0301}.txt"), "ấ.txt");
     assert_eq!(saved_name("\u{1112}\u{1161}\u{11AB}.txt"), "한.txt");
+    assert_eq!(saved_name("\u{212A}.txt"), "K.txt");
+    assert_eq!(saved_name("\u{212B}.txt"), "Å.txt");
     assert_eq!(saved_name("..."), "file");
 }
 
 #[test]
 fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_nfd() {
     let nfd = vec!["か\u{3099}.txt".to_owned()];
-    let caron = vec!["n\u{030C}.txt".to_owned()];
     let mut cursor = 0u64;
-
-    // Messages sent before the initial transcript page loads (`after: None`) never match historical entries.
-    let before_load = vec![PendingRef {
-        text: "",
-        files: &caron,
-        after: None,
-    }];
-    let hist = vec![text(
-        TranscriptRole::User,
-        "@/home/me/.local/share/gasho/attachments/s1/20261112T130000-1-ň.txt",
-    )];
-    assert_eq!(match_recorded_from(&before_load, &hist, 0, &mut cursor), vec![false]);
-    assert_eq!(cursor, 0);
-
-    // Once the baseline is established (`after: Some(1)`), historical entry 0 is skipped and new entry 1 matches.
-    let after_baseline = vec![PendingRef {
-        text: "",
-        files: &caron,
-        after: Some(1),
-    }];
-    assert_eq!(match_recorded_from(&after_baseline, &hist, 0, &mut cursor), vec![false]);
-    let with_new = vec![
-        hist[0].clone(),
-        text(
-            TranscriptRole::User,
-            "@/home/me/.local/share/gasho/attachments/s1/20261112T130500-1-ň.txt",
-        ),
-    ];
-    assert_eq!(
-        match_recorded_from(&after_baseline, &with_new, 0, &mut cursor),
-        vec![true]
-    );
-    assert_eq!(cursor, 2);
+    let mut pre_cursor = 0usize;
 
     // Two identical NFD attachment sends with the same `after`.
-    cursor = 0;
     let both = vec![
         PendingRef {
             text: "",
             files: &nfd,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
         PendingRef {
             text: "",
             files: &nfd,
-            after: Some(0),
+            after: PendingAfter::Loaded(0),
         },
     ];
     let first_entry = vec![text(
@@ -238,7 +209,7 @@ fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_n
         "@/home/me/.local/share/gasho/attachments/s1/20261112T130512-1-が.txt",
     )];
     assert_eq!(
-        match_recorded_from(&both, &first_entry, 0, &mut cursor),
+        match_recorded_from(&both, &first_entry, 0, true, &mut cursor, &mut pre_cursor),
         vec![true, false]
     );
     assert_eq!(cursor, 1);
@@ -247,10 +218,10 @@ fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_n
     let remaining = vec![PendingRef {
         text: "",
         files: &nfd,
-        after: Some(0),
+        after: PendingAfter::Loaded(0),
     }];
     assert_eq!(
-        match_recorded_from(&remaining, &first_entry, 0, &mut cursor),
+        match_recorded_from(&remaining, &first_entry, 0, true, &mut cursor, &mut pre_cursor),
         vec![false]
     );
     assert_eq!(cursor, 1);
@@ -267,8 +238,89 @@ fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_n
         ),
     ];
     assert_eq!(
-        match_recorded_from(&remaining, &two_entries, 0, &mut cursor),
+        match_recorded_from(&remaining, &two_entries, 0, true, &mut cursor, &mut pre_cursor),
         vec![true]
     );
     assert_eq!(cursor, 2);
+}
+
+#[test]
+fn pre_load_send_handles_append_before_first_page_without_matching_history() {
+    let kelvin = vec!["\u{212A}.txt".to_owned()];
+
+    // Case 1: Send while `!loaded` -> `TranscriptPage` arrives with an older identical entry -> must NOT match.
+    let mut t1 = Transcript::new("m1", "s1");
+    let pre1 = t1.entries.clone();
+    let page1 = vec![TranscriptEntry {
+        uuid: "old-1".into(),
+        ..text(
+            TranscriptRole::User,
+            "@/home/me/.local/share/gasho/attachments/s1/20261112T120000-1-K.txt",
+        )
+    }];
+    t1.apply_page("m1", "s1", &page1, 0, 1, None, false);
+    let after1 = resolve_pre_load_after(0, &pre1, &page1, &t1.entries, t1.start);
+    assert_eq!(after1, 1);
+    let mut cursor = 0u64;
+    let mut pre_cursor = 0usize;
+    let p1 = vec![PendingRef {
+        text: "",
+        files: &kelvin,
+        after: PendingAfter::Loaded(after1),
+    }];
+    assert_eq!(
+        match_recorded_from(&p1, &t1.entries, t1.start, t1.loaded, &mut cursor, &mut pre_cursor),
+        vec![false]
+    );
+
+    // Case 2: Send while `!loaded` -> `TranscriptAppend` arrives BEFORE `TranscriptPage` -> `TranscriptPage` arrives
+    // containing historical identical entry (not yet including the new append) -> newly appended entry MUST match!
+    let mut t2 = Transcript::new("m1", "s1");
+    let new_entry = TranscriptEntry {
+        uuid: "new-2".into(),
+        ..text(
+            TranscriptRole::User,
+            "@/home/me/.local/share/gasho/attachments/s1/20261112T130500-1-K.txt",
+        )
+    };
+    t2.apply_append("m1", "s1", std::slice::from_ref(&new_entry));
+    let pre2 = t2.entries.clone();
+    t2.apply_page("m1", "s1", &page1, 0, 1, None, false);
+    assert_eq!(t2.entries.len(), 2);
+    let after2 = resolve_pre_load_after(0, &pre2, &page1, &t2.entries, t2.start);
+    assert_eq!(after2, 1);
+    let mut cursor2 = 0u64;
+    let mut pre_cursor2 = 0usize;
+    let p2 = vec![PendingRef {
+        text: "",
+        files: &kelvin,
+        after: PendingAfter::Loaded(after2),
+    }];
+    assert_eq!(
+        match_recorded_from(&p2, &t2.entries, t2.start, t2.loaded, &mut cursor2, &mut pre_cursor2),
+        vec![true]
+    );
+    assert_eq!(cursor2, 2);
+
+    // Case 3: Same as Case 2, except `TranscriptPage` already includes `new-2` (deduplicated by UUID) -> MUST match!
+    let mut t3 = Transcript::new("m1", "s1");
+    t3.apply_append("m1", "s1", std::slice::from_ref(&new_entry));
+    let pre3 = t3.entries.clone();
+    let page3 = vec![page1[0].clone(), new_entry];
+    t3.apply_page("m1", "s1", &page3, 0, 2, None, false);
+    assert_eq!(t3.entries.len(), 2);
+    let after3 = resolve_pre_load_after(0, &pre3, &page3, &t3.entries, t3.start);
+    assert_eq!(after3, 1);
+    let mut cursor3 = 0u64;
+    let mut pre_cursor3 = 0usize;
+    let p3 = vec![PendingRef {
+        text: "",
+        files: &kelvin,
+        after: PendingAfter::Loaded(after3),
+    }];
+    assert_eq!(
+        match_recorded_from(&p3, &t3.entries, t3.start, t3.loaded, &mut cursor3, &mut pre_cursor3),
+        vec![true]
+    );
+    assert_eq!(cursor3, 2);
 }
