@@ -606,3 +606,60 @@ fn download_media_preserves_existing_file_when_transfer_aborts() {
     assert_eq!(entries, vec![std::ffi::OsString::from("existing.bin")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn download_media_times_out_stalled_body_and_preserves_existing_file() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_srv = Arc::clone(&release);
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = stream.read(&mut buf);
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000\r\n\r\npartial",
+        );
+        let _ = stream.flush();
+        // Hold the socket open without sending the rest of the body until the test finishes.
+        let (lock, cvar) = &*release_srv;
+        let mut done = lock.lock().unwrap();
+        while !*done {
+            let (guard, timeout) = cvar.wait_timeout(done, Duration::from_secs(5)).unwrap();
+            done = guard;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!("gasho-gpui-download-stall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dest = dir.join("existing.bin");
+    std::fs::write(&dest, b"keep-me").unwrap();
+
+    let url = format!("http://{addr}");
+    let agent = hub::download_agent_with_body_timeout(Duration::from_millis(120), Duration::from_millis(300));
+    let err = hub::download_media(&agent, &url, &device(), "m1", "s1", "/work/existing.bin", &dest).unwrap_err();
+
+    let (lock, cvar) = &*release;
+    *lock.lock().unwrap() = true;
+    cvar.notify_all();
+    handle.join().unwrap();
+
+    assert!(matches!(err, Error::Other(_)), "{err:?}");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"keep-me");
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from("existing.bin")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

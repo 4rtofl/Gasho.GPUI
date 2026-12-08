@@ -113,12 +113,20 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts and bounds stalled body reads without cutting
+/// off legitimate slow transfers at 15s.
 pub fn download_agent() -> ureq::Agent {
+    download_agent_with_body_timeout(Duration::from_secs(30), Duration::from_secs(600))
+}
+
+/// Like [`download_agent`], with explicit per-read and total body receive timeouts (also used by tests).
+pub fn download_agent_with_body_timeout(per_read: Duration, recv_body: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(per_read))
+        .timeout_recv_body(Some(recv_body))
         .timeout_global(None)
         .build()
         .into()

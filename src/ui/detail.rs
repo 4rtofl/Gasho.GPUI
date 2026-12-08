@@ -30,6 +30,7 @@ pub struct View<'a> {
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub sending: bool,
+    pub saving_file: Option<&'a str>,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -81,7 +82,14 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(render_transcript(detail, view.pending, online, scale, cx))
+                .child(render_transcript(
+                    detail,
+                    view.pending,
+                    view.saving_file,
+                    online,
+                    scale,
+                    cx,
+                ))
                 .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
         )
         .when_some(open, |b, (machine, session)| {
@@ -100,6 +108,7 @@ fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
 fn render_transcript(
     detail: &Detail,
     pending: &[Pending],
+    saving_file: Option<&str>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -188,6 +197,7 @@ fn render_transcript(
                         transcript.start,
                         now,
                         detail,
+                        saving_file,
                         online,
                         scale,
                         cx,
@@ -240,6 +250,7 @@ fn render_item(
     start: u64,
     now: f64,
     detail: &Detail,
+    saving_file: Option<&str>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -252,9 +263,16 @@ fn render_item(
             tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
         }
         Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, online, scale, cx).into_any_element()
-            }
+            TranscriptBlock::ToolUse { sent: Some(sent), .. } => render_sent(
+                &fold_key(number, at.block),
+                sent,
+                detail,
+                saving_file,
+                online,
+                scale,
+                cx,
+            )
+            .into_any_element(),
             _ => div().into_any_element(),
         },
         Item::OrphanResult(at) => match &entries[at.entry].blocks[at.block] {
@@ -1030,6 +1048,7 @@ fn render_sent(
     key: &str,
     sent: &SentFiles,
     detail: &Detail,
+    saving_file: Option<&str>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -1125,11 +1144,8 @@ fn render_sent(
                             SentFileKind::Video => "film",
                             SentFileKind::File => "file-text",
                         };
-                        let saving = detail
-                            .saving_file
-                            .as_ref()
-                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
-                        let can_save = online && detail.saving_file.is_none();
+                        let saving = saving_file == Some(file.path.as_str());
+                        let can_save = online && saving_file.is_none();
                         file_chip(
                             &format!("{key}-file-{i}"),
                             kind_icon,
@@ -1298,7 +1314,13 @@ fn render_image(
 }
 
 /// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
-pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_viewer(
+    detail: &Detail,
+    viewer: &Viewer,
+    online: bool,
+    saving: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let image = match detail.media.get(&path) {
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
@@ -1352,7 +1374,6 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 })
                 .when(!path.is_empty() && online, |b| {
                     let save_path = path.clone();
-                    let saving = detail.saving_file.is_some();
                     b.child(
                         round("viewer-download", "download")
                             .when(saving, |b| b.opacity(0.5))

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use crate::model;
@@ -92,11 +93,13 @@ pub struct AddOutcome {
     pub error: Option<String>,
 }
 
+/// Monotonic attachment id shared across queues so recreated drafts can never collide with an in-flight send.
+static NEXT_ATTACHMENT_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Attachment list held by the composer (and preserved across session switches in drafts).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttachmentQueue {
     items: Vec<QueuedFile>,
-    next_id: u64,
 }
 
 impl AttachmentQueue {
@@ -194,8 +197,7 @@ impl AttachmentQueue {
                 problems.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
                 continue;
             }
-            self.next_id += 1;
-            let id = self.next_id;
+            let id = NEXT_ATTACHMENT_ID.fetch_add(1, Ordering::Relaxed);
             self.items.push(QueuedFile {
                 id,
                 name: file.name,
@@ -244,6 +246,11 @@ pub fn summarize_problems(problems: &[String]) -> Option<String> {
 
 /// Reads a local regular file from disk for attachment, capping bytes read to `MAX_FILE_BYTES + 1`.
 pub fn read_local_file(path: &Path) -> Result<IncomingFile, String> {
+    read_local_file_with_limit(path, MAX_FILE_BYTES)
+}
+
+/// Reads a local regular file from disk, refusing to buffer more than `max_bytes.min(MAX_FILE_BYTES) + 1` bytes.
+pub fn read_local_file_with_limit(path: &Path, max_bytes: usize) -> Result<IncomingFile, String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -257,16 +264,24 @@ pub fn read_local_file(path: &Path) -> Result<IncomingFile, String> {
         return Err(format!("{name} は通常のファイルではないため添付できません"));
     }
     let max_mb = MAX_FILE_BYTES / (1024 * 1024);
+    let total_mb = MAX_TOTAL_BYTES / (1024 * 1024);
     if meta.len() > MAX_FILE_BYTES as u64 {
         return Err(format!("{name} は {max_mb} MB を超えています"));
     }
+    let cap = max_bytes.min(MAX_FILE_BYTES);
+    if meta.len() > cap as u64 {
+        return Err(format!("添付できるのは、合わせて {total_mb} MB までです"));
+    }
     let file = File::open(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
-    let mut bytes = Vec::with_capacity(meta.len().min(MAX_FILE_BYTES as u64) as usize);
-    file.take(MAX_FILE_BYTES as u64 + 1)
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(cap));
+    file.take(cap as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{name} を読めませんでした: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!("{name} は {max_mb} MB を超えています"));
+    }
+    if bytes.len() > cap {
+        return Err(format!("添付できるのは、合わせて {total_mb} MB までです"));
     }
     let modified_ms = meta
         .modified()
@@ -344,11 +359,12 @@ pub fn read_local_batch(
             errors.push(format!("添付できるファイルは {MAX_FILES} 個までです"));
             continue;
         }
-        if total_bytes.saturating_add(meta.len() as usize) > MAX_TOTAL_BYTES {
+        let remaining = MAX_TOTAL_BYTES.saturating_sub(total_bytes);
+        if meta.len() > remaining as u64 {
             errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
             continue;
         }
-        match read_local_file(path) {
+        match read_local_file_with_limit(path, remaining) {
             Ok(file) => {
                 if total_bytes.saturating_add(file.bytes.len()) > MAX_TOTAL_BYTES {
                     errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));

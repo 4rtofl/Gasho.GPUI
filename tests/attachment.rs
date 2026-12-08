@@ -4,7 +4,7 @@ use gasho_gpui::attachment::{
     AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_THUMBNAIL_BYTES, MAX_TOTAL_BYTES,
     THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp, empty_shell_input,
     format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of, read_local_batch, read_local_file,
-    remote_file_name, should_decode_thumbnail, summarize_problems, validate_send,
+    read_local_file_with_limit, remote_file_name, should_decode_thumbnail, summarize_problems, validate_send,
 };
 use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
@@ -421,4 +421,30 @@ fn thumbnail_bounds_and_bmp_downsampling() {
     let bmp = downsample_bgra_to_bmp(&bgra, 300, 150, THUMBNAIL_EDGE_PX, 0x222222).unwrap();
     assert_eq!(image_dimensions(Some("image/bmp"), &bmp), Some((96, 48)));
     assert!(should_decode_thumbnail(Some("image/bmp"), &bmp));
+}
+
+#[test]
+fn attachment_ids_are_unique_across_recreated_queues() {
+    let mut q1 = AttachmentQueue::default();
+    let out1 = q1.add_incoming(vec![mk_nodedup("a.txt", b"1".to_vec())], vec![], false);
+    drop(q1);
+    let mut q2 = AttachmentQueue::default();
+    let out2 = q2.add_incoming(vec![mk_nodedup("b.txt", b"2".to_vec())], vec![], false);
+    assert_ne!(out1.added_ids[0], out2.added_ids[0]);
+}
+
+#[test]
+fn read_local_file_with_limit_caps_remaining_budget() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("gasho-gpui-limit-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("note.txt");
+    std::fs::write(&file, vec![b'a'; 100]).unwrap();
+
+    let err = read_local_file_with_limit(&file, 50).unwrap_err();
+    assert!(err.contains("10 MB まで"), "{err}");
+    let ok = read_local_file_with_limit(&file, 100).unwrap();
+    assert_eq!(ok.bytes.len(), 100);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

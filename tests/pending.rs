@@ -1,4 +1,4 @@
-use gasho_gpui::pending::{PendingRef, match_recorded, recorded, recorded_with_files, saved_name};
+use gasho_gpui::pending::{PendingRef, match_recorded, match_recorded_from, recorded, recorded_with_files, saved_name};
 use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
 
 fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
@@ -172,5 +172,65 @@ fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entr
 fn saved_name_matches_daemon_sanitization() {
     assert_eq!(saved_name("dir/my photo (1).png"), "my_photo_1_.png");
     assert_eq!(saved_name("日本語.pdf"), "日本語.pdf");
+    assert_eq!(saved_name("か\u{3099}.txt"), "が.txt");
+    assert_eq!(saved_name("は\u{309A}ん.png"), "ぱん.png");
     assert_eq!(saved_name("..."), "file");
+}
+
+#[test]
+fn match_recorded_from_advances_watermark_across_incremental_calls_and_handles_nfd() {
+    let nfd = vec!["か\u{3099}.txt".to_owned()];
+    let mut cursor = 0u64;
+
+    // Two identical NFD attachment sends with the same `after`.
+    let both = vec![
+        PendingRef {
+            text: "",
+            files: &nfd,
+            after: 0,
+        },
+        PendingRef {
+            text: "",
+            files: &nfd,
+            after: 0,
+        },
+    ];
+    let first_entry = vec![text(
+        TranscriptRole::User,
+        "@/home/me/.local/share/gasho/attachments/s1/20261112T130512-1-が.txt",
+    )];
+    assert_eq!(
+        match_recorded_from(&both, &first_entry, 0, &mut cursor),
+        vec![true, false]
+    );
+    assert_eq!(cursor, 1);
+
+    // After the first pending item is removed, calling again on the same transcript must NOT clear the second item.
+    let remaining = vec![PendingRef {
+        text: "",
+        files: &nfd,
+        after: 0,
+    }];
+    assert_eq!(
+        match_recorded_from(&remaining, &first_entry, 0, &mut cursor),
+        vec![false]
+    );
+    assert_eq!(cursor, 1);
+
+    // Once the second entry arrives, the remaining item clears and the cursor advances.
+    let two_entries = vec![
+        text(
+            TranscriptRole::User,
+            "@/home/me/.local/share/gasho/attachments/s1/20261112T130512-1-が.txt",
+        ),
+        text(
+            TranscriptRole::User,
+            "@/home/me/.local/share/gasho/attachments/s1/20261112T130513-1-が.txt",
+        ),
+    ];
+    assert_eq!(
+        match_recorded_from(&remaining, &two_entries, 0, &mut cursor),
+        vec![true]
+    );
+    assert_eq!(cursor, 2);
 }

@@ -378,8 +378,9 @@ pub struct Pending {
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
 const SENT_GRACE: Duration = Duration::from_secs(20);
 
-/// Drops the messages the conversation now shows (matched one-to-one in send order), and those past [`SENT_GRACE`].
-fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
+/// Drops the messages the conversation now shows (matched one-to-one in send order starting from `*matched_until`),
+/// advancing `*matched_until` past consumed entries so repeated calls never reuse an already-matched transcript entry.
+fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript, matched_until: &mut u64) {
     let refs: Vec<pending::PendingRef<'_>> = pending
         .iter()
         .map(|p| pending::PendingRef {
@@ -388,7 +389,7 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
             after: p.after,
         })
         .collect();
-    let matched = pending::match_recorded(&refs, &transcript.entries, transcript.start);
+    let matched = pending::match_recorded_from(&refs, &transcript.entries, transcript.start, matched_until);
     let mut idx = 0;
     pending.retain(|p| {
         let is_recorded = matched.get(idx).copied().unwrap_or(false);
@@ -401,6 +402,8 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
 struct Sending {
     request_id: String,
     text: String,
+    /// Exact untrimmed composer text at send time so edits (even trailing whitespace/newlines) are never clobbered.
+    raw_text: String,
     attachment_ids: Vec<u64>,
     picks: Picks,
 }
@@ -428,6 +431,8 @@ pub struct Viewer {
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
 struct Detail {
+    /// Unique identifier for this opened session view instance, used to ignore stale async attachment operations after A→B→A.
+    view_id: u64,
     transcript: Transcript,
     /// The `transcript.get` not answered yet.
     loading: Option<Loading>,
@@ -435,8 +440,8 @@ struct Detail {
     attachments: AttachmentQueue,
     /// Decoded thumbnails for attached image files, keyed by [`gasho_gpui::attachment::QueuedFile::id`].
     attachment_thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
-    /// Active save operation `(op_id, remote_path)` for a `SendUserFile` file.
-    saving_file: Option<(u64, String)>,
+    /// Active attachment pick/read operation id on this view (serializes attachment reads and guards against stale completions).
+    attaching: Option<u64>,
     /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
     answering: Vec<(String, String)>,
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
@@ -506,13 +511,14 @@ enum Loading {
 
 impl Detail {
     /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
-    fn new(machine: &str, session_id: &str, awaiting: bool) -> Self {
+    fn new(view_id: u64, machine: &str, session_id: &str, awaiting: bool) -> Self {
         Self {
+            view_id,
             transcript: Transcript::new(machine, session_id),
             loading: None,
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
-            saving_file: None,
+            attaching: None,
             answering: vec![],
             forms: vec![],
             interrupting: None,
@@ -939,6 +945,10 @@ pub struct Root {
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
+    /// Absolute transcript index past the last entry already matched by a settled pending message, per session.
+    pending_cursor: HashMap<(String, String), u64>,
+    /// Active `SendUserFile` save operations `(op_id, remote_path)` keyed by `(machine, session_id)`, surviving tab switches.
+    saving_files: HashMap<(String, String), (u64, String)>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
@@ -1017,6 +1027,8 @@ impl Root {
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            pending_cursor: HashMap::new(),
+            saving_files: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
@@ -1187,6 +1199,8 @@ impl Root {
                 this.drafts.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
+                this.pending_cursor.clear();
+                this.saving_files.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
@@ -1345,7 +1359,9 @@ impl Root {
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
+                    self.pending_cursor.remove(&key);
                     self.sending_inputs.remove(&key);
+                    self.saving_files.remove(&key);
                 }
                 if transcript_changed {
                     self.settle_open_pending();
@@ -1412,6 +1428,8 @@ impl Root {
                 self.drafts.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
+                self.pending_cursor.clear();
+                self.saving_files.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
@@ -1569,6 +1587,7 @@ impl Root {
             self.keep_draft(cx);
             self.close_panel(cx);
         }
+        let view_id = self.next_op_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -1593,7 +1612,7 @@ impl Root {
             session_id: session_id.to_owned(),
         };
         live.launcher = None;
-        live.detail = Some(Detail::new(machine, session_id, awaiting));
+        live.detail = Some(Detail::new(view_id, machine, session_id, awaiting));
         if !awaiting {
             live.load(Loading::Last);
             live.read_extras(USAGE_MAX_AGE_MS);
@@ -1877,6 +1896,7 @@ impl Root {
             Sending {
                 request_id,
                 text,
+                raw_text,
                 attachment_ids,
                 picks: sent_picks,
             },
@@ -1906,7 +1926,8 @@ impl Root {
             return;
         };
         if let Some(list) = self.pending_inputs.get_mut(&key) {
-            settle_pending_list(list, &transcript);
+            let cursor = self.pending_cursor.entry(key.clone()).or_insert(0);
+            settle_pending_list(list, &transcript, cursor);
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
@@ -1992,7 +2013,7 @@ impl Root {
                 }
                 if !sending.text.is_empty() && !self.inputs[INPUT].read(cx).is_composing() {
                     self.inputs[INPUT].update(cx, |input, cx| {
-                        if input.text().trim() == sending.text {
+                        if input.text() == sending.raw_text {
                             input.set_text("", cx);
                         }
                     });
@@ -2003,7 +2024,7 @@ impl Root {
                 for id in &sending.attachment_ids {
                     draft.thumbs.remove(id);
                 }
-                if !sending.text.is_empty() && draft.text.trim() == sending.text {
+                if !sending.text.is_empty() && draft.text == sending.raw_text {
                     draft.text.clear();
                 }
                 if draft.text.trim().is_empty() && draft.attachments.is_empty() {
@@ -2049,7 +2070,8 @@ impl Root {
                         if let Some((ref open_key, ref transcript)) = open_transcript
                             && *open_key == key
                         {
-                            settle_pending_list(list, transcript);
+                            let cursor = this.pending_cursor.entry(key.clone()).or_insert(0);
+                            settle_pending_list(list, transcript, cursor);
                         } else {
                             list.retain(|p| p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE));
                         }
@@ -2111,12 +2133,20 @@ impl Root {
         if !self.can_attach_open() {
             return;
         }
-        let Some((machine, session_id)) = self
-            .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
-        else {
+        let Some((view_id, machine, session_id, busy, full)) = self.detail_ref().map(|d| {
+            (
+                d.view_id,
+                d.transcript.machine.clone(),
+                d.transcript.session_id.clone(),
+                d.attaching.is_some(),
+                d.attachments.len() >= attachment::MAX_FILES,
+            )
+        }) else {
             return;
         };
+        if busy {
+            return;
+        }
         let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
         if shell {
             if let Some(detail) = self.detail_mut() {
@@ -2125,15 +2155,16 @@ impl Root {
             }
             return;
         }
-        if self
-            .detail_ref()
-            .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
-        {
+        if full {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into());
                 cx.notify();
             }
             return;
+        }
+        let op_id = self.next_op_id();
+        if let Some(detail) = self.detail_mut() {
+            detail.attaching = Some(op_id);
         }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -2142,24 +2173,30 @@ impl Root {
             prompt: Some("添付するファイルを選択".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
-                return;
-            };
+            let outcome = rx.await;
             this.update(cx, |this, cx| {
-                if !this
-                    .detail_ref()
-                    .is_some_and(|d| d.transcript.is_for(&machine, &session_id))
-                {
+                let matches_op = this.detail_ref().is_some_and(|d| {
+                    d.view_id == view_id && d.transcript.is_for(&machine, &session_id) && d.attaching == Some(op_id)
+                });
+                if !matches_op {
                     return;
                 }
-                match result {
-                    Ok(Some(paths)) if !paths.is_empty() && this.can_attach_open() => this.attach_paths(paths, cx),
-                    Ok(_) => {}
-                    Err(e) => {
+                match outcome {
+                    Ok(Ok(Some(paths))) if !paths.is_empty() && this.can_attach_open() => {
+                        this.attach_paths_with_op(view_id, op_id, paths, cx);
+                    }
+                    Ok(Ok(_)) | Err(_) => {
                         if let Some(detail) = this.detail_mut() {
-                            detail.error = Some(format!("ファイル選択を開けませんでした: {e}").into());
-                            cx.notify();
+                            detail.attaching = None;
                         }
+                        cx.notify();
+                    }
+                    Ok(Err(e)) => {
+                        if let Some(detail) = this.detail_mut() {
+                            detail.attaching = None;
+                            detail.error = Some(format!("ファイル選択を開けませんでした: {e}").into());
+                        }
+                        cx.notify();
                     }
                 }
             })
@@ -2173,11 +2210,21 @@ impl Root {
         if paths.is_empty() || !self.can_attach_open() {
             return;
         }
-        self.attach_paths(paths, cx);
+        let Some((view_id, busy)) = self.detail_ref().map(|d| (d.view_id, d.attaching.is_some())) else {
+            return;
+        };
+        if busy {
+            return;
+        }
+        let op_id = self.next_op_id();
+        if let Some(detail) = self.detail_mut() {
+            detail.attaching = Some(op_id);
+        }
+        self.attach_paths_with_op(view_id, op_id, paths, cx);
     }
 
     /// Reads local files off the UI thread (respecting remaining count/size budgets before buffering) and queues them.
-    fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn attach_paths_with_op(&mut self, view_id: u64, op_id: u64, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some((machine, session_id, existing_count, existing_bytes, existing_dedup)) = self.detail_ref().map(|d| {
             (
                 d.transcript.machine.clone(),
@@ -2196,6 +2243,9 @@ impl Root {
         let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
         if shell {
             if let Some(detail) = self.detail_mut() {
+                if detail.view_id == view_id && detail.attaching == Some(op_id) {
+                    detail.attaching = None;
+                }
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
                 cx.notify();
             }
@@ -2221,7 +2271,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let (loaded, pre_errors) = work.await;
             this.update(cx, |this, cx| {
-                this.finish_attach(&machine, &session_id, loaded, pre_errors, cx);
+                this.finish_attach(view_id, op_id, &machine, &session_id, loaded, pre_errors, cx);
             })
             .ok();
         })
@@ -2233,16 +2283,21 @@ impl Root {
         if images.is_empty() || !self.can_attach_open() {
             return;
         }
-        let Some((machine, session_id, existing_count, existing_bytes)) = self.detail_ref().map(|d| {
+        let Some((view_id, machine, session_id, existing_count, existing_bytes, busy)) = self.detail_ref().map(|d| {
             (
+                d.view_id,
                 d.transcript.machine.clone(),
                 d.transcript.session_id.clone(),
                 d.attachments.len(),
                 d.attachments.total_bytes(),
+                d.attaching.is_some(),
             )
         }) else {
             return;
         };
+        if busy {
+            return;
+        }
         let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
         if shell {
             if let Some(detail) = self.detail_mut() {
@@ -2250,6 +2305,10 @@ impl Root {
                 cx.notify();
             }
             return;
+        }
+        let op_id = self.next_op_id();
+        if let Some(detail) = self.detail_mut() {
+            detail.attaching = Some(op_id);
         }
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
@@ -2292,7 +2351,10 @@ impl Root {
                 let Some(detail) = this.detail_ref() else {
                     return;
                 };
-                if !detail.transcript.is_for(&machine, &session_id) {
+                if detail.view_id != view_id
+                    || !detail.transcript.is_for(&machine, &session_id)
+                    || detail.attaching != Some(op_id)
+                {
                     return;
                 }
                 let mut names_taken: HashSet<String> =
@@ -2322,15 +2384,18 @@ impl Root {
                         thumb,
                     ));
                 }
-                this.finish_attach(&machine, &session_id, loaded, pre_errors, cx);
+                this.finish_attach(view_id, op_id, &machine, &session_id, loaded, pre_errors, cx);
             })
             .ok();
         })
         .detach();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_attach(
         &mut self,
+        view_id: u64,
+        op_id: u64,
         machine: &str,
         session_id: &str,
         loaded: Vec<(IncomingFile, Option<Arc<gpui::RenderImage>>)>,
@@ -2342,9 +2407,13 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        if !detail.transcript.is_for(machine, session_id) {
+        if detail.view_id != view_id
+            || !detail.transcript.is_for(machine, session_id)
+            || detail.attaching != Some(op_id)
+        {
             return;
         }
+        detail.attaching = None;
         if !can_attach {
             detail.error = Some("このセッションではファイルを添付できません。".into());
             cx.notify();
@@ -2386,30 +2455,35 @@ impl Root {
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
     fn save_sent_file(&mut self, path: String, cx: &mut Context<Self>) {
         let agent = self.download_agent.clone();
+        let (server, device, key) = match &self.screen {
+            Screen::Connected(live) => {
+                let Some((machine_info, _)) = live.open_session() else {
+                    return;
+                };
+                if !machine_info.connected {
+                    return;
+                }
+                let Some(detail) = &live.detail else {
+                    return;
+                };
+                (
+                    live.connected.server.clone(),
+                    live.connected.device.clone(),
+                    (detail.transcript.machine.clone(), detail.transcript.session_id.clone()),
+                )
+            }
+            _ => return,
+        };
+        if self.saving_files.contains_key(&key) {
+            return;
+        }
         let op_id = self.next_op_id();
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let Some((machine_info, _)) = live.open_session() else {
-            return;
-        };
-        if !machine_info.connected {
-            return;
+        self.saving_files.insert(key.clone(), (op_id, path.clone()));
+        if let Some(detail) = self.detail_mut() {
+            detail.error = None;
+            detail.notice = None;
         }
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
-        let Some(detail) = &mut live.detail else {
-            return;
-        };
-        if detail.saving_file.is_some() {
-            return;
-        }
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
         let suggested = attachment::remote_file_name(&path).to_owned();
-        detail.saving_file = Some((op_id, path.clone()));
-        detail.error = None;
-        detail.notice = None;
         let dir = default_download_dir();
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.notify();
@@ -2418,11 +2492,8 @@ impl Root {
                 Ok(Ok(Some(dest))) => dest,
                 Ok(Ok(None)) | Err(_) => {
                     this.update(cx, |this, cx| {
-                        if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
-                        {
-                            detail.saving_file = None;
+                        if this.saving_files.get(&key).is_some_and(|(id, _)| *id == op_id) {
+                            this.saving_files.remove(&key);
                             cx.notify();
                         }
                     })
@@ -2431,12 +2502,13 @@ impl Root {
                 }
                 Ok(Err(e)) => {
                     this.update(cx, |this, cx| {
-                        if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
-                        {
-                            detail.saving_file = None;
-                            detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
+                        if this.saving_files.get(&key).is_some_and(|(id, _)| *id == op_id) {
+                            this.saving_files.remove(&key);
+                            if let Some(detail) = this.detail_mut()
+                                && detail.transcript.is_for(&key.0, &key.1)
+                            {
+                                detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
+                            }
                             cx.notify();
                         }
                     })
@@ -2444,10 +2516,37 @@ impl Root {
                     return;
                 }
             };
+            // Verify this save operation is still active and the working server is still connected before downloading.
+            let still_valid = this
+                .update(cx, |this, cx| {
+                    if this.saving_files.get(&key).is_none_or(|(id, _)| *id != op_id) {
+                        return false;
+                    }
+                    let connected = matches!(
+                        &this.screen,
+                        Screen::Connected(live)
+                            if live.machines.session(&key.0, &key.1).is_some_and(|(m, _)| m.connected)
+                    );
+                    if !connected {
+                        this.saving_files.remove(&key);
+                        if let Some(detail) = this.detail_mut()
+                            && detail.transcript.is_for(&key.0, &key.1)
+                        {
+                            detail.error = Some("working server がオフラインのため保存できませんでした。".into());
+                        }
+                        cx.notify();
+                        return false;
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !still_valid {
+                return;
+            }
             let dest_for_work = picked.clone();
             let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
+            let machine_for_work = key.0.clone();
+            let session_for_work = key.1.clone();
             let download = cx.background_executor().spawn(async move {
                 hub::download_media(
                     &agent,
@@ -2461,11 +2560,13 @@ impl Root {
             });
             let result = download.await;
             this.update(cx, |this, cx| {
+                if this.saving_files.get(&key).is_none_or(|(id, _)| *id != op_id) {
+                    return;
+                }
+                this.saving_files.remove(&key);
                 if let Some(detail) = this.detail_mut()
-                    && detail.transcript.is_for(&machine, &session_id)
-                    && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                    && detail.transcript.is_for(&key.0, &key.1)
                 {
-                    detail.saving_file = None;
                     match result {
                         Ok(_) => {
                             detail.error = None;
@@ -2476,8 +2577,8 @@ impl Root {
                             detail.error = Some(format!("保存できませんでした: {e}").into());
                         }
                     }
-                    cx.notify();
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -2626,6 +2727,7 @@ impl Render for Root {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let sending = self.sending_inputs.contains_key(&key);
+                let saving_file = self.saving_files.get(&key).map(|(_, p)| p.as_str());
                 let view = detail::View {
                     header_open: self.header_open,
                     popover: self.popover,
@@ -2633,6 +2735,7 @@ impl Render for Root {
                     chat_text_size: self.chat_text_size,
                     pending,
                     sending,
+                    saving_file,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -2687,9 +2790,11 @@ impl Render for Root {
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
         let viewer = live.detail.as_ref().filter(|_| !self.modal_open()).and_then(|d| {
+            let key = (d.transcript.machine.clone(), d.transcript.session_id.clone());
+            let saving = self.saving_files.contains_key(&key);
             d.viewer
                 .as_ref()
-                .map(|v| detail::render_viewer(d, v, viewer_online, cx))
+                .map(|v| detail::render_viewer(d, v, viewer_online, saving, cx))
         });
         let modal = match (&live.dialog, &live.launcher) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
