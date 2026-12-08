@@ -9,8 +9,8 @@ use common::{Reply, Server};
 use gasho_gpui::config::Device;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
-    SessionStatus,
+    ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SessionStatus,
 };
 use gasho_gpui::ws::{Client, Event, Options};
 use serde_json::{Value, json};
@@ -419,6 +419,10 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         machine: "m1".into(),
         session_id: "s1".into(),
         text: text.into(),
+        model: None,
+        effort: None,
+        ultracode: None,
+        files: None,
     }
 }
 
@@ -755,5 +759,108 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
         .set_read_timeout(Some(Duration::from_millis(300)))
         .unwrap();
     assert!(conn.socket.read().is_err(), "nothing is sent again");
+    client.join();
+}
+
+#[test]
+fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client
+        .send(&ClientToHub::SessionInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            text: "/impl-review".into(),
+            model: Some("sonnet".into()),
+            effort: Some("high".into()),
+            ultracode: Some(false),
+            files: Some(vec![InputFile {
+                name: "log.txt".into(),
+                data: "eA==".into(),
+            }]),
+        })
+        .unwrap();
+    client
+        .send(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: None,
+        })
+        .unwrap();
+    client
+        .send(&ClientToHub::SessionStopTask {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            task_id: None,
+        })
+        .unwrap();
+    client
+        .send(&ClientToHub::SessionSkills {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        })
+        .unwrap();
+    client
+        .send(&ClientToHub::SessionWake {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        })
+        .unwrap();
+    client
+        .send(&ClientToHub::UsageGet {
+            machine: "m1".into(),
+            max_age_ms: 300_000,
+        })
+        .unwrap();
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"/impl-review",
+            "model":"sonnet","effort":"high","ultracode":false,"files":[{"name":"log.txt","data":"eA=="}]})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.stopTask","requestId":"r3","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.skills","requestId":"r4","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"session.wake","requestId":"r5","machine":"m1","sessionId":"s1"})
+    );
+    assert_eq!(
+        json_of(&conn.text()),
+        json!({"type":"usage.get","machine":"m1","maxAgeMs":300000})
+    );
+    conn.send(
+        r#"{"type":"command.result","requestId":"r4","machine":"m1","result":{"ok":true,"skills":[{"name":"impl-review"}]}}"#,
+    );
+    conn.send(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+        {"uuid":"u1","role":"assistant","blocks":[],"isSidechain":true},
+        {"uuid":"u2","role":"system","blocks":[],"compaction":"mark"}]}"#,
+    );
+    let HubToClient::CommandResult { request_id, result, .. } = message(&events) else {
+        panic!()
+    };
+    assert_eq!(request_id, "r4");
+    assert_eq!(result.skills.unwrap()[0].name, "impl-review");
+    let HubToClient::TranscriptAppend { entries, .. } = message(&events) else {
+        panic!()
+    };
+    assert!(entries[0].is_sidechain);
+    assert_eq!(entries[1].compaction.as_deref(), Some("mark"));
     client.join();
 }

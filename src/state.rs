@@ -25,6 +25,17 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
         text: String,
+        /// The model to switch to before the input ("opus", or an id of [`MachineInfo::models`]).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// "low", "medium", "high", "xhigh" or "max".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ultracode: Option<bool>,
+        /// Files sent with it, which gasho-daemon saves and names in the input.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        files: Option<Vec<InputFile>>,
     },
     #[serde(rename = "permission.answer", rename_all = "camelCase")]
     PermissionAnswer {
@@ -61,12 +72,30 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
     },
+    /// Stops the background task `task_id` of a session started from Gasho, or without it, all of them.
+    #[serde(rename = "session.stopTask", rename_all = "camelCase")]
+    SessionStopTask {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_id: Option<String>,
+    },
     #[serde(rename = "session.rename", rename_all = "camelCase")]
     SessionRename {
         request_id: String,
         machine: String,
         session_id: String,
         name: String,
+    },
+    /// Starts a copy of a session started from Gasho, with its conversation so far, answered with its `sessionId`.
+    #[serde(rename = "session.fork", rename_all = "camelCase")]
+    SessionFork {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     #[serde(rename = "session.remove", rename_all = "camelCase")]
     SessionRemove {
@@ -90,6 +119,31 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
     },
+    /// The skills and custom commands the session's Claude Code takes after "/", answered with `skills`.
+    #[serde(rename = "session.skills", rename_all = "camelCase")]
+    SessionSkills {
+        request_id: String,
+        machine: String,
+        session_id: String,
+    },
+    /// Brings a hibernated session back without sending it anything.
+    #[serde(rename = "session.wake", rename_all = "camelCase")]
+    SessionWake {
+        request_id: String,
+        machine: String,
+        session_id: String,
+    },
+    /// Asks gasho-hub to read the plan usage of the working server again when what it knows is older than
+    /// `max_age_ms`; the answer comes as `machine.usage`.
+    #[serde(rename = "usage.get", rename_all = "camelCase")]
+    UsageGet { machine: String, max_age_ms: u64 },
+}
+
+/// A file sent with an input: its name and its bytes in base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InputFile {
+    pub name: String,
+    pub data: String,
 }
 
 /// The answer to one question of an AskUserQuestion: the options chosen, by index, and what was written.
@@ -679,6 +733,12 @@ pub struct TranscriptEntry {
     /// Claude Code's "[Request interrupted by user]" marker.
     #[serde(default)]
     pub interrupted: bool,
+    /// Of a subagent's conversation, not of the session's own.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub is_sidechain: bool,
+    /// Where Claude Code summarized the conversation: "mark" where it did, "summary" for the summary after it.
+    #[serde(default)]
+    pub compaction: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -781,6 +841,19 @@ pub struct CommandResult {
     /// `session.history`: the conversations, the latest first.
     #[serde(default)]
     pub history: Option<Vec<PastConversation>>,
+    /// `session.skills`: what the session's Claude Code takes after "/".
+    #[serde(default)]
+    pub skills: Option<Vec<SkillInfo>>,
+}
+
+/// A skill or custom command that a session's Claude Code takes after "/".
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillInfo {
+    /// What follows the "/" ("impl-review", "anthropic-skills:pdf").
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// A conversation Claude Code keeps on a working server, which no Claude Code has open now.

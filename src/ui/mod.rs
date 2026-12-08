@@ -1217,6 +1217,10 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             text: text.clone(),
+            model: None,
+            effort: None,
+            ultracode: None,
+            files: None,
         };
         let sent = live.send(&message);
         if let Some(detail) = &mut live.detail {
