@@ -99,3 +99,32 @@ fn multiline_prompts_preserved_verbatim() {
     assert_eq!(h.entries()[0], multi);
     assert_eq!(h.recall_up(""), Some(multi));
 }
+
+#[test]
+fn async_push_evicting_oldest_viewed_entry_still_restores_unsent_draft() {
+    let mut h = PromptHistory::default();
+    for i in 1..=MAX_HISTORY {
+        h.push(&format!("m{i:02}"));
+    }
+    assert_eq!(h.entries().len(), MAX_HISTORY);
+
+    // Step all the way to the oldest entry ("m01") while holding an unsent draft.
+    let mut cur = "keep-this-draft".to_owned();
+    for _ in 0..MAX_HISTORY {
+        cur = h.recall_up(&cur).unwrap().to_owned();
+    }
+    assert_eq!(cur, "m01");
+
+    // In-flight send succeeds and evicts "m01" past MAX_HISTORY.
+    h.push("m31");
+    assert!(h.is_browsing());
+    assert_eq!(h.recall_up(&cur), None);
+
+    // Stepping Down walks back through all 30 retained entries and restores the saved unsent draft.
+    assert_eq!(h.recall_down(), Some("m02"));
+    for i in 3..=MAX_HISTORY + 1 {
+        assert_eq!(h.recall_down(), Some(format!("m{i:02}").as_str()));
+    }
+    assert_eq!(h.recall_down(), Some("keep-this-draft"));
+    assert!(!h.is_browsing());
+}

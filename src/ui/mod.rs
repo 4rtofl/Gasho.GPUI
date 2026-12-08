@@ -4282,3 +4282,166 @@ fn default_download_dir() -> PathBuf {
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
+        let inputs = [
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+        ];
+        let connected = Connected {
+            server: "http://127.0.0.1:0".into(),
+            device: config::Device {
+                device_id: "dev".into(),
+                token: "tok".into(),
+                name: "test".into(),
+            },
+            me: hub::Me {
+                id: "dev".into(),
+                name: "test".into(),
+            },
+        };
+        let live = Live {
+            connected,
+            link: Link::Online,
+            machines: Machines::default(),
+            route: Route::Session {
+                machine: open_machine.into(),
+                session_id: open_session.into(),
+            },
+            ws: None,
+            detail: Some(Detail::new(open_machine, open_session, false)),
+            worktree_history: History::default(),
+            launcher: None,
+            removing: None,
+            tab_launch: None,
+            dialog: None,
+        };
+        Root {
+            agent: hub::agent(),
+            download_agent: hub::download_agent(),
+            path: Err("test".into()),
+            screen: Screen::Connected(Box::new(live)),
+            inputs,
+            focus: cx.focus_handle(),
+            sidebar: SidebarState {
+                collapsed: false,
+                width: sidebar::WIDTH,
+                resizing: false,
+                filter_open: false,
+                repos: HashSet::new(),
+                folded: HashSet::new(),
+            },
+            palette: None,
+            palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
+            palette_follow: false,
+            show_server: false,
+            last_opened: HashMap::new(),
+            message: None,
+            task: None,
+            next_request: 0,
+            next_media: 0,
+            next_file_op: 0,
+            images: vec![],
+            header_open: true,
+            popover: None,
+            dismissed: None,
+            slash_query: None,
+            drafts: HashMap::new(),
+            sending_inputs: HashMap::new(),
+            pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
+            menu: None,
+            panel: SidePanel::None,
+            panel_width: dock_panel::DEFAULT_WIDTH,
+            panel_drag: None,
+            graph: graph_panel::GraphPanel::default(),
+            files: files_panel::Files::default(),
+            devices: devices::Devices::new(cx),
+            settings: settings::Settings::default(),
+            chat_text_size: config::CHAT_TEXT_DEFAULT,
+        }
+    }
+
+    #[test]
+    fn handle_input_result_records_history_for_origin_session_after_tab_switch_and_preserves_browse() {
+        gpui::Application::headless().run(|cx| {
+            // Session A ("m1", "s1") sent "hello from A", then user switched to Session B ("m1", "s2")
+            // before CommandResult arrived.
+            let root = cx.new(|cx| root_for_test("m1", "s2", cx));
+            let key_a = ("m1".to_owned(), "s1".to_owned());
+            let key_b = ("m1".to_owned(), "s2".to_owned());
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("typing in B", cx));
+                root.drafts.insert(
+                    key_a.clone(),
+                    Draft {
+                        text: "hello from A".into(),
+                        attachments: AttachmentQueue::default(),
+                        thumbs: HashMap::new(),
+                    },
+                );
+                root.sending_inputs.insert(
+                    key_a.clone(),
+                    Sending {
+                        request_id: "req-a".into(),
+                        text: "hello from A".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                    },
+                );
+                let ok: CommandResult = serde_json::from_value(serde_json::json!({ "ok": true })).unwrap();
+                root.handle_input_result("req-a", &ok, cx);
+
+                // History is recorded on origin session A, not open session B; B's live input is untouched.
+                assert_eq!(
+                    root.prompt_histories.get(&key_a).map(PromptHistory::entries),
+                    Some(&["hello from A".to_owned()][..])
+                );
+                assert!(!root.prompt_histories.contains_key(&key_b));
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
+                assert!(!root.drafts.contains_key(&key_a));
+
+                // While open on B, send "sent in B", start browsing prior history in B before response arrives.
+                let hb = root.prompt_histories.entry(key_b.clone()).or_default();
+                hb.push("older in B");
+                assert_eq!(hb.recall_up("new draft B"), Some("older in B"));
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("older in B", cx));
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-b".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                    },
+                );
+                root.handle_input_result("req-b", &ok, cx);
+
+                // Active browsing and unsent draft are preserved, and live input is not wiped while browsing.
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "older in B");
+                assert_eq!(hb.recall_down(), Some("new draft B"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+}

@@ -443,6 +443,8 @@ impl TextInput {
             cx.stop_propagation();
             return;
         }
+        let cursor_before = self.buffer.cursor();
+        let selection_before = self.buffer.selected_range();
         let mut edited = false;
         let mut keep_visual_line = false;
         match keystroke.key.as_str() {
@@ -562,7 +564,9 @@ impl TextInput {
             // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.
             _ => return,
         }
-        if !keep_visual_line {
+        if !keep_visual_line
+            && (edited || self.buffer.cursor() != cursor_before || self.buffer.selected_range() != selection_before)
+        {
             self.visual_line = None;
         }
         if edited {
@@ -677,6 +681,32 @@ impl TextInput {
             .collect();
         (text.to_owned().into(), runs, false)
     }
+    fn apply_replace_text(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
+        let before = self.buffer.text().to_owned();
+        self.buffer.replace_text_in_range(range_utf16, text);
+        if self.buffer.text() != before {
+            self.visual_line = None;
+            cx.emit(InputEvent::Edited);
+        }
+        self.changed(cx);
+    }
+
+    fn apply_replace_and_mark_text(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.buffer.text().to_owned();
+        self.buffer
+            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
+        if self.buffer.text() != before {
+            self.visual_line = None;
+            cx.emit(InputEvent::Edited);
+        }
+        self.changed(cx);
+    }
 }
 
 impl EntityInputHandler for TextInput {
@@ -723,13 +753,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.buffer.text().to_owned();
-        self.buffer.replace_text_in_range(range_utf16, text);
-        self.visual_line = None;
-        if self.buffer.text() != before {
-            cx.emit(InputEvent::Edited);
-        }
-        self.changed(cx);
+        self.apply_replace_text(range_utf16, text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -740,14 +764,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.buffer.text().to_owned();
-        self.buffer
-            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
-        self.visual_line = None;
-        if self.buffer.text() != before {
-            cx.emit(InputEvent::Edited);
-        }
-        self.changed(cx);
+        self.apply_replace_and_mark_text(range_utf16, new_text, new_selected_range_utf16, cx);
     }
 
     fn bounds_for_range(
@@ -1130,6 +1147,37 @@ mod tests {
             prompt.update(cx, |p, cx| p.key_down(&key("backspace"), cx));
             assert_eq!(*events.borrow(), vec!["edited"]);
             assert_eq!(prompt.read(cx).text(), "recalle");
+
+            // Pasting identical text over the full selection does NOT emit Edited.
+            events.borrow_mut().clear();
+            cx.write_to_clipboard(ClipboardItem::new_string("recalle".into()));
+            prompt.update(cx, |p, cx| {
+                p.key_down(&key("ctrl-a"), cx);
+                p.key_down(&key("ctrl-v"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "pasting identical text over selection must not emit Edited"
+            );
+
+            // IME marked replacement and commit with identical text do NOT emit Edited.
+            let full_utf16 = 0.."recalle".encode_utf16().count();
+            prompt.update(cx, |p, cx| {
+                p.apply_replace_and_mark_text(Some(full_utf16.clone()), "recalle", None, cx);
+                p.apply_replace_text(Some(full_utf16), "recalle", cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "IME replace/mark with identical text must not emit Edited"
+            );
+
+            // IME commit changing text DOES emit Edited.
+            let full_utf16 = 0.."recalle".encode_utf16().count();
+            prompt.update(cx, |p, cx| {
+                p.apply_replace_text(Some(full_utf16), "changed", cx);
+            });
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "changed");
         });
     }
 
@@ -1179,6 +1227,19 @@ mod tests {
                 let layout = p.layout.as_ref().unwrap();
                 let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
                 assert_eq!(row, 1, "Down from row 0 start must land on visual row 1");
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+                assert!(!layout.is_on_first_visual_line(p.buffer.cursor(), p.visual_line));
+            });
+
+            // Non-moving key (Ctrl+C without selection) at row 1 start must preserve visual_line = Some(1)
+            // so caret does not snap back to row 0 end and next Up still moves to row 0 (not history).
+            prompt.update(cx, |p, cx| p.key_down(&key("ctrl-c"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1, "Ctrl+C without selection must keep visual row 1");
                 assert_eq!(pos.x, px(0.));
                 assert_eq!(pos.y, line_height);
                 assert!(!layout.is_on_first_visual_line(p.buffer.cursor(), p.visual_line));
