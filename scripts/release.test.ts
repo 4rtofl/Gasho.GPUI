@@ -1,5 +1,6 @@
-// How release.ts decides the next version from the series of 4rtofl/Gasho.Epic's versions.json, in a git repository of
-// its own with versions.json in a file: URL, and what the release says: node --test scripts/*.test.ts
+// How release.ts decides the next version from the gitlink of 4rtofl/Gasho.Epic's main and the series of its
+// versions.json, in a git repository of its own with both in file: URLs, and what the release says:
+// node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,7 +9,23 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
-import { makePlan, nextVersion, parseSeries, planOutputs, readSeries, releaseNotes, reuseTag, seriesFromMessage } from "./release.ts";
+import {
+  buildVersion,
+  epicIssue,
+  makePlan,
+  nextVersion,
+  parseGitlink,
+  parseSeries,
+  type PlanOptions,
+  planOutputs,
+  readGitlink,
+  readSeries,
+  releaseNotes,
+  reuseTag,
+  seriesFromMessage,
+  tagMessage,
+  tagRelease,
+} from "./release.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-release-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -47,10 +64,24 @@ function versionsUrl(text: string): string {
 
 const series = (s: string, issue = 110) => versionsUrl(JSON.stringify({ series: s, issue }));
 const noPulls = () => [];
+const noEpic = () => undefined;
+
+/** The gitlink in a file: URL, as the contents API answers it. */
+function gitlinkUrl(sha: string): string {
+  const file = path.join(dir, `gitlink-${repos++}.json`);
+  fs.writeFileSync(file, JSON.stringify({ type: "submodule", name: "Gasho.GPUI", sha }));
+  return pathToFileURL(file).href;
+}
+
+/** makePlan of the repository at `root`, with the gitlink at its HEAD unless `options` say another. */
+function planOf(root: string, options: PlanOptions) {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  return makePlan({ root, gitlinkUrl: gitlinkUrl(head), pulls: noPulls, epicPull: noEpic, ...options });
+}
 
 test("the first release, with no gpui-v tag yet, is <series>.0", async () => {
   const { root } = repo(["daemon-v1.8.0"]);
-  const plan = await makePlan({ root, published: [], versionsUrl: series("1.8"), pulls: noPulls });
+  const plan = await planOf(root, { published: [], versionsUrl: series("1.8") });
   assert.equal(plan.release?.version, "1.8.0");
   assert.equal(plan.release?.tag, "gpui-v1.8.0");
   assert.equal(plan.release?.bump, "first");
@@ -59,13 +90,13 @@ test("the first release, with no gpui-v tag yet, is <series>.0", async () => {
 
 test("the first release stops without a series", async () => {
   const { root } = repo();
-  await assert.rejects(makePlan({ root, published: [], versionsUrl: versionsUrl("not json"), pulls: noPulls }), /cannot read the series/);
-  await assert.rejects(makePlan({ root, published: [], versionsUrl: pathToFileURL(path.join(dir, "missing.json")).href, pulls: noPulls }), /cannot read the series/);
+  await assert.rejects(planOf(root, { published: [], versionsUrl: versionsUrl("not json") }), /cannot read the series/);
+  await assert.rejects(planOf(root, { published: [], versionsUrl: pathToFileURL(path.join(dir, "missing.json")).href }), /cannot read the series/);
 });
 
 test("a newer series makes <series>.0, even with no change", async () => {
   const { root } = repo(["gpui-v1.7.3"]);
-  const plan = await makePlan({ root, published: ["1.7.3"], versionsUrl: series("1.8", 107), pulls: noPulls });
+  const plan = await planOf(root, { published: ["1.7.3"], versionsUrl: series("1.8", 107) });
   assert.equal(plan.release?.version, "1.8.0");
   assert.equal(plan.release?.bump, "series");
   assert.deepEqual(plan.release?.series, { series: "1.8", issue: 107 });
@@ -75,7 +106,7 @@ test("a newer series makes <series>.0, even with no change", async () => {
 test("the same series raises z when the sources changed", async () => {
   const { root, change } = repo(["gpui-v1.8.0"]);
   change("src/main.rs");
-  const plan = await makePlan({ root, published: ["1.8.0"], versionsUrl: series("1.8"), pulls: () => [{ number: 30, title: "直す" }] });
+  const plan = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8"), pulls: () => [{ number: 30, title: "直す" }] });
   assert.equal(plan.release?.version, "1.8.1");
   assert.equal(plan.release?.bump, "patch");
   assert.deepEqual(plan.release?.pulls, [30]);
@@ -84,7 +115,7 @@ test("the same series raises z when the sources changed", async () => {
 test("the same series with no change in the sources releases nothing", async () => {
   const { root, change } = repo(["gpui-v1.8.0"]);
   change("README.md");
-  const plan = await makePlan({ root, published: ["1.8.0"], versionsUrl: series("1.8"), pulls: noPulls });
+  const plan = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8") });
   assert.equal(plan.release, undefined);
   assert.equal(planOutputs(plan).todo, "false");
   assert.equal(planOutputs(plan).release, "false");
@@ -93,20 +124,20 @@ test("the same series with no change in the sources releases nothing", async () 
 test("a series older than the last tag stops the plan", async () => {
   const { root, change } = repo(["gpui-v1.8.2"]);
   change("src/main.rs");
-  await assert.rejects(makePlan({ root, published: ["1.8.2"], versionsUrl: series("1.7"), pulls: noPulls }), /older/);
+  await assert.rejects(planOf(root, { published: ["1.8.2"], versionsUrl: series("1.7") }), /older/);
 });
 
 test("versions.json that cannot be read, or is not {series, issue}, stops the plan", async () => {
   const { root } = repo(["gpui-v1.8.0"]);
   for (const url of [pathToFileURL(path.join(dir, "missing.json")).href, versionsUrl("<html>"), versionsUrl('{"series": "1.8"}'), versionsUrl('{"series": "1.8.0", "issue": 1}')]) {
-    await assert.rejects(makePlan({ root, published: ["1.8.0"], versionsUrl: url, pulls: noPulls }), /cannot read the series/, url);
+    await assert.rejects(planOf(root, { published: ["1.8.0"], versionsUrl: url }), /cannot read the series/, url);
   }
 });
 
 test("a tag without a published release is published alone", async () => {
   const { root, change } = repo(["gpui-v1.8.0"]);
   change("src/main.rs");
-  const plan = await makePlan({ root, published: [], versionsUrl: series("1.8"), pulls: noPulls });
+  const plan = await planOf(root, { published: [], versionsUrl: series("1.8") });
   assert.equal(plan.pending, "gpui-v1.8.0");
   assert.equal(plan.ref, "gpui-v1.8.0");
   assert.equal(plan.release, undefined);
@@ -151,30 +182,151 @@ test("the release says the Gasho.Epic issue that moved the series", () => {
   assert.equal(releaseNotes("1.8.0", undefined, []), "gasho-gpui 1.8.0（最初の公開）\n");
 });
 
-test("a re-run whose tag was pushed already goes to the tag, and a tag with other files stops it", () => {
-  const { root, git } = repo();
+test("a re-run whose tag was pushed already publishes it, and a tag on another commit stops it", () => {
+  const { root, git, change } = repo();
   const base = git("rev-parse", "HEAD");
-  assert.equal(reuseTag(root, "gpui-v1.8.0"), false);
-
-  // The first try: the version committed and tagged. The re-run starts again from base, with the version written.
-  const write = (version: string) => fs.writeFileSync(path.join(root, "Cargo.toml"), `[package]\nname = "gasho-gpui"\nversion = "${version}"\n`);
-  write("1.8.0");
-  git("commit", "-q", "-am", "gasho-gpui 1.8.0 を公開する");
+  assert.equal(reuseTag(root, "gpui-v1.8.0", base), false);
   git("tag", "gpui-v1.8.0");
-  const tagged = git("rev-parse", "HEAD");
-  git("reset", "-q", "--hard", base);
-  write("1.8.0");
-  assert.equal(reuseTag(root, "gpui-v1.8.0"), true);
-  assert.equal(git("rev-parse", "HEAD"), tagged);
-  assert.equal(git("status", "--porcelain"), "");
-
-  git("reset", "-q", "--hard", base);
-  write("1.8.1");
-  assert.throws(() => reuseTag(root, "gpui-v1.8.0"), /other files/);
-  assert.equal(git("rev-parse", "HEAD"), base);
+  assert.equal(reuseTag(root, "gpui-v1.8.0", base), true);
+  change("src/main.rs");
+  assert.throws(() => reuseTag(root, "gpui-v1.8.0", git("rev-parse", "HEAD")), /another commit/);
 });
 
-test("the series and its Gasho.Epic issue are read back from the commit of the version", () => {
+test("the tag goes on the gitlink's commit as it is, with the version written only in the checkout", () => {
+  const { root, git } = repo(["gpui-v1.8.0"]);
+  fs.appendFileSync(path.join(root, "src/main.rs"), "// fixed\n");
+  git("commit", "-q", "-am", "fix");
+  const base = git("rev-parse", "HEAD");
+  const release = { from: "1.8.0", version: "1.8.1", tag: "gpui-v1.8.1", bump: "patch" as const, why: "修正", pulls: [30] };
+  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion = "1.8.1"\n');
+  assert.deepEqual(tagRelease({ base, ref: base, release }, root), { tag: "gpui-v1.8.1", made: true });
+  assert.equal(git("rev-parse", "gpui-v1.8.1^{commit}"), base);
+  assert.equal(git("rev-parse", "HEAD"), base, "no commit of the version");
+  assert.equal(git("for-each-ref", "--format=%(contents)", "refs/tags/gpui-v1.8.1"), "gasho-gpui 1.8.1\n\ngasho-gpui 1.8.0 → 1.8.1（修正）：#30");
+  // A re-run finds it.
+  assert.deepEqual(tagRelease({ base, ref: base, release }, root), { tag: "gpui-v1.8.1", made: false });
+
+  fs.writeFileSync(path.join(root, "README.md"), "changed\n");
+  assert.throws(() => tagRelease({ base, ref: base, release: { ...release, tag: "gpui-v1.8.2" } }, root), /other than the version/);
+  assert.throws(() => tagRelease({ base: "0".repeat(40), ref: base, release }, root), /not the commit the plan/);
+});
+
+test("the plan is made on the gitlink, not on the head of main", async () => {
+  const { root, git, change } = repo(["gpui-v1.8.0"]);
+  change("src/main.rs");
+  const gitlink = git("rev-parse", "HEAD");
+  change("src/main.rs");
+  change("src/main.rs");
+  const seen: string[] = [];
+  const p = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8"), gitlinkUrl: gitlinkUrl(gitlink), pulls: (range) => (seen.push(range), []) });
+  assert.equal(p.base, gitlink);
+  assert.equal(p.ref, gitlink);
+  assert.equal(p.release?.version, "1.8.1");
+  assert.deepEqual(seen, [`gpui-v1.8.0..${gitlink}`]);
+});
+
+test("a pull request merged into main but not into the gitlink releases nothing", async () => {
+  const { root, git, change } = repo(["gpui-v1.8.0"]);
+  const gitlink = git("rev-parse", "HEAD");
+  change("src/main.rs");
+  const p = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8"), gitlinkUrl: gitlinkUrl(gitlink) });
+  assert.equal(p.release, undefined);
+  assert.equal(planOutputs(p).todo, "false");
+});
+
+test("a last tag that is not an ancestor of the gitlink releases nothing, and the run succeeds", async () => {
+  const { root, git, change } = repo();
+  const gitlink = git("rev-parse", "HEAD");
+  change("src/main.rs");
+  git("tag", "gpui-v1.8.0");
+  // Even with a newer series: nothing until the gitlink passes the tag.
+  const p = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.9"), gitlinkUrl: gitlinkUrl(gitlink) });
+  assert.equal(p.base, gitlink);
+  assert.equal(p.release, undefined);
+  assert.equal(p.pending, undefined);
+  assert.equal(planOutputs(p).todo, "false");
+
+  // A branch beside the tag, too.
+  git("checkout", "-q", "-b", "side", gitlink);
+  change("README.md");
+  const p2 = await planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8") });
+  assert.equal(planOutputs(p2).todo, "false");
+});
+
+test("a gitlink that cannot be read, or is not a commit here, stops the plan", async () => {
+  const { root } = repo(["gpui-v1.8.0"]);
+  const missing = pathToFileURL(path.join(dir, "missing-gitlink.json")).href;
+  for (const url of [missing, versionsUrl("<html>"), versionsUrl('{"type": "dir"}'), versionsUrl('{"sha": "abc"}')]) {
+    await assert.rejects(planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8"), gitlinkUrl: url }), /cannot read the gitlink/, url);
+  }
+  // No origin to fetch it from.
+  await assert.rejects(planOf(root, { published: ["1.8.0"], versionsUrl: series("1.8"), gitlinkUrl: gitlinkUrl("f".repeat(40)) }), /not a commit of this repository/);
+  // The first release too.
+  const fresh = repo();
+  await assert.rejects(planOf(fresh.root, { published: [], versionsUrl: series("1.8"), gitlinkUrl: missing }), /cannot read the gitlink/);
+});
+
+test("the gitlink is the sha of the contents API, or the sha alone; $GASHO_GITLINK_URL reads another", async () => {
+  const sha = "796be8ada6f0c3fd671cf6e03bbe5b0b775dc7da";
+  assert.equal(parseGitlink(JSON.stringify({ type: "submodule", sha })), sha);
+  assert.equal(parseGitlink(`${sha}\n`), sha);
+  for (const bad of ["", "{}", "not json", '{"sha": 1}', sha.slice(1), `{"sha": "${sha.toUpperCase()}"}`]) assert.throws(() => parseGitlink(bad), Error, bad);
+
+  const before = process.env.GASHO_GITLINK_URL;
+  process.env.GASHO_GITLINK_URL = versionsUrl(sha);
+  try {
+    assert.equal(await readGitlink(), sha);
+  } finally {
+    if (before === undefined) delete process.env.GASHO_GITLINK_URL;
+    else process.env.GASHO_GITLINK_URL = before;
+  }
+});
+
+test("the gitlink is read over http too, with the token", async () => {
+  const sha = "796be8ada6f0c3fd671cf6e03bbe5b0b775dc7da";
+  let auth: string | undefined;
+  const server = http.createServer((req, res) => {
+    auth = req.headers.authorization;
+    if (req.url === "/contents/Gasho.GPUI") res.end(JSON.stringify({ type: "submodule", sha }));
+    else res.writeHead(404).end("Not Found");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const before = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = "t0ken";
+  try {
+    const { port } = server.address() as { port: number };
+    assert.equal(await readGitlink(`http://127.0.0.1:${port}/contents/Gasho.GPUI`), sha);
+    assert.equal(auth, "Bearer t0ken");
+    await assert.rejects(readGitlink(`http://127.0.0.1:${port}/contents/missing`), /404/);
+  } finally {
+    if (before === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = before;
+    server.close();
+  }
+});
+
+test("the release says the pull request of Gasho.Epic that moved the gitlink", async () => {
+  const { root } = repo();
+  const epic = { number: 217, title: "submodule を更新する: Gasho.GPUI（#68）", issue: 68 };
+  const p = await planOf(root, { published: [], versionsUrl: series("1.8"), epicPull: () => epic });
+  assert.deepEqual(p.release?.epic, epic);
+  assert.equal(epicIssue(epic.title), 68);
+  assert.equal(epicIssue("submodule を更新する"), undefined);
+  assert.equal(
+    releaseNotes("1.8.1", "1.8.0", [], undefined, epic),
+    "gasho-gpui 1.8.0 → 1.8.1（修正）\n\n## マージした PR\n\nなし（main に直接入った変更）\n\n## 元にした 4rtofl/Gasho.Epic の PR\n\n- 4rtofl/Gasho.Epic#217 submodule を更新する: Gasho.GPUI（#68）（4rtofl/Gasho.Epic#68）\n",
+  );
+});
+
+test("a run builds the new version, or that of the tag still to publish", () => {
+  const base = "0".repeat(40);
+  assert.equal(buildVersion({ base, ref: base, release: { from: "1.8.0", version: "1.8.1", tag: "gpui-v1.8.1", bump: "patch", why: "修正", pulls: [] } }), "1.8.1");
+  assert.equal(buildVersion({ base, ref: "gpui-v1.8.1", pending: "gpui-v1.8.1" }), "1.8.1");
+  assert.equal(buildVersion({ base, ref: base }), undefined);
+});
+
+test("the series and its Gasho.Epic issue are read back from the tag of the version", () => {
+  assert.deepEqual(seriesFromMessage(tagMessage({ from: "1.7.3", version: "1.8.0", tag: "gpui-v1.8.0", bump: "series", why: "系列 1.8 に上げる。4rtofl/Gasho.Epic#107", pulls: [30] }), "1.8.0"), { series: "1.8", issue: 107 });
   const message = "gasho-gpui 1.8.0 を公開する\n\ngasho-gpui 1.7.3 → 1.8.0（系列 1.8 に上げる。4rtofl/Gasho.Epic#107）：#30\n";
   assert.deepEqual(seriesFromMessage(message, "1.8.0"), { series: "1.8", issue: 107 });
   assert.equal(seriesFromMessage(message, "1.9.0"), undefined);

@@ -56,19 +56,22 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 
 ## 配り方
 
-4rtofl/Gasho.Daemon と同じ形で、main から GitHub Releases に公開します。`https://gasho.4rtofl.org/gpui/` から最新のリリースを入れられるようにするのは、まだです。
+4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。`https://gasho.4rtofl.org/gpui/` から最新のリリースを入れられるようにするのは、まだです。
 
-- `.github/workflows/release.yml`（Actions の画面から手で起動する）が、`scripts/release.ts` で版を決めます。版は `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書いて main にコミットし、タグ `gpui-v<版>` を打ちます。PR では版を変えません
-- 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから `src`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
+- `.github/workflows/release.yml` は `workflow_dispatch` で起動します（4rtofl/Gasho の Worker が 15 分ごとに起動する。Actions の画面から手でも起動できる）。`scripts/release.ts` が gitlink を読み、版を決めます。gitlink が読めないときは止まります
+- 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
+- 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから gitlink のコミットまでに `src`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
+- 前のタグが gitlink のコミットの祖先でないとき（gitlink がタグより古いとき）は、何も公開せずに成功で終わります
+- リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
+- タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます
   - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` だけが入る）
   - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` だけが入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 
-要る設定は次の 2 つです。
+要る設定は次の 1 つです（タグは `GITHUB_TOKEN` で push するので、deploy key は要りません）。
 
-- Secret `RELEASE_DEPLOY_KEY`：書き込みのできる deploy key の秘密鍵。版のコミットとタグを main に push するのに使います
 - Variable `GPUI_PRERELEASE`：`true` の間は pre-release として公開します
 
 スクリプトは Node.js 24 だけで動きます（npm のパッケージは使いません）。
@@ -78,5 +81,5 @@ node --test scripts/*.test.ts     # スクリプトのテスト（CI の scripts
 node scripts/native.ts            # このマシンの分を native/ に build する
 node scripts/pack.ts              # native/ の分から dist/release/ を作る
 node scripts/check-release.ts     # dist/release/ を確かめる（3 つのマシンの分が要る）
-node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_VERSIONS_URL で versions.json を差し替えられる）
+node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_GITLINK_URL で gitlink を、GASHO_VERSIONS_URL で versions.json を差し替えられる）
 ```

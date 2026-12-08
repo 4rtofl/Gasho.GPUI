@@ -1,6 +1,12 @@
-// Publishes gasho-gpui to the GitHub Releases of this repository from main, as 4rtofl/Gasho.Daemon's scripts/release.ts
-// does for gasho-daemon: the workflow .github/workflows/release.yml runs it. gasho-gpui is released when what goes into
-// it changed since its last tag (gpui-v<version>), or when the series went up (below).
+// Publishes gasho-gpui to the GitHub Releases of this repository, as 4rtofl/Gasho.Daemon's scripts/release.ts does for
+// gasho-daemon: the workflow .github/workflows/release.yml runs it (started every 15 minutes by the Worker of 4rtofl/Gasho,
+// or by hand). A release is made only from the commit 4rtofl/Gasho.Epic's main points this repository to (its gitlink,
+// the submodule Gasho.GPUI): a pull request merged into main here is released once the pull request of Gasho.Epic that
+// moves the gitlink is merged (4rtofl/Gasho.Epic#232). The gitlink is read from the contents API of Gasho.Epic
+// ($GASHO_GITLINK_URL reads another: an http(s) URL answering {"sha": ...}, or a file: URL of a file with the sha or that
+// JSON); when it cannot be read, the plan stops. gasho-gpui is released when what goes into it changed between its last
+// tag (gpui-v<version>) and the gitlink, or when the series went up (below). When the last tag is not an ancestor of the
+// gitlink (the gitlink is behind it, as while moving to this way of releasing), nothing is released, and the run succeeds.
 //
 // Versions are x.y.z. x.y is the series the apps of Gasho share (4rtofl/Gasho.Epic#6): it is read from versions.json
 // of 4rtofl/Gasho.Epic ({"series": "x.y", "issue": <the Gasho.Epic issue that made it so>}; $GASHO_VERSIONS_URL reads
@@ -9,35 +15,42 @@
 //   - the series is newer: the next version is <series>.0, released even with no change here (x going up too: 1.3 → 2.0)
 //   - the same: z goes up when what goes into it changed (a fix or a feature alike: no label moves y)
 //   - older, or the series cannot be read: the plan stops
-// The release says which Gasho.Epic issue moved the series. Pull requests do not touch the version: the release writes
-// it into the source (the version of the package gasho-gpui in Cargo.toml and Cargo.lock), commits that to main and tags
-// the commit.
+// The release says which Gasho.Epic issue moved the series, and the pull request of Gasho.Epic that moved the gitlink when
+// it can tell. Nothing is committed: the tag goes on the gitlink's commit as it is, and only the tag is pushed. The version
+// is written into the source (the version of the package gasho-gpui in Cargo.toml and Cargo.lock) only to build it; on
+// main, the source keeps an old version (the tag wins).
 //
 // A release is made as a draft, given all its files, and then published: a version counts as released when its release
 // is published (not a draft). A tag pushed without a published release (a run that failed after the push) is published
 // by the next run, alone; a draft left by a failed run is deleted and made again.
 //
 //   node scripts/release.ts plan          what to release, or the tag still to publish (also fine to run by hand)
-//   node scripts/release.ts apply         writes the new version into Cargo.toml and Cargo.lock
+//   node scripts/release.ts apply         writes the version to build (new, or of the tag still to publish) into
+//                                         Cargo.toml and Cargo.lock
 //   node scripts/release.ts pack          builds the files of the release (pack.ts) and checks their version
-//   node scripts/release.ts commit        commits the version, tags the commit and pushes both to main at once
+//   node scripts/release.ts tag           tags the gitlink's commit with the new version and pushes the tag alone
 //   node scripts/release.ts publish       makes the release of $TAG with the files in dist/release and publishes it
 //   node scripts/release.ts notes <tag>   prints what the release of <tag> says (to look at it by hand)
 //
-// The steps after plan read the plan from $PLAN. In GitHub Actions, plan and commit write their results to $GITHUB_OUTPUT.
+// The steps after plan read the plan from $PLAN. In GitHub Actions, plan and tag write their results to $GITHUB_OUTPUT.
 // The program for each machine is built before pack (scripts/native.ts), from the commit the plan chose (ref), with the
-// version apply wrote. With GPUI_PRERELEASE=true (the Actions variable), the release is a pre-release.
+// version apply wrote: native.ts and pack.ts hash the source with that version in it, so both run after apply. With
+// GPUI_PRERELEASE=true (the Actions variable), the release is a pre-release.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CARGO_LOCK, CARGO_TOML, gpuiVersion, OUT, pack, readManifest, releaseFiles, writeVersion } from "./pack.ts";
+import { CARGO_LOCK, CARGO_TOML, OUT, pack, readManifest, releaseFiles, writeVersion } from "./pack.ts";
 import { ROOT } from "./native.ts";
 
 export const TAG_PREFIX = "gpui-v";
 /** Where the series is read from, unless $GASHO_VERSIONS_URL says another. */
 export const VERSIONS_URL = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/versions.json";
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
+/** The submodule of Gasho.Epic that points to this repository. */
+export const SUBMODULE = "Gasho.GPUI";
+/** Where the gitlink is read from, unless $GASHO_GITLINK_URL says another. */
+export const GITLINK_URL = `https://api.github.com/repos/${EPIC_REPO}/contents/${SUBMODULE}`;
 /** What goes into a release: a change under these paths releases it. */
 export const SOURCES = ["src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/pack.ts", "scripts/native.ts"];
 
@@ -50,12 +63,19 @@ export interface Series {
   issue: number;
 }
 
+/** The pull request of Gasho.Epic that moved the gitlink, and the Gasho.Epic issue it was for when its title says it. */
+export interface EpicPull {
+  number: number;
+  title: string;
+  issue?: number;
+}
+
 export interface Plan {
-  /** The commit of main the plan was made on. */
+  /** The gitlink: the commit Gasho.Epic's main points to, which the plan was made on. */
   base: string;
   /** What this run builds and publishes from: `base` (with the new version written), or the tag still to publish. */
   ref: string;
-  release?: { from: string; version: string; tag: string; bump: Bump; why: string; pulls: number[]; series?: Series };
+  release?: { from: string; version: string; tag: string; bump: Bump; why: string; pulls: number[]; series?: Series; epic?: EpicPull };
   /** A tag without a published release (a run that failed after the tag was pushed): this run publishes only it. */
   pending?: string;
 }
@@ -102,6 +122,50 @@ export async function readSeries(url: string = process.env.GASHO_VERSIONS_URL ||
   } catch (e) {
     throw new Error(`${url}: ${(e as Error).message}`);
   }
+}
+
+/** The sha in what the gitlink URL answers: the JSON of the contents API ({"sha": ...}), or the sha alone. */
+export function parseGitlink(text: string): string {
+  const trimmed = text.trim();
+  let sha: unknown = trimmed;
+  if (trimmed.startsWith("{")) {
+    try {
+      sha = (JSON.parse(trimmed) as { sha?: unknown }).sha;
+    } catch (e) {
+      throw new Error(`not JSON: ${(e as Error).message}`);
+    }
+  }
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`no sha of a commit: ${trimmed.slice(0, 200)}`);
+  return sha;
+}
+
+/**
+ * Reads the gitlink from `url` (http(s), with $GH_TOKEN or $GITHUB_TOKEN when set, or file: for a file on this machine).
+ * It throws when it cannot.
+ */
+export async function readGitlink(url: string = process.env.GASHO_GITLINK_URL || GITLINK_URL): Promise<string> {
+  let text: string;
+  if (url.startsWith("file:")) {
+    text = fs.readFileSync(new URL(url), "utf8");
+  } else {
+    const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+    const headers: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "gasho-gpui-release" };
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`${url}: ${res.status} ${res.statusText}`);
+    text = await res.text();
+  }
+  try {
+    return parseGitlink(text);
+  } catch (e) {
+    throw new Error(`${url}: ${(e as Error).message}`);
+  }
+}
+
+/** The Gasho.Epic issue in the title of its pull request that moved the gitlink: `…（#68）`. */
+export function epicIssue(title: string): number | undefined {
+  const m = /[（(]#(\d+)[）)]\s*$/.exec(title);
+  return m ? Number(m[1]) : undefined;
 }
 
 /**
@@ -158,24 +222,28 @@ export function seriesUp(from: string, to: string): boolean {
  * What a release says: how the version went up (for a newer series, with the Gasho.Epic issue of `series` when it is
  * the series of `version`), and the pull requests merged since the tag before it.
  */
-export function releaseNotes(version: string, from: string | undefined, pulls: Pull[], series?: Series): string {
-  if (from === undefined) return `gasho-gpui ${version}（${why("first")}）\n`;
+export function releaseNotes(version: string, from: string | undefined, pulls: Pull[], series?: Series, epic?: EpicPull): string {
+  const source = epic ? `\n## 元にした ${EPIC_REPO} の PR\n\n- ${EPIC_REPO}#${epic.number} ${epic.title}${epic.issue ? `（${EPIC_REPO}#${epic.issue}）` : ""}\n` : "";
+  if (from === undefined) return `gasho-gpui ${version}（${why("first")}）\n${source}`;
   const up = seriesUp(from, version);
   const matching = series && `${series.series}.0` === version ? series : undefined;
   const reason = up ? why("series", matching) : why("patch");
   const none = up ? "なし" : "なし（main に直接入った変更）";
   const list = pulls.length ? pulls.map((p) => `- #${p.number} ${p.title}`).join("\n") : none;
-  return `gasho-gpui ${from} → ${version}（${reason}）\n\n## マージした PR\n\n${list}\n`;
+  return `gasho-gpui ${from} → ${version}（${reason}）\n\n## マージした PR\n\n${list}\n${source}`;
 }
 
-/** What makePlan reads outside the repository; the defaults ask GitHub (gh) and versions.json. */
+/** What makePlan reads outside the repository; the defaults ask GitHub (gh), Gasho.Epic and versions.json. */
 export interface PlanOptions {
   root?: string;
   /** The versions with a published release. */
   published?: string[];
   versionsUrl?: string;
+  gitlinkUrl?: string;
   /** The merged pull requests of the commits in a range. */
   pulls?: (range: string) => Pull[];
+  /** The pull request of Gasho.Epic that moved the gitlink to a commit, when it can be told. */
+  epicPull?: (sha: string) => EpicPull | undefined;
 }
 
 /** Reads the series, or stops: a version is never made from a guess. */
@@ -187,21 +255,46 @@ async function seriesOrFail(url: string | undefined): Promise<Series> {
   }
 }
 
+/** Reads the gitlink, or stops: nothing is released from a commit Gasho.Epic's main does not point to. */
+async function gitlinkOrFail(url: string | undefined): Promise<string> {
+  try {
+    return await readGitlink(url);
+  } catch (e) {
+    fail(`gasho-gpui: cannot read the gitlink of ${EPIC_REPO}'s main, so nothing is released: ${(e as Error).message}`);
+  }
+}
+
+/** Makes sure `sha` is in the repository at `root`, fetching it from origin when not; stops when it cannot. */
+function haveCommit(root: string, sha: string): void {
+  const has = () => spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: root }).status === 0;
+  if (has()) return;
+  spawnSync("git", ["fetch", "--quiet", "origin", sha], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+  if (!has()) fail(`gasho-gpui: the gitlink ${sha} is not a commit of this repository: nothing is released`);
+}
+
+function isAncestor(root: string, ancestor: string, of: string): boolean {
+  return spawnSync("git", ["merge-base", "--is-ancestor", ancestor, of], { cwd: root }).status === 0;
+}
+
 export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
   const root = options.root ?? ROOT;
-  const base = git(root, "rev-parse", "HEAD");
-  const tags = git(root, "tag", "--list", "--merged", "HEAD").split("\n").filter(Boolean);
+  const base = await gitlinkOrFail(options.gitlinkUrl);
+  haveCommit(root, base);
+  const short = base.slice(0, 7);
+  const epic = () => (options.epicPull ?? epicPullOf)(base);
+  const tags = git(root, "tag", "--list", `${TAG_PREFIX}*`).split("\n").filter(Boolean);
   const tag = latestTag(tags, TAG_PREFIX);
   const published = options.published ?? publishedVersions(root);
   if (!tag) {
     // Its first release: <series>.0 (nothing to compare with).
     const series = await seriesOrFail(options.versionsUrl);
     const version = `${series.series}.0`;
-    if (published.includes(version)) fail(`${TAG_PREFIX}${version} has a release already (made by hand?), but no tag in main`);
+    if (published.includes(version)) fail(`${TAG_PREFIX}${version} has a release already (made by hand?), but no tag`);
     const newest = [...published].sort(compareVersions).at(-1);
     if (newest && compareVersions(version, newest) < 0) fail(`${version} is older than the release ${TAG_PREFIX}${newest}`);
-    console.log(`gasho-gpui: no tag yet; first release ${version} (series ${series.series} from ${EPIC_REPO}#${series.issue})`);
-    return { base, ref: base, release: { from: "", version, tag: TAG_PREFIX + version, bump: "first", why: why("first"), pulls: [], series } };
+    console.log(`gasho-gpui: no tag yet; first release ${version} from ${short} (series ${series.series} from ${EPIC_REPO}#${series.issue})`);
+    const e = epic();
+    return { base, ref: base, release: { from: "", version, tag: TAG_PREFIX + version, bump: "first", why: why("first"), pulls: [], series, ...(e ? { epic: e } : {}) } };
   }
   const from = tag.slice(TAG_PREFIX.length);
   // The programs carry the version: one run builds them from one commit. A tag left unpublished goes first, alone.
@@ -209,10 +302,12 @@ export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
     console.log(`${tag}: tagged but its release is not published yet; publishing it, and what is new in the next run`);
     return { base, ref: tag, pending: tag };
   }
-  const source = gpuiVersion(root);
-  if (source !== from) console.log(`::warning::gasho-gpui: ${CARGO_TOML} says ${source}, the last tag ${tag}; the tag wins`);
+  if (!isAncestor(root, tag, base)) {
+    console.log(`::notice::gasho-gpui: ${tag} is not an ancestor of the gitlink ${short} of ${EPIC_REPO}'s main; nothing is released until the gitlink passes it`);
+    return { base, ref: base };
+  }
   const series = await seriesOrFail(options.versionsUrl);
-  const changed = git(root, "diff", "--name-only", tag, "HEAD", "--", ...SOURCES).split("\n").filter(Boolean);
+  const changed = git(root, "diff", "--name-only", tag, base, "--", ...SOURCES).split("\n").filter(Boolean);
   let next: ReturnType<typeof nextVersion>;
   try {
     next = nextVersion(from, series.series, changed.length > 0);
@@ -220,12 +315,13 @@ export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
     fail(`gasho-gpui: ${(e as Error).message} (${TAG_PREFIX}${from}): nothing is released`);
   }
   if (!next) {
-    console.log(`gasho-gpui: no change since ${tag} (series ${series.series})`);
+    console.log(`gasho-gpui: no change between ${tag} and the gitlink ${short} (series ${series.series})`);
     return { base, ref: base };
   }
   const { version, bump } = next;
-  const pulls = (options.pulls ?? ((range) => pullRequests(root, range)))(`${tag}..HEAD`);
-  console.log(`gasho-gpui: ${from} → ${version} (${bump}; series ${series.series} from ${EPIC_REPO}#${series.issue}; ${changed.length} files changed; pull requests ${pulls.map((p) => `#${p.number}`).join(", ") || "none"})`);
+  const pulls = (options.pulls ?? ((range) => pullRequests(root, range)))(`${tag}..${base}`);
+  const e = epic();
+  console.log(`gasho-gpui: ${from} → ${version} from ${short} (${bump}; series ${series.series} from ${EPIC_REPO}#${series.issue}; ${changed.length} files changed; pull requests ${pulls.map((p) => `#${p.number}`).join(", ") || "none"}${e ? `; ${EPIC_REPO}#${e.number}` : ""})`);
   return {
     base,
     ref: base,
@@ -237,8 +333,34 @@ export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
       why: why(bump, series),
       pulls: pulls.map((p) => p.number),
       ...(bump === "series" ? { series } : {}),
+      ...(e ? { epic: e } : {}),
     },
   };
+}
+
+/**
+ * The pull request of Gasho.Epic whose merge last moved the gitlink, when the gitlink is still `sha` there; nothing (and a
+ * warning) when it cannot be told: the release says it only when known.
+ */
+function epicPullOf(sha: string): EpicPull | undefined {
+  const gh = (args: string[]) => {
+    const r = spawnSync("gh", ["api", ...args], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(r.stderr || r.error?.message);
+    return r.stdout.trim();
+  };
+  try {
+    const commit = gh([`repos/${EPIC_REPO}/commits?sha=main&path=${SUBMODULE}&per_page=1`, "--jq", ".[0].sha"]);
+    if (!commit) return undefined;
+    if (gh([`repos/${EPIC_REPO}/contents/${SUBMODULE}?ref=${commit}`, "--jq", ".sha"]) !== sha) return undefined;
+    const pulls = JSON.parse(gh([`repos/${EPIC_REPO}/commits/${commit}/pulls`, "--jq", "[.[] | select(.merged_at != null) | {number, title}]"])) as Pull[];
+    const pull = pulls[0];
+    if (!pull) return undefined;
+    const issue = epicIssue(pull.title);
+    return { number: pull.number, title: pull.title, ...(issue ? { issue } : {}) };
+  } catch (e) {
+    console.log(`::warning::cannot tell the pull request of ${EPIC_REPO} that moved the gitlink: ${(e as Error).message}`);
+    return undefined;
+  }
 }
 
 /** What plan writes to $GITHUB_OUTPUT: the jobs after it run when `todo` is true. */
@@ -296,54 +418,59 @@ function build(version: string): void {
 }
 
 /**
- * Whether `tag` is there already, pushed by an earlier try of this run (Re-run failed jobs reuses the plan): then HEAD
- * goes to it, and the files of the release are those of the tag. A tag with other files than these stops the release.
+ * Whether `tag` is there already, pushed by an earlier try of this run (Re-run failed jobs reuses the plan) on `base`: then
+ * this run publishes it. A tag on another commit stops the release.
  */
-export function reuseTag(root: string, tag: string): boolean {
-  const exists = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { cwd: root });
+export function reuseTag(root: string, tag: string, base: string): boolean {
+  const exists = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { cwd: root, encoding: "utf8" });
   if (exists.status !== 0) return false;
-  const diff = spawnSync("git", ["diff", "--quiet", tag], { cwd: root });
-  if (diff.status !== 0) fail(`${tag} is there already, with other files than these: nothing is released`);
-  git(root, "reset", "-q", "--hard", tag);
+  if (exists.stdout.trim() !== base) fail(`${tag} is there already, on another commit than ${base.slice(0, 7)}: nothing is released`);
   console.log(`::notice::${tag} is there already (an earlier try of this run pushed it); publishing it`);
   return true;
 }
 
-function commit(plan: Plan): string {
-  const r = plan.release;
-  if (!r) return "";
-  if (git(ROOT, "rev-parse", "HEAD") !== plan.base) fail("HEAD is not the commit the plan was made on");
-  const versionFiles = [CARGO_TOML, CARGO_LOCK];
-  const others = git(ROOT, "diff", "--name-only", "HEAD").split("\n").filter((f) => f && !versionFiles.includes(f));
-  if (others.length) fail(`files other than the version changed: ${others.join(", ")}`);
-  if (reuseTag(ROOT, r.tag)) return r.tag;
+/** What the tag of a new version says: the same line as the release, which notesOf reads the series back from. */
+export function tagMessage(r: NonNullable<Plan["release"]>): string {
   const pulls = r.pulls.length ? `：${r.pulls.map((n) => `#${n}`).join(" ")}` : "";
   const line = r.bump === "first" ? `gasho-gpui ${r.version}（${r.why}）` : `gasho-gpui ${r.from} → ${r.version}（${r.why}）${pulls}`;
-  // The version may be written already (by a pull request): then the tag goes on the commit the plan was made on.
-  if (git(ROOT, "diff", "--name-only", "HEAD", "--", ...versionFiles)) {
-    git(ROOT, "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-      "commit", "-m", `gasho-gpui ${r.version} を公開する`, "-m", line, "--", ...versionFiles);
-  } else {
-    console.log(`::notice::the source already says ${r.version}; tagging ${plan.base.slice(0, 7)} without a commit`);
-  }
-  git(ROOT, "tag", r.tag);
-  // At once, so that main never gets the version without the tag, nor the tag without main.
-  try {
-    run(ROOT, "git", ["push", "--atomic", "origin", "HEAD:refs/heads/main", `refs/tags/${r.tag}`], "inherit");
-  } catch (e) {
-    const remote = git(ROOT, "ls-remote", "origin", "refs/heads/main").split(/\s/)[0] ?? "";
-    if (remote === plan.base) throw e;
-    git(ROOT, "tag", "-d", r.tag);
-    console.log(`::notice::main moved on (${remote.slice(0, 7)}) while releasing; the next run releases it`);
-    return "";
-  }
-  console.log(`pushed ${git(ROOT, "rev-parse", "--short", "HEAD")} to main with ${r.tag}`);
-  return r.tag;
+  return `gasho-gpui ${r.version}\n\n${line}\n`;
 }
 
 /**
- * The series a commit of the version says it went up to (commit writes `系列 x.y に上げる。4rtofl/Gasho.Epic#n` into it),
- * when it is the x.y of `version`.
+ * Tags the gitlink's commit (the checkout) with the new version and pushes the tag alone: nothing is committed, and main
+ * is not pushed to. Only the version may be written into the checkout (apply).
+ */
+export function tagRelease(plan: Plan, root = ROOT): { tag: string; made: boolean } {
+  const r = plan.release;
+  if (!r) return { tag: "", made: false };
+  if (git(root, "rev-parse", "HEAD") !== plan.base) fail("HEAD is not the commit the plan was made on");
+  const versionFiles = [CARGO_TOML, CARGO_LOCK];
+  const others = git(root, "diff", "--name-only", "HEAD").split("\n").filter((f) => f && !versionFiles.includes(f));
+  if (others.length) fail(`files other than the version changed: ${others.join(", ")}`);
+  if (reuseTag(root, r.tag, plan.base)) return { tag: r.tag, made: false };
+  git(root, "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+    "tag", "-a", r.tag, "-m", tagMessage(r), plan.base);
+  return { tag: r.tag, made: true };
+}
+
+function pushTag(tag: string): void {
+  try {
+    run(ROOT, "git", ["push", "origin", `refs/tags/${tag}`], "inherit");
+  } catch (e) {
+    git(ROOT, "tag", "-d", tag);
+    throw e;
+  }
+  console.log(`pushed ${tag} on ${git(ROOT, "rev-parse", "--short", `${tag}^{commit}`)}`);
+}
+
+/** The version a run builds: the new one, or that of the tag still to publish (its source says an older one). */
+export function buildVersion(plan: Plan): string | undefined {
+  return plan.release?.version ?? plan.pending?.slice(TAG_PREFIX.length);
+}
+
+/**
+ * The series the tag of the version says it went up to (tag writes `系列 x.y に上げる。4rtofl/Gasho.Epic#n` into it; a
+ * release before 4rtofl/Gasho.Epic#232 wrote it into the commit of the version), when it is the x.y of `version`.
  */
 export function seriesFromMessage(message: string, version: string): Series | undefined {
   const m = new RegExp(`系列 (\\d+\\.\\d+) に上げる。${EPIC_REPO.replace(/\./g, "\\.")}#(\\d+)`).exec(message);
@@ -357,7 +484,7 @@ export function seriesFromMessage(message: string, version: string): Series | un
  * its Gasho.Epic issue comes from `series` (the plan's), or else from versions.json while it still has that series, or
  * else from the commit of the tag.
  */
-async function notesOf(tag: string, series?: Series): Promise<string> {
+async function notesOf(tag: string, series?: Series, epic?: EpicPull): Promise<string> {
   const version = tag.slice(TAG_PREFIX.length);
   const tags = git(ROOT, "tag", "--list", "--merged", tag).split("\n").filter(Boolean);
   const previous = latestTag(tags, TAG_PREFIX, version)?.slice(TAG_PREFIX.length);
@@ -370,17 +497,18 @@ async function notesOf(tag: string, series?: Series): Promise<string> {
     } catch (e) {
       why = (e as Error).message;
     }
-    series ??= seriesFromMessage(git(ROOT, "log", "-1", "--format=%B", tag), version);
+    // An annotated tag's message, or the message of its commit for a lightweight one.
+    series ??= seriesFromMessage(git(ROOT, "for-each-ref", "--format=%(contents)", `refs/tags/${tag}`), version);
     if (!series) console.log(`::warning::the release of ${tag} does not say its Gasho.Epic issue: ${why}`);
   }
-  return releaseNotes(version, previous, previous ? pullRequests(ROOT, `${TAG_PREFIX}${previous}..${tag}`) : [], series);
+  return releaseNotes(version, previous, previous ? pullRequests(ROOT, `${TAG_PREFIX}${previous}..${tag}`) : [], series, epic);
 }
 
 /**
  * Makes the release of `tag` with the files pack.ts built in dist/release, from the tag's commit (the checkout: a tag of an
  * earlier run is published by a run of its own), as a draft, and publishes it once all its files are there.
  */
-async function publish(tag: string, series?: Series): Promise<void> {
+async function publish(tag: string, series?: Series, epic?: EpicPull): Promise<void> {
   const version = tag.slice(TAG_PREFIX.length);
   const existing = releases(ROOT).find((r) => r.tagName === tag);
   if (existing && !existing.isDraft) {
@@ -395,7 +523,7 @@ async function publish(tag: string, series?: Series): Promise<void> {
     run(ROOT, "gh", ["release", "delete", tag, "--yes"], "inherit");
   }
   const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-notes-")), "notes.md");
-  fs.writeFileSync(notes, await notesOf(tag, series));
+  fs.writeFileSync(notes, await notesOf(tag, series, epic));
   const prerelease = process.env.GPUI_PRERELEASE === "true";
   const files = releaseFiles(manifest).map((f) => path.join(OUT, f));
   run(ROOT, "gh", ["release", "create", tag, "--draft", "--verify-tag", "--title", `gasho-gpui ${version}`, "--notes-file", notes, ...(prerelease ? ["--prerelease"] : []), ...files], "inherit");
@@ -434,27 +562,29 @@ if (import.meta.main) {
     console.log(JSON.stringify(plan, null, 2));
     output(planOutputs(plan));
   } else if (step === "apply") {
-    const r = planFromEnv().release;
-    if (r) {
-      writeVersion(r.version);
-      console.log(`gasho-gpui: wrote ${r.version} into ${CARGO_TOML} and ${CARGO_LOCK}`);
+    const version = buildVersion(planFromEnv());
+    if (version) {
+      writeVersion(version);
+      console.log(`gasho-gpui: wrote ${version} into ${CARGO_TOML} and ${CARGO_LOCK}`);
     }
   } else if (step === "pack") {
-    const plan = planFromEnv();
-    const version = plan.release?.version ?? plan.pending?.slice(TAG_PREFIX.length);
+    const version = buildVersion(planFromEnv());
     if (version) build(version);
-  } else if (step === "commit") {
-    output({ tag: commit(planFromEnv()) });
+  } else if (step === "tag") {
+    // The checkout has every tag of origin (fetch-depth: 0): a tag there already was pushed by an earlier try.
+    const { tag, made } = tagRelease(planFromEnv());
+    if (made) pushTag(tag);
+    output({ tag });
   } else if (step === "publish") {
     const tag = process.env.TAG;
     if (!tag) fail("TAG is not set: give it the tag to publish");
     // The plan of this run knows the series of the version it made; a tag of an earlier run reads it again.
     const r = process.env.PLAN ? planFromEnv().release : undefined;
-    await publish(tag, r?.tag === tag ? r.series : undefined);
+    await publish(tag, r?.tag === tag ? r.series : undefined, r?.tag === tag ? r.epic : undefined);
   } else if (step === "notes" && process.argv[3]) {
     process.stdout.write(await notesOf(process.argv[3]));
   } else {
-    console.error("usage: node scripts/release.ts plan | apply | pack | commit | publish | notes <tag>");
+    console.error("usage: node scripts/release.ts plan | apply | pack | tag | publish | notes <tag>");
     process.exit(2);
   }
 }

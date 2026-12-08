@@ -174,3 +174,15 @@ test("pack refuses a program built from another source", () => {
   fs.appendFileSync(path.join(root, "src/main.rs"), "// changed\n");
   assert.throws(() => pack(root), /built from another source/);
 });
+
+test("a program built before apply wrote the version is refused; built after it, as both jobs of the release do, it is taken", () => {
+  // The source of the tag says an older version than the tag (the version is written only to build it).
+  const root = source(["linux-x64"]);
+  writeVersion("0.1.0", root);
+  const stamp = path.join(root, "native", "linux-x64", SOURCE_FILE);
+  fs.writeFileSync(stamp, `${sourceHash(root)}\n`);
+  writeVersion("1.8.1", root);
+  assert.throws(() => pack(root), /another source/);
+  fs.writeFileSync(stamp, `${sourceHash(root)}\n`);
+  assert.equal(pack(root).version, "1.8.1");
+});
