@@ -127,4 +127,13 @@ fn async_push_evicting_oldest_viewed_entry_still_restores_unsent_draft() {
     }
     assert_eq!(h.recall_down(), Some("keep-this-draft"));
     assert!(!h.is_browsing());
+
+    // Pressing Up while a send is still in flight saves the in-flight text as `unsent`;
+    // once that send succeeds and pushes, `unsent` is cleared so Down does not restore the already-sent text.
+    assert_eq!(h.recall_up("in-flight text"), Some("m31"));
+    h.push("in-flight text");
+    assert!(h.is_browsing());
+    assert_eq!(h.recall_down(), Some("in-flight text"));
+    assert_eq!(h.recall_down(), Some(""));
+    assert!(!h.is_browsing());
 }

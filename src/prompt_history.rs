@@ -40,6 +40,9 @@ impl PromptHistory {
         self.entries.insert(0, trimmed.to_owned());
         self.entries.truncate(MAX_HISTORY);
         if was_browsing {
+            if self.unsent.trim() == trimmed {
+                self.unsent.clear();
+            }
             self.cursor = Some(
                 viewing
                     .and_then(|viewed| self.entries.iter().position(|e| e == &viewed))

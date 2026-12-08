@@ -451,22 +451,26 @@ impl TextInput {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if self.buffer.is_composing() => {}
             "enter" if editor && !secondary => {
+                let before = self.buffer.text().to_owned();
                 self.buffer.insert("\n");
-                edited = true;
+                edited = self.buffer.text() != before;
             }
             "enter" if shift && self.buffer.is_multiline() => {
+                let before = self.buffer.text().to_owned();
                 self.buffer.insert("\n");
-                edited = true;
+                edited = self.buffer.text() != before;
             }
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
             "enter" if self.send_with_modifier && self.buffer.is_multiline() => {
+                let before = self.buffer.text().to_owned();
                 self.buffer.insert("\n");
-                edited = true;
+                edited = self.buffer.text() != before;
             }
             "enter" => cx.emit(InputEvent::Submit),
             "tab" if editor && plain => {
+                let before = self.buffer.text().to_owned();
                 self.buffer.insert("\t");
-                edited = true;
+                edited = self.buffer.text() != before;
             }
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
@@ -1178,6 +1182,19 @@ mod tests {
             });
             assert_eq!(*events.borrow(), vec!["edited"]);
             assert_eq!(prompt.read(cx).text(), "changed");
+
+            // Selecting a single newline and pressing Enter keeps text identical -> no Edited event.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("a\nb", 1, cx);
+                p.key_down(&key("shift-right"), cx);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(prompt.read(cx).text(), "a\nb");
+            assert!(
+                events.borrow().is_empty(),
+                "replacing selected newline with Enter must not emit Edited"
+            );
         });
     }
 
