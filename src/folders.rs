@@ -1,0 +1,154 @@
+//! The folders of the launcher and the clone dialog, as gasho-web's `lib/folders.ts` decides them: the names a new
+//! folder or a clone may have, where a clone goes, and the folders offered to start a session in.
+
+/// Why `name` cannot be the name of a new folder, or `None`. A name, not a path: one folder at a time.
+pub fn folder_name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("フォルダーの名前を入れてください。")
+    } else if name != name.trim() {
+        Some("フォルダーの名前の前後に空白は使えません。")
+    } else if name == "." || name == ".." {
+        Some("この名前は使えません。")
+    } else if name.contains('/') {
+        Some("フォルダーの名前に / は使えません。")
+    } else if name.chars().any(char::is_control) {
+        Some("フォルダーの名前に改行や制御文字は使えません。")
+    } else if name.starts_with('-') {
+        Some("「-」で始まる名前は使えません。")
+    } else if name.len() > 255 {
+        Some("フォルダーの名前が長すぎます。")
+    } else {
+        None
+    }
+}
+
+fn segment(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+fn host(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+}
+
+/// "name", "owner/name", "host/owner/name", an https URL, or an SSH address: what `gh repo clone` is given.
+fn repo_form(repo: &str) -> bool {
+    let parts: Vec<&str> = repo.split('/').collect();
+    if (1..=3).contains(&parts.len()) && parts.iter().all(|p| segment(p)) {
+        return true;
+    }
+    if let Some(rest) = repo.strip_prefix("https://") {
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (server, port) = parts[0].split_once(':').unwrap_or((parts[0], "0"));
+        return parts.len() == 3
+            && host(server)
+            && !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && segment(parts[1])
+            && segment(parts[2]);
+    }
+    let ssh = repo.strip_prefix("ssh://").unwrap_or(repo);
+    let Some(rest) = ssh.strip_prefix("git@") else {
+        return false;
+    };
+    let Some(at) = rest.find([':', '/']) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest[at + 1..].split('/').collect();
+    host(&rest[..at]) && parts.len() == 2 && segment(parts[0]) && segment(parts[1])
+}
+
+/// Why `repo` cannot be cloned with `gh repo clone`, or `None`.
+pub fn repo_problem(repo: &str) -> Option<&'static str> {
+    if repo.trim().is_empty() {
+        return Some("clone するリポジトリを入れてください。");
+    }
+    if repo.len() > 300 {
+        return Some("リポジトリの指定が長すぎます。");
+    }
+    if repo.starts_with('-') || !repo_form(repo) || repo.split(['/', ':']).any(|p| p == "." || p == "..") {
+        return Some("リポジトリは「owner/name」か、GitHub のリポジトリの URL で指定してください。");
+    }
+    None
+}
+
+/// The folder a clone of `repo` goes into unless another name is given: the repository's name, without ".git".
+pub fn repo_folder_name(repo: &str) -> Option<String> {
+    let last = repo.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("");
+    let name = match last.len().checked_sub(4) {
+        Some(at) if last.is_char_boundary(at) && last[at..].eq_ignore_ascii_case(".git") => &last[..at],
+        _ => last,
+    };
+    (folder_name_problem(name).is_none()).then(|| name.to_owned())
+}
+
+/// The folder `name` inside the folder `parent`.
+pub fn child_path(parent: &str, name: &str) -> String {
+    format!("{}/{name}", parent.trim_end_matches('/'))
+}
+
+/// Why `repo` cannot be cloned into the folder `name` (empty: the repository's name) inside `parent`, or `None`.
+pub fn clone_problem(parent: &str, repo: &str, name: &str) -> Option<&'static str> {
+    if let Some(problem) = repo_problem(repo) {
+        return Some(problem);
+    }
+    if parent.is_empty() {
+        return Some("clone 先のフォルダーを入れてください。");
+    }
+    if !parent.starts_with('/') {
+        return Some("clone 先のフォルダーを絶対パスで入れてください。");
+    }
+    if !name.is_empty() {
+        return folder_name_problem(name);
+    }
+    match repo_folder_name(repo) {
+        Some(_) => None,
+        None => Some("フォルダーの名前を入れてください。"),
+    }
+}
+
+/// Where a clone of `repo` goes, as far as it is known yet; `None` until `parent` is an absolute path.
+pub fn clone_path(parent: &str, repo: &str, name: &str) -> Option<String> {
+    let name = match name {
+        "" => repo_folder_name(repo).unwrap_or_else(|| "…".into()),
+        name => name.to_owned(),
+    };
+    parent.starts_with('/').then(|| child_path(parent, &name))
+}
+
+/// The folder that holds `dir`, or `None` for "/" and the folders right under it.
+fn parent_of(dir: &str) -> Option<String> {
+    let parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    (parts.len() >= 2).then(|| format!("/{}", parts[..parts.len() - 1].join("/")))
+}
+
+/// The folders offered to start a session in: those Claude Code trusts, the folders that hold them (where a new folder
+/// or a clone can go), unless that is only two levels down (a home folder), and those `made` here; sorted.
+pub fn folder_choices(trusted: &[String], made: &[String], with_holders: bool) -> Vec<String> {
+    let holders = trusted
+        .iter()
+        .filter(|_| with_holders)
+        .filter_map(|dir| parent_of(dir))
+        .filter(|p| p.split('/').filter(|s| !s.is_empty()).count() >= 3);
+    let mut all: Vec<String> = trusted
+        .iter()
+        .cloned()
+        .chain(holders)
+        .chain(made.iter().cloned())
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Whether gasho-daemon's version is at least `major.minor` (it makes folders and clones from 0.10.0 on).
+pub fn daemon_at_least(version: Option<&str>, major: u64, minor: u64) -> bool {
+    let Some(version) = version else {
+        return false;
+    };
+    let mut parts = version.split(['.', '-', '+']).map(|p| p.parse::<u64>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(a), Some(b)) => (a, b) >= (major, minor),
+        _ => false,
+    }
+}

@@ -1,7 +1,8 @@
 use gasho_gpui::state::{
     AskedOption, AskedQuestion, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation,
     PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles,
-    SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
+    SessionInfo, SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    WorktreeChanges, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -108,10 +109,7 @@ fn an_unknown_type_is_unrecognized() {
         read(r#"{"type":"future.message","anything":[1,2]}"#),
         HubToClient::Unrecognized
     );
-    assert_eq!(
-        read(r#"{"type":"token.days","days":{},"reported":true}"#),
-        HubToClient::Unrecognized
-    );
+    assert_eq!(read(r#"{"type":"plugins","plugins":[]}"#), HubToClient::Unrecognized);
 }
 
 #[test]
@@ -1269,5 +1267,210 @@ fn reads_sidechain_and_compaction_entries() {
             (false, Some("summary")),
             (false, None)
         ]
+    );
+}
+
+#[test]
+fn the_commands_of_the_dialogs_are_written_as_the_protocol_has_them() {
+    let written = |command: ClientToHub| serde_json::to_value(command).unwrap();
+    assert_eq!(
+        written(ClientToHub::FolderCreate {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            name: "work".into(),
+        }),
+        json!({"type":"folder.create","requestId":"r1","machine":"m1","parent":"/home/a","name":"work"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoClone {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            repo: "owner/web".into(),
+            name: None,
+        }),
+        json!({"type":"repo.clone","requestId":"r2","machine":"m1","parent":"/home/a","repo":"owner/web"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoClone {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            repo: "owner/web".into(),
+            name: Some("site".into()),
+        })["name"],
+        json!("site")
+    );
+    assert_eq!(
+        written(ClientToHub::RepoRegister {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            path: "/home/a/web".into(),
+        }),
+        json!({"type":"repo.register","requestId":"r3","machine":"m1","path":"/home/a/web"})
+    );
+    assert_eq!(
+        written(ClientToHub::RepoUnregister {
+            request_id: "r4".into(),
+            machine: "m1".into(),
+            path: "/home/a/web".into(),
+        }),
+        json!({"type":"repo.unregister","requestId":"r4","machine":"m1","path":"/home/a/web"})
+    );
+    // Without a name, the name is taken away.
+    assert_eq!(
+        written(ClientToHub::WorktreeName {
+            request_id: "r5".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            name: None,
+        }),
+        json!({"type":"worktree.name","requestId":"r5","machine":"m1","path":"/home/a/web-x"})
+    );
+    assert_eq!(
+        written(ClientToHub::WorktreeRemove {
+            request_id: "r6".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            branch: None,
+            force: None,
+            pushed: None,
+        }),
+        json!({"type":"worktree.remove","requestId":"r6","machine":"m1","path":"/home/a/web-x"})
+    );
+    assert_eq!(
+        written(ClientToHub::WorktreeRemove {
+            request_id: "r7".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            branch: Some("feat/x".into()),
+            force: Some(true),
+            pushed: Some(vec!["abc".into()]),
+        }),
+        json!({"type":"worktree.remove","requestId":"r7","machine":"m1","path":"/home/a/web-x","branch":"feat/x",
+            "force":true,"pushed":["abc"]})
+    );
+    assert_eq!(
+        written(ClientToHub::SessionEnd {
+            request_id: "r8".into(),
+            machine: "m1".into(),
+            session_ids: vec!["s1".into(), "s2".into()],
+        }),
+        json!({"type":"session.end","requestId":"r8","machine":"m1","sessionIds":["s1","s2"]})
+    );
+    assert_eq!(
+        written(ClientToHub::NotificationRead { ids: vec!["n1".into()] }),
+        json!({"type":"notification.read","ids":["n1"]})
+    );
+    assert_eq!(written(ClientToHub::TokenDaysGet), json!({"type":"token.days.get"}));
+}
+
+#[test]
+fn reads_the_results_of_folders_worktrees_and_ended_sessions() {
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":false,"error":"changes",
+        "ended":["s1"],"changes":{"uncommitted":2,"unpushed":1}}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(result.ended, vec!["s1"]);
+    assert_eq!(
+        result.changes,
+        Some(WorktreeChanges {
+            uncommitted: 2,
+            unpushed: 1,
+        })
+    );
+    let HubToClient::CommandResult { result, .. } = read(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":true,"path":"/home/a/web",
+        "ended":null}}"#,
+    ) else {
+        panic!()
+    };
+    assert_eq!(result.path.as_deref(), Some("/home/a/web"));
+    assert!(result.ended.is_empty() && result.changes.is_none());
+    assert_eq!(
+        read(r#"{"type":"server.result","requestId":"r3","result":{"ok":true}}"#),
+        HubToClient::ServerResult {
+            request_id: "r3".into(),
+            result: CommandResult {
+                ok: true,
+                ..CommandResult::default()
+            },
+        }
+    );
+}
+
+#[test]
+fn keeps_the_token_days_and_puts_the_changed_ones_in() {
+    let mut machines = Machines::default();
+    // The changed days alone are not the year: they wait for it.
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-08",5]]}"#,
+    ));
+    assert_eq!(machines.token_days, None);
+    machines.apply(&read(
+        r#"{"type":"token.days","days":{"m1":[["2026-12-07",10],["2026-12-08",20]]},"reported":false}"#,
+    ));
+    assert!(!machines.token_days_reported);
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-09",7],["2026-12-08",25]]}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"token.days.update","machine":"m2","days":[["2026-12-01",3]]}"#,
+    ));
+    let days = machines.token_days.as_ref().unwrap();
+    assert_eq!(
+        days["m1"],
+        vec![
+            TokenDay("2026-12-07".into(), 10),
+            TokenDay("2026-12-08".into(), 25),
+            TokenDay("2026-12-09".into(), 7),
+        ]
+    );
+    assert_eq!(days["m2"], vec![TokenDay("2026-12-01".into(), 3)]);
+    assert!(machines.token_days_reported);
+    machines.apply(&read(r#"{"type":"machine.removed","id":"m2"}"#));
+    assert!(!machines.token_days.as_ref().unwrap().contains_key("m2"));
+}
+
+#[test]
+fn keeps_the_operations_of_the_snapshot_and_the_events_named_gasho() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"operations":[{"machine":"m1","sessionId":"s1",
+        "event":"Gasho:session.input","at":1}]}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":2}}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Gasho:session.rename","at":3}}"#,
+    ));
+    let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(events, ["Gasho:session.input", "Gasho:session.rename"]);
+    // An older gasho-hub tells them among its events.
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"events":[{"machine":"m1","sessionId":"s1","event":"Stop","at":1},
+        {"machine":"m1","sessionId":"","event":"Gasho:folder.create","at":2}]}"#,
+    ));
+    let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(events, ["Gasho:folder.create"]);
+}
+
+#[test]
+fn reads_the_tokens_of_each_hour() {
+    let HubToClient::Machine { machine } = read(
+        r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"sessions":[{"sessionId":"s1",
+        "cwd":"/a","tokenHours":[[1700000000000,{"input":1,"output":2,"cacheWrite":3,"cacheRead":4}]]}]}}"#,
+    ) else {
+        panic!()
+    };
+    let (hour, usage) = &machine.sessions[0].token_hours[0];
+    assert_eq!(*hour, 1_700_000_000_000.0);
+    assert_eq!(
+        (usage.input, usage.output, usage.cache_write, usage.cache_read),
+        (1, 2, 3, 4)
     );
 }

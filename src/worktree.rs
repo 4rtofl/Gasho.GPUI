@@ -48,6 +48,8 @@ pub struct WorktreeEntry {
     pub branch: Option<String>,
     /// A git worktree, whose sessions may run in the folders inside `path` too.
     pub git: bool,
+    /// The folder of its repository's main worktree, when it is in a repository: removing that one is refused.
+    pub repo_folder: Option<String>,
     /// The folder the first of its sessions started by another session's Claude Code was started from.
     pub launched_from: Option<String>,
     /// In the order the working servers list them.
@@ -152,6 +154,31 @@ pub fn removal_asks(s: &SessionInfo) -> bool {
     shown_status(s) == SessionStatus::Busy || s.status == SessionStatus::Waiting || s.pending_inputs > 0
 }
 
+/// Why the worktree cannot be removed, for people; `None` when it can.
+pub fn remove_problem(machine: &MachineInfo, entry: &WorktreeEntry) -> Option<String> {
+    let Some(repo) = &entry.repo_folder else {
+        return Some("git のリポジトリの外のフォルダーは、Gasho からは削除できません。".into());
+    };
+    if *repo == entry.path {
+        return Some("リポジトリの main の worktree（リポジトリのフォルダーそのもの）は削除できません。".into());
+    }
+    if !machine.connected {
+        return Some(format!("{} はオフラインです。", machine.name));
+    }
+    if !machine.can_remove_worktree {
+        return Some(format!(
+            "{} の gasho-daemon は古いため、worktree を削除できません。gasho-daemon を更新してください。",
+            machine.name
+        ));
+    }
+    None
+}
+
+/// Whether the folder `dir` is `root` or inside it.
+pub fn is_inside(dir: &str, root: &str) -> bool {
+    dir == root || dir.starts_with(&format!("{}/", root.trim_end_matches('/')))
+}
+
 /// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
 /// servers list them in when used at the same time), then the other worktrees of the registered repositories.
 pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
@@ -194,6 +221,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                 repo,
                 branch,
                 git: worktree.is_some(),
+                repo_folder: worktree.map(|w| w.repo.clone()).filter(|r| !r.is_empty()),
                 launched_from,
                 sessions: vec![session],
             });
@@ -213,6 +241,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                     entry.label = label;
                     entry.branch = t.branch.clone();
                     entry.git = true;
+                    entry.repo_folder = Some(repo.path.clone());
                     continue;
                 }
                 at.insert(k.clone(), list.len());
@@ -227,6 +256,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                     repo: Some(repo_name(&repo.path, repo.github.as_ref())),
                     branch: t.branch.clone(),
                     git: true,
+                    repo_folder: Some(repo.path.clone()),
                     launched_from: None,
                     sessions: vec![],
                 });

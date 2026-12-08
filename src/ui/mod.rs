@@ -4,7 +4,9 @@
 mod auth;
 mod composer;
 mod detail;
+mod dialogs;
 mod footer;
+mod home;
 pub mod icons;
 mod input;
 mod launcher;
@@ -112,6 +114,8 @@ enum Command {
     Next,
     Previous,
     Launch,
+    Repos,
+    CloneRepo,
     Go(Route),
     Worktree(String),
     Session(String, String),
@@ -147,9 +151,20 @@ struct Live {
     removing: Option<String>,
     /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
     tab_launch: Option<(String, String, String)>,
+    /// A dialog open over the screen besides the launcher's.
+    dialog: Option<dialogs::Dialog>,
 }
 
-/// The right pane that starts a session on a machine, or opens one of its past conversations again.
+/// What the launcher makes in the folder picked before starting there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    /// A new folder inside it (`folder.create`).
+    Folder,
+    /// A GitHub repository cloned into it (`repo.clone`).
+    Clone,
+}
+
+/// The dialog that starts a session on a machine, or opens one of its past conversations again.
 struct Launcher {
     machine: String,
     flow: LaunchFlow,
@@ -163,6 +178,15 @@ struct Launcher {
     resuming: Option<String>,
     notice: Option<SharedString>,
     error: Option<SharedString>,
+    /// The tool open under the folder.
+    tool: Option<Tool>,
+    /// The tool that waits for its answer, with its `requestId`.
+    working: Option<(Tool, String)>,
+    tool_error: Option<SharedString>,
+    /// Folders made here, offered until the working server lists them itself.
+    made: Vec<String>,
+    /// What the last tool made: what to say, the folder, and whether to offer picking it (a clone).
+    made_notice: Option<(SharedString, String, bool)>,
 }
 
 impl Launcher {
@@ -176,16 +200,24 @@ impl Launcher {
             resuming: None,
             notice: None,
             error: None,
+            tool: None,
+            working: None,
+            tool_error: None,
+            made: vec![],
+            made_notice: None,
         }
     }
 
-    /// Whether a launch or a resume waits for its answer: either would close the launcher on the other's result.
+    /// Whether a launch, a resume or a tool waits for its answer: the dialog stays open to show it.
     fn busy(&self) -> bool {
-        self.flow.is_sending() || self.resuming.is_some()
+        self.flow.is_sending() || self.resuming.is_some() || self.working.is_some()
     }
 
     fn connection_lost(&mut self) {
-        let waited = self.flow.connection_lost() | self.reading.take().is_some() | self.resuming.take().is_some();
+        let waited = self.flow.connection_lost()
+            | self.reading.take().is_some()
+            | self.resuming.take().is_some()
+            | self.working.take().is_some();
         if waited {
             self.notice = None;
             self.error =
@@ -553,6 +585,9 @@ impl Live {
         if let Some(launcher) = &mut self.launcher {
             launcher.connection_lost();
         }
+        if let Some(dialog) = &mut self.dialog {
+            dialog.connection_lost();
+        }
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -798,14 +833,22 @@ const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
 const RENAME: usize = 6;
 const PALETTE: usize = 7;
+/// The new folder's name, in the launcher.
+const FOLDER_NAME: usize = 8;
+/// The repository to clone and the folder to clone it as, in the launcher and the clone dialog.
+const CLONE_REPO: usize = 9;
+const CLONE_AS: usize = 10;
+/// The folder to register a repository by, in the repositories' dialog.
+const REPO_PATH: usize = 11;
+const WORKTREE_NAME: usize = 12;
 
 pub struct Root {
     agent: ureq::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`] and
-    /// [`PALETTE`].
-    inputs: [Entity<TextInput>; 8],
+    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`] and [`WORKTREE_NAME`].
+    inputs: [Entity<TextInput>; 13],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -838,6 +881,8 @@ pub struct Root {
     slash_query: Option<String>,
     /// What was written in the message box of each session (machine, session) left with it.
     drafts: HashMap<(String, String), String>,
+    /// The menu a right click opened, where it was clicked.
+    menu: Option<dialogs::OpenMenu>,
 }
 
 impl Root {
@@ -854,6 +899,11 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
+            cx.new(|cx| TextInput::new(false, "", "例：my-workspace", cx)),
+            cx.new(|cx| TextInput::new(false, "", "owner/name か GitHub の URL", cx)),
+            cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
+            cx.new(|cx| TextInput::new(false, "", "名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -892,6 +942,7 @@ impl Root {
             dismissed: None,
             slash_query: None,
             drafts: HashMap::new(),
+            menu: None,
         };
         root.connect(cx);
         root
@@ -1070,6 +1121,7 @@ impl Root {
             launcher: None,
             removing: None,
             tab_launch: None,
+            dialog: None,
         }));
         self.open_ws(cx);
     }
@@ -1122,6 +1174,15 @@ impl Root {
             }
             ws::Event::Message(message) => {
                 live.machines.apply(&message);
+                let answered = match &message {
+                    HubToClient::CommandResult { request_id, result, .. }
+                    | HubToClient::ServerResult { request_id, result } => Some((request_id.clone(), result.clone())),
+                    _ => None,
+                };
+                // A year of tokens per day for the home's heatmap, again on each connection.
+                if let HubToClient::Snapshot { .. } = message {
+                    live.send(&ClientToHub::TokenDaysGet).ok();
+                }
                 let open = match (&message, &mut live.launcher) {
                     (HubToClient::CommandResult { request_id, result, .. }, Some(launcher)) => {
                         launcher.result(request_id, result)
@@ -1192,6 +1253,10 @@ impl Root {
                         }
                     });
                 }
+                if let Some((request_id, result)) = answered {
+                    self.tool_result(&request_id, &result, cx);
+                    self.dialog_result(&request_id, &result, cx);
+                }
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
@@ -1231,7 +1296,17 @@ impl Root {
             Screen::Pair if self.show_server => &[CODE, NAME, URL],
             Screen::Pair => &[CODE, NAME],
             Screen::Retry => &[URL],
-            Screen::Connected(live) if live.launcher.is_some() => &[FOLDER, LAUNCH_NAME],
+            Screen::Connected(live) if live.dialog.is_some() => match &live.dialog {
+                Some(dialogs::Dialog::Repos(_)) => &[REPO_PATH],
+                Some(dialogs::Dialog::Clone(clone)) if clone.unfinished.is_none() => &[CLONE_REPO, FOLDER, CLONE_AS],
+                Some(dialogs::Dialog::WorktreeName(_)) => &[WORKTREE_NAME],
+                _ => &[],
+            },
+            Screen::Connected(live) if live.launcher.is_some() => match live.launcher.as_ref().and_then(|l| l.tool) {
+                Some(Tool::Folder) => &[FOLDER, LAUNCH_NAME, FOLDER_NAME],
+                Some(Tool::Clone) => &[FOLDER, LAUNCH_NAME, CLONE_REPO, CLONE_AS],
+                None => &[FOLDER, LAUNCH_NAME],
+            },
             Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => match &live.detail {
                 Some(detail) if detail.editing_name => &[RENAME, INPUT],
                 _ => &[INPUT],
@@ -1243,7 +1318,7 @@ impl Root {
     /// The fields of the open session's permission forms, which Tab does not reach.
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let detail = match &self.screen {
-            Screen::Connected(live) if live.launcher.is_none() => live.detail.as_ref(),
+            Screen::Connected(live) if live.launcher.is_none() && live.dialog.is_none() => live.detail.as_ref(),
             _ => None,
         };
         detail
@@ -1257,7 +1332,7 @@ impl Root {
             return;
         };
         match event {
-            InputEvent::Submit => self.submit(index, cx),
+            InputEvent::Submit => self.submit(index, window, cx),
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
             InputEvent::Tab { back } => {
                 let next = if *back {
@@ -1270,17 +1345,22 @@ impl Root {
         }
     }
 
-    fn submit(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn submit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
                 PALETTE => {
                     if let Some(row) = self.palette {
-                        self.run_palette_row(row, cx);
+                        self.run_palette_row(row, window, cx);
                     }
                 }
+                FOLDER | CLONE_REPO | CLONE_AS if self.clone_dialog_open() => self.clone_repo(cx),
                 FOLDER | LAUNCH_NAME => self.launch(cx),
+                FOLDER_NAME => self.make_folder(cx),
+                CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
+                REPO_PATH => self.register_typed(cx),
+                WORKTREE_NAME => self.save_worktree_name(false, cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -1721,9 +1801,8 @@ impl Render for Root {
         let (entries, rows) = self.sidebar_list(live);
         let open = open_worktree_key(live, &entries);
         let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
-        let main = match (&live.launcher, &live.route, &live.detail) {
-            (Some(launcher), _, _) => launcher::render(live, launcher, &self.inputs, cx).into_any_element(),
-            (None, Route::Session { .. }, Some(detail)) => {
+        let main = match (&live.route, &live.detail) {
+            (Route::Session { .. }, Some(detail)) => {
                 let view = detail::View {
                     header_open: self.header_open,
                     popover: self.popover,
@@ -1731,16 +1810,24 @@ impl Render for Root {
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
-            (None, Route::Worktree { machine, path }, _) => {
+            (Route::Worktree { machine, path }, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
                 pages::render_worktree(live, entry, path, cx).into_any_element()
             }
-            (None, Route::Devices, _) => pages::render_devices(live).into_any_element(),
-            (None, Route::Settings, _) => pages::render_settings(live, idle, cx).into_any_element(),
-            (None, Route::Home | Route::Session { .. }, _) => pages::render_home(live, cx).into_any_element(),
+            (Route::Devices, _) => pages::render_devices(live).into_any_element(),
+            (Route::Settings, _) => pages::render_settings(live, idle, cx).into_any_element(),
+            (Route::Home | Route::Session { .. }, _) => {
+                let sidebar = if self.sidebar.collapsed {
+                    sidebar::COLLAPSED
+                } else {
+                    self.sidebar.width
+                };
+                let main_width = f32::from(window.viewport_size().width) - sidebar;
+                home::render_home(live, main_width, cx).into_any_element()
+            }
         };
         let main = div()
             .flex_1()
@@ -1775,9 +1862,17 @@ impl Render for Root {
             .as_ref()
             .filter(|_| live.launcher.is_none())
             .and_then(|d| d.viewer.as_ref().map(|v| detail::render_viewer(d, v, cx)));
+        let modal = match (&live.dialog, &live.launcher) {
+            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
+            (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
+            (None, None) => None,
+        };
+        let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         page.child(sidebar::render(live, &self.sidebar, list, cx))
             .child(main)
             .children(viewer)
+            .children(modal)
+            .children(menu)
             .children(palette)
     }
 }
@@ -1794,6 +1889,25 @@ fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
         Route::Home | Route::Devices | Route::Settings => None,
     }
     .filter(|key| entries.iter().any(|e| e.key == *key))
+}
+
+/// The notifications of the home screen.
+impl Root {
+    /// Marks notifications read, on every client: gasho-hub tells them all.
+    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &self.screen
+            && let Err(e) = live.send(&ClientToHub::NotificationRead { ids })
+        {
+            self.message = Some(format!("既読にできませんでした: {e}").into());
+        }
+        cx.notify();
+    }
+
+    /// Opens the session a notification is of, which is then read.
+    fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        self.mark_read(vec![id.to_owned()], cx);
+        self.open_session(machine, session_id, cx);
+    }
 }
 
 /// The sidebar, the shortcuts and the command palette.
@@ -1969,6 +2083,8 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            "escape" if self.menu.is_some() => self.close_menu(cx),
+            "escape" if self.modal_open() && self.palette.is_none() => self.close_modal(cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
@@ -2030,7 +2146,7 @@ impl Root {
     }
 
     /// Closes the palette and does what its row `row` does.
-    fn run_palette_row(&mut self, row: usize, cx: &mut Context<Self>) {
+    fn run_palette_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         // Rows may have gone since it was picked: the last one is run, as the palette shows it picked.
         let mut rows = self.palette_rows(cx);
         if rows.is_empty() {
@@ -2043,6 +2159,8 @@ impl Root {
             Command::Next => self.move_worktree(1, cx),
             Command::Previous => self.move_worktree(-1, cx),
             Command::Launch => self.new_session(None, cx),
+            Command::Repos => self.open_repos(window, cx),
+            Command::CloneRepo => self.open_clone(window, cx),
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
@@ -2103,6 +2221,20 @@ impl Root {
                 )
             },
             entry("操作", "新しいセッション…", String::new(), "plus", Command::Launch),
+            entry(
+                "操作",
+                "リポジトリを登録・解除…",
+                String::new(),
+                "folder-git-2",
+                Command::Repos,
+            ),
+            entry(
+                "操作",
+                "リポジトリを clone…",
+                String::new(),
+                "book-open",
+                Command::CloneRepo,
+            ),
             entry("操作", "ログアウト", String::new(), "log-out", Command::Logout),
             entry("ページ", "ホーム", String::new(), "home", Command::Go(Route::Home)),
             entry(
@@ -2176,9 +2308,24 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        // Without one given, the working server's first folder, as gasho-web picks it.
+        let folder = match folder {
+            "" => live
+                .machines
+                .list
+                .iter()
+                .find(|m| m.id == machine)
+                .and_then(|m| m.folders.first().cloned())
+                .unwrap_or_default(),
+            folder => folder.to_owned(),
+        };
         live.launcher = Some(Launcher::new(machine));
-        self.set_value(FOLDER, folder, cx);
-        self.set_value(LAUNCH_NAME, "", cx);
+        live.dialog = None;
+        self.menu = None;
+        self.set_value(FOLDER, &folder, cx);
+        for field in [LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS] {
+            self.set_value(field, "", cx);
+        }
         cx.notify();
     }
 
@@ -2189,8 +2336,11 @@ impl Root {
         }
     }
 
+    /// Closes the launcher, unless something waits for its answer: it stays open to show it.
     fn close_launcher(&mut self, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen {
+        if let Screen::Connected(live) = &mut self.screen
+            && live.launcher.as_ref().is_some_and(|l| !l.busy())
+        {
             live.launcher = None;
         }
         cx.notify();

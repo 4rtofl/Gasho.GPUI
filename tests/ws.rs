@@ -10,7 +10,7 @@ use gasho_gpui::config::Device;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SessionStatus,
+    QuestionAnswer, SessionStatus, TokenDay,
 };
 use gasho_gpui::ws::{Client, Event, Options};
 use serde_json::{Value, json};
@@ -862,5 +862,65 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
     };
     assert!(entries[0].is_sidechain);
     assert_eq!(entries[1].compaction.as_deref(), Some("mark"));
+    client.join();
+}
+
+#[test]
+fn sends_the_commands_of_the_dialogs_and_takes_the_token_days() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let commands = [
+        ClientToHub::TokenDaysGet,
+        ClientToHub::RepoClone {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            parent: "/home/a".into(),
+            repo: "owner/web".into(),
+            name: None,
+        },
+        ClientToHub::WorktreeRemove {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            path: "/home/a/web-x".into(),
+            branch: Some("x".into()),
+            force: None,
+            pushed: None,
+        },
+        ClientToHub::NotificationRead { ids: vec!["n1".into()] },
+    ];
+    for command in &commands {
+        client.send(command).unwrap();
+    }
+    let expected = [
+        json!({"type":"token.days.get"}),
+        json!({"type":"repo.clone","requestId":"r1","machine":"m1","parent":"/home/a","repo":"owner/web"}),
+        json!({"type":"worktree.remove","requestId":"r2","machine":"m1","path":"/home/a/web-x","branch":"x"}),
+        json!({"type":"notification.read","ids":["n1"]}),
+    ];
+    for want in expected {
+        assert_eq!(json_of(&conn.text()), want);
+    }
+    conn.send(r#"{"type":"token.days","days":{"m1":[["2026-12-08",42]]},"reported":true}"#);
+    conn.send(r#"{"type":"command.result","requestId":"r1","machine":"m1","result":{"ok":true,"path":"/home/a/web"}}"#);
+    conn.send(
+        r#"{"type":"command.result","requestId":"r2","machine":"m1","result":{"ok":false,
+        "changes":{"uncommitted":1,"unpushed":0}}}"#,
+    );
+    conn.send(r#"{"type":"server.result","requestId":"r3","result":{"ok":true}}"#);
+    let mut machines = Machines::default();
+    let days = message(&events);
+    machines.apply(&days);
+    assert_eq!(
+        machines.token_days.unwrap()["m1"],
+        vec![TokenDay("2026-12-08".into(), 42)]
+    );
+    let (id, cloned) = result_of(&events);
+    assert_eq!((id.as_str(), cloned.path.as_deref()), ("r1", Some("/home/a/web")));
+    let (id, kept) = result_of(&events);
+    assert_eq!(id, "r2");
+    assert_eq!(kept.changes.map(|c| (c.uncommitted, c.unpushed)), Some((1, 0)));
+    assert!(matches!(message(&events), HubToClient::ServerResult { request_id, .. } if request_id == "r3"));
     client.join();
 }

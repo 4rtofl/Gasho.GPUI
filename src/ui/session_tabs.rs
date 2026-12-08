@@ -6,8 +6,11 @@ use gasho_gpui::hub;
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::shown_status;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, deferred, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
+};
 
+use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
@@ -157,6 +160,7 @@ fn render_tab(
     cx: &Context<Root>,
 ) -> AnyElement {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
+    let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let closing = live.removing.is_some();
     let can_close = session.managed && machine.connected && !closing;
@@ -171,6 +175,19 @@ fn render_tab(
         .text_xs()
         .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
         .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.open_menu(
+                    Menu::Session {
+                        machine: menu_m.clone(),
+                        session_id: menu_s.clone(),
+                    },
+                    event.position,
+                    cx,
+                );
+            }),
+        )
         .child(
             div()
                 .id(SharedString::from(format!("tab-open-{}", session.session_id)))

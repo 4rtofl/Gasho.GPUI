@@ -65,7 +65,7 @@ pub fn render(
                 .cursor_pointer()
                 .when(row == active, |b| b.bg(rgb(SURFACE_RAISED)))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_palette_row(row, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.run_palette_row(row, window, cx)))
                 .child(
                     div()
                         .size(px(20.))
