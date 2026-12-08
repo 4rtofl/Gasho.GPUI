@@ -2,7 +2,7 @@ mod common;
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::Device;
-use gasho_gpui::hub::{self, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, WellKnown};
+use gasho_gpui::hub::{self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, WellKnown};
 
 #[test]
 fn reads_health() {
@@ -274,6 +274,102 @@ fn logs_out_with_json_and_the_cookie() {
     assert_eq!(request.header("origin"), None);
     assert_eq!(request.header("content-type"), Some("application/json"));
     assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+}
+
+#[test]
+fn device_is_not_current_when_the_field_is_missing() {
+    let info: DeviceInfo =
+        serde_json::from_str(r#"{"id":"dev2","kind":"machine","name":"build","createdAt":1760000000100}"#).unwrap();
+    assert!(!info.current);
+}
+
+#[test]
+fn manages_devices_with_the_cookie_and_no_origin() {
+    let server = Server::start(|r| match r.route().as_str() {
+        "GET /api/devices" => Reply::json(
+            200,
+            r#"[
+                {"id":"dev1","kind":"browser","name":"desk","createdAt":1760000000000,"current":true},
+                {"id":"dev2","kind":"machine","name":"build","createdAt":1760000000100,"lastSeenAt":1760000000200,"current":false}
+            ]"#,
+        ),
+        "POST /api/pairing-codes" => Reply::json(201, r#"{"code":"ABCD-1234","expiresAt":1760000000300}"#),
+        "PATCH /api/devices/%E7%AB%AF%E6%9C%AB%2F%20%3F%23" | "DELETE /api/devices/%E7%AB%AF%E6%9C%AB%2F%20%3F%23" => {
+            Reply::json(200, r#"{"ok":true}"#)
+        }
+        _ => not_found(),
+    });
+    let agent = hub::agent();
+    let url = &server.url;
+    let device = device();
+    assert_eq!(
+        hub::list_devices(&agent, url, &device).unwrap(),
+        [
+            DeviceInfo {
+                id: "dev1".into(),
+                kind: "browser".into(),
+                name: "desk".into(),
+                created_at: 1_760_000_000_000.0,
+                last_seen_at: None,
+                current: true,
+            },
+            DeviceInfo {
+                id: "dev2".into(),
+                kind: "machine".into(),
+                name: "build".into(),
+                created_at: 1_760_000_000_100.0,
+                last_seen_at: Some(1_760_000_000_200.0),
+                current: false,
+            },
+        ]
+    );
+    assert_eq!(
+        hub::create_pairing_code(&agent, url, &device).unwrap(),
+        PairingCode {
+            code: "ABCD-1234".into(),
+            expires_at: 1_760_000_000_300.0,
+        }
+    );
+    hub::rename_device(&agent, url, &device, "端末/ ?#", "開発 \"PC\"").unwrap();
+    hub::revoke_device(&agent, url, &device, "端末/ ?#").unwrap();
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    for request in &requests {
+        assert_eq!(request.header("origin"), None);
+        assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    }
+    assert!(requests[0].body.is_empty());
+    assert_eq!(requests[0].header("content-type"), None);
+    for request in &requests[1..] {
+        assert_eq!(request.header("content-type"), Some("application/json"));
+    }
+    assert_eq!(requests[1].body, "{}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&requests[2].body).unwrap(),
+        serde_json::json!({"name":"開発 \"PC\""})
+    );
+    assert_eq!(requests[3].body, "{}");
+}
+
+#[test]
+fn reports_device_api_authentication_and_json_errors() {
+    for (status, expected) in [
+        (401, Error::Unauthorized),
+        (403, Error::Other("gasho-hub が 403 を返しました: access denied".into())),
+    ] {
+        let server = Server::start(move |_| Reply::json(status, r#"{"error":"access denied"}"#));
+        let agent = hub::agent();
+        let url = &server.url;
+        let device = device();
+        assert_eq!(hub::list_devices(&agent, url, &device).unwrap_err(), expected);
+        assert_eq!(hub::create_pairing_code(&agent, url, &device).unwrap_err(), expected);
+        assert_eq!(
+            hub::rename_device(&agent, url, &device, "dev2", "build").unwrap_err(),
+            expected
+        );
+        assert_eq!(hub::revoke_device(&agent, url, &device, "dev2").unwrap_err(), expected);
+    }
 }
 
 #[test]

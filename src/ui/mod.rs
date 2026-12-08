@@ -4,6 +4,7 @@
 mod auth;
 mod composer;
 mod detail;
+mod devices;
 mod dialogs;
 mod dock_panel;
 mod files_panel;
@@ -16,6 +17,7 @@ mod launcher;
 mod pages;
 mod palette;
 mod session_tabs;
+mod settings;
 mod sidebar;
 mod theme;
 
@@ -147,6 +149,7 @@ struct Live {
     ws: Option<(ws::Client, Task<()>)>,
     /// The session open on the right; none, and the right asks to pick one.
     detail: Option<Detail>,
+    worktree_history: History,
     /// Starting or resuming a session on a machine, shown on the right in place of the session.
     launcher: Option<Launcher>,
     /// The `requestId` of the `session.remove` not answered yet, kept after its session is closed, for a failure that
@@ -329,6 +332,31 @@ struct History {
     /// The `requestId` of the `session.resume` not answered yet.
     resuming: Option<String>,
     error: Option<SharedString>,
+}
+
+impl History {
+    fn connection_lost(&mut self) {
+        let reading = self.reading.take().is_some();
+        if self.resuming.take().is_some() || reading {
+            self.error = Some("接続が切れました。".into());
+        }
+    }
+
+    fn result(&mut self, id: &str, result: &CommandResult) -> Option<String> {
+        if self.reading.take_if(|r| r == id).is_some() {
+            if result.ok {
+                self.list = Some(result.history.clone().unwrap_or_default());
+            } else {
+                self.error = Some(failed("履歴を読めませんでした", result));
+            }
+        } else if self.resuming.take_if(|r| r == id).is_some() {
+            if result.ok {
+                return result.session_id.clone();
+            }
+            self.error = Some(failed("再開できませんでした", result));
+        }
+        None
+    }
 }
 
 /// An input sent and not in the transcript yet, shown at its end until it is.
@@ -515,8 +543,7 @@ impl Detail {
         self.stopping = None;
         self.waking = None;
         self.skills_request = None;
-        self.history.reading = None;
-        self.history.resuming = None;
+        self.history.connection_lost();
         if waited {
             self.notice = None;
             self.error =
@@ -593,6 +620,7 @@ impl Live {
     fn connection_lost(&mut self) {
         self.removing = None;
         self.tab_launch = None;
+        self.worktree_history.connection_lost();
         if let Some(detail) = &mut self.detail {
             detail.connection_lost();
         }
@@ -791,18 +819,11 @@ impl Live {
                     || detail.waking.take_if(|r| *r == request_id).is_some()
                 {
                     detail.result(&result, "");
-                } else if detail.history.reading.take_if(|r| *r == request_id).is_some() {
-                    if result.ok {
-                        detail.history.list = Some(result.history.clone().unwrap_or_default());
-                        detail.history.error = None;
-                    } else {
-                        detail.history.error = Some(failed("履歴を読めませんでした", &result));
-                    }
-                } else if detail.history.resuming.take_if(|r| *r == request_id).is_some() {
-                    if !result.ok {
-                        detail.history.error = Some(failed("再開できませんでした", &result));
-                    } else if let Some(session_id) = &result.session_id {
-                        detail.open_next = Some((detail.transcript.machine.clone(), session_id.clone()));
+                } else if detail.history.reading.as_deref() == Some(&request_id)
+                    || detail.history.resuming.as_deref() == Some(&request_id)
+                {
+                    if let Some(session_id) = detail.history.result(&request_id, &result) {
+                        detail.open_next = Some((detail.transcript.machine.clone(), session_id));
                     }
                 } else if let Some(at) = detail.answering.iter().position(|(_, r)| *r == request_id) {
                     detail.answering.remove(at);
@@ -910,13 +931,21 @@ pub struct Root {
     panel_drag: Option<(f32, f32)>,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
+    devices: devices::Devices,
+    settings: settings::Settings,
+    chat_text_size: u16,
 }
 
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
-        let server = path.as_deref().ok().and_then(session::saved_server);
-        let server = server.unwrap_or_else(|| DEFAULT_SERVER.into());
+        let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
+        let chat_text_size = saved
+            .as_ref()
+            .and_then(|c| c.chat_text_size)
+            .unwrap_or(config::CHAT_TEXT_DEFAULT)
+            .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
+        let server = saved.map_or_else(|| DEFAULT_SERVER.into(), |c| c.server);
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
@@ -975,6 +1004,9 @@ impl Root {
             panel_drag: None,
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
+            devices: devices::Devices::new(cx),
+            settings: settings::Settings::default(),
+            chat_text_size,
         };
         root.connect(cx);
         root
@@ -1129,11 +1161,13 @@ impl Root {
             session::logout(agent, path)
         };
         self.panel_connection_lost(cx);
+        self.settings.connection_lost();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
+                this.devices_reset(cx);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1145,6 +1179,8 @@ impl Root {
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.set_value(URL, &connected.server, cx);
+        self.devices_reset(cx);
+        self.settings = settings::Settings::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -1153,6 +1189,7 @@ impl Root {
             route: Route::Home,
             ws: None,
             detail: None,
+            worktree_history: History::default(),
             launcher: None,
             removing: None,
             tab_launch: None,
@@ -1207,6 +1244,8 @@ impl Root {
                 live.link = Link::Reconnecting(error);
                 live.connection_lost();
                 self.panel_connection_lost(cx);
+                self.devices.connection_lost();
+                self.settings.connection_lost();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -1223,7 +1262,10 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let device_count = live.machines.list.len();
                 live.machines.apply(&message);
+                let reload_devices =
+                    matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
@@ -1314,6 +1356,12 @@ impl Root {
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
+                    self.devices_result(&request_id, &result, cx);
+                    self.settings.result(&request_id, &result);
+                    self.worktree_history_result(&request_id, &result, cx);
+                }
+                if reload_devices {
+                    self.devices_reload(cx);
                 }
                 if panel_connected && (snapshot || !panel_was_connected) {
                     self.reload_panel(cx);
@@ -1321,9 +1369,11 @@ impl Root {
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
+                self.settings.connection_lost();
                 self.palette = None;
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
+                self.devices_reset(cx);
                 self.screen = Screen::Pair;
             }
         }
@@ -1824,8 +1874,7 @@ impl Render for Root {
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self
-                .form_fields()
-                .chain(self.active_panel_input())
+                .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
         {
             match visible.first() {
@@ -1898,10 +1947,10 @@ impl Render for Root {
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
-                pages::render_worktree(live, entry, path, cx).into_any_element()
+                pages::render_worktree(live, entry, self.popover, cx).into_any_element()
             }
-            (Route::Devices, _) => pages::render_devices(live).into_any_element(),
-            (Route::Settings, _) => pages::render_settings(live, idle, cx).into_any_element(),
+            (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
+            (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),
             (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
         };
         let dock = self.docked_panel(main_width, cx);
@@ -2018,7 +2067,15 @@ impl Root {
         };
         live.launcher = None;
         live.detail = None;
-        live.route = route;
+        if live.route != route {
+            live.worktree_history = History::default();
+            live.route = route;
+            self.popover = None;
+            self.dismissed = None;
+        }
+        if matches!(live.route, Route::Devices) {
+            self.devices_reload(cx);
+        }
         cx.notify();
     }
 
@@ -2161,11 +2218,17 @@ impl Root {
         self.open_launcher(&machine, &folder, cx);
     }
 
-    fn active_panel_input(&self) -> Option<&Entity<TextInput>> {
-        if self.palette.is_some() || self.modal_open() || self.detail_ref().is_some_and(|d| d.viewer.is_some()) {
-            return None;
-        }
-        self.panel_file_input()
+    fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        let unobscured =
+            self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
+        self.form_fields()
+            .chain(unobscured.then(|| self.panel_file_input()).flatten())
+            .chain(
+                (unobscured && self.devices_open())
+                    .then(|| self.devices.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2174,7 +2237,7 @@ impl Root {
             .visible_fields(cx)
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
-            || self.form_fields().chain(self.active_panel_input()).any(|field| {
+            || self.additional_fields().any(|field| {
                 let field = field.read(cx);
                 field.focus_handle(cx).is_focused(window) && field.is_composing()
             })
@@ -2198,6 +2261,7 @@ impl Root {
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
+            "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
@@ -2976,6 +3040,9 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
+        if let Route::Worktree { machine, path } = &live.route {
+            return Some((machine.clone(), path.clone()));
+        }
         let (machine, session) = live.open_session()?;
         let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
         Some((machine.id.clone(), path.clone()))
@@ -2983,44 +3050,81 @@ impl Root {
 
     /// Reads the past conversations of the open session's worktree.
     fn read_tab_history(&mut self, cx: &mut Context<Self>) {
-        let Some((_, cwd)) = self.open_worktree_folder() else {
+        let Some((machine, cwd)) = self.open_worktree_folder() else {
             return;
         };
-        if self.detail_ref().is_none_or(|d| d.history.reading.is_some()) {
-            return;
-        }
-        let sent = self.send_for_session(
-            "履歴を読めませんでした",
-            |request_id, machine, _| ClientToHub::SessionHistory {
+        self.send_tab_history(
+            |request_id| ClientToHub::SessionHistory {
                 request_id,
                 machine,
                 cwd,
                 subfolders: None,
             },
+            false,
             cx,
         );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.history.reading = Some(request_id);
-            detail.history.error = None;
-        }
     }
 
     fn resume_from_tabs(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        if self.detail_ref().is_none_or(|d| d.history.resuming.is_some()) {
+        let Some((machine, _)) = self.open_worktree_folder() else {
             return;
-        }
-        let resumed = session_id.to_owned();
-        let sent = self.send_for_session(
-            "再開できませんでした",
-            |request_id, machine, _| ClientToHub::SessionResume {
+        };
+        let session_id = session_id.to_owned();
+        self.send_tab_history(
+            |request_id| ClientToHub::SessionResume {
                 request_id,
                 machine,
-                session_id: resumed,
+                session_id,
             },
+            true,
             cx,
         );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.history.resuming = Some(request_id);
+    }
+
+    fn send_tab_history(
+        &mut self,
+        message: impl FnOnce(String) -> ClientToHub,
+        resuming: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live.detail.as_ref().map_or(&live.worktree_history, |d| &d.history);
+        if history.reading.is_some() || history.resuming.is_some() {
+            return;
+        }
+        let sent = live.send(&message(id.clone()));
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        history.error = None;
+        match sent {
+            Ok(()) if resuming => history.resuming = Some(id),
+            Ok(()) => history.reading = Some(id),
+            Err(e) => {
+                let action = if resuming {
+                    "再開できませんでした"
+                } else {
+                    "履歴を読めませんでした"
+                };
+                history.error = Some(format!("{action}。{e}").into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn worktree_history_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Route::Worktree { machine, .. } = &live.route
+            && let Some(session) = live.worktree_history.result(id, result)
+        {
+            let machine = machine.clone();
+            self.open_session(&machine, &session, cx);
         }
     }
 

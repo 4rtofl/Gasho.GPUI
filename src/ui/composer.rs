@@ -28,7 +28,7 @@ const RED_400: u32 = 0xf87171;
 const NEUTRAL_500: u32 = 0x737373;
 
 /// Claude Code's effort levels, lowest first, with its own names.
-const EFFORTS: &[(&str, &str, &str)] = &[
+pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
     ("low", "Low", "速さを優先する"),
     ("medium", "Medium", "標準"),
     ("high", "High", "じっくり考える"),

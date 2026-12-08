@@ -30,6 +30,7 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#,
     ),
     ("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+    ("chevrons-up-down", r#"<path d="m7 10 5-5 5 5m-10 4 5 5 5-5"/>"#),
     ("chevron-right", r#"<path d="m9 18 6-6-6-6"/>"#),
     ("chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#),
     (
@@ -61,6 +62,15 @@ const ICONS: &[(&str, &str)] = &[
     ),
     ("arrow-up", r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#),
     ("arrow-down", r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#),
+    (
+        "info",
+        r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>"#,
+    ),
+    ("type", r#"<path d="M4 7V4h16v3M9 20h6m-3-16v16"/>"#),
+    (
+        "laptop",
+        r#"<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m-2 0h20l1 2a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z"/>"#,
+    ),
     ("arrow-left", r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#),
     (
         "layers",

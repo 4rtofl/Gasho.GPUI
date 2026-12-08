@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 /// Names the file in place of the one under the platform's configuration folder.
 pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
 
+pub const CHAT_TEXT_DEFAULT: u16 = 14;
+pub const CHAT_TEXT_MIN: u16 = 12;
+pub const CHAT_TEXT_MAX: u16 = 20;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -18,6 +22,8 @@ pub struct Config {
     /// Absent until the device pairs, and again after it logs out: the URL stays, so that it pairs again at the same hub.
     #[serde(flatten)]
     pub device: Option<Device>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_text_size: Option<u16>,
 }
 
 /// What `POST /api/pair` gave this device: sent back as the `gasho_device` cookie.

@@ -81,6 +81,14 @@ pub fn render(
         })
 }
 
+fn chat_scale(cx: &Context<Root>) -> f32 {
+    f32::from(cx.entity().read(cx).chat_text_size) / f32::from(gasho_gpui::config::CHAT_TEXT_DEFAULT)
+}
+
+fn chat_px(size: f32, cx: &Context<Root>) -> gpui::Pixels {
+    px(size * chat_scale(cx))
+}
+
 fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
     let loading_older = detail.loading == Some(Loading::Older);
@@ -88,7 +96,7 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
         div()
             .flex()
             .justify_center()
-            .text_xs()
+            .text_size(chat_px(12., cx))
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
@@ -102,10 +110,10 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
             .justify_center()
             .items_center()
             .gap_3()
-            .text_xs()
+            .text_size(chat_px(12., cx))
             .text_color(rgb(MUTED_FG))
             .child("会話を読み込めていません")
-            .child(pill_button("reload", "再読み込み").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+            .child(pill_button("reload", "再読み込み", cx).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
     } else if transcript.start > 0 {
         div().flex().justify_center().child(
             pill_button(
@@ -115,6 +123,7 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
                 } else {
                     "過去の履歴を読み込む"
                 },
+                cx,
             )
             .when(!loading_older, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
@@ -152,14 +161,14 @@ fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + 
                 .when(sidechain, |b| {
                     b.child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(chat_px(10., cx))
                             .text_color(rgb(MUTED_FG))
                             .child("サブエージェント"),
                     )
                 })
                 .child(render_item(item, number, entries, transcript.start, now, detail, cx))
         }))
-        .children(detail.pending.iter().map(|p| column().child(render_pending(p))))
+        .children(detail.pending.iter().map(|p| column().child(render_pending(p, cx))))
         .child(div().flex_none().h(px(32.)))
 }
 
@@ -169,7 +178,7 @@ fn column() -> gpui::Div {
 }
 
 /// A small round button of words, for loading the transcript.
-fn pill_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+fn pill_button(id: &'static str, label: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .px(px(10.))
@@ -177,7 +186,7 @@ fn pill_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Di
         .rounded_full()
         .border_1()
         .border_color(border())
-        .text_xs()
+        .text_size(chat_px(12., cx))
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
         .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -245,6 +254,7 @@ fn render_item(
             command.as_deref(),
             output.as_ref(),
             time_of(&entries[*entry], now),
+            cx,
         )
         .into_any_element(),
         Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, cx),
@@ -273,14 +283,14 @@ fn render_message(
             .children(shown.clone().filter_map(move |(b, block)| {
                 match block {
                     TranscriptBlock::Text { text } => {
-                        Some(render_markdown(&format!("{key}-{b}"), text, detail, cx).into_any_element())
+                        Some(transcript_markdown(&format!("{key}-{b}"), text, detail, cx).into_any_element())
                     }
                     TranscriptBlock::Image => Some(
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
-                            .text_xs()
+                            .text_size(chat_px(12., cx))
                             .text_color(rgb(MUTED_FG))
                             .child(icon("image", 14., rgb(MUTED_FG)))
                             .child("画像")
@@ -295,7 +305,7 @@ fn render_message(
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(chat_px(12., cx))
             .text_color(rgb(0xfbbf24))
             .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
             .child("割り込まれました")
@@ -319,13 +329,13 @@ fn render_message(
                         .rounded(px(16.))
                         .rounded_br(px(6.))
                         .bg(bubble_ground())
-                        .text_sm()
+                        .text_size(chat_px(14., cx))
                         .child(body(key))
                         .children(time_of(entry, now).map(|t| {
                             div()
                                 .flex()
                                 .justify_end()
-                                .text_size(px(10.))
+                                .text_size(chat_px(10., cx))
                                 .text_color(rgb(MUTED_FG))
                                 .child(t)
                         })),
@@ -337,7 +347,7 @@ fn render_message(
             .flex()
             .flex_col()
             .gap_2()
-            .text_xs()
+            .text_size(chat_px(12., cx))
             .italic()
             .text_color(rgb(MUTED_FG))
             .child(body(key))
@@ -347,7 +357,7 @@ fn render_message(
             .flex()
             .flex_col()
             .gap_2()
-            .text_sm()
+            .text_size(chat_px(14., cx))
             .child(body(key))
             .children(interrupted)
             .into_any_element(),
@@ -355,7 +365,7 @@ fn render_message(
 }
 
 /// An input sent and not in the transcript yet.
-fn render_pending(pending: &Pending) -> AnyElement {
+fn render_pending(pending: &Pending, cx: &Context<Root>) -> AnyElement {
     let shell = transcript_group::is_shell_input(&pending.text);
     let state = match (pending.state, shell) {
         (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
@@ -365,7 +375,7 @@ fn render_pending(pending: &Pending) -> AnyElement {
     };
     if shell {
         let command = pending.text.trim_start().trim_start_matches('!').trim_start();
-        return shell_card("shell-pending".into(), Some(command), None, Some(state.to_owned())).into_any_element();
+        return shell_card("shell-pending".into(), Some(command), None, Some(state.to_owned()), cx).into_any_element();
     }
     div()
         .flex()
@@ -381,13 +391,13 @@ fn render_pending(pending: &Pending) -> AnyElement {
                 .rounded(px(16.))
                 .rounded_br(px(6.))
                 .bg(bubble_ground())
-                .text_sm()
+                .text_size(chat_px(14., cx))
                 .child(div().child(pending.text.clone()))
                 .child(
                     div()
                         .flex()
                         .justify_end()
-                        .text_size(px(10.))
+                        .text_size(chat_px(10., cx))
                         .text_color(rgb(MUTED_FG))
                         .child(state),
                 ),
@@ -402,6 +412,7 @@ fn shell_card(
     command: Option<&str>,
     output: Option<&ShellOutput>,
     footer: Option<String>,
+    cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let command = command.map(str::to_owned);
     let output = output.cloned();
@@ -416,7 +427,7 @@ fn shell_card(
             .border_1()
             .border_color(rgba(0xfbbf2466))
             .bg(bubble_ground())
-            .text_sm()
+            .text_size(chat_px(14., cx))
             .when_some(command, |b, command| {
                 b.child(
                     div()
@@ -426,7 +437,7 @@ fn shell_card(
                         .px(px(14.))
                         .py(px(10.))
                         .font_family(MONO)
-                        .text_size(px(13.))
+                        .text_size(chat_px(13., cx))
                         .child(
                             div()
                                 .flex_none()
@@ -449,7 +460,7 @@ fn shell_card(
                         .border_color(fold_border())
                         .bg(rgba(0x0000004d))
                         .font_family(MONO)
-                        .text_xs()
+                        .text_size(chat_px(12., cx))
                         .text_color(rgba(0xfafafacc))
                         .when(!output.stdout.is_empty(), |b| {
                             b.child(div().child(output.stdout.clone()))
@@ -470,7 +481,7 @@ fn shell_card(
                         .px(px(14.))
                         .pt_1()
                         .pb_2()
-                        .text_size(px(10.))
+                        .text_size(chat_px(10., cx))
                         .text_color(rgb(MUTED_FG))
                         .child(footer),
                 )
@@ -496,7 +507,7 @@ fn render_compaction(number: u64, summary: Option<&str>, detail: &Detail, cx: &C
                 .items_center()
                 .gap_3()
                 .py_1()
-                .text_xs()
+                .text_size(chat_px(12., cx))
                 .text_color(rgb(MUTED_FG))
                 .when(summary.is_some(), |b| {
                     b.cursor_pointer()
@@ -534,9 +545,9 @@ fn render_compaction(number: u64, summary: Option<&str>, detail: &Detail, cx: &C
                     .border_1()
                     .border_color(fold_border())
                     .bg(fold_ground())
-                    .text_xs()
+                    .text_size(chat_px(12., cx))
                     .text_color(rgba(0xfafafacc))
-                    .child(render_markdown(&format!("{key}-md"), summary, detail, cx)),
+                    .child(transcript_markdown(&format!("{key}-md"), summary, detail, cx)),
             )
         })
         .into_any_element()
@@ -644,7 +655,7 @@ fn tools_fold(
         .border_1()
         .border_color(fold_border())
         .bg(fold_ground())
-        .text_xs()
+        .text_size(chat_px(12., cx))
         .child(
             div()
                 .id(SharedString::from(key.clone()))
@@ -703,7 +714,7 @@ fn fold_box(
     div()
         .flex()
         .flex_col()
-        .text_xs()
+        .text_size(chat_px(12., cx))
         .when(nested, |b| b.border_t_1().border_color(fold_border()))
         .when(!nested, |b| {
             b.rounded(px(RADIUS_MD))
@@ -741,7 +752,7 @@ fn fold_box(
                         div()
                             .px_3()
                             .pt_2()
-                            .text_size(px(10.5))
+                            .text_size(chat_px(10.5, cx))
                             .text_color(rgb(if error { DESTRUCTIVE } else { MUTED_FG }))
                             .child(label),
                     )
@@ -754,7 +765,7 @@ fn fold_box(
                             .pt_1()
                             .pb_2()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(chat_px(11., cx))
                             .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
                             // A very long output would take long to lay out; the start of it says what it was.
                             .child(clip(&text, 20_000)),
@@ -764,28 +775,36 @@ fn fold_box(
 }
 
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    markdown_body(key, text, detail, 1., cx)
+}
+
+fn transcript_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    markdown_body(key, text, detail, chat_scale(cx), cx)
+}
+
+fn markdown_body(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
     div().min_w_0().flex().flex_col().gap_3().children(
         markdown::parse(text)
             .iter()
             .enumerate()
-            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, cx)),
+            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, scale, cx)),
     )
 }
 
-fn render_md_block(key: &str, block: &Block, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
     match block {
         Block::Paragraph(spans) => div()
             .min_w_0()
-            .line_height(px(22.))
+            .line_height(px(22. * scale))
             .child(styled(spans))
             .into_any_element(),
         Block::Heading { level, spans } => div()
             .min_w_0()
             .font_weight(FontWeight::SEMIBOLD)
             .map(|b| match level {
-                1 => b.text_xl(),
-                2 => b.text_lg(),
-                _ => b.text_base(),
+                1 => b.text_size(px(20. * scale)),
+                2 => b.text_size(px(18. * scale)),
+                _ => b.text_size(px(16. * scale)),
             })
             .child(styled(spans))
             .into_any_element(),
@@ -811,7 +830,7 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, cx: &Context<Root>
                         .border_b_1()
                         .border_color(border())
                         .bg(rgb(SURFACE_RAISED))
-                        .text_xs()
+                        .text_size(px(12. * scale))
                         .text_color(rgb(MUTED_FG))
                         .child(lang.clone().unwrap_or_else(|| "text".into()))
                         .child(
@@ -836,8 +855,8 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, cx: &Context<Root>
                         .px_3()
                         .py_2()
                         .font_family(MONO)
-                        .text_xs()
-                        .line_height(px(18.))
+                        .text_size(px(12. * scale))
+                        .line_height(px(18. * scale))
                         .text_color(rgb(FOREGROUND))
                         .child(code.clone()),
                 )
@@ -874,7 +893,7 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, cx: &Context<Root>
                 blocks
                     .iter()
                     .enumerate()
-                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, cx)),
+                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, scale, cx)),
             )
             .into_any_element(),
     }
@@ -964,14 +983,14 @@ fn render_sent(key: &str, sent: &SentFiles, detail: &Detail, cx: &Context<Root>)
                     SentFileKind::Video => "film",
                     SentFileKind::File => "file-text",
                 };
-                file_chip(kind_icon, &file.path)
+                file_chip(kind_icon, &file.path, cx)
             })))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(
                 div()
-                    .text_size(px(13.))
-                    .line_height(px(22.))
+                    .text_size(chat_px(13., cx))
+                    .line_height(chat_px(22., cx))
                     .text_color(rgba(0xfafafacc))
                     .child(caption),
             )
@@ -983,7 +1002,7 @@ fn file_name(path: &str) -> &str {
 }
 
 /// A file Claude sent, by its name.
-fn file_chip(kind_icon: &'static str, path: &str) -> impl IntoElement + use<> {
+fn file_chip(kind_icon: &'static str, path: &str, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_none()
@@ -996,7 +1015,7 @@ fn file_chip(kind_icon: &'static str, path: &str) -> impl IntoElement + use<> {
         .border_1()
         .border_color(fold_border())
         .bg(rgba(0xffffff0f))
-        .text_xs()
+        .text_size(chat_px(12., cx))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
         .child(div().truncate().child(file_name(path).to_owned()))
 }
@@ -1020,7 +1039,7 @@ fn render_image(
             .justify_center()
             .rounded(px(RADIUS_MD))
             .bg(rgba(0xffffff08))
-            .text_xs()
+            .text_size(chat_px(12., cx))
             .text_color(rgb(MUTED_FG))
             .child("画像を読み込み中…")
             .into_any_element(),
@@ -1055,7 +1074,7 @@ fn render_image(
                 .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(fold_border())
-                .text_xs()
+                .text_size(chat_px(12., cx))
                 .text_color(rgb(MUTED_FG))
                 .child(icon("image", 16., rgb(MUTED_FG)))
                 .child(format!("{}（この形式は表示できません: {mime}）", file_name(path)))
@@ -1072,7 +1091,7 @@ fn render_image(
                 .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(fold_border())
-                .text_xs()
+                .text_size(chat_px(12., cx))
                 .child(
                     div()
                         .flex_1()
