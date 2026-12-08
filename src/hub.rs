@@ -1,7 +1,9 @@
 //! HTTP requests to gasho-hub, including pairing, device management and fetching session media.
 
 use std::fmt;
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -436,6 +438,52 @@ pub fn fetch_media_with_limit(
         return Err(too_large());
     }
     Ok(Media { mime, bytes })
+}
+
+/// Downloads the file at `path` on `machine` that `session_id` sent, through gasho-hub's `/media/` with `device`'s
+/// token and `download=1`, writing its bytes directly to `dest`.
+pub fn download_media(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    dest: &Path,
+) -> Result<u64, Error> {
+    let url = format!(
+        "{server}/media/{}/{}?path={}&download=1",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    );
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .call()
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let status = response.status().as_u16();
+    if status == 401 {
+        return Err(Error::Unauthorized);
+    }
+    if status != 200 {
+        let why = read_body(&mut response).unwrap_or_default();
+        let why = why.trim();
+        return Err(other(if why.is_empty() {
+            format!("ファイルを取得できませんでした（{status}）")
+        } else {
+            format!("ファイルを取得できませんでした（{status}）: {}", clip(why, 200))
+        }));
+    }
+    let mut file = File::create(dest).map_err(|e| other(format!("ファイルを作成できませんでした: {e}")))?;
+    let mut reader = response.body_mut().as_reader();
+    match io::copy(&mut reader, &mut file) {
+        Ok(written) => Ok(written),
+        Err(e) => {
+            let _ = std::fs::remove_file(dest);
+            Err(other(format!("ファイルを保存し切れませんでした: {e}")))
+        }
+    }
 }
 
 fn clip(text: &str, max: usize) -> String {

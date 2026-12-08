@@ -1,4 +1,4 @@
-use gasho_gpui::pending::recorded;
+use gasho_gpui::pending::{recorded, recorded_with_files};
 use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
 
 fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
@@ -59,4 +59,28 @@ fn shell_commands_slash_commands_and_subagents() {
     let mut sidechain = text(TranscriptRole::User, "調べて");
     sidechain.is_sidechain = true;
     assert!(!recorded("調べて", 0, &[sidechain], 0));
+}
+
+#[test]
+fn attachment_messages_clear_once_transcript_records_them() {
+    // Text + attachments matches by the text head, even when queued while working.
+    let with_text = vec![text(
+        TranscriptRole::User,
+        "この画像を見て\n\n@/home/me/.gasho/attachments/s1/123-1-shot.png",
+    )];
+    assert!(recorded_with_files("この画像を見て", true, 0, &with_text, 0));
+    assert!(!recorded_with_files("この画像を見て", true, 1, &with_text, 0));
+
+    // Attachments-only message matches by `/gasho/attachments/` in a user entry.
+    let files_only = vec![text(
+        TranscriptRole::User,
+        "@/home/me/.local/share/gasho/attachments/s1/123-1-report.pdf",
+    )];
+    assert!(recorded_with_files("", true, 0, &files_only, 0));
+    assert!(!recorded_with_files("", false, 0, &files_only, 0));
+    assert!(!recorded_with_files("", true, 1, &files_only, 0));
+
+    // Sidechain or assistant entries mentioning `/gasho/attachments/` do not clear the pending bubble.
+    let assistant = vec![text(TranscriptRole::Assistant, "Saved to /tmp/gasho/attachments/x.txt")];
+    assert!(!recorded_with_files("", true, 0, &assistant, 0));
 }

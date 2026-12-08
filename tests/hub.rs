@@ -510,3 +510,52 @@ fn refuses_media_whose_body_is_over_the_limit() {
     let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
     assert_eq!(media.bytes, b"12345");
 }
+
+#[test]
+fn downloads_a_sent_file_with_cookie_and_download_query() {
+    let server = Server::start(|_| image(200, "application/octet-stream", "hello,csv\n1,2\n"));
+    let dest = std::env::temp_dir().join(format!("gasho-gpui-download-ok-{}.csv", std::process::id()));
+    let _ = std::fs::remove_file(&dest);
+
+    let written = hub::download_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/work/out.csv",
+        &dest,
+    )
+    .unwrap();
+    assert_eq!(written, 14);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello,csv\n1,2\n");
+    let _ = std::fs::remove_file(&dest);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].route(),
+        "GET /media/m1/s1?path=%2Fwork%2Fout.csv&download=1"
+    );
+    assert_eq!(requests[0].header("cookie"), Some("gasho_device=dev1.tok1"));
+}
+
+#[test]
+fn download_media_reports_401_and_http_errors_without_creating_file() {
+    let dest = std::env::temp_dir().join(format!("gasho-gpui-download-err-{}.bin", std::process::id()));
+    let _ = std::fs::remove_file(&dest);
+
+    let server = Server::start(|_| Reply::json(401, r#"{"error":"unauthorized"}"#));
+    assert_eq!(
+        hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest),
+        Err(Error::Unauthorized)
+    );
+    assert!(!dest.exists());
+
+    let server = Server::start(|_| image(404, "text/plain; charset=utf-8", "見つかりません"));
+    match hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest) {
+        Err(Error::Other(msg)) => assert!(msg.contains("404") && msg.contains("見つかりません"), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dest.exists());
+}

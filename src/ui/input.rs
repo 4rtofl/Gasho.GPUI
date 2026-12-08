@@ -5,11 +5,11 @@ use std::ops::Range;
 
 use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent, LayoutId, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString,
-    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgb, rgba, size,
+    App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Image,
+    KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
+    Point, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
+    div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
@@ -22,6 +22,8 @@ pub enum InputEvent {
     Tab { back: bool },
     /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
     Nav(Nav),
+    /// Images pasted from the clipboard into the prompt box.
+    PasteImages(Vec<Image>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,8 +276,25 @@ impl TextInput {
                 }
             }
             "v" if secondary => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.buffer.paste(&text);
+                if let Some(item) = cx.read_from_clipboard() {
+                    if self.prompt {
+                        let images: Vec<Image> = item
+                            .entries()
+                            .iter()
+                            .filter_map(|entry| match entry {
+                                ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        if !images.is_empty() {
+                            cx.emit(InputEvent::PasteImages(images));
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                    if let Some(text) = item.text() {
+                        self.buffer.paste(&text);
+                    }
                 }
             }
             // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.

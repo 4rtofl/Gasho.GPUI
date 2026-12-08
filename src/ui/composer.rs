@@ -3,6 +3,7 @@
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
 //! effort pickers, and the line of hints under it.
 
+use gasho_gpui::attachment;
 use gasho_gpui::model;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo, PlanMode,
@@ -10,7 +11,10 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, deferred, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, ObjectFit, SharedString, deferred, div, img, prelude::*,
+    px, rgb, rgba,
+};
 
 use super::detail::{COLUMN, View, render_markdown};
 use super::icons::icon;
@@ -969,8 +973,13 @@ fn render_prompt(
     let managed = session.managed;
     let sending = detail.sending.is_some();
     let busy = session.status == SessionStatus::Busy;
-    let stop = busy && text.trim().is_empty() && managed;
-    let ready = managed && !sending && !text.trim().is_empty() && !over_limit(&text) && machine.connected;
+    let attachments_len = detail.attachments.len();
+    let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
+    let ready =
+        managed && !sending && machine.connected && attachment::can_send(&text, attachments_len, over_limit(&text));
+    let allow_attachments = switches(machine, "files");
+    let can_attach =
+        managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let claude = matches!(session.agent.as_deref(), None | Some("claude"));
     let picks = &detail.picks;
     let model_name = picks
@@ -1031,9 +1040,15 @@ fn render_prompt(
         .bg(rgb(SURFACE))
         .border_1()
         .border_color(if shell { rgba(0xfbbf2466) } else { rgba(0xffffff17) })
+        .when(managed && machine.connected && allow_attachments && !shell, |b| {
+            b.drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(rgba(0xffffff66)).bg(rgb(SURFACE_RAISED)))
+        })
         .shadow_lg()
         .when(!managed, |b| b.opacity(0.6))
         .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
+        .when(!detail.attachments.is_empty(), |b| {
+            b.child(render_attachments(detail, cx))
+        })
         .child(if managed {
             div().min_h(px(40.)).child(input).into_any_element()
         } else {
@@ -1078,17 +1093,27 @@ fn render_prompt(
                                     .child("シェル"),
                             )
                         })
-                        // Attaching files comes with a later phase (README): shown, not usable yet.
-                        .when(!shell, |b| {
+                        .when(allow_attachments, |b| {
                             b.child(
                                 div()
+                                    .id("attach-files")
                                     .flex_none()
                                     .size(px(36.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .opacity(0.6)
-                                    .child(icon("paperclip", 18., rgb(NEUTRAL_500))),
+                                    .rounded(px(12.))
+                                    .when(can_attach, |b| {
+                                        b.cursor_pointer()
+                                            .hover(|b| b.bg(rgba(0xffffff12)))
+                                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
+                                    })
+                                    .when(!can_attach, |b| b.opacity(0.4))
+                                    .child(icon(
+                                        "paperclip",
+                                        18.,
+                                        rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
+                                    )),
                             )
                         })
                         .when(claude, |b| {
@@ -1472,4 +1497,86 @@ fn render_hints(
                     .child(format!("{count}/{MAX_INPUT}")),
             )
         })
+}
+
+/// Preview chips for files attached to the composer, matching gasho-web's `PromptInput`.
+fn render_attachments(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .px_1()
+        .pb_2()
+        .children(detail.attachments.items().iter().map(|file| {
+            let id = file.id;
+            let kind = attachment::kind_of(&file.name, file.mime.as_deref());
+            let thumb = detail.attachment_thumbs.get(&id).cloned();
+            let size_label = attachment::format_bytes(file.size);
+            div()
+                .flex_none()
+                .h(px(48.))
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .py(px(6.))
+                .pl(px(6.))
+                .pr_1()
+                .rounded(px(12.))
+                .bg(rgba(0xffffff0d))
+                .border_1()
+                .border_color(rgba(0xffffff0f))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(36.))
+                        .rounded(px(RADIUS_LG))
+                        .bg(rgba(0xffffff12))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .map(|b| match thumb {
+                            Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+                            None => b.child(icon(kind.icon_name(), 18., rgb(0xa3a3a3))),
+                        }),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .pr_1()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .max_w(px(208.))
+                                .truncate()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xe5e5e5))
+                                .child(file.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .whitespace_nowrap()
+                                .text_size(px(11.5))
+                                .text_color(rgb(NEUTRAL_500))
+                                .child(size_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(("remove-attachment", id as usize))
+                        .flex_none()
+                        .size(px(32.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(RADIUS_LG))
+                        .cursor_pointer()
+                        .hover(|b| b.bg(rgba(0xffffff14)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
+                        .child(icon("x", 14., rgb(NEUTRAL_500))),
+                )
+        }))
 }
