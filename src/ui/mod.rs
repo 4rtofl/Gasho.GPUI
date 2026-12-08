@@ -543,6 +543,10 @@ impl Detail {
 }
 
 impl Live {
+    fn modal_busy(&self) -> bool {
+        self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
+    }
+
     /// The open session as `machines` has it now: `None` once it is gone (or with no session open).
     fn open_session(&self) -> Option<(&MachineInfo, &SessionInfo)> {
         let detail = self.detail.as_ref()?;
@@ -1174,6 +1178,13 @@ impl Root {
             }
             ws::Event::Message(message) => {
                 live.machines.apply(&message);
+                if matches!(
+                    message,
+                    HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
+                ) && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live))
+                {
+                    self.menu = None;
+                }
                 let answered = match &message {
                     HubToClient::CommandResult { request_id, result, .. }
                     | HubToClient::ServerResult { request_id, result } => Some((request_id.clone(), result.clone())),
@@ -1288,37 +1299,41 @@ impl Root {
     }
 
     /// The fields the screen shows, in Tab order.
-    fn visible_fields(&self) -> &'static [usize] {
+    fn visible_fields(&self, cx: &App) -> &'static [usize] {
         match &self.screen {
             _ if self.palette.is_some() => &[PALETTE],
-            // The keys go to the viewer, for ←→ and Esc.
-            Screen::Connected(live) if live.detail.as_ref().is_some_and(|d| d.viewer.is_some()) => &[],
             Screen::Pair if self.show_server => &[CODE, NAME, URL],
             Screen::Pair => &[CODE, NAME],
             Screen::Retry => &[URL],
-            Screen::Connected(live) if live.dialog.is_some() => match &live.dialog {
-                Some(dialogs::Dialog::Repos(_)) => &[REPO_PATH],
-                Some(dialogs::Dialog::Clone(clone)) if clone.unfinished.is_none() => &[CLONE_REPO, FOLDER, CLONE_AS],
-                Some(dialogs::Dialog::WorktreeName(_)) => &[WORKTREE_NAME],
-                _ => &[],
-            },
-            Screen::Connected(live) if live.launcher.is_some() => match live.launcher.as_ref().and_then(|l| l.tool) {
-                Some(Tool::Folder) => &[FOLDER, LAUNCH_NAME, FOLDER_NAME],
-                Some(Tool::Clone) => &[FOLDER, LAUNCH_NAME, CLONE_REPO, CLONE_AS],
-                None => &[FOLDER, LAUNCH_NAME],
-            },
-            Screen::Connected(live) if live.open_session().is_some_and(|(_, s)| s.managed) => match &live.detail {
-                Some(detail) if detail.editing_name => &[RENAME, INPUT],
-                _ => &[INPUT],
-            },
-            Screen::Connecting | Screen::Connected(_) => &[],
+            Screen::Connected(live) => {
+                if let Some(dialog) = &live.dialog {
+                    return dialog.visible_fields(live);
+                }
+                if let Some(launcher) = &live.launcher {
+                    return launcher::visible_fields(live, launcher, &self.inputs, cx);
+                }
+                match &live.detail {
+                    Some(detail) if detail.viewer.is_some() => &[],
+                    Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
+                        if self.header_open && detail.editing_name {
+                            &[RENAME, INPUT]
+                        } else {
+                            &[INPUT]
+                        }
+                    }
+                    _ => &[],
+                }
+            }
+            Screen::Connecting => &[],
         }
     }
 
     /// The fields of the open session's permission forms, which Tab does not reach.
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let detail = match &self.screen {
-            Screen::Connected(live) if live.launcher.is_none() && live.dialog.is_none() => live.detail.as_ref(),
+            Screen::Connected(live) if self.palette.is_none() && !self.modal_open() => {
+                live.detail.as_ref().filter(|d| d.viewer.is_none())
+            }
             _ => None,
         };
         detail
@@ -1327,7 +1342,7 @@ impl Root {
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.visible_fields();
+        let visible = self.visible_fields(cx);
         let Some(at) = visible.iter().position(|&i| i == index) else {
             return;
         };
@@ -1749,7 +1764,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
-        let visible = self.visible_fields();
+        let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self
                 .form_fields()
@@ -1860,7 +1875,7 @@ impl Render for Root {
         let viewer = live
             .detail
             .as_ref()
-            .filter(|_| live.launcher.is_none())
+            .filter(|_| !self.modal_open())
             .and_then(|d| d.viewer.as_ref().map(|v| detail::render_viewer(d, v, cx)));
         let modal = match (&live.dialog, &live.launcher) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
@@ -2068,7 +2083,11 @@ impl Root {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // What the IME is converting takes the keys first.
-        if self.inputs.iter().any(|i| i.read(cx).is_composing()) {
+        if self
+            .visible_fields(cx)
+            .iter()
+            .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
+        {
             return;
         }
         if !matches!(self.screen, Screen::Connected(_)) {
@@ -2078,19 +2097,20 @@ impl Root {
         let m = keystroke.modifiers;
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
-        let viewing = self.detail_ref().is_some_and(|d| d.viewer.is_some());
+        let viewing =
+            self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewer.is_some());
         match keystroke.key.as_str() {
+            "escape" if self.palette.is_some() => self.close_palette(cx),
+            "escape" if self.menu.is_some() => self.close_menu(cx),
+            "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
-            "escape" if self.menu.is_some() => self.close_menu(cx),
-            "escape" if self.modal_open() && self.palette.is_none() => self.close_modal(cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
-            "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
@@ -2104,6 +2124,8 @@ impl Root {
             self.close_palette(cx);
             return;
         }
+        self.menu = None;
+        self.popover = None;
         self.sidebar.filter_open = false;
         self.palette = Some(0);
         self.palette_scroll = ScrollHandle::new();
@@ -2308,6 +2330,9 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        if live.modal_busy() {
+            return;
+        }
         // Without one given, the working server's first folder, as gasho-web picks it.
         let folder = match folder {
             "" => live
@@ -2321,6 +2346,9 @@ impl Root {
         };
         live.launcher = Some(Launcher::new(machine));
         live.dialog = None;
+        if let Some(detail) = &mut live.detail {
+            detail.viewer = None;
+        }
         self.menu = None;
         self.set_value(FOLDER, &folder, cx);
         for field in [LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS] {

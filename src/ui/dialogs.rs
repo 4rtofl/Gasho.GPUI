@@ -35,10 +35,22 @@ pub enum Dialog {
 pub struct Repos {
     /// The working server a folder typed in is registered with.
     pub target: String,
-    /// The `requestId` of the command not answered yet, the folder it is about, and whether it was typed in.
-    pub busy: Option<(String, String, bool)>,
+    busy: Option<RepoRequest>,
     pub error: Option<SharedString>,
     pub notice: Option<SharedString>,
+}
+
+struct RepoRequest {
+    request_id: String,
+    machine: String,
+    path: String,
+    action: RepoAction,
+}
+
+#[derive(Clone, Copy)]
+enum RepoAction {
+    Register { typed: bool },
+    Unregister,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +98,17 @@ pub struct WorktreeRemove {
 }
 
 impl Dialog {
+    pub(super) fn visible_fields(&self, live: &Live) -> &'static [usize] {
+        match self {
+            Self::Repos(d) if live.machines.list.iter().any(|m| m.id == d.target && m.connected) => &[REPO_PATH],
+            Self::Clone(d) if d.unfinished.is_none() && d.selected_machine(live).is_some() => {
+                &[CLONE_REPO, FOLDER, CLONE_AS]
+            }
+            Self::WorktreeName(_) => &[WORKTREE_NAME],
+            _ => &[],
+        }
+    }
+
     /// Whether something waits for its answer: the dialog stays open to show it.
     pub fn busy(&self) -> bool {
         match self {
@@ -145,6 +168,17 @@ pub struct OpenMenu {
     pub menu: Menu,
     /// Where it was clicked, in the window.
     pub at: Point<Pixels>,
+}
+
+impl Menu {
+    pub(super) fn target_exists(&self, live: &Live) -> bool {
+        match self {
+            Self::Worktree(key) => worktree::worktrees(&live.machines.list)
+                .iter()
+                .any(|entry| entry.key == *key),
+            Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+        }
+    }
 }
 
 /// A label over what it names.
@@ -371,7 +405,11 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                                 .child(
                                     secondary(
                                         SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
-                                        if d.busy.as_ref().is_some_and(|(_, p, _)| *p == r.path) {
+                                        if d.busy.as_ref().is_some_and(|request| {
+                                            matches!(request.action, RepoAction::Unregister)
+                                                && request.machine == m.id
+                                                && request.path == r.path
+                                        }) {
                                             "解除しています…"
                                         } else {
                                             "解除"
@@ -409,17 +447,20 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                     .child("Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。")
                     .into_any_element(),
                 Some(_) => div()
+                    .id(SharedString::from(format!("repo-candidates-{}", m.id)))
                     .flex()
                     .flex_col()
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
                     .max_h(px(208.))
+                    .overflow_y_scroll()
                     .children(offered.into_iter().enumerate().map(|(i, r)| {
                         let (machine, path) = (m.id.clone(), r.path.clone());
                         div()
                             .id(SharedString::from(format!("offer-{}-{}", m.id, r.path)))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap_3()
                             .px_3()
@@ -502,6 +543,15 @@ fn can_clone(m: &MachineInfo) -> bool {
     m.connected && daemon_at_least(m.daemon_version.as_deref(), 0, 10)
 }
 
+impl CloneRepo {
+    fn selected_machine<'a>(&self, live: &'a Live) -> Option<&'a MachineInfo> {
+        live.machines
+            .list
+            .iter()
+            .find(|m| !self.machine.is_empty() && m.id == self.machine)
+    }
+}
+
 fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
     let busy = d.running.is_some();
     let header = title(
@@ -538,28 +588,11 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
             ));
     }
     let candidates: Vec<&MachineInfo> = live.machines.list.iter().filter(|m| can_clone(m)).collect();
-    let machine = live.machines.list.iter().find(|m| m.id == d.machine);
-    let Some(machine) = machine.filter(|_| !d.machine.is_empty()) else {
-        return panel.child(
-            div()
-                .text_sm()
-                .text_color(rgb(MUTED_FG))
-                .child("clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"),
-        );
-    };
-    let available = can_clone(machine);
-    let parent = inputs[FOLDER].read(cx).text().trim().to_owned();
-    let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
-    let name = inputs[CLONE_AS].read(cx).text().trim().to_owned();
-    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
-        .iter()
-        .any(|&i| inputs[i].read(cx).is_composing());
-    let folders = folder_choices(&machine.folders, &[], true);
-    let target = clone_path(&parent, &repo, &name);
-    let ready = !busy && available && !repo.is_empty() && !parent.is_empty() && !composing;
-    panel
-        .when(candidates.len() > 1, |b| {
-            b.child(field_label("working server").child(div().flex().flex_wrap().gap_2().children(
+    let machine = d.selected_machine(live);
+    let available = machine.is_some_and(can_clone);
+    let panel = panel.when(candidates.len() > 1 || (!available && !candidates.is_empty()), |b| {
+        b.child(
+            field_label("working server").child(div().flex().flex_wrap().gap_2().children(
                 candidates.iter().enumerate().map(|(i, m)| {
                     let on = m.id == d.machine;
                     let id = m.id.clone();
@@ -581,8 +614,26 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                         .child(dot(EMERALD))
                         .child(m.name.clone())
                 }),
-            )))
-        })
+            )),
+        )
+    });
+    let Some(machine) = machine else {
+        return panel.child(div().text_sm().text_color(rgb(MUTED_FG)).child(if candidates.is_empty() {
+            "clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"
+        } else {
+            "clone する working server を選んでください。"
+        }));
+    };
+    let parent = inputs[FOLDER].read(cx).text().trim().to_owned();
+    let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
+    let name = inputs[CLONE_AS].read(cx).text().trim().to_owned();
+    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
+        .iter()
+        .any(|&i| inputs[i].read(cx).is_composing());
+    let folders = folder_choices(&machine.folders, &[], true);
+    let target = clone_path(&parent, &repo, &name);
+    let ready = !busy && available && !repo.is_empty() && !parent.is_empty() && !composing;
+    panel
         .when(!available && !busy, |b| {
             b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
                 "{} では、いま clone できません（オフラインか、gasho-daemon が古いため）。つながるのを待つか、ほかの working server を選んでください。",
@@ -1068,16 +1119,17 @@ impl Root {
     }
 
     fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        live.launcher = None;
+        live.dialog = Some(dialog);
+        if let Some(detail) = &mut live.detail {
+            detail.viewer = None;
+        }
         self.menu = None;
         self.palette = None;
         self.sidebar.filter_open = false;
-        if let Some(live) = self.live_mut() {
-            if live.launcher.as_ref().is_some_and(|l| l.busy()) {
-                return;
-            }
-            live.launcher = None;
-            live.dialog = Some(dialog);
-        }
         cx.notify();
     }
 
@@ -1104,7 +1156,7 @@ impl Root {
     }
 
     pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
         let target = live
@@ -1123,7 +1175,9 @@ impl Root {
             }),
             cx,
         );
-        window.focus(&self.focus(REPO_PATH, cx));
+        if self.visible_fields(cx).contains(&REPO_PATH) {
+            window.focus(&self.focus(REPO_PATH, cx));
+        }
     }
 
     fn repos_target(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1131,27 +1185,43 @@ impl Root {
             && d.busy.is_none()
         {
             d.target = machine.to_owned();
-            window.focus(&self.focus(REPO_PATH, cx));
+            if self.visible_fields(cx).contains(&REPO_PATH) {
+                window.focus(&self.focus(REPO_PATH, cx));
+            }
         }
         cx.notify();
     }
 
-    fn repos_send(
-        &mut self,
-        path: &str,
-        typed: bool,
-        build: impl FnOnce(String) -> ClientToHub,
-        cx: &mut Context<Self>,
-    ) {
+    fn repos_send(&mut self, machine: &str, path: &str, action: RepoAction, cx: &mut Context<Self>) {
         if !matches!(self.live_mut().and_then(|l| l.dialog.as_ref()), Some(Dialog::Repos(d)) if d.busy.is_none()) {
             return;
         }
-        let sent = self.send_command(build);
+        let sent = self.send_command(|request_id| {
+            let machine = machine.to_owned();
+            let path = path.to_owned();
+            match action {
+                RepoAction::Register { .. } => ClientToHub::RepoRegister {
+                    request_id,
+                    machine,
+                    path,
+                },
+                RepoAction::Unregister => ClientToHub::RepoUnregister {
+                    request_id,
+                    machine,
+                    path,
+                },
+            }
+        });
         if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
             d.notice = None;
             match sent {
                 Ok(request_id) => {
-                    d.busy = Some((request_id, path.to_owned(), typed));
+                    d.busy = Some(RepoRequest {
+                        request_id,
+                        machine: machine.to_owned(),
+                        path: path.to_owned(),
+                        action,
+                    });
                     d.error = None;
                 }
                 Err(e) => d.error = Some(e),
@@ -1168,17 +1238,7 @@ impl Root {
             cx.notify();
             return;
         }
-        let (machine, folder) = (machine.to_owned(), path.to_owned());
-        self.repos_send(
-            path,
-            typed,
-            |request_id| ClientToHub::RepoRegister {
-                request_id,
-                machine,
-                path: folder,
-            },
-            cx,
-        );
+        self.repos_send(machine, path, RepoAction::Register { typed }, cx);
     }
 
     pub(super) fn register_typed(&mut self, cx: &mut Context<Self>) {
@@ -1196,21 +1256,11 @@ impl Root {
     }
 
     fn unregister_repo(&mut self, machine: &str, path: &str, cx: &mut Context<Self>) {
-        let (machine, folder) = (machine.to_owned(), path.to_owned());
-        self.repos_send(
-            path,
-            false,
-            |request_id| ClientToHub::RepoUnregister {
-                request_id,
-                machine,
-                path: folder,
-            },
-            cx,
-        );
+        self.repos_send(machine, path, RepoAction::Unregister, cx);
     }
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
         let machine = live.machines.list.iter().find(|m| can_clone(m));
@@ -1232,7 +1282,9 @@ impl Root {
             }),
             cx,
         );
-        window.focus(&self.focus(CLONE_REPO, cx));
+        if self.visible_fields(cx).contains(&CLONE_REPO) {
+            window.focus(&self.focus(CLONE_REPO, cx));
+        }
     }
 
     fn clone_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
@@ -1299,7 +1351,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_name(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
         let entries = worktree::worktrees(&live.machines.list);
@@ -1358,7 +1410,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_remove(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
         let entries = worktree::worktrees(&live.machines.list);
@@ -1450,9 +1502,15 @@ impl Root {
     ) {
         self.open_session(machine, session_id, cx);
         match action {
-            SessionAction::Rename => self.start_rename(window, cx),
+            SessionAction::Rename => {
+                self.header_open = true;
+                self.start_rename(window, cx);
+            }
             SessionAction::Fork => self.fork(cx),
-            SessionAction::Remove => self.ask_remove(cx),
+            SessionAction::Remove => {
+                self.header_open = true;
+                self.ask_remove(cx);
+            }
         }
     }
 
@@ -1466,13 +1524,19 @@ impl Root {
         };
         match dialog {
             Dialog::Repos(d) => {
-                let Some((_, path, typed)) = d.busy.take_if(|(r, _, _)| r == request_id) else {
+                let Some(request) = d.busy.take_if(|r| r.request_id == request_id) else {
                     return;
                 };
                 if result.ok {
-                    let registered = result.path.clone().unwrap_or(path);
-                    d.notice = Some(with_warning(&format!("登録しました：{registered}"), &result.warning));
-                    if typed {
+                    let notice = match request.action {
+                        RepoAction::Register { .. } => {
+                            let registered = result.path.as_deref().unwrap_or(&request.path);
+                            format!("登録しました：{registered}")
+                        }
+                        RepoAction::Unregister => format!("解除しました：{}", request.path),
+                    };
+                    d.notice = Some(with_warning(&notice, &result.warning));
+                    if matches!(request.action, RepoAction::Register { typed: true }) {
                         self.set_value(REPO_PATH, "", cx);
                     }
                 } else {

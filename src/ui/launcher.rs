@@ -31,6 +31,32 @@ fn can_make(machine: &MachineInfo) -> bool {
     daemon_at_least(machine.daemon_version.as_deref(), 0, 10)
 }
 
+fn selected_machine<'a>(live: &'a Live, launcher: &Launcher) -> Option<&'a MachineInfo> {
+    live.machines
+        .list
+        .iter()
+        .find(|m| m.id == launcher.machine && m.connected && m.can_launch)
+}
+
+pub(super) fn visible_fields(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    cx: &gpui::App,
+) -> &'static [usize] {
+    let Some(machine) = selected_machine(live, launcher) else {
+        return &[];
+    };
+    if can_make(machine) && !inputs[FOLDER].read(cx).text().trim().is_empty() {
+        match launcher.tool {
+            Some(Tool::Folder) => return &[FOLDER, LAUNCH_NAME, FOLDER_NAME],
+            Some(Tool::Clone) => return &[FOLDER, LAUNCH_NAME, CLONE_REPO, CLONE_AS],
+            None => {}
+        }
+    }
+    &[FOLDER, LAUNCH_NAME]
+}
+
 pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
     let busy = launcher.busy();
     let header = div()
@@ -58,8 +84,7 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
         )
         .child(close_button("launcher-close", busy, cx, |this, cx| this.close_launcher(cx)));
     let candidates = candidates(live);
-    let machine = live.machines.list.iter().find(|m| m.id == launcher.machine);
-    let body = match machine.filter(|m| m.connected && m.can_launch) {
+    let body = match selected_machine(live, launcher) {
         None if candidates.is_empty() => div()
             .text_sm()
             .text_color(rgb(MUTED_FG))
