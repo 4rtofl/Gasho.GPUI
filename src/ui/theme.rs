@@ -56,8 +56,7 @@ pub const RADIUS_MD: f32 = 8.0;
 pub const RADIUS_LG: f32 = 10.0;
 pub const RADIUS_XL: f32 = 14.0;
 pub const RADIUS_2XL: f32 = 18.0;
-/// The message box of the session screen (the next phase).
-#[allow(dead_code)]
+/// The message box of the session screen.
 pub const RADIUS_COMPOSER: f32 = 24.0;
 
 /// White at 10%.
@@ -144,39 +143,9 @@ pub fn danger_button(
         .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(soft(DESTRUCTIVE))))
 }
 
-/// A box of monospace text, scrolled within `max_height` when it is taller.
-pub fn mono_box(id: impl Into<ElementId>, text: impl Into<SharedString>, max_height: f32) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .max_h(px(max_height))
-        .overflow_y_scroll()
-        .px_2()
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(border())
-        .bg(rgb(BACKGROUND))
-        .font_family(MONO)
-        .text_xs()
-        .text_color(rgb(FOREGROUND))
-        .child(text.into())
-}
-
 /// A small round mark of a state.
 pub fn dot(color: u32) -> impl IntoElement {
     div().flex_none().size(px(8.)).rounded_full().bg(rgb(color))
-}
-
-/// A short label in a color on a ground of it.
-pub fn badge(label: impl Into<SharedString>, color: u32, ground: impl Into<gpui::Hsla>) -> impl IntoElement {
-    div()
-        .flex_none()
-        .px(px(6.))
-        .rounded(px(RADIUS_SM))
-        .text_xs()
-        .text_color(rgb(color))
-        .bg(ground.into())
-        .child(label.into())
 }
 
 /// A key of a shortcut, as a keycap.

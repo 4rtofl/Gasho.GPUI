@@ -1,366 +1,187 @@
-//! The right pane: the open session's transcript, its permission requests and the message to send it.
+//! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
+//! column in the middle, the message box floating under it, and the footer.
 
 use gasho_gpui::markdown::{self, Block, Inline};
-use gasho_gpui::state::{
-    AskedQuestion, PermissionDecision, PermissionRequestInfo, PlanMode, SentFileKind, SentFiles, SessionInfo,
-    SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole, display_name,
-};
+use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
+use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
+use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText, div, img, prelude::*,
-    px, rgb,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString, StyledText, div,
+    img, prelude::*, px, relative, rgb, rgba,
 };
 
+use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, INPUT, Live, Loading, MediaEntry, PermissionForm, RENAME, Root};
+use super::{
+    Detail, INPUT, Live, Loading, MediaEntry, Pending, PendingState, Popover, RENAME, Root, Viewer, composer, footer,
+    session_tabs,
+};
 
-/// The most the permission requests take of the footer, below which they scroll: the window is at least 480 high.
-const PERMISSIONS_HEIGHT: f32 = 220.;
+/// The width of the transcript's column and of the message box (`max-w-3xl`).
+pub const COLUMN: f32 = 768.;
+
+/// What the screen shows that the open session's state does not hold.
+pub struct View {
+    pub header_open: bool,
+    pub popover: Option<Popover>,
+    /// The skills the "/" list shows, while it shows.
+    pub slash: Option<Vec<SkillInfo>>,
+}
+
+/// The borders and grounds of the folds of tool calls.
+fn fold_border() -> gpui::Rgba {
+    rgba(0xffffff0f)
+}
+
+fn fold_ground() -> gpui::Rgba {
+    rgba(0x12121299)
+}
+
+/// `bg-primary/10`: the ground of what the person sent.
+fn bubble_ground() -> gpui::Rgba {
+    rgba(0xe5e5e51a)
+}
 
 pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
+    view: View,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let open = live.open_session();
     div()
         .flex_1()
         .min_w_0()
         .h_full()
         .flex()
         .flex_col()
-        .child(render_header(live, detail, inputs[RENAME].clone(), cx))
-        .child(render_transcript(detail, cx))
-        .child(render_footer(live, detail, inputs[INPUT].clone(), cx))
-}
-
-fn render_header(
-    live: &Live,
-    detail: &Detail,
-    rename: Entity<TextInput>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let open = live.open_session();
-    let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
-    let machine = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
-    let mut facts = vec![machine];
-    if let Some((_, session)) = open {
-        facts.push(session.cwd.clone());
-        facts.extend(session.git_branch.clone());
-        facts.push(
-            match session.agent.as_deref() {
-                None | Some("claude") => "Claude Code",
-                Some("codex") => "Codex",
-                Some(other) => other,
-            }
-            .to_owned(),
-        );
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .px_6()
-        .py_4()
-        .border_b_1()
-        .border_color(border())
-        .bg(rgb(SURFACE))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().text_lg().child(name))
-                .when_some(open, |b, (_, session)| b.child(status_badge(session.status)))
-                .when_some(
-                    open.filter(|(_, s)| s.managed && !detail.editing_name && !detail.confirm_remove),
-                    |b, (_, session)| b.child(render_actions(session, detail, cx)),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(MUTED_FG))
-                .truncate()
-                .child(facts.join(" ・ ")),
-        )
-        .when(open.is_some_and(|(_, s)| s.managed), |b| {
-            b.when(detail.editing_name, |b| b.child(render_rename(detail, rename, cx)))
-                .when(detail.confirm_remove, |b| b.child(render_remove(detail, cx)))
+        .child(session_tabs::render_tabs(
+            live,
+            detail,
+            view.header_open,
+            view.popover,
+            cx,
+        ))
+        .when(view.header_open, |b| {
+            b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
         })
-}
-
-/// What can be done to a session started from Gasho.
-fn render_actions(session: &SessionInfo, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let can_interrupt = session.status == SessionStatus::Busy && detail.interrupting.is_none();
-    div()
-        .flex()
-        .flex_none()
-        .gap_2()
-        .child(
-            quiet_button(
-                "interrupt",
-                if detail.interrupting.is_some() {
-                    "中断中…"
-                } else {
-                    "中断"
-                },
-                can_interrupt,
-            )
-            .when(can_interrupt, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)))
-            }),
-        )
-        .child(
-            quiet_button("rename", "名前を変更", true)
-                .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx))),
-        )
-        .child(quiet_button("remove", "削除", true).on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))))
-}
-
-fn render_rename(detail: &Detail, field: Entity<TextInput>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let saving = detail.renaming.is_some();
-    let ready = !saving && !field.read(cx).is_composing() && !field.read(cx).text().trim().is_empty();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex_1().min_w_0().child(field))
-        .child(
-            button("rename-save", if saving { "保存中…" } else { "保存" }, ready).when(ready, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.save_rename(cx)))
-            }),
-        )
-        .child(
-            quiet_button("rename-cancel", "キャンセル", true)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel_rename(cx))),
-        )
-}
-
-fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let removing = detail.removing.is_some();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
         .child(
             div()
                 .flex_1()
-                .min_w_0()
-                .text_color(rgb(DESTRUCTIVE))
-                .child("このセッションを終了して一覧から削除します。よろしいですか？"),
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(render_transcript(detail, cx))
+                .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
         )
-        .child(
-            button(
-                "remove-confirm",
-                if removing { "削除中…" } else { "本当に削除" },
-                !removing,
-            )
-            .bg(rgb(DESTRUCTIVE))
-            .when(!removing, |b| b.on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
-        )
-        .child(
-            quiet_button("remove-cancel", "キャンセル", !removing).when(!removing, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.cancel_remove(cx)))
-            }),
-        )
-}
-
-fn status_badge(status: SessionStatus) -> impl IntoElement {
-    match status {
-        SessionStatus::Waiting => badge("確認待ち", AMBER, soft(AMBER)),
-        SessionStatus::Busy => badge("実行中", AMBER, soft(AMBER)),
-        SessionStatus::Idle => badge("待機", EMERALD, soft(EMERALD)),
-        SessionStatus::Unknown => badge("不明", SUBTLE_FG, rgb(SECONDARY)),
-    }
+        .when_some(open, |b, (machine, session)| {
+            b.child(footer::render(live, machine, session, view.popover, cx))
+        })
 }
 
 fn render_transcript(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
     let loading_older = detail.loading == Some(Loading::Older);
-    // Always the first child, so that the entries keep their index for scrolling when it changes.
-    let top = if !transcript.loaded && detail.loading.is_some() {
+    let note = |text: &'static str| {
         div()
+            .flex()
+            .justify_center()
             .text_xs()
-            .text_color(rgb(SUBTLE_FG))
-            .child("トランスクリプトを読み込んでいます…")
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    // Always the first child, so that the items keep their index for scrolling when it changes.
+    let top = if !transcript.loaded && detail.loading.is_some() {
+        note("読み込み中…")
     } else if !transcript.loaded {
         // The first ask failed, or the connection was lost before its answer.
         div()
             .flex()
+            .justify_center()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("トランスクリプトを読み込めていません"),
-            )
-            .child(quiet_button("reload", "再読み込み", true).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+            .text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child("会話を読み込めていません")
+            .child(pill_button("reload", "再読み込み").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
     } else if transcript.start > 0 {
         div().flex().justify_center().child(
-            quiet_button(
+            pill_button(
                 "older",
                 if loading_older {
                     "読み込み中…"
                 } else {
                     "過去の履歴を読み込む"
                 },
-                !loading_older,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.load_older(cx))),
+            .when(!loading_older, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
+            }),
         )
-    } else if transcript.entries.is_empty() {
-        div().text_xs().text_color(rgb(SUBTLE_FG)).child("まだ何もありません")
+    } else if transcript.entries.is_empty() && detail.pending.is_none() {
+        note("まだ会話がありません")
     } else {
         div()
-            .flex()
-            .justify_center()
-            .text_xs()
-            .text_color(rgb(SUBTLE_FG))
-            .child("ここから始まります")
     };
+    let entries = &transcript.entries;
+    let items = transcript_group::group(entries);
+    let now = now_ms();
     div()
         .id("transcript")
         .track_scroll(&detail.scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .px_6()
-        .py_4()
         .flex()
         .flex_col()
-        .gap_3()
-        .child(top)
-        .children(
-            (transcript.start..)
-                .zip(&transcript.entries)
-                .map(|(number, entry)| render_entry(number, entry, detail, cx)),
-        )
-}
-
-fn render_footer(
-    live: &Live,
-    detail: &Detail,
-    input: Entity<TextInput>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let footer = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px_6()
-        .py_4()
-        .border_t_1()
-        .border_color(border())
-        .bg(rgb(SURFACE))
-        .when_some(detail.error.clone(), |b, error| {
-            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(error))
-        })
-        .when_some(detail.notice.clone(), |b, notice| {
-            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(notice))
-        });
-    match live.open_session().map(|(_, session)| session) {
-        None if detail.awaiting => footer.child(
-            div()
-                .text_color(rgb(SUBTLE_FG))
-                .child("セッションが始まるのを待っています…"),
-        ),
-        None => footer.child(
-            div()
+        .items_center()
+        .gap_4()
+        // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
+        // under the permission requests.
+        .child(column().pt_4().child(top))
+        .children(items.iter().map(|item| {
+            let entry = &entries[item.entry()];
+            let number = transcript.start + item.entry() as u64;
+            let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
+            column()
                 .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_color(rgb(SUBTLE_FG))
-                        .child("このセッションは終了しました"),
-                )
-                .child(
-                    quiet_button("gone-close", "閉じる", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
-                ),
-        ),
-        Some(session) => footer
-            .when(!session.permission_requests.is_empty(), |b| {
-                // Scrolled within a height that leaves the transcript and the input room even in the smallest
-                // window, so that the answers of many questions stay within reach.
-                b.child(
-                    div()
-                        .id("permissions")
-                        .max_h(px(PERMISSIONS_HEIGHT))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
-                            let form = detail.forms.iter().find(|f| f.permission_id == request.id);
-                            match (form, &request.questions, &request.plan) {
-                                (Some(form), Some(questions), _) if !questions.is_empty() => {
-                                    render_questions(i, request, questions, form, detail, cx).into_any_element()
-                                }
-                                (Some(form), _, Some(plan)) => {
-                                    render_plan(i, request, plan, form, detail, cx).into_any_element()
-                                }
-                                _ => render_permission(i, request, detail, cx).into_any_element(),
-                            }
-                        })),
-                )
-            })
-            .child(if session.managed {
-                let sending = detail.sending.is_some();
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(input))
-                    .child(
-                        button("send", if sending { "送信中…" } else { "送信" }, !sending)
-                            .on_click(cx.listener(|this, _, _, cx| this.send_input(cx))),
+                .flex_col()
+                .gap_2()
+                .when(sidechain, |b| {
+                    b.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(MUTED_FG))
+                            .child("サブエージェント"),
                     )
-            } else {
-                div()
-                    .text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("Gasho から起動したセッションではないため、入力を送信できません")
-            }),
-    }
+                })
+                .child(render_item(item, number, entries, transcript.start, now, detail, cx))
+        }))
+        .children(detail.pending.as_ref().map(|p| column().child(render_pending(p))))
+        .child(div().flex_none().h(px(32.)))
 }
 
-/// `number`: the entry's index among all entries of the transcript, which the older pages read do not change.
-fn render_entry(number: u64, entry: &TranscriptEntry, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let (who, color, ground) = match entry.role {
-        TranscriptRole::User => ("あなた", FOREGROUND, SURFACE_RAISED),
-        TranscriptRole::Assistant => ("Claude", MUTED_FG, SURFACE),
-        TranscriptRole::System => ("システム", SUBTLE_FG, BACKGROUND),
-        TranscriptRole::Unknown => ("不明", SUBTLE_FG, BACKGROUND),
-    };
+/// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
+fn column() -> gpui::Div {
+    div().w_full().max_w(px(COLUMN)).px_6()
+}
+
+/// A small round button of words, for loading the transcript.
+fn pill_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_3()
-        .rounded(px(RADIUS_MD))
+        .id(id)
+        .px(px(10.))
+        .py(px(2.))
+        .rounded_full()
         .border_1()
         .border_color(border())
-        .bg(rgb(ground))
-        .child(div().text_xs().text_color(rgb(color)).child(who))
-        .when(entry.interrupted, |b| {
-            b.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("（ユーザーが中断しました）"),
-            )
-        })
-        .children(
-            entry
-                .blocks
-                .iter()
-                .enumerate()
-                .filter_map(|(index, block)| render_block(number, index, block, detail, cx)),
-        )
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .cursor_pointer()
+        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .child(label)
 }
 
 /// What a block is known by among the folds the user opened or closed: its place in the whole transcript, which
@@ -369,142 +190,588 @@ pub(super) fn fold_key(number: u64, index: usize) -> String {
     format!("{number}-{index}")
 }
 
-fn render_block(
+fn render_item(
+    item: &Item,
     number: u64,
-    index: usize,
-    block: &TranscriptBlock,
+    entries: &[TranscriptEntry],
+    start: u64,
+    now: f64,
     detail: &Detail,
     cx: &Context<Root>,
-) -> Option<AnyElement> {
-    let key = fold_key(number, index);
-    let element = match block {
-        TranscriptBlock::Text { text } => render_markdown(text).into_any_element(),
-        TranscriptBlock::ToolUse { sent: Some(sent), .. } => render_sent(&key, sent, detail, cx).into_any_element(),
-        TranscriptBlock::ToolUse {
-            name, input, summary, ..
-        } => {
-            let open = detail.toggled.contains(&key);
-            let title = div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .child(div().flex_none().text_color(rgb(MUTED_FG)).child(name.clone()))
-                .when_some(summary.clone(), |b, summary| {
-                    b.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(SUBTLE_FG))
-                            .child(clip(&summary, 200)),
-                    )
-                });
-            fold(&key, open, false, title, input, cx).into_any_element()
+) -> AnyElement {
+    let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
+    match item {
+        Item::Message { entry, blocks } => render_message(&entries[*entry], blocks, number, now, detail, cx),
+        Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, cx).into_any_element(),
+        Item::ToolRun { calls, error_count, .. } => {
+            tools_fold(calls, *error_count, entries, start, detail, cx).into_any_element()
         }
-        TranscriptBlock::ToolResult { content, is_error, .. } => {
-            // An error is open until it is closed; any other result is closed until it is opened.
-            let open = *is_error != detail.toggled.contains(&key);
-            let first = content.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-            let title = div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .child(
+        Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
+                render_sent(&fold_key(number, at.block), sent, detail, cx).into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Item::OrphanResult(at) => match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolResult { content, is_error, .. } => {
+                let key = fold_key(number, at.block);
+                let open = *is_error != detail.toggled.contains(&key);
+                fold_box(
+                    &key,
+                    open,
+                    false,
                     div()
-                        .flex_none()
-                        .text_color(rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG }))
-                        .child(if *is_error { "エラー" } else { "ツール出力" }),
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(icon("wrench", 14., rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG })))
+                        .child(
+                            div()
+                                .truncate()
+                                .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
+                                .child(if *is_error { "エラー" } else { "ツールの結果" }),
+                        ),
+                    vec![(if *is_error { "エラー" } else { "結果" }, content.clone(), *is_error)],
+                    cx,
                 )
-                .when(!open, |b| {
-                    b.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(SUBTLE_FG))
-                            .child(clip(first.trim(), 120)),
-                    )
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(rgb(SUBTLE_FG))
-                        .child(format!("{} 文字", content.chars().count())),
-                );
-            fold(&key, open, *is_error, title, content, cx).into_any_element()
+                .into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Item::Shell { entry, command, output } => {
+            shell_card(command.as_deref(), output.as_ref(), time_of(&entries[*entry], now)).into_any_element()
         }
-        TranscriptBlock::Image => div()
-            .text_xs()
-            .text_color(rgb(SUBTLE_FG))
-            .child("［画像］")
-            .into_any_element(),
-        TranscriptBlock::Unrecognized => return None,
-    };
-    Some(element)
+        Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, cx),
+    }
 }
 
-/// A tool call or result in one line, which a click opens on `body` in monospace and closes again.
-fn fold(
-    key: &str,
-    open: bool,
-    error: bool,
-    title: gpui::Div,
-    body: &str,
+/// How long ago an entry was recorded.
+fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
+    entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
+}
+
+fn render_message(
+    entry: &TranscriptEntry,
+    blocks: &[usize],
+    number: u64,
+    now: f64,
+    detail: &Detail,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let toggle = key.to_owned();
+) -> AnyElement {
+    let shown = blocks.iter().map(|&b| (b, &entry.blocks[b]));
+    let body = |key: String| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(shown.clone().filter_map(move |(b, block)| {
+                match block {
+                    TranscriptBlock::Text { text } => {
+                        Some(render_markdown(&format!("{key}-{b}"), text, detail, cx).into_any_element())
+                    }
+                    TranscriptBlock::Image => Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(icon("image", 14., rgb(MUTED_FG)))
+                            .child("画像")
+                            .into_any_element(),
+                    ),
+                    _ => None,
+                }
+            }))
+    };
+    let interrupted = entry.interrupted.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(0xfbbf24))
+            .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
+            .child("割り込まれました")
+            .children(time_of(entry, now).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
+    });
+    let key = format!("md-{number}");
+    match entry.role {
+        TranscriptRole::User if !blocks.is_empty() => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div().flex().justify_end().child(
+                    div()
+                        .max_w(relative(0.85))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(16.))
+                        .rounded_br(px(6.))
+                        .bg(bubble_ground())
+                        .text_sm()
+                        .child(body(key))
+                        .children(time_of(entry, now).map(|t| {
+                            div()
+                                .flex()
+                                .justify_end()
+                                .text_size(px(10.))
+                                .text_color(rgb(MUTED_FG))
+                                .child(t)
+                        })),
+                ),
+            )
+            .children(interrupted)
+            .into_any_element(),
+        TranscriptRole::System | TranscriptRole::Unknown => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_xs()
+            .italic()
+            .text_color(rgb(MUTED_FG))
+            .child(body(key))
+            .children(interrupted)
+            .into_any_element(),
+        _ => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_sm()
+            .child(body(key))
+            .children(interrupted)
+            .into_any_element(),
+    }
+}
+
+/// An input sent and not in the transcript yet.
+fn render_pending(pending: &Pending) -> AnyElement {
+    let shell = transcript_group::is_shell_input(&pending.text);
+    let state = match (pending.state, shell) {
+        (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
+        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
+        (PendingState::Sent, true) => "実行中…",
+        _ => "送信中…",
+    };
+    if shell {
+        let command = pending.text.trim_start().trim_start_matches('!').trim_start();
+        return shell_card(Some(command), None, Some(state.to_owned())).into_any_element();
+    }
+    div()
+        .flex()
+        .justify_end()
+        .child(
+            div()
+                .max_w(relative(0.85))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(16.))
+                .rounded_br(px(6.))
+                .bg(bubble_ground())
+                .text_sm()
+                .child(div().child(pending.text.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .text_size(px(10.))
+                        .text_color(rgb(MUTED_FG))
+                        .child(state),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A command run in Claude Code's shell mode ("!") on the person's side, and what it printed under it.
+fn shell_card(command: Option<&str>, output: Option<&ShellOutput>, footer: Option<String>) -> impl IntoElement + use<> {
+    let command = command.map(str::to_owned);
+    let output = output.cloned();
+    div().flex().justify_end().child(
+        div()
+            .w_full()
+            .max_w(relative(0.85))
+            .flex()
+            .flex_col()
+            .rounded(px(16.))
+            .rounded_br(px(6.))
+            .border_1()
+            .border_color(rgba(0xfbbf2466))
+            .bg(bubble_ground())
+            .text_sm()
+            .when_some(command, |b, command| {
+                b.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .font_family(MONO)
+                        .text_size(px(13.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xfbbf24))
+                                .child("!"),
+                        )
+                        .child(div().flex_1().min_w_0().child(command)),
+                )
+            })
+            .when_some(output, |b, output| {
+                b.child(
+                    div()
+                        .id("shell-output")
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .px(px(14.))
+                        .py_2()
+                        .border_t_1()
+                        .border_color(fold_border())
+                        .bg(rgba(0x0000004d))
+                        .font_family(MONO)
+                        .text_xs()
+                        .text_color(rgba(0xfafafacc))
+                        .when(!output.stdout.is_empty(), |b| {
+                            b.child(div().child(output.stdout.clone()))
+                        })
+                        .when(!output.stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(0xfca5a5)).child(output.stderr.clone()))
+                        })
+                        .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
+                        }),
+                )
+            })
+            .when_some(footer, |b, footer| {
+                b.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px(px(14.))
+                        .pt_1()
+                        .pb_2()
+                        .text_size(px(10.))
+                        .text_color(rgb(MUTED_FG))
+                        .child(footer),
+                )
+            }),
+    )
+}
+
+/// Where Claude Code summarized the conversation: a line with its words, which opens on the summary.
+fn render_compaction(number: u64, summary: Option<&str>, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+    let key = format!("compaction-{number}");
+    let open = detail.toggled.contains(&key);
+    let line = || div().h(px(1.)).flex_1().bg(fold_border());
+    let toggle = key.clone();
+    let summary = summary.filter(|s| !s.trim().is_empty());
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_2()
-        .py_1()
+        .gap_2()
+        .child(
+            div()
+                .id(SharedString::from(key.clone()))
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .when(summary.is_some(), |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                })
+                .child(line())
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon("fold-vertical", 14., rgb(MUTED_FG)))
+                        .child("会話を要約しました")
+                        .when(summary.is_some(), |b| {
+                            b.child(icon(
+                                if open { "chevron-down" } else { "chevron-right" },
+                                14.,
+                                rgb(MUTED_FG),
+                            ))
+                        }),
+                )
+                .child(line()),
+        )
+        .when_some(summary.filter(|_| open), |b, summary| {
+            b.child(
+                div()
+                    .id(SharedString::from(format!("{key}-body")))
+                    .max_h(px(384.))
+                    .overflow_y_scroll()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(fold_border())
+                    .bg(fold_ground())
+                    .text_xs()
+                    .text_color(rgba(0xfafafacc))
+                    .child(render_markdown(&format!("{key}-md"), summary, detail, cx)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The name and the summary of a tool call, in monospace.
+fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .font_family(MONO)
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgba(0xfafafae6))
+                .child(name.to_owned()),
+        )
+        .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
+            b.child(div().min_w_0().truncate().child(summary))
+        })
+}
+
+fn call_parts<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<(&'a str, Option<&'a str>, &'a str)> {
+    match &entries[call.at.entry].blocks[call.at.block] {
+        TranscriptBlock::ToolUse {
+            name, input, summary, ..
+        } => Some((name, summary.as_deref(), input)),
+        _ => None,
+    }
+}
+
+fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str> {
+    let at = call.result?;
+    match &entries[at.entry].blocks[at.block] {
+        TranscriptBlock::ToolResult { content, .. } => Some(content),
+        _ => None,
+    }
+}
+
+/// The labelled parts a tool call opens on: its input and its result.
+fn call_body(call: &Call, input: &str, entries: &[TranscriptEntry]) -> Vec<(&'static str, String, bool)> {
+    let mut parts = vec![("入力", input.to_owned(), false)];
+    if let Some(content) = result_of(call, entries) {
+        parts.push((
+            if call.is_error { "エラー" } else { "結果" },
+            content.to_owned(),
+            call.is_error,
+        ));
+    }
+    parts
+}
+
+/// A tool call alone, in one line that a click opens on its input and its result.
+fn tool_fold(
+    call: &Call,
+    key: &str,
+    entries: &[TranscriptEntry],
+    nested: bool,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let (name, summary, input) = call_parts(call, entries).unwrap_or(("", None, ""));
+    let open = detail.toggled.contains(key);
+    let title = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .when(!nested, |b| {
+            b.child(icon(
+                "wrench",
+                14.,
+                rgb(if call.is_error { DESTRUCTIVE } else { MUTED_FG }),
+            ))
+        })
+        .child(tool_label(name, summary))
+        .when(call.is_error, |b| {
+            b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
+        });
+    fold_box(key, open, nested, title, call_body(call, input, entries), cx)
+}
+
+/// Tool calls in a row: how many, with the latest while it is closed, opening on each of them.
+fn tools_fold(
+    calls: &[Call],
+    errors: usize,
+    entries: &[TranscriptEntry],
+    start: u64,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
+    let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
+    let open = detail.toggled.contains(&key);
+    let latest = calls.last().and_then(|c| call_parts(c, entries));
+    let toggle = key.clone();
+    div()
+        .flex()
+        .flex_col()
         .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(if error { edge(DESTRUCTIVE) } else { border() })
-        .bg(if error { soft(DESTRUCTIVE) } else { rgb(BACKGROUND) })
+        .border_color(fold_border())
+        .bg(fold_ground())
         .text_xs()
+        .child(
+            div()
+                .id(SharedString::from(key.clone()))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .child(icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    14.,
+                    rgb(MUTED_FG),
+                ))
+                .child(icon(
+                    "wrench",
+                    14.,
+                    rgb(if errors > 0 { DESTRUCTIVE } else { MUTED_FG }),
+                ))
+                .child(div().flex_none().child(format!("ツール {} 回", calls.len())))
+                .when_some(latest.filter(|_| !open), |b, (name, summary, _)| {
+                    b.child(div().min_w_0().flex_1().child(tool_label(name, summary)))
+                })
+                .when(errors > 0, |b| {
+                    b.child(
+                        div()
+                            .ml_auto()
+                            .flex_none()
+                            .text_color(rgb(DESTRUCTIVE))
+                            .child(format!("エラー {errors} 回")),
+                    )
+                }),
+        )
+        .when(open, |b| {
+            b.children(calls.iter().map(|call| {
+                let key = fold_key(start + call.at.entry as u64, call.at.block);
+                tool_fold(call, &key, entries, true, detail, cx)
+            }))
+        })
+}
+
+/// A fold: its line, and when open, its labelled parts, each scrolled on its own.
+fn fold_box(
+    key: &str,
+    open: bool,
+    nested: bool,
+    title: gpui::Div,
+    parts: Vec<(&'static str, String, bool)>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let toggle = key.to_owned();
+    let key = key.to_owned();
+    div()
+        .flex()
+        .flex_col()
+        .text_xs()
+        .when(nested, |b| b.border_t_1().border_color(fold_border()))
+        .when(!nested, |b| {
+            b.rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .bg(fold_ground())
+        })
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
                 .flex()
                 .items_center()
                 .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .when(nested, |b| b.pl(px(32.)))
+                .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(rgb(SUBTLE_FG))
-                        .child(if open { "▼" } else { "▶" }),
-                )
+                .child(icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    14.,
+                    rgb(MUTED_FG),
+                ))
                 .child(title),
         )
         .when(open, |b| {
-            // A very long output would take long to lay out; the start of it says what it was.
-            b.child(
-                mono_box(SharedString::from(format!("fold-body-{key}")), clip(body, 20_000), 320.)
-                    .bg(rgb(SURFACE))
-                    .when(error, |b| b.text_color(rgb(DESTRUCTIVE))),
-            )
+            b.children(parts.into_iter().enumerate().map(|(i, (label, text, error))| {
+                div()
+                    .border_t_1()
+                    .border_color(fold_border())
+                    .when(nested, |b| b.ml(px(32.)))
+                    .child(
+                        div()
+                            .px_3()
+                            .pt_2()
+                            .text_size(px(10.5))
+                            .text_color(rgb(if error { DESTRUCTIVE } else { MUTED_FG }))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("fold-body-{key}-{i}")))
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .px_3()
+                            .pt_1()
+                            .pb_2()
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
+                            // A very long output would take long to lay out; the start of it says what it was.
+                            .child(clip(&text, 20_000)),
+                    )
+            }))
         })
 }
 
-fn render_markdown(text: &str) -> impl IntoElement + use<> {
-    div()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .children(markdown::parse(text).iter().map(render_md_block))
+pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div().min_w_0().flex().flex_col().gap_3().children(
+        markdown::parse(text)
+            .iter()
+            .enumerate()
+            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, cx)),
+    )
 }
 
-fn render_md_block(block: &Block) -> AnyElement {
+fn render_md_block(key: &str, block: &Block, detail: &Detail, cx: &Context<Root>) -> AnyElement {
     match block {
-        Block::Paragraph(spans) => div().min_w_0().child(styled(spans)).into_any_element(),
+        Block::Paragraph(spans) => div()
+            .min_w_0()
+            .line_height(px(22.))
+            .child(styled(spans))
+            .into_any_element(),
         Block::Heading { level, spans } => div()
             .min_w_0()
-            .font_weight(FontWeight::BOLD)
+            .font_weight(FontWeight::SEMIBOLD)
             .map(|b| match level {
                 1 => b.text_xl(),
                 2 => b.text_lg(),
@@ -512,29 +779,60 @@ fn render_md_block(block: &Block) -> AnyElement {
             })
             .child(styled(spans))
             .into_any_element(),
-        Block::CodeBlock { lang, code } => div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_3()
-            .py_2()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(border())
-            .bg(rgb(BACKGROUND))
-            .when_some(lang.clone(), |b, lang| {
-                b.child(div().text_xs().text_color(rgb(SUBTLE_FG)).child(lang))
-            })
-            // Long lines wrap: the pane is narrow and has no room to scroll sideways in.
-            .child(
-                div()
-                    .font_family(MONO)
-                    .text_xs()
-                    .text_color(rgb(FOREGROUND))
-                    .child(code.clone()),
-            )
-            .into_any_element(),
+        Block::CodeBlock { lang, code } => {
+            let copied = detail.copied.as_deref() == Some(key);
+            let (copy_key, copy_code) = (key.to_owned(), code.clone());
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(CARD))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(border())
+                        .bg(rgb(SURFACE_RAISED))
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(lang.clone().unwrap_or_else(|| "text".into()))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("copy-{key}")))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(RADIUS_SM))
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
+                                .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
+                                .child(if copied { "コピーしました" } else { "コピー" }),
+                        ),
+                )
+                // Long lines wrap: the pane may be narrow.
+                .child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .font_family(MONO)
+                        .text_xs()
+                        .line_height(px(18.))
+                        .text_color(rgb(FOREGROUND))
+                        .child(code.clone()),
+                )
+                .into_any_element()
+        }
         Block::List { ordered, items } => div()
             .min_w_0()
             .flex()
@@ -560,9 +858,14 @@ fn render_md_block(block: &Block) -> AnyElement {
             .gap_2()
             .pl_3()
             .border_l_2()
-            .border_color(border())
+            .border_color(border_hover())
             .text_color(rgb(MUTED_FG))
-            .children(blocks.iter().map(render_md_block))
+            .children(
+                blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, cx)),
+            )
             .into_any_element(),
     }
 }
@@ -581,15 +884,15 @@ fn styled(spans: &[Inline]) -> StyledText {
             Inline::Code(t) => {
                 text.push_str(t);
                 HighlightStyle {
-                    color: Some(rgb(PRIMARY).into()),
-                    background_color: Some(rgb(BACKGROUND).into()),
+                    color: Some(rgb(FOREGROUND).into()),
+                    background_color: Some(rgba(0xffffff14).into()),
                     ..HighlightStyle::default()
                 }
             }
             Inline::Bold(t) => {
                 text.push_str(t);
                 HighlightStyle {
-                    font_weight: Some(FontWeight::BOLD),
+                    font_weight: Some(FontWeight::SEMIBOLD),
                     ..HighlightStyle::default()
                 }
             }
@@ -599,60 +902,154 @@ fn styled(spans: &[Inline]) -> StyledText {
     StyledText::new(text).with_highlights(highlights)
 }
 
-/// The files Claude sent with SendUserFile: the images drawn, the rest named.
+/// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
 fn render_sent(key: &str, sent: &SentFiles, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let images: Vec<&str> = sent
+        .files
+        .iter()
+        .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
+        .map(|f| f.path.as_str())
+        .collect();
+    let others: Vec<_> = sent
+        .files
+        .iter()
+        .filter(|f| f.kind != SentFileKind::Image || sent.attach)
+        .collect();
+    // What the viewer goes through: the images read.
+    let viewable: Vec<String> = images
+        .iter()
+        .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
+        .map(|p| (*p).to_owned())
+        .collect();
+    let picture = |i: usize, path: &str, cell: bool| {
+        let index = viewable.iter().position(|v| v == path);
+        render_image(
+            &format!("{key}-{i}"),
+            path,
+            detail.media.get(path),
+            cell,
+            viewable.clone(),
+            index,
+            cx,
+        )
+    };
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .p_2()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(border())
-        .bg(rgb(SURFACE))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(MUTED_FG))
-                .child(if sent.files.len() > 1 {
-                    format!("送信されたファイル（{} 件）", sent.files.len())
-                } else {
-                    "送信されたファイル".to_owned()
-                }),
-        )
-        .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
-            b.child(render_markdown(&caption))
+        .when(images.len() == 1, |b| b.child(picture(0, images[0], false)))
+        .when(images.len() > 1, |b| {
+            b.child(
+                div()
+                    .grid()
+                    .grid_cols(3)
+                    .gap_2()
+                    .children(images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+            )
         })
-        .children(sent.files.iter().enumerate().map(|(f, file)| {
-            let id = format!("{key}-{f}");
-            if file.kind == SentFileKind::Image && !sent.attach {
-                render_image(&id, &file.path, detail.media.get(&file.path), cx).into_any_element()
-            } else {
-                let kind = match (sent.attach, file.kind) {
-                    (_, SentFileKind::Video) => "動画",
-                    (true, _) => "添付",
-                    (false, _) => "ファイル",
+        .when(!others.is_empty(), |b| {
+            b.child(div().flex().flex_wrap().gap(px(6.)).children(others.iter().map(|file| {
+                let kind_icon = match file.kind {
+                    SentFileKind::Image => "image",
+                    SentFileKind::Video => "film",
+                    SentFileKind::File => "file-text",
                 };
-                file_chip(kind, &file.path, None).into_any_element()
-            }
-        }))
+                file_chip(kind_icon, &file.path)
+            })))
+        })
+        .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
+            b.child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(22.))
+                    .text_color(rgba(0xfafafacc))
+                    .child(caption),
+            )
+        })
 }
 
-fn render_image(id: &str, path: &str, entry: Option<&MediaEntry>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let body = match entry {
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).find(|n| !n.is_empty()).unwrap_or(path)
+}
+
+/// A file Claude sent, by its name.
+fn file_chip(kind_icon: &'static str, path: &str) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(fold_border())
+        .bg(rgba(0xffffff0f))
+        .text_xs()
+        .child(icon(kind_icon, 14., rgb(FOREGROUND)))
+        .child(div().truncate().child(file_name(path).to_owned()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_image(
+    id: &str,
+    path: &str,
+    entry: Option<&MediaEntry>,
+    cell: bool,
+    viewable: Vec<String>,
+    index: Option<usize>,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let height = if cell { 128. } else { 240. };
+    match entry {
         None | Some(MediaEntry::Loading(_)) => div()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_MD))
+            .bg(rgba(0xffffff08))
             .text_xs()
-            .text_color(rgb(SUBTLE_FG))
+            .text_color(rgb(MUTED_FG))
             .child("画像を読み込み中…")
             .into_any_element(),
-        Some(MediaEntry::Loaded(image)) => img(image.clone())
-            .max_w_full()
-            .max_h(px(360.))
-            .object_fit(ObjectFit::Contain)
+        Some(MediaEntry::Loaded(image)) => div()
+            .id(SharedString::from(format!("picture-{id}")))
+            .h(px(height))
+            .flex()
+            .items_center()
+            .when(cell, |b| b.justify_center().rounded(px(RADIUS_MD)).bg(rgba(0xffffff08)))
+            .cursor_pointer()
+            .when_some(index, |b, index| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(viewable.clone(), index, cx)))
+            })
+            .child(
+                img(image.clone())
+                    .max_w_full()
+                    .max_h_full()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(rgba(0xffffff18))
+                    .object_fit(ObjectFit::Contain),
+            )
             .into_any_element(),
         Some(MediaEntry::Unsupported(mime)) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            file_chip("画像", path, Some(format!("この形式は表示できません: {mime}"))).into_any_element()
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(icon("image", 16., rgb(MUTED_FG)))
+                .child(format!("{}（この形式は表示できません: {mime}）", file_name(path)))
+                .into_any_element()
         }
         Some(MediaEntry::Failed(error)) => {
             let retry = path.to_owned();
@@ -660,13 +1057,18 @@ fn render_image(id: &str, path: &str, entry: Option<&MediaEntry>, cx: &Context<R
                 .flex()
                 .items_center()
                 .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(fold_border())
+                .text_xs()
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_xs()
                         .text_color(rgb(DESTRUCTIVE))
-                        .child(format!("画像を読み込めませんでした: {error}")),
+                        .child(format!("{}: 画像を読み込めませんでした: {error}", file_name(path))),
                 )
                 .child(
                     quiet_button(SharedString::from(format!("media-retry-{id}")), "再読み込み", true)
@@ -674,294 +1076,107 @@ fn render_image(id: &str, path: &str, entry: Option<&MediaEntry>, cx: &Context<R
                 )
                 .into_any_element()
         }
-    };
-    div().flex().flex_col().gap_1().child(body).child(
-        div()
-            .text_xs()
-            .text_color(rgb(SUBTLE_FG))
-            .truncate()
-            .child(path.to_owned()),
-    )
+    }
 }
 
-/// A file named by its kind, its name and where it is.
-fn file_chip(kind: &'static str, path: &str, note: Option<String>) -> impl IntoElement + use<> {
-    let name = path.rsplit(['/', '\\']).find(|n| !n.is_empty()).unwrap_or(path);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(border())
-        .bg(rgb(BACKGROUND))
-        .text_xs()
-        .child(badge(kind, MUTED_FG, rgb(SECONDARY)))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().text_color(rgb(FOREGROUND)).child(name.to_owned()))
-                .child(div().truncate().text_color(rgb(SUBTLE_FG)).child(path.to_owned()))
-                .when_some(note, |b, note| b.child(div().text_color(rgb(AMBER)).child(note))),
-        )
-}
-
-fn render_permission(
-    index: usize,
-    request: &PermissionRequestInfo,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let idle = !detail.answering.iter().any(|(p, _)| *p == request.id);
-    let answer = |id: &'static str, label: String, decision: PermissionDecision, primary: bool| {
-        let permission = request.id.clone();
-        let make = if primary { button } else { quiet_button };
-        make((id, index), label, idle)
-            .on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
+/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
+pub fn render_viewer(detail: &Detail, viewer: &Viewer, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
+    let image = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => Some(image.clone()),
+        _ => None,
     };
-    // "allow" would leave the questions unanswered, and there are none to answer them with.
-    let asks = request.questions.is_some();
-    let buttons = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .when(asks, |b| {
-            b.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED_FG))
-                    .child("答えられる質問がありません"),
-            )
-        })
-        .when(!asks, |b| {
-            b.child(answer("allow", "許可".into(), PermissionDecision::Allow, true))
-        })
-        .when_some(request.always.as_ref().filter(|_| !asks), |b, always| {
-            b.child(answer(
-                "always",
-                format!("常に許可（{}）", clip(always, 60)),
-                PermissionDecision::Always,
-                false,
-            ))
-        })
-        .child(answer("deny", "拒否".into(), PermissionDecision::Deny, false));
-    permission_card(
-        AMBER,
+    let several = viewer.paths.len() > 1;
+    let round = |id: &'static str, name: &'static str| {
         div()
+            .id(id)
+            .size(px(36.))
             .flex()
             .items_center()
-            .gap_2()
-            .child(div().flex_none().text_color(rgb(AMBER)).child("権限の確認"))
-            .child(div().flex_none().child(request.tool_name.clone()))
-            .when_some(request.summary.clone(), |b, summary| {
-                b.child(div().min_w_0().text_color(rgb(MUTED_FG)).child(clip(&summary, 200)))
-            }),
-    )
-    .child(
-        div()
-            .text_xs()
-            .text_color(rgb(SUBTLE_FG))
-            .child(clip(&request.input, 600)),
-    )
-    .child(buttons)
-}
-
-/// A card of what waits for an answer, in the color of its kind: amber for a permission, sky for a question, violet
-/// for a plan.
-fn permission_card(color: u32, title: impl IntoElement) -> gpui::Div {
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|b| b.bg(rgba(0xffffff1a)))
+            .child(icon(name, 20., rgba(0xffffffd9)))
+    };
     div()
+        .id("viewer")
+        .absolute()
+        .inset_0()
+        .occlude()
         .flex()
         .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(edge(color))
-        .bg(rgb(CARD))
-        .child(title)
-}
-
-fn card_title(color: u32, title: &'static str) -> impl IntoElement {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(color))
-        .child(title)
-}
-
-/// An AskUserQuestion: the options of each question to pick, and a field to write in besides them.
-fn render_questions(
-    index: usize,
-    request: &PermissionRequestInfo,
-    questions: &[AskedQuestion],
-    form: &PermissionForm,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let idle = !detail.answering.iter().any(|(p, _)| *p == request.id);
-    let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
-    let ready = idle && !composing && form.draft.is_complete();
-    let can_deny = idle && !composing;
-    let (send_id, deny_id) = (request.id.clone(), request.id.clone());
-    permission_card(SKY, card_title(SKY, "Claude からの質問"))
-        .when(request.answer_as_message, |b| {
-            b.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED_FG))
-                    .child("回答は次のメッセージとして送られます"),
-            )
-        })
-        .children(
-            questions
-                .iter()
-                .enumerate()
-                .map(|(q, question)| render_question(index, q, question, &request.id, form, cx)),
-        )
+        .bg(rgba(0x000000e6))
+        .text_color(rgb(0xffffff))
         .child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(
-                    button(("answer-questions", index), "回答を送る", ready).when(ready, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
-                    }),
-                )
-                .child(
-                    quiet_button(("deny-questions", index), "拒否", can_deny).when(can_deny, |b| {
-                        b.on_click(
-                            cx.listener(move |this, _, _, cx| this.answer(&deny_id, PermissionDecision::Deny, cx)),
-                        )
-                    }),
-                ),
-        )
-}
-
-fn render_question(
-    index: usize,
-    q: usize,
-    question: &AskedQuestion,
-    permission_id: &str,
-    form: &PermissionForm,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let multi = question.multi_select;
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(border())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .when_some(question.header.clone(), |b, header| {
-                    b.child(badge(header, MUTED_FG, rgb(SECONDARY)))
-                })
-                .child(div().min_w_0().child(question.question.clone()))
-                .child(div().flex_none().text_xs().text_color(rgb(SUBTLE_FG)).child(if multi {
-                    "（複数選べます）"
-                } else {
-                    "（1 つ選びます）"
-                })),
-        )
-        .children(question.options.iter().enumerate().map(|(o, option)| {
-            let picked = form.draft.is_picked(q, o);
-            let mark = match (multi, picked) {
-                (true, true) => "☑",
-                (true, false) => "☐",
-                (false, true) => "●",
-                (false, false) => "○",
-            };
-            let id = SharedString::from(format!("option-{index}-{q}-{o}"));
-            let permission = permission_id.to_owned();
-            div()
-                .id(id)
-                .flex()
-                .flex_col()
                 .gap_1()
                 .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(if picked { border_hover() } else { border() })
-                .bg(rgb(if picked { SURFACE_HOVER } else { SURFACE }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, o, cx)))
+                .py(px(6.))
                 .child(
                     div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(if picked { FOREGROUND } else { SUBTLE_FG }))
-                                .child(mark),
-                        )
-                        .child(div().min_w_0().text_color(rgb(FOREGROUND)).child(option.label.clone())),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .px_1()
+                        .text_sm()
+                        .child(file_name(&path).to_owned()),
                 )
-                .when_some(option.description.clone(), |b, description| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(description))
+                .when(several, |b| {
+                    b.child(div().px_1().text_xs().text_color(rgba(0xffffff99)).child(format!(
+                        "{} / {}",
+                        viewer.index + 1,
+                        viewer.paths.len()
+                    )))
                 })
-                .when_some(option.preview.clone().filter(|_| picked), |b, preview| {
-                    b.child(mono_box(
-                        SharedString::from(format!("preview-{index}-{q}-{o}")),
-                        preview,
-                        240.,
-                    ))
-                })
-        }))
-        .when_some(form.fields.get(q).cloned(), |b, field| b.child(field))
-}
-
-/// An ExitPlanMode: the plan, to approve in one of two modes or to send back with what to change.
-fn render_plan(
-    index: usize,
-    request: &PermissionRequestInfo,
-    plan: &str,
-    form: &PermissionForm,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let idle = !detail.answering.iter().any(|(p, _)| *p == request.id);
-    let ready = idle && !form.fields.iter().any(|f| f.read(cx).is_composing());
-    let approve = |id: &'static str, label: &'static str, mode: PlanMode, primary: bool| {
-        let permission = request.id.clone();
-        let make = if primary { button } else { quiet_button };
-        make((id, index), label, ready).when(ready, |b| {
-            b.on_click(cx.listener(move |this, _, _, cx| this.approve_plan(&permission, mode, cx)))
-        })
-    };
-    let back = request.id.clone();
-    permission_card(VIOLET, card_title(VIOLET, "計画の確認"))
-        .child(mono_box(("plan", index), plan.to_owned(), 320.))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(approve("plan-auto", "自動で進める", PlanMode::Auto, true))
-                .child(approve("plan-default", "編集ごとに確認", PlanMode::Default, false)),
+                .child(round("viewer-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
         )
         .child(
             div()
+                .id("viewer-stage")
+                .relative()
+                .flex_1()
+                .min_h_0()
                 .flex()
-                .items_end()
-                .gap_2()
-                .children(form.fields.first().cloned().map(|f| div().flex_1().min_w_0().child(f)))
-                .child(quiet_button(("plan-back", index), "差し戻す", ready).when(ready, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)))
-                })),
+                .items_center()
+                .justify_center()
+                .p_2()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_viewer(cx)))
+                .children(image.map(|image| img(image).max_w_full().max_h_full().object_fit(ObjectFit::Contain)))
+                .when(several, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .left_2()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                round("viewer-previous", "chevron-left")
+                                    .bg(rgba(0x00000066))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(-1, cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right_2()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                round("viewer-next", "chevron-right")
+                                    .bg(rgba(0x00000066))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(1, cx))),
+                            ),
+                    )
+                }),
         )
 }

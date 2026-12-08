@@ -1,0 +1,1437 @@
+//! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
+//! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
+//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
+//! effort pickers, and the line of hints under it.
+
+use gasho_gpui::state::{
+    AskedQuestion, BackgroundTask, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode, SessionInfo,
+    SessionStatus, SkillInfo,
+};
+use gasho_gpui::transcript_group::is_shell_input;
+use gasho_gpui::usage::{now_ms, relative_time};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, deferred, div, prelude::*, px, rgb, rgba};
+
+use super::detail::{COLUMN, View, render_markdown};
+use super::icons::icon;
+use super::input::TextInput;
+use super::theme::*;
+use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, Root};
+
+const AMBER_300: u32 = 0xfcd34d;
+const AMBER_400: u32 = 0xfbbf24;
+const SKY_300: u32 = 0x7dd3fc;
+const SKY_400: u32 = 0x38bdf8;
+const VIOLET_300: u32 = 0xc4b5fd;
+const VIOLET_400: u32 = 0xa78bfa;
+const RED_400: u32 = 0xf87171;
+const NEUTRAL_500: u32 = 0x737373;
+
+/// Claude Code's effort levels, lowest first, with its own names.
+const EFFORTS: &[(&str, &str, &str)] = &[
+    ("low", "Low", "速さを優先する"),
+    ("medium", "Medium", "標準"),
+    ("high", "High", "じっくり考える"),
+    ("xhigh", "xHigh", "さらにじっくり考える"),
+    ("max", "Max", "いちばんじっくり考える"),
+];
+
+pub fn render(
+    live: &Live,
+    detail: &Detail,
+    input: Entity<TextInput>,
+    view: &View,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let near_end = detail.near_end();
+    let body = match live.open_session() {
+        None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
+        None => div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(note("このセッションは終了しました"))
+            .child(
+                quiet_button("gone-close", "閉じる", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
+            )
+            .into_any_element(),
+        Some((machine, session)) => div()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when(!session.permission_requests.is_empty(), |b| {
+                b.child(
+                    div()
+                        .id("permissions")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .mb_2()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
+                            let form = detail.forms.iter().find(|f| f.permission_id == request.id);
+                            match (form, &request.questions, &request.plan) {
+                                (Some(form), Some(questions), _) if !questions.is_empty() => {
+                                    render_questions(i, request, questions, form, detail, cx).into_any_element()
+                                }
+                                (Some(form), _, Some(plan)) => {
+                                    render_plan(i, request, plan, form, detail, cx).into_any_element()
+                                }
+                                _ => render_permission(i, request, detail, cx).into_any_element(),
+                            }
+                        })),
+                )
+            })
+            .when(
+                session.managed && detail.background_open && !session.background.is_empty(),
+                |b| b.child(render_background(machine, session, detail, cx)),
+            )
+            .children(render_hibernation(machine, session, detail, cx))
+            .child(render_prompt(machine, session, detail, input.clone(), view, cx))
+            .child(render_hints(session, detail, input, cx))
+            .into_any_element(),
+    };
+    div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
+        div()
+            .relative()
+            .min_h_0()
+            .w_full()
+            .max_w(px(COLUMN))
+            .flex()
+            .flex_col()
+            .when(!near_end, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .bottom_full()
+                        .left_0()
+                        .right_0()
+                        .mb_3()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id("to-latest")
+                                .size(px(40.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(rgba(0x262626b3))
+                                .border_1()
+                                .border_color(rgba(0xffffff26))
+                                .shadow_lg()
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgba(0x404040cc)))
+                                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
+                                .child(icon("arrow-down", 20., rgb(0xf5f5f5))),
+                        ),
+                )
+            })
+            .child(body),
+    )
+}
+
+fn note(text: &'static str) -> impl IntoElement {
+    div().flex_1().py_2().text_xs().text_color(rgb(MUTED_FG)).child(text)
+}
+
+/// The buttons of the cards, as gasho-web's `permission-card.tsx` draws them.
+#[derive(Clone, Copy)]
+enum Look {
+    Primary,
+    Secondary,
+    Quiet,
+    Deny,
+}
+
+fn card_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    look: Look,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let b = div()
+        .id(id)
+        .flex_none()
+        .px_3()
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into());
+    let b = match look {
+        Look::Primary => b
+            .bg(rgb(PRIMARY))
+            .text_color(rgb(PRIMARY_FG))
+            .when(enabled, |b| b.hover(|b| b.bg(rgb(0xcfcfcf)))),
+        Look::Secondary => b
+            .bg(rgba(0xffffff14))
+            .text_color(rgb(FOREGROUND))
+            .when(enabled, |b| b.hover(|b| b.bg(rgba(0xffffff24)))),
+        Look::Quiet => b.text_color(rgb(MUTED_FG)).when(enabled, |b| {
+            b.hover(|b| b.bg(rgba(0xffffff0f)).text_color(rgb(FOREGROUND)))
+        }),
+        Look::Deny => b
+            .text_color(rgb(RED_400))
+            .when(enabled, |b| b.hover(|b| b.bg(rgba(0xef44441a)))),
+    };
+    b.when(enabled, |b| b.cursor_pointer())
+        .when(!enabled, |b| b.opacity(0.5))
+}
+
+/// A card of what waits for an answer, in the color of its kind.
+fn card(edge_color: u32) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(edge(edge_color))
+        .bg(rgba(0x171717e6))
+        .shadow_lg()
+        .text_sm()
+}
+
+fn card_title(name: &'static str, color: u32, text: u32, title: &'static str) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .pt(px(10.))
+        .text_xs()
+        .text_color(rgb(text))
+        .child(icon(name, 16., rgb(color)))
+        .child(title)
+}
+
+fn answering(detail: &Detail, request: &PermissionRequestInfo) -> bool {
+    detail.answering.iter().any(|(p, _)| *p == request.id)
+}
+
+fn render_permission(
+    index: usize,
+    request: &PermissionRequestInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let idle = !answering(detail, request);
+    // "allow" would leave the questions unanswered, and there are none to answer them with.
+    let unanswerable = request.questions.is_some();
+    let answer = |id: &'static str, label: String, decision: PermissionDecision, look: Look| {
+        let permission = request.id.clone();
+        card_button((id, index), label, look, idle).when(idle, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
+        })
+    };
+    let input_key = format!("perm-input-{}", request.id);
+    let input_open = detail.toggled.contains(&input_key);
+    card(AMBER)
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .pt(px(10.))
+                .child(div().mt(px(2.)).child(icon("shield-alert", 16., rgb(AMBER_400))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_xs().text_color(rgb(AMBER_300)).child("権限の確認"))
+                        .child(
+                            div()
+                                .mt(px(2.))
+                                .flex()
+                                .min_w_0()
+                                .items_baseline()
+                                .gap_2()
+                                .font_family(MONO)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(FOREGROUND))
+                                        .child(request.tool_name.clone()),
+                                )
+                                .when_some(request.summary.clone(), |b, summary| {
+                                    b.child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED_FG))
+                                            .child(clip(&summary, 200)),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .px_3()
+                .pt_1()
+                .child(
+                    div()
+                        .id(("perm-input", index))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&input_key, cx)))
+                        .child(icon(
+                            if input_open { "chevron-down" } else { "chevron-right" },
+                            14.,
+                            rgb(MUTED_FG),
+                        ))
+                        .child("入力"),
+                )
+                .when(input_open, |b| {
+                    b.child(
+                        div()
+                            .id(("perm-input-body", index))
+                            .mt_1()
+                            .max_h(px(240.))
+                            .overflow_y_scroll()
+                            .px(px(10.))
+                            .py_2()
+                            .rounded(px(RADIUS_SM))
+                            .bg(rgba(0x0000004d))
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .text_color(rgba(0xfafafacc))
+                            .child(clip(&request.input, 20_000)),
+                    )
+                }),
+        )
+        .when(unanswerable, |b| {
+            b.child(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child("答えられる質問がありません"),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt_2()
+                .pb(px(10.))
+                .when(!unanswerable, |b| {
+                    b.child(answer("allow", "許可".into(), PermissionDecision::Allow, Look::Primary))
+                })
+                .when_some(request.always.as_ref().filter(|_| !unanswerable), |b, always| {
+                    b.child(answer(
+                        "always",
+                        format!("今後も許可（{}）", clip(always, 60)),
+                        PermissionDecision::Always,
+                        Look::Secondary,
+                    ))
+                })
+                .child(answer(
+                    "deny",
+                    if unanswerable {
+                        "答えずに止める"
+                    } else {
+                        "拒否"
+                    }
+                    .into(),
+                    PermissionDecision::Deny,
+                    Look::Deny,
+                )),
+        )
+}
+
+/// A round or square mark of an option, filled when picked.
+fn choice_mark(multi: bool, picked: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(multi, |b| b.rounded(px(3.)))
+        .when(!multi, |b| b.rounded_full())
+        .border_1()
+        .border_color(if picked { rgb(SKY_400) } else { rgba(0x00000066) })
+        .bg(rgb(if picked { SKY_400 } else { 0xffffff }))
+        .when(picked && !multi, |b| {
+            b.child(div().size(px(6.)).rounded_full().bg(rgb(0x0a0a0a)))
+        })
+        .when(picked && multi, |b| b.child(icon("check", 12., rgb(0x0a0a0a))))
+}
+
+/// An AskUserQuestion: the options of each question to pick, and its own words besides them.
+fn render_questions(
+    index: usize,
+    request: &PermissionRequestInfo,
+    questions: &[AskedQuestion],
+    form: &PermissionForm,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let idle = !answering(detail, request);
+    let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
+    let ready = idle && !composing && form.draft.is_complete();
+    let can_deny = idle && !composing;
+    let (send_id, deny_id) = (request.id.clone(), request.id.clone());
+    card(SKY)
+        .child(card_title(
+            "message-circle-question",
+            SKY_400,
+            SKY_300,
+            "Claude からの質問",
+        ))
+        .when(request.answer_as_message, |b| {
+            b.child(
+                div()
+                    .px_3()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child("回答は次のメッセージとして送られます"),
+            )
+        })
+        .child(
+            div()
+                .id(("questions", index))
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .px_3()
+                .pt_2()
+                .children(
+                    questions
+                        .iter()
+                        .enumerate()
+                        .map(|(q, question)| render_question(index, q, question, &request.id, form, cx)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt_3()
+                .pb(px(10.))
+                .child(
+                    card_button(("answer-questions", index), "回答する", Look::Primary, ready).when(ready, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
+                    }),
+                )
+                .child(
+                    card_button(("deny-questions", index), "答えずに止める", Look::Quiet, can_deny).when(
+                        can_deny,
+                        |b| {
+                            b.on_click(
+                                cx.listener(move |this, _, _, cx| this.answer(&deny_id, PermissionDecision::Deny, cx)),
+                            )
+                        },
+                    ),
+                ),
+        )
+}
+
+fn render_question(
+    index: usize,
+    q: usize,
+    question: &AskedQuestion,
+    permission_id: &str,
+    form: &PermissionForm,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let multi = question.multi_select;
+    let field = form.fields.get(q).cloned();
+    let written = field.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty());
+    let picked_box = |picked: bool| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .px(px(10.))
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(if picked { rgba(0x38bdf899) } else { border() })
+            .when(picked, |b| b.bg(rgba(0x0ea5e91a)))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .when_some(question.header.clone(), |b, header| {
+                    b.child(
+                        div()
+                            .mb_1()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(RADIUS_SM))
+                            .bg(rgba(0x0ea5e926))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(SKY_300))
+                            .child(header),
+                    )
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .child(question.question.clone()),
+                )
+                .when(multi, |b| {
+                    b.child(
+                        div()
+                            .mt(px(2.))
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED_FG))
+                            .child("いくつでも選べます"),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(question.options.iter().enumerate().map(|(o, option)| {
+                    let picked = form.draft.is_picked(q, o);
+                    let permission = permission_id.to_owned();
+                    picked_box(picked)
+                        .id(SharedString::from(format!("option-{index}-{q}-{o}")))
+                        .py_2()
+                        .cursor_pointer()
+                        .when(!picked, |b| b.hover(|b| b.border_color(border_hover())))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, o, cx)))
+                        .child(div().mt(px(2.)).child(choice_mark(multi, picked)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_color(rgb(FOREGROUND)).child(option.label.clone()))
+                                .when_some(option.description.clone(), |b, description| {
+                                    b.child(div().mt(px(2.)).text_xs().text_color(rgb(MUTED_FG)).child(description))
+                                })
+                                .when_some(option.preview.clone().filter(|_| picked), |b, preview| {
+                                    b.child(
+                                        div()
+                                            .id(SharedString::from(format!("preview-{index}-{q}-{o}")))
+                                            .mt_2()
+                                            .max_h(px(240.))
+                                            .overflow_y_scroll()
+                                            .px(px(10.))
+                                            .py_2()
+                                            .rounded(px(RADIUS_SM))
+                                            .bg(rgba(0x0000004d))
+                                            .font_family(MONO)
+                                            .text_size(px(11.))
+                                            .text_color(rgba(0xfafafacc))
+                                            .child(preview),
+                                    )
+                                }),
+                        )
+                }))
+                .when_some(field, |b, field| {
+                    b.child(
+                        picked_box(written)
+                            .items_center()
+                            .py(px(6.))
+                            .child(choice_mark(multi, written))
+                            .child(div().flex_1().min_w_0().child(field)),
+                    )
+                }),
+        )
+}
+
+/// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at.
+fn render_plan(
+    index: usize,
+    request: &PermissionRequestInfo,
+    plan: &str,
+    form: &PermissionForm,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let idle = !answering(detail, request);
+    let feedback = form.fields.first().cloned();
+    let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
+    let written = feedback.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty());
+    let ready = idle && !composing;
+    let revise_key = format!("revise-{}", request.id);
+    let revising = detail.toggled.contains(&revise_key);
+    let approve = |id: &'static str, label: &'static str, mode: PlanMode, look: Look| {
+        let permission = request.id.clone();
+        card_button((id, index), label, look, ready).when(ready, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| this.approve_plan(&permission, mode, cx)))
+        })
+    };
+    let (back, stop) = (request.id.clone(), request.id.clone());
+    let (open_revise, close_revise) = (revise_key.clone(), revise_key);
+    card(VIOLET)
+        .child(card_title("clipboard-list", VIOLET_400, VIOLET_300, "計画の承認"))
+        .child(
+            div()
+                .px_3()
+                .pt_1()
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child("Claude が計画を立てました。この計画で進めますか？"),
+        )
+        .child(
+            div()
+                .id(("plan", index))
+                .mx_3()
+                .mt_2()
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(border())
+                .bg(rgba(0x00000033))
+                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx)),
+        )
+        .map(|b| {
+            if revising {
+                b.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px_3()
+                        .pt(px(10.))
+                        .pb(px(10.))
+                        .children(feedback)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    card_button(("plan-send", index), "送る", Look::Primary, ready && written).when(
+                                        ready && written,
+                                        |b| {
+                                            b.on_click(
+                                                cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)),
+                                            )
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    card_button(("plan-back", index), "戻る", Look::Quiet, true).on_click(
+                                        cx.listener(move |this, _, _, cx| this.toggle_fold(&close_revise, cx)),
+                                    ),
+                                ),
+                        ),
+                )
+            } else {
+                b.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .pt(px(10.))
+                        .pb(px(10.))
+                        .child(approve(
+                            "plan-auto",
+                            "はい、auto モードで進める",
+                            PlanMode::Auto,
+                            Look::Primary,
+                        ))
+                        .child(approve(
+                            "plan-default",
+                            "はい、編集はその都度承認する",
+                            PlanMode::Default,
+                            Look::Secondary,
+                        ))
+                        .child(
+                            card_button(
+                                ("plan-revise", index),
+                                "直してほしいところを伝える",
+                                Look::Secondary,
+                                ready,
+                            )
+                            .when(ready, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&open_revise, cx)))
+                            }),
+                        )
+                        .child(
+                            card_button(("plan-stop", index), "止める", Look::Quiet, ready).when(ready, |b| {
+                                b.on_click(
+                                    cx.listener(move |this, _, _, cx| this.answer(&stop, PermissionDecision::Deny, cx)),
+                                )
+                            }),
+                        ),
+                )
+            }
+        })
+}
+
+/// The work a session started from Gasho runs in the background, each to stop, and all at once when there are several.
+fn render_background(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let tasks = &session.background;
+    let enabled = machine.connected && detail.stopping.is_none();
+    let stopping_all = matches!(&detail.stopping, Some((_, None)));
+    let now = now_ms();
+    let stop_button = |id: gpui::ElementId, label: &'static str| {
+        div()
+            .id(id)
+            .flex_none()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .px(px(10.))
+            .rounded(px(RADIUS_LG))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgba(0xffffff14))))
+            .when(!enabled, |b| b.opacity(0.4))
+            .child(label)
+    };
+    div()
+        .mb_2()
+        .flex()
+        .flex_col()
+        .rounded(px(16.))
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(border())
+        .shadow_lg()
+        .child(
+            div()
+                .min_h(px(40.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .pl(px(14.))
+                .pr(px(6.))
+                .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xa3a3a3))
+                        .child("バックグラウンドで実行中"),
+                )
+                .child(
+                    div()
+                        .px(px(6.))
+                        .rounded_full()
+                        .bg(rgba(0xffffff14))
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xa3a3a3))
+                        .child(tasks.len().to_string()),
+                )
+                .child(div().flex_1())
+                .when(tasks.len() > 1, |b| {
+                    b.child(
+                        stop_button(
+                            "stop-all".into(),
+                            if stopping_all {
+                                "止めています…"
+                            } else {
+                                "すべて止める"
+                            },
+                        )
+                        .text_color(rgb(NEUTRAL_500))
+                        .when(enabled, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, cx)))
+                        }),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .id("background-tasks")
+                .max_h(px(176.))
+                .overflow_y_scroll()
+                .px(px(6.))
+                .pb(px(6.))
+                .flex()
+                .flex_col()
+                .children(tasks.iter().enumerate().map(|(i, task)| {
+                    let stopping = matches!(&detail.stopping, Some((_, Some(t))) if *t == task.id);
+                    let id = task.id.clone();
+                    div()
+                        .min_h(px(48.))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_2()
+                        .py(px(6.))
+                        .rounded(px(12.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(32.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(RADIUS_LG))
+                                .bg(rgba(0xffffff0d))
+                                .border_1()
+                                .border_color(rgba(0xffffff0f))
+                                .child(icon(task_icon(task), 16., rgb(0xd4d4d4))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xf5f5f5))
+                                        .child(task.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(NEUTRAL_500))
+                                        .child(task_line(task, now)),
+                                ),
+                        )
+                        .child(
+                            stop_button(
+                                ("stop-task", i).into(),
+                                if stopping { "止めています…" } else { "止める" },
+                            )
+                            .text_color(rgb(0xd4d4d4))
+                            .border_1()
+                            .border_color(rgba(0xffffff14))
+                            .when(enabled, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| this.stop_task(Some(id.clone()), cx)))
+                            }),
+                        )
+                })),
+        )
+}
+
+fn task_icon(task: &BackgroundTask) -> &'static str {
+    match task.kind.as_str() {
+        "monitor" => "radio",
+        "agent" => "bot",
+        "workflow" => "workflow",
+        _ => "square-terminal",
+    }
+}
+
+/// Its kind, since when it runs, and its command when that is not its title.
+fn task_line(task: &BackgroundTask, now: f64) -> String {
+    let kind = match task.kind.as_str() {
+        "monitor" => "監視",
+        "agent" => "サブエージェント",
+        "workflow" => "ワークフロー",
+        _ => "シェル",
+    };
+    let mut parts = vec![kind.to_owned()];
+    if let Some(at) = task.started_at {
+        parts.push(format!("{}から", relative_time(at, now).trim_end_matches('前')));
+    }
+    if let Some(command) = task.command.as_ref().filter(|c| **c != task.title) {
+        parts.push(command.clone());
+    }
+    parts.join(" · ")
+}
+
+/// A hibernated session coming back, or why it could not, with a button to try again.
+fn render_hibernation(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    if !machine.connected {
+        return None;
+    }
+    let failed = session.hibernation.as_deref() == Some("hibernated") && session.resume_error.is_some();
+    let text = match (session.hibernation.as_deref(), &session.resume_error) {
+        (Some("resuming"), _) => "Claude Code を再開しています。".to_owned(),
+        (Some("hibernated"), Some(error)) => format!("再開できませんでした：{error}"),
+        _ => return None,
+    };
+    let waking = detail.waking.is_some();
+    Some(
+        div()
+            .mb(px(6.))
+            .px_3()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .text_xs()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(rgb(if failed { RED_400 } else { MUTED_FG }))
+                    .child(text),
+            )
+            .when(failed, |b| {
+                b.child(
+                    div()
+                        .id("wake")
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(RADIUS_SM))
+                        .bg(rgba(0xffffff14))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .when(waking, |b| b.opacity(0.5))
+                        .when(!waking, |b| {
+                            b.cursor_pointer()
+                                .hover(|b| b.bg(rgba(0xffffff24)))
+                                .on_click(cx.listener(|this, _, _, cx| this.wake(cx)))
+                        })
+                        .child("もう一度再開"),
+                )
+            })
+            .into_any_element(),
+    )
+}
+
+/// Whether the machine switches what `feature` names with an input: an older gasho-daemon does not tell, and does.
+fn switches(machine: &MachineInfo, feature: &str) -> bool {
+    machine.features.is_empty() || machine.features.iter().any(|f| f == feature)
+}
+
+fn render_prompt(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    input: Entity<TextInput>,
+    view: &View,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let text = input.read(cx).text().to_owned();
+    let shell = is_shell_input(&text);
+    let managed = session.managed;
+    let count = text.chars().count();
+    let sending = detail.sending.is_some();
+    let busy = session.status == SessionStatus::Busy;
+    let stop = busy && text.trim().is_empty() && managed;
+    let ready = managed && !sending && !text.trim().is_empty() && count <= MAX_INPUT && machine.connected;
+    let claude = matches!(session.agent.as_deref(), None | Some("claude"));
+    let picks = &detail.picks;
+    let model_name = picks
+        .model
+        .as_ref()
+        .and_then(|id| machine.models.iter().find(|m| m.id == *id))
+        .map(|m| m.name.clone())
+        .or_else(|| session.model.clone());
+    let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
+    let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
+    let effort_name = effort_now
+        .as_deref()
+        .and_then(|e| EFFORTS.iter().find(|(id, ..)| *id == e))
+        .map(|(_, name, _)| *name);
+    let can_effort = managed && switches(machine, "effort");
+    let model_pending = picks.model.is_some();
+    let effort_pending = picks
+        .effort
+        .as_ref()
+        .is_some_and(|e| Some(e) != session.effort.as_ref())
+        || picks.ultracode.is_some_and(|u| u != session.ultracode);
+    let tool = |id: &'static str, enabled: bool| {
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .h(px(36.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .rounded(px(12.))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(NEUTRAL_500))
+            .when(enabled, |b| {
+                b.cursor_pointer()
+                    .hover(|b| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5)))
+            })
+            .when(!enabled, |b| b.opacity(0.4))
+    };
+    let pending_dot = || {
+        div()
+            .absolute()
+            .top(px(6.))
+            .right(px(4.))
+            .size(px(6.))
+            .rounded_full()
+            .bg(rgb(AMBER_400))
+    };
+    let slash = view.slash.clone();
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .p_2()
+        .rounded(px(RADIUS_COMPOSER))
+        .bg(rgb(SURFACE))
+        .border_1()
+        .border_color(if shell { rgba(0xfbbf2466) } else { rgba(0xffffff17) })
+        .shadow_lg()
+        .when(!managed, |b| b.opacity(0.6))
+        .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
+        .child(if managed {
+            div().min_h(px(40.)).child(input).into_any_element()
+        } else {
+            div()
+                .min_h(px(40.))
+                .px_3()
+                .py_2()
+                .text_size(px(15.))
+                .text_color(rgb(NEUTRAL_500))
+                .child("Gasho からは入力できません")
+                .into_any_element()
+        })
+        .child(
+            div()
+                .mt_1()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .when(shell, |b| {
+                            b.child(
+                                div()
+                                    .flex_none()
+                                    .h(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px(px(10.))
+                                    .rounded(px(RADIUS_LG))
+                                    .bg(rgba(0xf59e0b26))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(AMBER_300))
+                                    .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
+                                    .child("シェル"),
+                            )
+                        })
+                        // Attaching files comes with a later phase (README): shown, not usable yet.
+                        .when(!shell, |b| {
+                            b.child(
+                                div()
+                                    .flex_none()
+                                    .size(px(36.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .opacity(0.6)
+                                    .child(icon("paperclip", 18., rgb(NEUTRAL_500))),
+                            )
+                        })
+                        .when(claude, |b| {
+                            b.child(
+                                div()
+                                    .relative()
+                                    .child(
+                                        tool("pick-model", can_model)
+                                            .child(
+                                                div()
+                                                    .max_w(px(152.))
+                                                    .truncate()
+                                                    .child(model_name.unwrap_or_else(|| "モデル".into())),
+                                            )
+                                            .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
+                                            .when(model_pending, |b| b.child(pending_dot()))
+                                            .when(can_model, |b| {
+                                                b.on_click(
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.toggle_popover(Popover::Model, cx)
+                                                    }),
+                                                )
+                                            }),
+                                    )
+                                    .when(view.popover == Some(Popover::Model), |b| {
+                                        b.child(render_models(machine, session, detail, cx))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(
+                                        tool("pick-effort", can_effort)
+                                            .child(icon("gauge", 16., rgb(NEUTRAL_500)))
+                                            .child(effort_name.unwrap_or("Effort"))
+                                            .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
+                                            .when(effort_pending, |b| b.child(pending_dot()))
+                                            .when(can_effort, |b| {
+                                                b.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_popover(Popover::Effort, cx)
+                                                }))
+                                            }),
+                                    )
+                                    .when(view.popover == Some(Popover::Effort), |b| {
+                                        b.child(render_efforts(machine, session, detail, cx))
+                                    }),
+                            )
+                        })
+                        .when(managed && !session.background.is_empty(), |b| {
+                            b.child(
+                                tool("toggle-background", true)
+                                    .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                    .child(format!("{}", session.background.len()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .id("send")
+                        .flex_none()
+                        .size(px(40.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(if stop { 14. } else { 20. }))
+                        .map(|b| {
+                            if stop || ready {
+                                b.bg(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .hover(|b| b.bg(rgb(0xe5e5e5)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
+                            } else {
+                                b.bg(rgba(0xffffff14))
+                            }
+                        })
+                        .child(if stop {
+                            div().size(px(12.)).rounded(px(3.)).bg(rgb(0x171717)).into_any_element()
+                        } else {
+                            icon("arrow-up", 18., rgb(if ready { 0x171717 } else { NEUTRAL_500 })).into_any_element()
+                        }),
+                ),
+        )
+}
+
+/// The skills the "/" written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc closes.
+fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let active = detail.slash_active.min(skills.len().saturating_sub(1));
+    let body = if detail.skills.is_none() {
+        div()
+            .px_4()
+            .py_3()
+            .text_size(px(12.5))
+            .text_color(rgb(NEUTRAL_500))
+            .child("スキルを読み込んでいます…")
+            .into_any_element()
+    } else {
+        div()
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(skills.into_iter().enumerate().map(|(i, skill)| {
+                let picked = skill.clone();
+                div()
+                    .id(("slash", i))
+                    .min_h(px(38.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .when(i == active, |b| b.bg(rgba(0xffffff12)))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_skill(&picked, cx)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(gpui::relative(0.6))
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(0xf5f5f5))
+                            .child(format!("/{}", skill.name)),
+                    )
+                    .when_some(skill.description, |b, description| {
+                        b.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(rgb(NEUTRAL_500))
+                                .child(description),
+                        )
+                    })
+            }))
+            .into_any_element()
+    };
+    deferred(
+        div()
+            .id("slash-list")
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .right_0()
+            .mb_2()
+            .max_h(px(256.))
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(16.))
+            .bg(rgb(CARD))
+            .border_1()
+            .border_color(border())
+            .shadow_lg()
+            .child(body),
+    )
+    .with_priority(1)
+}
+
+/// A popover over a button of the message box's toolbar.
+fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .absolute()
+        .bottom_full()
+        .left_0()
+        .mb_2()
+        .w(px(288.))
+        .p(px(6.))
+        .flex()
+        .flex_col()
+        .rounded(px(16.))
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(border())
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+}
+
+fn picker_row(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    description: Option<String>,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(12.))
+        .cursor_pointer()
+        .hover(|b| b.bg(rgba(0xffffff12)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xf5f5f5))
+                        .child(name),
+                )
+                .when_some(description, |b, d| {
+                    b.child(div().mt(px(2.)).text_xs().text_color(rgb(NEUTRAL_500)).child(d))
+                }),
+        )
+        .when(on, |b| b.child(icon("check", 16., rgb(0xf5f5f5))))
+}
+
+fn render_models(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let current = detail.picks.model.clone();
+    deferred(
+        picker("model-picker", cx).children(machine.models.iter().enumerate().map(|(i, m)| {
+            let on = match &current {
+                Some(id) => *id == m.id,
+                None => session.model.as_ref() == Some(&m.name),
+            };
+            let id = m.id.clone();
+            let name = if m.name.is_empty() {
+                m.id.clone()
+            } else {
+                m.name.clone()
+            };
+            picker_row(("model", i), name, None, on)
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_model(&id, cx)))
+        })),
+    )
+    .with_priority(1)
+}
+
+fn render_efforts(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let current = detail.picks.effort.clone().or_else(|| session.effort.clone());
+    let ultracode = detail.picks.ultracode.unwrap_or(session.ultracode);
+    let now = session.ultracode;
+    let can_ultracode = machine.features.iter().any(|f| f == "ultracode");
+    deferred(
+        picker("effort-picker", cx)
+            .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {
+                let on = current.as_deref() == Some(*id);
+                picker_row(("effort", i), (*name).to_owned(), Some((*description).to_owned()), on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_effort(id, cx)))
+            }))
+            .when(can_ultracode, |b| {
+                b.child(div().my_1().h(px(1.)).bg(border())).child(
+                    picker_row(
+                        "ultracode",
+                        "Ultracode".into(),
+                        Some("長い作業を最後まで自分で進める".into()),
+                        ultracode,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_ultracode(now, cx))),
+                )
+            }),
+    )
+    .with_priority(1)
+}
+
+/// Under the message box: how it sends (or what became of the last input), and how much is written.
+fn render_hints(
+    session: &SessionInfo,
+    detail: &Detail,
+    input: Entity<TextInput>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let text = input.read(cx).text();
+    let count = text.chars().count();
+    let shell = is_shell_input(text);
+    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    let key = |label: &'static str| {
+        div()
+            .flex_none()
+            .h(px(18.))
+            .min_w(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .px_1()
+            .rounded(px(5.))
+            .bg(rgba(0xffffff14))
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(0xd4d4d4))
+            .child(label)
+    };
+    let left = if let Some(error) = detail.error.clone() {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_color(rgb(0xf43f5e))
+            .child(error)
+            .into_any_element()
+    } else if let Some(notice) = detail.notice.clone() {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_color(rgb(AMBER_400))
+            .child(notice)
+            .into_any_element()
+    } else if session.managed {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(key(modifier))
+            .child(key("↵"))
+            .child(if shell {
+                "でシェルのコマンドを実行"
+            } else {
+                "で送信"
+            })
+            .into_any_element()
+    } else {
+        div()
+            .min_w_0()
+            .truncate()
+            .child("Gasho から起動したセッションではないため、入力を送信できません")
+            .into_any_element()
+    };
+    div()
+        .min_h(px(24.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_3()
+        .pt_2()
+        .text_xs()
+        .text_color(rgb(NEUTRAL_500))
+        .child(left)
+        .when(session.managed, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(if count > MAX_INPUT {
+                        0xf43f5e
+                    } else if count > MAX_INPUT * 85 / 100 {
+                        AMBER_400
+                    } else {
+                        NEUTRAL_500
+                    }))
+                    .child(format!("{count}/{MAX_INPUT}")),
+            )
+        })
+}

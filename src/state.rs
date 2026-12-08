@@ -606,6 +606,9 @@ pub struct SessionInfo {
     /// ms since the epoch.
     #[serde(default)]
     pub last_activity_at: Option<f64>,
+    /// ms since the epoch.
+    #[serde(default)]
+    pub started_at: Option<f64>,
     /// Started from Gasho, so that it takes `session.input`.
     #[serde(default)]
     pub managed: bool,
