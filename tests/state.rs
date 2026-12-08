@@ -64,6 +64,7 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
         SessionInfo {
             session_id: "s1".into(),
             agent: Some("codex".into()),
+            pid: None,
             cwd: "/home/a/web".into(),
             name: None,
             title: Some("Fix the build".into()),

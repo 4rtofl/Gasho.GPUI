@@ -5,12 +5,13 @@ use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use super::icons::icon;
 use super::theme::*;
-use super::{Link, Live, Popover, Root, Route, session_tabs};
+use super::{Link, Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
 pub(super) fn render_worktree(
     live: &Live,
     entry: Option<&WorktreeEntry>,
     popover: Option<Popover>,
+    outside_banner: Option<OutsideBanner>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry.and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id));
@@ -18,6 +19,7 @@ pub(super) fn render_worktree(
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
+        .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().text_sm().text_color(rgb(MUTED_FG))

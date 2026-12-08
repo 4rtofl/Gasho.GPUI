@@ -14,8 +14,8 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, Pending, PendingState, Popover, RENAME, Root, Viewer, composer, footer,
-    session_tabs,
+    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
+    composer, footer, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -30,6 +30,7 @@ pub struct View<'a> {
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub sending: bool,
+    pub outside_banner: Option<OutsideBanner>,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -65,6 +66,9 @@ pub fn render(
         .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| {
             this.drop_paths(paths.paths().to_vec(), cx);
         }))
+        .when_some(view.outside_banner.clone(), |b, banner| {
+            b.child(session_tabs::render_outside_banner(banner, cx))
+        })
         .child(session_tabs::render_tabs(
             live,
             detail,

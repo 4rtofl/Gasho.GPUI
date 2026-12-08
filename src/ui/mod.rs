@@ -31,8 +31,10 @@ use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::model;
+use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::pending;
+use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
@@ -48,7 +50,7 @@ use gpui::{
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use input::{InputEvent, Nav, TextInput};
+use input::{HistoryNav, InputEvent, Nav, TextInput};
 use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -410,6 +412,17 @@ struct Draft {
     text: String,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
+}
+
+/// Data rendered in the banner above session/worktree tabs for outside-started sessions.
+#[derive(Clone)]
+pub struct OutsideBanner {
+    pub machine_id: String,
+    pub worktree_path: String,
+    pub worktree_key: String,
+    pub outside_ids: Vec<String>,
+    pub usable: bool,
+    pub notice: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -939,6 +952,12 @@ pub struct Root {
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
+    /// Sent prompt history per session (machine, session), recalled with ↑/↓.
+    prompt_histories: HashMap<(String, String), PromptHistory>,
+    /// Outside-started sessions dismissed from the banner per worktree key.
+    outside_dismissed: OutsideDismissed,
+    /// Post-`session.end` banner notices per worktree key.
+    outside_notices: HashMap<String, SharedString>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
@@ -1017,6 +1036,9 @@ impl Root {
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
@@ -1187,6 +1209,9 @@ impl Root {
                 this.drafts.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
+                this.prompt_histories.clear();
+                this.outside_dismissed.clear();
+                this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
@@ -1412,6 +1437,9 @@ impl Root {
                 self.drafts.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
+                self.prompt_histories.clear();
+                self.outside_dismissed.clear();
+                self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
@@ -1493,6 +1521,10 @@ impl Root {
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
+            InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
+            InputEvent::History(_) => {}
+            InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
@@ -2626,6 +2658,10 @@ impl Render for Root {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let sending = self.sending_inputs.contains_key(&key);
+                let outside_banner = live.open_session().and_then(|(m, s)| {
+                    let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
+                    self.outside_banner_for(live, &m.id, folder)
+                });
                 let view = detail::View {
                     header_open: self.header_open,
                     popover: self.popover,
@@ -2633,6 +2669,7 @@ impl Render for Root {
                     chat_text_size: self.chat_text_size,
                     pending,
                     sending,
+                    outside_banner,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -2641,7 +2678,8 @@ impl Render for Root {
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
-                pages::render_worktree(live, entry, self.popover, cx).into_any_element()
+                let outside_banner = self.outside_banner_for(live, machine, path);
+                pages::render_worktree(live, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),
@@ -4102,7 +4140,71 @@ impl Root {
     }
 
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
+        self.history_edited();
         self.set_value(INPUT, &slash::complete(skill), cx);
+        cx.notify();
+    }
+
+    fn history_edited(&mut self) {
+        if let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            && let Some(history) = self.prompt_histories.get_mut(&key)
+        {
+            history.on_edit();
+        }
+    }
+
+    fn recall_history(&mut self, nav: HistoryNav, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+        else {
+            return;
+        };
+        let current = self.inputs[INPUT].read(cx).text().to_owned();
+        let Some(history) = self.prompt_histories.get_mut(&key) else {
+            return;
+        };
+        let next = match nav {
+            HistoryNav::Up => history.recall_up(&current).map(|s| (s.to_owned(), 0usize)),
+            HistoryNav::Down => history.recall_down().map(|s| (s.to_owned(), s.len())),
+        };
+        if let Some((text, cursor)) = next {
+            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+            cx.notify();
+        }
+    }
+
+    fn outside_banner_for(&self, live: &Live, machine_id: &str, worktree_path: &str) -> Option<OutsideBanner> {
+        let worktree_key = worktree::key(machine_id, worktree_path);
+        let notice = self.outside_notices.get(&worktree_key).cloned();
+        let machine = live.machines.list.iter().find(|m| m.id == machine_id)?;
+        let outside_ids: Vec<String> = outside::outside_sessions(machine, worktree_path)
+            .into_iter()
+            .map(|s| s.session_id.clone())
+            .collect();
+        let visible = self.outside_dismissed.is_visible(&worktree_key, &outside_ids);
+        if !visible && notice.is_none() {
+            return None;
+        }
+        Some(OutsideBanner {
+            machine_id: machine_id.to_owned(),
+            worktree_path: worktree_path.to_owned(),
+            worktree_key,
+            outside_ids,
+            usable: machine.connected && machine.can_end,
+            notice,
+        })
+    }
+
+    fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        cx.notify();
+    }
+
+    fn clear_outside_notice(&mut self, worktree_key: &str, cx: &mut Context<Self>) {
+        self.outside_notices.remove(worktree_key);
         cx.notify();
     }
 

@@ -1,0 +1,96 @@
+use gasho_gpui::prompt_history::{MAX_HISTORY, PromptHistory};
+
+#[test]
+fn empty_history_returns_none_for_up_and_down() {
+    let mut h = PromptHistory::default();
+    assert!(h.is_empty());
+    assert!(!h.is_browsing());
+    assert!(h.entries().is_empty());
+    assert!(h.recall_up("current").is_none());
+    assert!(h.recall_down().is_none());
+}
+
+#[test]
+fn push_trims_ignores_empty_deduplicates_and_caps() {
+    let mut h = PromptHistory::default();
+    h.push("");
+    h.push("   \t\n  ");
+    assert!(h.is_empty());
+
+    h.push("  aaa  ");
+    h.push("bbb");
+    h.push("ccc");
+    assert_eq!(h.entries(), &["ccc", "bbb", "aaa"]);
+
+    // Pushing an existing entry moves it to the front.
+    h.push("  aaa ");
+    assert_eq!(h.entries(), &["aaa", "ccc", "bbb"]);
+
+    // Cap at MAX_HISTORY (30), keeping the most recent entries.
+    for i in 0..50 {
+        h.push(&format!("entry-{i}"));
+    }
+    assert_eq!(h.entries().len(), MAX_HISTORY);
+    assert_eq!(h.entries()[0], "entry-49");
+    assert_eq!(h.entries()[MAX_HISTORY - 1], "entry-20");
+}
+
+#[test]
+fn recall_up_and_down_step_through_history_and_restore_draft() {
+    let mut h = PromptHistory::default();
+    h.push("oldest");
+    h.push("middle");
+    h.push("newest");
+
+    assert!(!h.is_browsing());
+
+    // First Up saves the unsent draft and returns the newest entry.
+    assert_eq!(h.recall_up("my draft"), Some("newest"));
+    assert!(h.is_browsing());
+    assert_eq!(h.recall_up("newest"), Some("middle"));
+    assert_eq!(h.recall_up("middle"), Some("oldest"));
+
+    // Already at oldest with the same text: no-op.
+    assert_eq!(h.recall_up("oldest"), None);
+
+    // Step back down to newest, then restore the unsent draft.
+    assert_eq!(h.recall_down(), Some("middle"));
+    assert_eq!(h.recall_down(), Some("newest"));
+    assert_eq!(h.recall_down(), Some("my draft"));
+    assert!(!h.is_browsing());
+
+    // Further Down while not browsing returns None.
+    assert_eq!(h.recall_down(), None);
+}
+
+#[test]
+fn on_edit_and_push_exit_browsing() {
+    let mut h = PromptHistory::default();
+    h.push("first");
+    h.push("second");
+
+    assert_eq!(h.recall_up("draft1"), Some("second"));
+    assert_eq!(h.recall_up("second"), Some("first"));
+    assert!(h.is_browsing());
+
+    // Direct user edit exits browsing; next Up saves the edited text as the new draft.
+    h.on_edit();
+    assert!(!h.is_browsing());
+    assert_eq!(h.recall_up("edited draft"), Some("second"));
+    assert_eq!(h.recall_down(), Some("edited draft"));
+
+    // Sending a message also resets browsing state.
+    assert_eq!(h.recall_up(""), Some("second"));
+    h.push("third");
+    assert!(!h.is_browsing());
+    assert_eq!(h.recall_down(), None);
+}
+
+#[test]
+fn multiline_prompts_preserved_verbatim() {
+    let mut h = PromptHistory::default();
+    let multi = "line1\n  indented\nline3";
+    h.push(multi);
+    assert_eq!(h.entries()[0], multi);
+    assert_eq!(h.recall_up(""), Some(multi));
+}

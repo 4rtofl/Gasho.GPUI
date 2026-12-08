@@ -22,8 +22,18 @@ pub enum InputEvent {
     Tab { back: bool },
     /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
     Nav(Nav),
+    /// ↑/↓ history recall requested from the first/last line of the prompt box.
+    History(HistoryNav),
+    /// User directly edited the text (typing, paste, backspace/delete, newline): exits history browsing.
+    Edited,
     /// Images pasted from the clipboard into the prompt box.
     PasteImages(Vec<Image>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryNav {
+    Up,
+    Down,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +83,27 @@ struct Layout {
 impl Layout {
     fn height(&self, line: &WrappedLine) -> Pixels {
         self.line_height * (line.wrap_boundaries().len() + 1) as f32
+    }
+
+    fn total_height(&self) -> Pixels {
+        if self.placeholder || self.lines.is_empty() {
+            return self.line_height;
+        }
+        self.lines.iter().fold(px(0.), |acc, line| acc + self.height(line))
+    }
+
+    fn is_on_first_visual_line(&self, offset: usize) -> bool {
+        if self.placeholder {
+            return true;
+        }
+        self.position(offset).y < self.line_height * 0.5
+    }
+
+    fn is_on_last_visual_line(&self, offset: usize) -> bool {
+        if self.placeholder {
+            return true;
+        }
+        self.position(offset).y + self.line_height * 1.5 > self.total_height()
     }
 
     /// Where the UTF-8 offset is, from the origin.
@@ -211,6 +242,11 @@ impl TextInput {
         self.changed(cx);
     }
 
+    pub fn set_text_at(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        self.buffer.set_text_at(text, cursor);
+        self.changed(cx);
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -223,6 +259,14 @@ impl TextInput {
         })
         .modified();
         let editor = self.editor_wrap.is_some();
+        let at_first_line = self.layout.as_ref().map_or_else(
+            || self.buffer.is_on_first_line(),
+            |l| l.is_on_first_visual_line(self.buffer.cursor()),
+        );
+        let at_last_line = self.layout.as_ref().map_or_else(
+            || self.buffer.is_on_last_line(),
+            |l| l.is_on_last_visual_line(self.buffer.cursor()),
+        );
         let buffer = &mut self.buffer;
         let nav = match keystroke.key.as_str() {
             _ if !self.intercept || buffer.is_composing() => None,
@@ -237,15 +281,28 @@ impl TextInput {
             cx.stop_propagation();
             return;
         }
+        let mut edited = false;
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if buffer.is_composing() => {}
-            "enter" if editor && !secondary => buffer.insert("\n"),
-            "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" if editor && !secondary => {
+                buffer.insert("\n");
+                edited = true;
+            }
+            "enter" if shift && buffer.is_multiline() => {
+                buffer.insert("\n");
+                edited = true;
+            }
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
-            "enter" if self.send_with_modifier && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" if self.send_with_modifier && buffer.is_multiline() => {
+                buffer.insert("\n");
+                edited = true;
+            }
             "enter" => cx.emit(InputEvent::Submit),
-            "tab" if editor && plain => buffer.insert("\t"),
+            "tab" if editor && plain => {
+                buffer.insert("\t");
+                edited = true;
+            }
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
                 cx.stop_propagation();
@@ -253,17 +310,45 @@ impl TextInput {
             }
             "left" => buffer.move_left(shift),
             "right" => buffer.move_right(shift),
-            "up" | "down" if editor && plain_or_shift => {
+            "up" | "down" if buffer.is_composing() => return,
+            "up" if self.prompt && plain && buffer.selected_range().is_empty() && at_first_line => {
+                cx.emit(InputEvent::History(HistoryNav::Up));
+                cx.stop_propagation();
+                return;
+            }
+            "down" if self.prompt && plain && buffer.selected_range().is_empty() && at_last_line => {
+                cx.emit(InputEvent::History(HistoryNav::Down));
+                cx.stop_propagation();
+                return;
+            }
+            "up" | "down" if (editor || self.prompt) && plain_or_shift => {
                 if let Some(layout) = &self.layout {
                     let mut at = layout.position(buffer.cursor());
                     at.y += layout.line_height * if keystroke.key == "up" { -1. } else { 1. };
                     buffer.move_to(layout.offset(at), shift);
+                } else if keystroke.key == "up" {
+                    let before = &buffer.text()[..buffer.cursor()];
+                    if let Some(nl) = before.rfind('\n') {
+                        buffer.move_to(nl, shift);
+                    }
+                } else {
+                    let cur = buffer.cursor();
+                    let after = &buffer.text()[cur..];
+                    if let Some(rel) = after.find('\n') {
+                        buffer.move_to(cur + rel + 1, shift);
+                    }
                 }
             }
             "home" => buffer.move_home(shift),
             "end" => buffer.move_end(shift),
-            "backspace" => buffer.backspace(),
-            "delete" => buffer.delete(),
+            "backspace" => {
+                buffer.backspace();
+                edited = true;
+            }
+            "delete" => {
+                buffer.delete();
+                edited = true;
+            }
             "a" if secondary => buffer.select_all(),
             "c" if secondary => {
                 if let Some(text) = buffer.selected_text() {
@@ -273,6 +358,7 @@ impl TextInput {
             "x" if secondary => {
                 if let Some(text) = buffer.cut() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    edited = true;
                 }
             }
             "v" if secondary => {
@@ -294,11 +380,15 @@ impl TextInput {
                     }
                     if let Some(text) = item.text() {
                         self.buffer.paste(&text);
+                        edited = true;
                     }
                 }
             }
             // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.
             _ => return,
+        }
+        if edited {
+            cx.emit(InputEvent::Edited);
         }
         cx.stop_propagation();
         self.changed(cx);
@@ -454,6 +544,7 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         self.buffer.replace_text_in_range(range_utf16, text);
+        cx.emit(InputEvent::Edited);
         self.changed(cx);
     }
 
@@ -467,6 +558,7 @@ impl EntityInputHandler for TextInput {
     ) {
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
+        cx.emit(InputEvent::Edited);
         self.changed(cx);
     }
 
@@ -743,6 +835,78 @@ mod tests {
             }
             editor.key_down(&key("shift-down"), cx);
             assert!(editor.follow_cursor);
+        });
+    }
+
+    fn with_prompt(
+        text: &str,
+        test: impl FnOnce(Entity<TextInput>, &mut App, std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>) + 'static,
+    ) {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<&'static str>::new()));
+        let text = text.to_owned();
+        Application::headless().run(move |cx| {
+            let prompt = cx.new(|cx| TextInput::new(true, &text, "", cx).prompt());
+            let log = events.clone();
+            cx.subscribe(&prompt, move |_, event: &InputEvent, _| {
+                let tag = match event {
+                    InputEvent::History(HistoryNav::Up) => "history-up",
+                    InputEvent::History(HistoryNav::Down) => "history-down",
+                    InputEvent::Nav(Nav::Up) => "nav-up",
+                    InputEvent::Nav(Nav::Down) => "nav-down",
+                    InputEvent::Edited => "edited",
+                    _ => "other",
+                };
+                log.borrow_mut().push(tag);
+            })
+            .detach();
+            test(prompt, cx, events);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn prompt_arrows_recall_history_only_on_boundary_lines() {
+        with_prompt("line1\nline2\nline3", |prompt, cx, events| {
+            // Cursor starts at end (last line): Down recalls history, Up moves up within text.
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(
+                events.borrow().is_empty(),
+                "middle line up must move cursor, not recall"
+            );
+
+            // One more Up reaches first line; next Up triggers history recall.
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert_eq!(*events.borrow(), vec!["history-up"]);
+        });
+    }
+
+    #[test]
+    fn slash_menu_and_ime_take_precedence_over_history_recall() {
+        with_prompt("hello", |prompt, cx, events| {
+            // Slash menu open (`intercept = true`): ↑/↓ go to Nav instead of History.
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(true);
+                p.key_down(&key("up"), cx);
+                p.key_down(&key("down"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["nav-up", "nav-down"]);
+
+            // While IME is composing, ↑/↓ emit neither Nav nor History.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(false);
+                p.buffer.replace_and_mark_text_in_range(None, "にほん", None);
+                assert!(p.is_composing());
+                p.key_down(&key("up"), cx);
+                p.key_down(&key("down"), cx);
+            });
+            assert!(events.borrow().is_empty());
         });
     }
 }
