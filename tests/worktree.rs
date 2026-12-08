@@ -382,3 +382,46 @@ fn a_folded_parent_still_shows_the_way_to_the_open_worktree() {
     // Nothing else is hidden under it.
     assert!(!shown[0].hidden_waiting);
 }
+
+#[test]
+fn a_registered_worktree_lends_its_branch_to_its_own_entry_after_the_sort_reorders_them() {
+    // Listed older first: the sort puts "/r/new" before "/r/old".
+    let mut m = machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/r/old", Some(1.)), "/r/old", "/r", Some("old-session")),
+            in_worktree(session("s2", "/r/new", Some(2.)), "/r/new", "/r", Some("new-session")),
+        ],
+    );
+    m.repos = vec![RegisteredRepo {
+        path: "/r".into(),
+        worktrees: vec![
+            RepoWorktree {
+                path: "/r/old".into(),
+                branch: Some("old".into()),
+            },
+            RepoWorktree {
+                path: "/r/new".into(),
+                branch: Some("new".into()),
+            },
+        ],
+        ..RegisteredRepo::default()
+    }];
+    let list = worktrees(&[m]);
+    let shown: Vec<(&str, Option<&str>)> = list.iter().map(|e| (e.path.as_str(), e.branch.as_deref())).collect();
+    assert_eq!(shown, [("/r/new", Some("new")), ("/r/old", Some("old"))]);
+    assert_eq!(titles(&list), ["new", "old"]);
+}
+
+#[test]
+fn a_session_working_in_the_background_shows_as_working_unless_hibernated() {
+    let mut s = session("s", "/w", None);
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Idle);
+    s.background = vec![Default::default()];
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Busy);
+    s.hibernation = Some("hibernated".into());
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Idle);
+    s.hibernation = None;
+    s.status = SessionStatus::Waiting;
+    assert_eq!(worktree::shown_status(&s), SessionStatus::Waiting);
+}

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::launch::ago;
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
-use gasho_gpui::worktree::{WorktreeEntry, basename};
+use gasho_gpui::worktree::{WorktreeEntry, basename, shown_status};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use super::icons::icon;
@@ -111,7 +111,7 @@ pub fn render_home(live: &Live, cx: &Context<Root>) -> impl IntoElement + use<> 
     let in_state = |status: SessionStatus| {
         sessions
             .iter()
-            .filter(|(m, s)| m.connected && s.status == status)
+            .filter(|(m, s)| m.connected && shown_status(s) == status)
             .collect::<Vec<_>>()
     };
     let total = sessions.len().max(1) as f32;
@@ -205,7 +205,7 @@ pub fn render_home(live: &Live, cx: &Context<Root>) -> impl IntoElement + use<> 
 
 fn session_card(machine: &MachineInfo, session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement {
     let waiting = machine.connected && session.status == SessionStatus::Waiting;
-    let color = match session.status {
+    let color = match shown_status(session) {
         _ if !machine.connected => NEUTRAL_DOT,
         SessionStatus::Waiting | SessionStatus::Busy => AMBER,
         SessionStatus::Idle => EMERALD,

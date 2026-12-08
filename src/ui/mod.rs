@@ -544,6 +544,9 @@ pub struct Root {
     palette: Option<usize>,
     /// The search the palette's row was picked in: another one starts from the first row.
     palette_query: String,
+    palette_scroll: ScrollHandle,
+    /// ↑↓ moved the palette's row: the list scrolls it into view.
+    palette_follow: bool,
     /// Whether the pairing form shows the server's URL to change it.
     show_server: bool,
     /// The session each worktree had open last, by its key.
@@ -597,6 +600,8 @@ impl Root {
             },
             palette: None,
             palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
+            palette_follow: false,
             show_server: false,
             last_opened: HashMap::new(),
             message: None,
@@ -883,6 +888,19 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.palette = None;
                 self.screen = Screen::Pair;
+            }
+        }
+        // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
+        if let Screen::Connected(live) = &self.screen
+            && live.launcher.is_none()
+            && let Route::Worktree { machine, path } = &live.route
+        {
+            let key = worktree::key(machine, path);
+            if worktree::worktrees(&live.machines.list)
+                .iter()
+                .any(|e| e.key == key && !e.sessions.is_empty())
+            {
+                self.open_worktree(&key, cx);
             }
         }
         // The open session was closed (removed): its page goes with it.
@@ -1330,6 +1348,7 @@ impl Render for Root {
             .bg(rgb(BACKGROUND))
             .text_color(rgb(FOREGROUND))
             .text_sm();
+        let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
@@ -1342,8 +1361,10 @@ impl Render for Root {
                 detail::render(live, detail, &self.inputs, cx).into_any_element()
             }
             (None, Route::Worktree { machine, path }, _) => {
+                // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
-                let entry = entries.iter().find(|e| e.key == key);
+                let all = worktree::worktrees(&live.machines.list);
+                let entry = all.iter().find(|e| e.key == key);
                 pages::render_worktree(live, entry, path, cx).into_any_element()
             }
             (None, Route::Devices, _) => pages::render_devices(live).into_any_element(),
@@ -1362,7 +1383,15 @@ impl Render for Root {
             let items = self.palette_entries(live, &entries, &rows);
             let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
             let active = active.min(found.len().saturating_sub(1));
-            palette::render(&items, &found, active, &query, self.inputs[PALETTE].clone(), cx)
+            palette::render(
+                &items,
+                &found,
+                active,
+                self.inputs[PALETTE].clone(),
+                &self.palette_scroll,
+                follow,
+                cx,
+            )
         });
         let list = sidebar::List {
             entries: &entries,
@@ -1576,6 +1605,7 @@ impl Root {
         }
         self.sidebar.filter_open = false;
         self.palette = Some(0);
+        self.palette_scroll = ScrollHandle::new();
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx));
         cx.notify();
@@ -1609,15 +1639,19 @@ impl Root {
         let len = self.palette_rows(cx).len();
         if let Some(active) = &mut self.palette {
             *active = step((*active).min(len.saturating_sub(1)), len, by);
+            self.palette_follow = true;
         }
         cx.notify();
     }
 
     /// Closes the palette and does what its row `row` does.
     fn run_palette_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some(command) = self.palette_rows(cx).into_iter().nth(row) else {
+        // Rows may have gone since it was picked: the last one is run, as the palette shows it picked.
+        let mut rows = self.palette_rows(cx);
+        if rows.is_empty() {
             return;
-        };
+        }
+        let command = rows.swap_remove(row.min(rows.len() - 1));
         self.palette = None;
         match command {
             Command::Sidebar => self.toggle_sidebar(cx),

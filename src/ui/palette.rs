@@ -1,7 +1,7 @@
 //! The command palette (Ctrl+K / ⌘K), as gasho-web's `command-palette.tsx`: a search box over the pages, the
 //! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it.
 
-use gpui::{Context, Entity, MouseButton, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Entity, MouseButton, ScrollHandle, SharedString, div, prelude::*, px, rgb, rgba};
 
 use super::icons::icon;
 use super::input::TextInput;
@@ -12,18 +12,22 @@ pub fn render(
     entries: &[PaletteEntry],
     shown: &[usize],
     active: usize,
-    query: &str,
     input: Entity<TextInput>,
+    scroll: &ScrollHandle,
+    follow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let mut list = div()
         .id("palette-list")
+        .track_scroll(scroll)
         .max_h(px(416.))
         .overflow_y_scroll()
         .p(px(6.))
         .flex()
         .flex_col();
     let mut group: Option<&str> = None;
+    // The list's children: the groups' headings among the rows.
+    let mut children = 0;
     for (row, &i) in shown.iter().enumerate() {
         let entry = &entries[i];
         if group != Some(entry.item.group.as_str()) {
@@ -38,7 +42,13 @@ pub fn render(
                     .text_color(rgb(MUTED_FG))
                     .child(entry.item.group.clone()),
             );
+            children += 1;
         }
+        // Only when ↑↓ moved it: scrolling by the wheel is left alone.
+        if follow && row == active {
+            scroll.scroll_to_item(children);
+        }
+        children += 1;
         let mark = match entry.dot {
             Some(color) => div().size(px(8.)).rounded_full().bg(rgb(color)).into_any_element(),
             None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
@@ -94,7 +104,7 @@ pub fn render(
                 .justify_center()
                 .text_sm()
                 .text_color(rgb(MUTED_FG))
-                .child(format!("「{}」に合うものがありません", query.trim())),
+                .child(format!("「{}」に合うものがありません", input.read(cx).text().trim())),
         );
     }
     let card = div()

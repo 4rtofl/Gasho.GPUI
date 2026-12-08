@@ -137,13 +137,10 @@ fn repo_name(folder: &str, github: Option<&crate::state::GitHubRepo>) -> String 
     }
 }
 
-/// The state shown for a session: one whose turn has ended while work it started runs on in the background, or one
-/// coming back from hibernation, is shown as working.
-fn shown_status(s: &SessionInfo) -> SessionStatus {
-    let hibernation = s.hibernation.as_deref();
-    if hibernation == Some("resuming")
-        || (s.status == SessionStatus::Idle && hibernation != Some("hibernated") && !s.background.is_empty())
-    {
+/// The state shown for a session, in the sidebar and on the home page alike (gasho-web's `shownStatus`): one whose turn
+/// has ended while work it started runs on in the background is shown as working, unless it is hibernated.
+pub fn shown_status(s: &SessionInfo) -> SessionStatus {
+    if s.status == SessionStatus::Idle && s.hibernation.as_deref() != Some("hibernated") && !s.background.is_empty() {
         SessionStatus::Busy
     } else {
         s.status
@@ -198,6 +195,8 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
         }
     }
     list.sort_by(|a, b| b.last_used().total_cmp(&a.last_used()));
+    // The sort moved them: the registered worktrees below find theirs by where they are now.
+    let mut at: HashMap<String, usize> = list.iter().enumerate().map(|(i, e)| (e.key.clone(), i)).collect();
     for machine in machines {
         for repo in &machine.repos {
             for t in &repo.worktrees {
