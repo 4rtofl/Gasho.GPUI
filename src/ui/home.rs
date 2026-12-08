@@ -110,10 +110,11 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
     let width = content_width(main_width);
     let columns = columns(width);
     let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
-    let tile_inner = |size: Size| {
+    let tile_width = |size: Size| {
         let n = span(size, columns) as f32;
-        column_width * n + GAP * (n - 1.) - 32.
+        column_width * n + GAP * (n - 1.)
     };
+    let tile_inner = |size: Size| tile_width(size) - 32.;
     let rows = home_sessions(machines);
     let summary = status_summary(machines);
     let sent = sent_trend(&live.machines.operations, now);
@@ -297,6 +298,10 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
             div()
                 .id(id)
                 .relative()
+                // GPUI shapes truncated text during measurement, so give each tile its track width upfront.
+                .w(px(tile_width(size)))
+                .flex()
+                .flex_col()
                 .min_w_0()
                 .col_span(span(size, columns))
                 .when(tall, |b| b.row_span(2))
@@ -338,7 +343,9 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
 /// The surface of every tile: as the page's ground, with a shadow only.
 fn tile_surface() -> gpui::Div {
     div()
-        .size_full()
+        // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
+        .w_full()
+        .flex_grow()
         .min_w_0()
         .flex()
         .flex_col()
@@ -557,7 +564,7 @@ fn render_sessions(
 ) -> AnyElement {
     if rows.is_empty() {
         return div()
-            .h_full()
+            .flex_grow()
             .min_h(px(160.))
             .flex()
             .flex_col()
@@ -600,15 +607,16 @@ fn render_sessions(
         _ => 1,
     };
     let shown = rows.len().min(SESSIONS_SHOWN);
+    let card_width = (width - 12. * f32::from(per_row - 1)) / f32::from(per_row);
     div()
         .flex()
         .flex_col()
         .child(
-            div()
-                .grid()
-                .grid_cols(per_row)
-                .gap_3()
-                .children(rows[..shown].iter().map(|(m, s)| session_card(m, s, now, cx))),
+            div().grid().grid_cols(per_row).gap_3().children(
+                rows[..shown]
+                    .iter()
+                    .map(|(m, s)| session_card(m, s, now, card_width, cx)),
+            ),
         )
         .when(rows.len() > SESSIONS_SHOWN, |b| {
             b.child(
@@ -622,7 +630,7 @@ fn render_sessions(
         .into_any_element()
 }
 
-fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, cx: &Context<Root>) -> AnyElement {
+fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx: &Context<Root>) -> AnyElement {
     let waiting = machine.connected && s.status == SessionStatus::Waiting;
     let repo = s
         .github
@@ -639,7 +647,8 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, cx: &Context<R
     let muted = rgb(MUTED_FG);
     div()
         .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
-        .h_full()
+        // GPUI shapes truncated text during measurement, so give it the track width from the first pass.
+        .w(px(width))
         .min_w_0()
         .flex()
         .flex_col()
@@ -677,16 +686,20 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, cx: &Context<R
         )
         .child(
             div()
+                .w_full()
                 .min_w_0()
+                .flex()
+                .flex_col()
                 .child(
                     div()
+                        .w_full()
                         .truncate()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .child(session_label(s)),
                 )
-                .child(div().truncate().text_xs().text_color(muted).child(place)),
+                .child(div().w_full().truncate().text_xs().text_color(muted).child(place)),
         )
         .when(waiting, |b| {
             b.child(div().text_xs().text_color(rgb(AMBER_TEXT)).child(waiting_text(s)))
