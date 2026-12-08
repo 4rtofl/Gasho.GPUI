@@ -21,7 +21,7 @@ use super::{
     input::{InputEvent, TextInput},
     theme::{
         AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER, SURFACE_RAISED,
-        border, button, edge, quiet_button, soft,
+        border, border_hover, button, edge, quiet_button, soft,
     },
 };
 
@@ -569,10 +569,18 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
                         )
                         .child(actions)
                         .child(
-                            quiet_button("close-files-panel", "閉じる", true)
-                                .px_2()
+                            div()
+                                .id("close-files-panel")
+                                .size(px(28.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(RADIUS_MD))
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_RAISED)))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
-                                .child(icon("x", 13., rgb(MUTED_FG))),
+                                .child(icon("x", 16., rgb(MUTED_FG))),
                         ),
                 ),
         )
@@ -589,21 +597,42 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
         .into_any_element()
 }
 
+fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(border())
+        .text_xs()
+        .text_color(rgb(FOREGROUND))
+        .when(enabled, |b| {
+            b.cursor_pointer().hover(|b| b.border_color(border_hover()))
+        })
+        .when(!enabled, |b| b.opacity(0.5))
+}
+
 fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
+    let can_create = online && root.files.create.is_none();
     div()
         .flex_none()
         .flex()
+        .items_center()
         .gap_1()
         .child(
-            quiet_button(
-                "new-panel-file",
-                "新しいファイル",
-                online && root.files.create.is_none(),
-            )
-            .when(online && root.files.create.is_none(), |b| {
-                b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
-            })
-            .child(icon("plus", 12., rgb(MUTED_FG))),
+            panel_button("new-panel-file", can_create)
+                .child(icon("plus", 14., rgb(MUTED_FG)))
+                .child("新しいファイル")
+                .when(can_create, |b| {
+                    b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
+                }),
         )
         .child(reload_button(online && !root.files.loading, cx))
         .into_any_element()
@@ -620,30 +649,40 @@ fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
         return div()
             .flex_none()
             .flex()
+            .items_center()
             .gap_1()
             .child(
-                quiet_button("cancel-panel-edit", "キャンセル", !saving).when(!saving, |b| {
-                    b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
-                }),
+                panel_button("cancel-panel-edit", !saving)
+                    .child("キャンセル")
+                    .when(!saving, |b| {
+                        b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
+                    }),
             )
             .child(
-                button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save).when(can_save, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
-                }),
+                button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
+                    .h(px(28.))
+                    .px(px(10.))
+                    .text_xs()
+                    .when(can_save, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
+                    }),
             )
             .into_any_element();
     }
     div()
         .flex_none()
         .flex()
+        .items_center()
         .gap_1()
         .when(files.file.as_ref().is_some_and(|file| file.text.is_some()), |b| {
+            let can_edit = online && writable;
             b.child(
-                quiet_button("edit-panel-file", "編集", online && writable)
-                    .when(online && writable, |b| {
+                panel_button("edit-panel-file", can_edit)
+                    .child(icon("file-pen", 14., rgb(MUTED_FG)))
+                    .child("編集")
+                    .when(can_edit, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
-                    })
-                    .child(icon("file-pen", 12., rgb(MUTED_FG))),
+                    }),
             )
         })
         .child(reload_button(online && !files.loading, cx))
@@ -651,9 +690,10 @@ fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
 }
 
 fn reload_button(enabled: bool, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
-    quiet_button("reload-files-panel", "再読み込み", enabled)
-        .px_2()
-        .child(icon("refresh-cw", 12., rgb(MUTED_FG)))
+    panel_button("reload-files-panel", enabled)
+        .w(px(28.))
+        .px_0()
+        .child(icon("refresh-cw", 14., rgb(MUTED_FG)))
         .when(enabled, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
         })
@@ -672,15 +712,16 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
             div()
+                .flex_none()
+                .max_w_full()
                 .flex()
-                .min_w_0()
                 .items_center()
                 .gap_1()
                 .when(!path.is_empty(), |b| b.child(icon("chevron-right", 12., rgb(MUTED_FG))))
                 .child(
                     div()
                         .id(SharedString::from(format!("files-crumb/{path}")))
-                        .min_w_0()
+                        .max_w_full()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -693,12 +734,12 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                                 .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
-                        .child(div().min_w_0().child(name.to_owned())),
+                        .child(div().max_w_full().truncate().child(name.to_owned())),
                 )
         }))
         .when_some(file, |b, file| {
             b.child(icon("chevron-right", 12., rgb(MUTED_FG)))
-                .child(file.to_owned())
+                .child(div().flex_none().max_w_full().truncate().child(file.to_owned()))
         })
 }
 
