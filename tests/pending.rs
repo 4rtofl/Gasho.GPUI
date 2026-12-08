@@ -1,4 +1,4 @@
-use gasho_gpui::pending::{recorded, recorded_with_files};
+use gasho_gpui::pending::{PendingRef, match_recorded, recorded, recorded_with_files, saved_name};
 use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
 
 fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
@@ -83,4 +83,94 @@ fn attachment_messages_clear_once_transcript_records_them() {
     // Sidechain or assistant entries mentioning `/gasho/attachments/` do not clear the pending bubble.
     let assistant = vec![text(TranscriptRole::Assistant, "Saved to /tmp/gasho/attachments/x.txt")];
     assert!(!recorded_with_files("", true, 0, &assistant, 0));
+}
+
+#[test]
+fn match_recorded_tracks_multiple_attachment_messages_one_to_one() {
+    let f_a = vec!["first shot.png".to_owned()];
+    let f_b = vec!["second report.pdf".to_owned()];
+    let pending = vec![
+        PendingRef {
+            text: "",
+            files: &f_a,
+            after: 0,
+        },
+        PendingRef {
+            text: "",
+            files: &f_b,
+            after: 0,
+        },
+    ];
+
+    let after_a = vec![text(
+        TranscriptRole::User,
+        "@/home/me/.gasho/attachments/s1/100-1-first_shot.png",
+    )];
+    assert_eq!(match_recorded(&pending, &after_a, 0), vec![true, false]);
+
+    let after_both = vec![
+        text(
+            TranscriptRole::User,
+            "@/home/me/.gasho/attachments/s1/100-1-first_shot.png",
+        ),
+        text(
+            TranscriptRole::User,
+            "@/home/me/.gasho/attachments/s1/101-1-second_report.pdf",
+        ),
+    ];
+    assert_eq!(match_recorded(&pending, &after_both, 0), vec![true, true]);
+}
+
+#[test]
+fn match_recorded_checks_attachment_names_with_same_text_and_does_not_reuse_entries() {
+    let f_a = vec!["a.png".to_owned()];
+    let f_b = vec!["b.png".to_owned()];
+    let with_text = vec![
+        PendingRef {
+            text: "見て",
+            files: &f_a,
+            after: 0,
+        },
+        PendingRef {
+            text: "見て",
+            files: &f_b,
+            after: 0,
+        },
+    ];
+    let entries = vec![text(
+        TranscriptRole::User,
+        "見て\n\n@/home/me/.gasho/attachments/s1/100-1-a.png",
+    )];
+    assert_eq!(match_recorded(&with_text, &entries, 0), vec![true, false]);
+
+    // Two identical attachment-only sends require two distinct recorded entries.
+    let dup = vec![
+        PendingRef {
+            text: "",
+            files: &f_a,
+            after: 0,
+        },
+        PendingRef {
+            text: "",
+            files: &f_a,
+            after: 0,
+        },
+    ];
+    let one_entry = vec![text(
+        TranscriptRole::User,
+        "@/home/me/.gasho/attachments/s1/100-1-a.png",
+    )];
+    assert_eq!(match_recorded(&dup, &one_entry, 0), vec![true, false]);
+    let two_entries = vec![
+        text(TranscriptRole::User, "@/home/me/.gasho/attachments/s1/100-1-a.png"),
+        text(TranscriptRole::User, "@/home/me/.gasho/attachments/s1/101-1-a.png"),
+    ];
+    assert_eq!(match_recorded(&dup, &two_entries, 0), vec![true, true]);
+}
+
+#[test]
+fn saved_name_matches_daemon_sanitization() {
+    assert_eq!(saved_name("dir/my photo (1).png"), "my_photo_1_.png");
+    assert_eq!(saved_name("日本語.pdf"), "日本語.pdf");
+    assert_eq!(saved_name("..."), "file");
 }

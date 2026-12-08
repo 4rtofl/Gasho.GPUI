@@ -2,10 +2,13 @@
 //! matching gasho-web's `ui/prompt-input.tsx` and `views/session.tsx`.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::state::InputFile;
+use crate::model;
+use crate::state::{InputFile, MachineInfo, SessionInfo};
 use crate::transcript_group::is_shell_input;
 
 /// Maximum number of files that can be attached to a single message (`maxFiles` on gasho-web).
@@ -16,6 +19,18 @@ pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 
 /// Maximum total size of all files attached to a single message (`MAX_FILES_BYTES` on gasho-web).
 pub const MAX_TOTAL_BYTES: usize = 10 * 1024 * 1024;
+
+/// Maximum encoded size for decoding an inline preview thumbnail without risking large allocations.
+pub const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+
+/// Maximum width or height allowed before decoding a preview thumbnail.
+pub const MAX_THUMBNAIL_DIM: u32 = 8192;
+
+/// Maximum total pixel count (`width * height`) allowed before decoding a preview thumbnail (~64 MiB RGBA).
+pub const MAX_THUMBNAIL_PIXELS: u64 = 16_777_216;
+
+/// Maximum edge length (in pixels) of a GPU preview thumbnail stored for the 36px attachment chip.
+pub const THUMBNAIL_EDGE_PX: u32 = 96;
 
 /// File category used to choose an icon on attachment preview chips.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,22 +242,29 @@ pub fn summarize_problems(problems: &[String]) -> Option<String> {
     }
 }
 
-/// Reads a local file from disk for attachment, checking size before loading into memory.
+/// Reads a local regular file from disk for attachment, capping bytes read to `MAX_FILE_BYTES + 1`.
 pub fn read_local_file(path: &Path) -> Result<IncomingFile, String> {
     let name = path
         .file_name()
-        .and_then(|n| n.to_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| path.display().to_string());
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "file".to_owned());
     let meta = std::fs::metadata(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
     if meta.is_dir() {
         return Err(format!("{name} はフォルダーのため添付できません"));
+    }
+    if !meta.is_file() {
+        return Err(format!("{name} は通常のファイルではないため添付できません"));
     }
     let max_mb = MAX_FILE_BYTES / (1024 * 1024);
     if meta.len() > MAX_FILE_BYTES as u64 {
         return Err(format!("{name} は {max_mb} MB を超えています"));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_FILE_BYTES as u64) as usize);
+    file.take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{name} を読めませんでした: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!("{name} は {max_mb} MB を超えています"));
     }
@@ -263,6 +285,311 @@ pub fn read_local_file(path: &Path) -> Result<IncomingFile, String> {
         dedup,
         bytes,
     })
+}
+
+/// Reads local files up to the remaining count and total byte budgets so oversize batches never buffer excess bytes.
+pub fn read_local_batch(
+    paths: &[PathBuf],
+    existing_count: usize,
+    existing_bytes: usize,
+    existing_dedup: &[DedupKey],
+) -> (Vec<IncomingFile>, Vec<String>) {
+    let mut accepted = Vec::new();
+    let mut errors = Vec::new();
+    let mut seen_dedup: Vec<DedupKey> = existing_dedup.to_vec();
+    let mut count = existing_count;
+    let mut total_bytes = existing_bytes;
+    let max_mb = MAX_FILE_BYTES / (1024 * 1024);
+    let total_mb = MAX_TOTAL_BYTES / (1024 * 1024);
+
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "file".to_owned());
+        let meta = match std::fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                errors.push(format!("{name} を読めませんでした: {e}"));
+                continue;
+            }
+        };
+        if meta.is_dir() {
+            errors.push(format!("{name} はフォルダーのため添付できません"));
+            continue;
+        }
+        if !meta.is_file() {
+            errors.push(format!("{name} は通常のファイルではないため添付できません"));
+            continue;
+        }
+        if meta.len() > MAX_FILE_BYTES as u64 {
+            errors.push(format!("{name} は {max_mb} MB を超えています"));
+            continue;
+        }
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis());
+        let pre_dedup = DedupKey {
+            name: name.clone(),
+            size: meta.len() as usize,
+            modified_ms,
+        };
+        if seen_dedup.iter().any(|k| k == &pre_dedup) {
+            continue;
+        }
+        if count >= MAX_FILES {
+            errors.push(format!("添付できるファイルは {MAX_FILES} 個までです"));
+            continue;
+        }
+        if total_bytes.saturating_add(meta.len() as usize) > MAX_TOTAL_BYTES {
+            errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+            continue;
+        }
+        match read_local_file(path) {
+            Ok(file) => {
+                if total_bytes.saturating_add(file.bytes.len()) > MAX_TOTAL_BYTES {
+                    errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+                    continue;
+                }
+                if let Some(ref key) = file.dedup {
+                    if seen_dedup.iter().any(|k| k == key) {
+                        continue;
+                    }
+                    seen_dedup.push(key.clone());
+                }
+                count += 1;
+                total_bytes += file.bytes.len();
+                accepted.push(file);
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+
+    (accepted, errors)
+}
+
+/// Whether `session` on `machine` accepts file attachments (`files` feature + agent support).
+pub fn allows_attachments(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    matches!(session.agent.as_deref(), None | Some("claude")) && model::supports(&machine.features, "files")
+}
+
+/// Parses image pixel dimensions `(width, height)` from a PNG, JPEG, WebP, or BMP header without decoding pixel data.
+pub fn image_dimensions(mime: Option<&str>, bytes: &[u8]) -> Option<(u32, u32)> {
+    match mime.unwrap_or("").to_ascii_lowercase().as_str() {
+        "image/png" => png_dimensions(bytes),
+        "image/jpeg" | "image/jpg" => jpeg_dimensions(bytes),
+        "image/webp" => webp_dimensions(bytes),
+        "image/bmp" => bmp_dimensions(bytes),
+        _ => None,
+    }
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[..8] != SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((w, h))
+}
+
+fn bmp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 26 || &bytes[..2] != b"BM" {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(bytes[14..18].try_into().ok()?);
+    if header_size >= 40 {
+        let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?).unsigned_abs();
+        let h = i32::from_le_bytes(bytes[22..26].try_into().ok()?).unsigned_abs();
+        Some((w, h))
+    } else if header_size == 12 {
+        let w = u16::from_le_bytes(bytes[18..20].try_into().ok()?) as u32;
+        let h = u16::from_le_bytes(bytes[20..22].try_into().ok()?) as u32;
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 30 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8 " => {
+            if bytes[23..26] != [0x9d, 0x01, 0x2a] {
+                return None;
+            }
+            let w = (u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3fff) as u32;
+            let h = (u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3fff) as u32;
+            Some((w, h))
+        }
+        b"VP8L" => {
+            if bytes[20] != 0x2f {
+                return None;
+            }
+            let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+            let w = (bits & 0x3fff) + 1;
+            let h = ((bits >> 14) & 0x3fff) + 1;
+            Some((w, h))
+        }
+        b"VP8X" => {
+            let w = 1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+            let h = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+            Some((w, h))
+        }
+        _ => None,
+    }
+}
+
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 1 < bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xff {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xff {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xd9 || marker == 0xda {
+            break;
+        }
+        if marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+        );
+        if is_sof && seg_len >= 7 {
+            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+            let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            return Some((w, h));
+        }
+        i += seg_len;
+    }
+    None
+}
+
+/// Whether an attached image should be decoded for a preview thumbnail (bounds file size, pixel count and format).
+pub fn should_decode_thumbnail(mime: Option<&str>, bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > MAX_THUMBNAIL_BYTES {
+        return false;
+    }
+    let Some((w, h)) = image_dimensions(mime, bytes) else {
+        return false;
+    };
+    w > 0
+        && h > 0
+        && w <= MAX_THUMBNAIL_DIM
+        && h <= MAX_THUMBNAIL_DIM
+        && (w as u64).saturating_mul(h as u64) <= MAX_THUMBNAIL_PIXELS
+}
+
+/// Downsamples a GPUI BGRA8 frame to fit inside `max_edge × max_edge` and encodes it as a 24-bit BMP composited onto
+/// `bg_rgb` (e.g. `0x222222`) so GPU preview textures stay tiny.
+pub fn downsample_bgra_to_bmp(bgra: &[u8], width: u32, height: u32, max_edge: u32, bg_rgb: u32) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || max_edge == 0 {
+        return None;
+    }
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    if bgra.len() < expected {
+        return None;
+    }
+    let (dst_w, dst_h) = if width <= max_edge && height <= max_edge {
+        (width, height)
+    } else if width >= height {
+        let h = ((height as u64 * max_edge as u64) / width as u64).max(1) as u32;
+        (max_edge, h)
+    } else {
+        let w = ((width as u64 * max_edge as u64) / height as u64).max(1) as u32;
+        (w, max_edge)
+    };
+
+    let bg_r = ((bg_rgb >> 16) & 0xff) as u64;
+    let bg_g = ((bg_rgb >> 8) & 0xff) as u64;
+    let bg_b = (bg_rgb & 0xff) as u64;
+
+    let row_bytes = (dst_w as usize) * 3;
+    let stride = (row_bytes + 3) & !3;
+    let image_size = stride.checked_mul(dst_h as usize)?;
+    let file_size = 54usize.checked_add(image_size)?;
+    let mut out = vec![0u8; file_size];
+
+    // BITMAPFILEHEADER (14 bytes)
+    out[0..2].copy_from_slice(b"BM");
+    out[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+    out[10..14].copy_from_slice(&54u32.to_le_bytes());
+    // BITMAPINFOHEADER (40 bytes)
+    out[14..18].copy_from_slice(&40u32.to_le_bytes());
+    out[18..22].copy_from_slice(&(dst_w as i32).to_le_bytes());
+    out[22..26].copy_from_slice(&(dst_h as i32).to_le_bytes());
+    out[26..28].copy_from_slice(&1u16.to_le_bytes());
+    out[28..30].copy_from_slice(&24u16.to_le_bytes());
+    out[34..38].copy_from_slice(&(image_size as u32).to_le_bytes());
+
+    let src_w = width as u64;
+    let src_h = height as u64;
+    let dw = dst_w as u64;
+    let dh = dst_h as u64;
+    for dy in 0..dst_h {
+        let y0 = ((dy as u64 * src_h) / dh) as usize;
+        let y1 = ((((dy as u64 + 1) * src_h) / dh) as usize)
+            .max(y0 + 1)
+            .min(height as usize);
+        // BMP rows are stored bottom-up.
+        let dst_row = 54 + ((dst_h - 1 - dy) as usize) * stride;
+        for dx in 0..dst_w {
+            let x0 = ((dx as u64 * src_w) / dw) as usize;
+            let x1 = ((((dx as u64 + 1) * src_w) / dw) as usize)
+                .max(x0 + 1)
+                .min(width as usize);
+            let mut sum_b = 0u64;
+            let mut sum_g = 0u64;
+            let mut sum_r = 0u64;
+            let mut count = 0u64;
+            for sy in y0..y1 {
+                let row_off = sy * (width as usize) * 4;
+                for sx in x0..x1 {
+                    let off = row_off + sx * 4;
+                    let b = bgra[off] as u64;
+                    let g = bgra[off + 1] as u64;
+                    let r = bgra[off + 2] as u64;
+                    let a = bgra[off + 3] as u64;
+                    let inv = 255 - a;
+                    sum_b += (b * a + bg_b * inv + 127) / 255;
+                    sum_g += (g * a + bg_g * inv + 127) / 255;
+                    sum_r += (r * a + bg_r * inv + 127) / 255;
+                    count += 1;
+                }
+            }
+            let p = dst_row + (dx as usize) * 3;
+            out[p] = (sum_b / count) as u8;
+            out[p + 1] = (sum_g / count) as u8;
+            out[p + 2] = (sum_r / count) as u8;
+        }
+    }
+
+    Some(out)
 }
 
 /// Whether `text` is a shell input (`!`) with nothing after `!`.
@@ -300,13 +627,13 @@ pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool
     Ok(())
 }
 
-/// Whether the composer has sendable content (matches gasho-web `PromptInput` `sendable`).
+/// Whether the composer has sendable content (matches gasho-web `PromptInput` `sendable` and `validate_send`).
 pub fn can_send(text: &str, attachments_len: usize, over_limit: bool) -> bool {
     if over_limit {
         return false;
     }
     if is_shell_input(text) {
-        !empty_shell_input(text)
+        !empty_shell_input(text) && attachments_len == 0
     } else {
         !text.trim().is_empty() || attachments_len > 0
     }

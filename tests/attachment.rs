@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
 use gasho_gpui::attachment::{
-    AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, base64_encode,
-    can_send, empty_shell_input, format_bytes, guess_mime, is_stop_shown, kind_of, read_local_file, remote_file_name,
-    summarize_problems, validate_send,
+    AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_THUMBNAIL_BYTES, MAX_TOTAL_BYTES,
+    THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp, empty_shell_input,
+    format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of, read_local_batch, read_local_file,
+    remote_file_name, should_decode_thumbnail, summarize_problems, validate_send,
 };
-use gasho_gpui::state::{ClientToHub, InputFile};
+use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
 fn mk(name: &str, mime: Option<&str>, bytes: Vec<u8>) -> IncomingFile {
     IncomingFile {
@@ -224,12 +225,13 @@ fn shell_mode_rejects_attachments_and_send_validation() {
     assert!(!can_send("", 0, false));
     assert!(!can_send("hello", 1, true));
 
-    // Shell empty check.
+    // Shell empty check and shell + attachment guard.
     assert!(empty_shell_input("!"));
     assert!(empty_shell_input("  !   "));
     assert!(!empty_shell_input("!ls"));
     assert!(!can_send("!", 0, false));
     assert!(can_send("!ls", 0, false));
+    assert!(!can_send("!ls", 1, false));
 
     // Stop button turns back into Send when attachments exist.
     assert!(is_stop_shown(true, true, "", 0));
@@ -303,4 +305,120 @@ fn remote_file_name_extracts_basename() {
     assert_eq!(remote_file_name(r"C:\Users\me\data.csv"), "data.csv");
     assert_eq!(remote_file_name("/tmp/trailing/"), "trailing");
     assert_eq!(remote_file_name("plain.txt"), "plain.txt");
+}
+
+#[test]
+fn read_local_batch_enforces_count_and_total_byte_limits_while_reading() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("gasho-gpui-batch-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+
+    let mut paths = vec![sub];
+    for i in 1..=6 {
+        let p = dir.join(format!("f{i}.txt"));
+        std::fs::write(&p, format!("file-{i}")).unwrap();
+        paths.push(p);
+    }
+
+    let (accepted, errors) = read_local_batch(&paths, 0, 0, &[]);
+    assert_eq!(accepted.len(), MAX_FILES);
+    assert!(errors.iter().any(|e| e.contains("フォルダー")));
+    assert!(errors.iter().any(|e| e.contains("5 個まで")));
+
+    // Existing total bytes near the cap stops reading before buffering excess bytes.
+    let (accepted2, errors2) = read_local_batch(&paths[1..3], 0, MAX_TOTAL_BYTES - 3, &[]);
+    assert!(accepted2.is_empty());
+    assert!(errors2.iter().any(|e| e.contains("10 MB まで")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn allows_attachments_checks_machine_feature_and_session_agent() {
+    let machine_with_files: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m1",
+        "name": "m1",
+        "connected": true,
+        "features": ["files"],
+        "sessions": []
+    }))
+    .unwrap();
+    let machine_without_files: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m2",
+        "name": "m2",
+        "connected": true,
+        "features": ["model"],
+        "sessions": []
+    }))
+    .unwrap();
+    let legacy_machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m3",
+        "name": "m3",
+        "connected": true,
+        "features": [],
+        "sessions": []
+    }))
+    .unwrap();
+    let claude: SessionInfo = serde_json::from_value(serde_json::json!({
+        "sessionId": "s1",
+        "cwd": "/p",
+        "project": "/p",
+        "status": "idle",
+        "agent": "claude"
+    }))
+    .unwrap();
+    let legacy: SessionInfo = serde_json::from_value(serde_json::json!({
+        "sessionId": "s2",
+        "cwd": "/p",
+        "project": "/p",
+        "status": "idle"
+    }))
+    .unwrap();
+    let codex: SessionInfo = serde_json::from_value(serde_json::json!({
+        "sessionId": "s3",
+        "cwd": "/p",
+        "project": "/p",
+        "status": "idle",
+        "agent": "codex"
+    }))
+    .unwrap();
+
+    assert!(allows_attachments(&machine_with_files, &claude));
+    assert!(allows_attachments(&machine_with_files, &legacy));
+    assert!(!allows_attachments(&machine_with_files, &codex));
+    assert!(!allows_attachments(&machine_without_files, &claude));
+    assert!(allows_attachments(&legacy_machine, &claude));
+    assert!(!allows_attachments(&legacy_machine, &codex));
+}
+
+#[test]
+fn thumbnail_bounds_and_bmp_downsampling() {
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        let mut b = Vec::from(&b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"[..]);
+        b.extend_from_slice(&w.to_be_bytes());
+        b.extend_from_slice(&h.to_be_bytes());
+        b
+    }
+
+    let ok_png = png_header(800, 600);
+    assert_eq!(image_dimensions(Some("image/png"), &ok_png), Some((800, 600)));
+    assert!(should_decode_thumbnail(Some("image/png"), &ok_png));
+
+    let bomb_png = png_header(20_000, 20_000);
+    assert_eq!(image_dimensions(Some("image/png"), &bomb_png), Some((20_000, 20_000)));
+    assert!(!should_decode_thumbnail(Some("image/png"), &bomb_png));
+
+    // GIFs and oversize buffers are never decoded for preview thumbnails.
+    assert!(!should_decode_thumbnail(Some("image/gif"), b"GIF89a\x01\x00\x01\x00"));
+    let mut big_png = png_header(100, 100);
+    big_png.resize(MAX_THUMBNAIL_BYTES + 1, 0);
+    assert!(!should_decode_thumbnail(Some("image/png"), &big_png));
+
+    // Downsampling a 300x150 BGRA frame produces a 96x48 valid 24-bit BMP.
+    let bgra = vec![0x80u8; 300 * 150 * 4];
+    let bmp = downsample_bgra_to_bmp(&bgra, 300, 150, THUMBNAIL_EDGE_PX, 0x222222).unwrap();
+    assert_eq!(image_dimensions(Some("image/bmp"), &bmp), Some((96, 48)));
+    assert!(should_decode_thumbnail(Some("image/bmp"), &bmp));
 }

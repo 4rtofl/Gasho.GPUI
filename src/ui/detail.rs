@@ -22,12 +22,14 @@ use super::{
 pub const COLUMN: f32 = 768.;
 
 /// What the screen shows that the open session's state does not hold.
-pub struct View {
+pub struct View<'a> {
     pub header_open: bool,
     pub popover: Option<Popover>,
     /// The skills the "/" list shows, while it shows.
     pub slash: Option<Vec<SkillInfo>>,
     pub chat_text_size: u16,
+    pub pending: &'a [Pending],
+    pub sending: bool,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -48,7 +50,7 @@ pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
-    view: View,
+    view: View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -79,7 +81,7 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(render_transcript(detail, online, scale, cx))
+                .child(render_transcript(detail, view.pending, online, scale, cx))
                 .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
         )
         .when_some(open, |b, (machine, session)| {
@@ -95,7 +97,13 @@ fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
 }
 
-fn render_transcript(detail: &Detail, online: bool, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_transcript(
+    detail: &Detail,
+    pending: &[Pending],
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
     let loading_older = detail.loading == Some(Loading::Older);
     let note = |text: &'static str| {
@@ -135,7 +143,7 @@ fn render_transcript(detail: &Detail, online: bool, scale: f32, cx: &Context<Roo
                 b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
             }),
         )
-    } else if transcript.entries.is_empty() && detail.pending.is_empty() {
+    } else if transcript.entries.is_empty() && pending.is_empty() {
         note("まだ会話がありません")
     } else {
         div()
@@ -186,7 +194,7 @@ fn render_transcript(detail: &Detail, online: bool, scale: f32, cx: &Context<Roo
                     )),
             )
         }))
-        .children(detail.pending.iter().map(|p| column(render_pending(p, scale))))
+        .children(pending.iter().map(|p| column(render_pending(p, scale))))
         .child(div().flex_none().h(px(32.)))
 }
 
@@ -471,7 +479,7 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                         .justify_end()
                         .text_size(chat_px(10., scale))
                         .text_color(rgb(MUTED_FG))
-                        .child(div().whitespace_nowrap().child(state)),
+                        .child(div().min_w_0().text_right().child(state)),
                 ),
         )
         .into_any_element()
@@ -1032,13 +1040,28 @@ fn render_sent(
         .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
         .map(|f| f.path.as_str())
         .collect();
+    let shown_images: Vec<&str> = images
+        .iter()
+        .copied()
+        .filter(|p| online || matches!(detail.media.get(*p), Some(MediaEntry::Loaded(_))))
+        .collect();
+    let unshown_images: Vec<_> = sent
+        .files
+        .iter()
+        .filter(|f| {
+            f.kind == SentFileKind::Image
+                && !sent.attach
+                && !online
+                && !matches!(detail.media.get(f.path.as_str()), Some(MediaEntry::Loaded(_)))
+        })
+        .collect();
     let others: Vec<_> = sent
         .files
         .iter()
         .filter(|f| f.kind != SentFileKind::Image || sent.attach)
         .collect();
-    // What the viewer goes through: the images read.
-    let viewable: Vec<String> = images
+    // What the viewer goes through: the images already read (accessible even if the working server disconnects later).
+    let viewable: Vec<String> = shown_images
         .iter()
         .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
         .map(|p| (*p).to_owned())
@@ -1057,8 +1080,10 @@ fn render_sent(
         )
     };
     let has_saveable = !others.is_empty();
-    let chips: Vec<_> = if online { others } else { sent.files.iter().collect() };
-    let offline_note = match (!images.is_empty(), has_saveable) {
+    let has_unloaded_images = !unshown_images.is_empty();
+    let mut chips: Vec<_> = others;
+    chips.extend(unshown_images);
+    let offline_note = match (has_unloaded_images, has_saveable) {
         (true, true) => Some("working server がオフラインのため、画像の表示とファイルの保存ができません。"),
         (true, false) => Some("working server がオフラインのため、画像を表示できません。"),
         (false, true) => Some("working server がオフラインのため、ファイルを保存できません。"),
@@ -1078,14 +1103,14 @@ fn render_sent(
                 )
             })
         })
-        .when(online && images.len() == 1, |b| b.child(picture(0, images[0], false)))
-        .when(online && images.len() > 1, |b| {
+        .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
+        .when(shown_images.len() > 1, |b| {
             b.child(
                 div()
                     .grid()
                     .grid_cols(3)
                     .gap_2()
-                    .children(images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+                    .children(shown_images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
             )
         })
         .when(!chips.is_empty(), |b| {
@@ -1100,7 +1125,10 @@ fn render_sent(
                             SentFileKind::Video => "film",
                             SentFileKind::File => "file-text",
                         };
-                        let saving = detail.saving_file.as_deref() == Some(file.path.as_str());
+                        let saving = detail
+                            .saving_file
+                            .as_ref()
+                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
                         let can_save = online && detail.saving_file.is_none();
                         file_chip(
                             &format!("{key}-file-{i}"),
@@ -1270,7 +1298,7 @@ fn render_image(
 }
 
 /// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
-pub fn render_viewer(detail: &Detail, viewer: &Viewer, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let image = match detail.media.get(&path) {
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
@@ -1322,7 +1350,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, cx: &Context<Root>) -> im
                         viewer.paths.len()
                     )))
                 })
-                .when(!path.is_empty(), |b| {
+                .when(!path.is_empty() && online, |b| {
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
                     b.child(

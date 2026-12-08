@@ -44,7 +44,7 @@ pub fn render(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View,
+    view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let near_end = detail.near_end();
@@ -965,19 +965,22 @@ fn render_prompt(
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View,
+    view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
     let shell = is_shell_input(&text);
     let managed = session.managed;
-    let sending = detail.sending.is_some();
+    let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
     let attachments_len = detail.attachments.len();
     let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
-    let ready =
-        managed && !sending && machine.connected && attachment::can_send(&text, attachments_len, over_limit(&text));
-    let allow_attachments = switches(machine, "files");
+    let allow_attachments = attachment::allows_attachments(machine, session);
+    let ready = managed
+        && !sending
+        && machine.connected
+        && (attachments_len == 0 || allow_attachments)
+        && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let claude = matches!(session.agent.as_deref(), None | Some("claude"));
