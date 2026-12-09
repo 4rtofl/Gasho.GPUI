@@ -373,7 +373,7 @@ pub fn read_local_batch(
 
 /// Whether `session` on `machine` accepts file attachments (`files` feature + agent support).
 pub fn allows_attachments(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    matches!(session.agent.as_deref(), None | Some("claude")) && model::supports(&machine.features, "files")
+    machine.can_do(session.agent(), "files") && model::supports(&machine.features, "files")
 }
 
 /// Parses image pixel dimensions `(width, height)` from a PNG, JPEG, WebP, or BMP header without decoding pixel data.

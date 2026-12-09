@@ -1,7 +1,10 @@
 //! The numbers the session screen's footer and its usage details show, as gasho-web's `lib/plan-usage.ts` and
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
-use crate::state::{DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow};
+use crate::state::{
+    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
+    SessionInfo,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -74,6 +77,8 @@ pub enum LimitKind {
     SevenDay,
     SevenDaySonnet,
     Model,
+    /// A window of the plan Codex uses that is not 5 hours: named by its length.
+    Window,
 }
 
 /// A limit of the Claude.ai plan, as the footer and the details show it.
@@ -145,6 +150,75 @@ pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Op
         );
     }
     Some(rows)
+}
+
+/// The limits the session's footer shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's
+/// for Codex). A session never shows another agent's.
+pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Option<&PlanUsage>) -> Vec<LimitRow> {
+    match session.agent() {
+        CLAUDE => limit_rows(read, latest_reported(machine)).unwrap_or_default(),
+        CODEX => codex_limit_rows(session.codex_limits.as_ref()),
+        _ => vec![],
+    }
+}
+
+/// A window's length in the footer's words: "5時間", "週", "30日".
+pub fn span_name(minutes: f64) -> String {
+    let minutes = minutes.round() as u64;
+    match minutes {
+        10_080 => "週".into(),
+        m if m > 0 && m % 1440 == 0 => format!("{}日", m / 1440),
+        m if m > 0 && m % 60 == 0 => format!("{}時間", m / 60),
+        m => format!("{m}分"),
+    }
+}
+
+/// The limits of the plan Codex uses (`SessionInfo::codex_limits`), named by the length of their windows: the plans
+/// differ in them (the free plan has a single one of 30 days, the paid ones of 5 hours and a week).
+pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
+    let Some(limits) = limits else {
+        return vec![];
+    };
+    [&limits.primary, &limits.secondary]
+        .into_iter()
+        .flatten()
+        .map(|w| {
+            let span = w.minutes.map(span_name);
+            LimitRow {
+                kind: if w.minutes == Some(300.) {
+                    LimitKind::FiveHour
+                } else {
+                    LimitKind::Window
+                },
+                label: span
+                    .as_ref()
+                    .map_or_else(|| "使用量の上限".into(), |s| format!("{s}の上限")),
+                short: span.unwrap_or_else(|| "上限".into()),
+                percent: w.percent,
+                resets_at: w.resets_at,
+            }
+        })
+        .collect()
+}
+
+/// Codex's plan as ChatGPT names it ("Plus"); Codex's own word for a plan not known here, none for "unknown".
+pub fn codex_plan_name(plan: Option<&str>) -> Option<String> {
+    let plan = plan.filter(|p| !p.is_empty() && *p != "unknown")?;
+    Some(
+        match plan {
+            "free" => "Free",
+            "go" => "Go",
+            "plus" => "Plus",
+            "pro" => "Pro",
+            "prolite" => "Pro Lite",
+            "team" => "Team",
+            "business" => "Business",
+            "enterprise" => "Enterprise",
+            "edu" => "Edu",
+            other => other,
+        }
+        .into(),
+    )
 }
 
 /// The limits the footer shows: all but Sonnet's week, and none whose window has been reset since.

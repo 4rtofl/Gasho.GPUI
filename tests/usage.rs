@@ -1,7 +1,11 @@
-use gasho_gpui::state::{DbWriteFailure, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow, UsageWindow};
+use gasho_gpui::state::{
+    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
+    SessionInfo, UsageWindow,
+};
 use gasho_gpui::usage::{
-    LimitKind, Tone, clamp_percent, db_write_warning, elapsed_time, footer_rows, limit_rows, memory_amount,
-    memory_percent, parse_iso, relative_time, reset_label, short_tokens, tone,
+    LimitKind, Tone, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning, elapsed_time, footer_rows,
+    limit_rows, memory_amount, memory_percent, parse_iso, relative_time, reset_label, session_limit_rows, short_tokens,
+    span_name, tone,
 };
 
 #[test]
@@ -116,4 +120,108 @@ fn the_warning_for_a_hub_that_cannot_write_says_since_when_and_why() {
     assert!(text.contains("12 分前から"), "{text}");
     assert!(text.contains("最後の失敗は1 分前"), "{text}");
     assert!(text.ends_with("disk full"), "{text}");
+}
+
+fn codex_window(percent: f64, minutes: Option<f64>) -> Option<CodexLimitWindow> {
+    Some(CodexLimitWindow {
+        percent,
+        minutes,
+        resets_at: None,
+    })
+}
+
+#[test]
+fn windows_are_named_by_their_length() {
+    assert_eq!(span_name(300.), "5時間");
+    assert_eq!(span_name(10_080.), "週");
+    assert_eq!(span_name(43_200.), "30日");
+    assert_eq!(span_name(45.), "45分");
+}
+
+#[test]
+fn the_limits_of_codexs_plan_follow_the_windows_it_tells() {
+    assert!(codex_limit_rows(None).is_empty());
+    let paid = CodexLimits {
+        primary: codex_window(12., Some(300.)),
+        secondary: codex_window(40., Some(10_080.)),
+        ..CodexLimits::default()
+    };
+    let rows = codex_limit_rows(Some(&paid));
+    let shown: Vec<(LimitKind, &str, &str)> = rows
+        .iter()
+        .map(|r| (r.kind, r.label.as_str(), r.short.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (LimitKind::FiveHour, "5時間の上限", "5時間"),
+            (LimitKind::Window, "週の上限", "週")
+        ]
+    );
+    // The free plan has a single window of 30 days, and Codex may tell no length at all.
+    let free = CodexLimits {
+        primary: codex_window(3., Some(43_200.)),
+        secondary: codex_window(1., None),
+        ..CodexLimits::default()
+    };
+    let rows = codex_limit_rows(Some(&free));
+    assert_eq!((rows[0].short.as_str(), rows[0].kind), ("30日", LimitKind::Window));
+    assert_eq!(
+        (rows[1].label.as_str(), rows[1].short.as_str()),
+        ("使用量の上限", "上限")
+    );
+}
+
+#[test]
+fn codexs_plan_is_named_as_chatgpt_names_it() {
+    assert_eq!(codex_plan_name(Some("plus")).as_deref(), Some("Plus"));
+    assert_eq!(codex_plan_name(Some("prolite")).as_deref(), Some("Pro Lite"));
+    assert_eq!(codex_plan_name(Some("newplan")).as_deref(), Some("newplan"));
+    assert_eq!(codex_plan_name(Some("unknown")), None);
+    assert_eq!(codex_plan_name(None), None);
+}
+
+#[test]
+fn a_session_shows_the_limits_of_its_own_agent_only() {
+    let reported = PlanLimits {
+        five_hour: Some(UsageWindow {
+            percent: 28.,
+            resets_at: 9000.,
+        }),
+        seven_day: None,
+        at: 2000.,
+    };
+    let codex_limits = CodexLimits {
+        primary: codex_window(12., Some(300.)),
+        ..CodexLimits::default()
+    };
+    let claude_session = SessionInfo {
+        limits: Some(reported.clone()),
+        ..SessionInfo::default()
+    };
+    // What another session of the machine reported is the Claude.ai plan's: a Codex session does not show it.
+    let codex_session = SessionInfo {
+        agent: Some("codex".into()),
+        codex_limits: Some(codex_limits.clone()),
+        ..SessionInfo::default()
+    };
+    let machine = MachineInfo {
+        sessions: vec![claude_session.clone(), codex_session.clone()],
+        ..MachineInfo::default()
+    };
+    let claude_rows = session_limit_rows(&machine, &claude_session, None);
+    assert_eq!(claude_rows.iter().map(|r| r.percent).collect::<Vec<_>>(), [28.]);
+    let codex_rows = session_limit_rows(&machine, &codex_session, None);
+    assert_eq!(codex_rows.iter().map(|r| r.percent).collect::<Vec<_>>(), [12.]);
+    // Claude Code's session does not show Codex's limits either, and a Codex session without any shows none.
+    let claude_with_codex = SessionInfo {
+        codex_limits: Some(codex_limits),
+        ..SessionInfo::default()
+    };
+    assert!(session_limit_rows(&MachineInfo::default(), &claude_with_codex, None).is_empty());
+    let bare = SessionInfo {
+        agent: Some("codex".into()),
+        ..SessionInfo::default()
+    };
+    assert!(session_limit_rows(&machine, &bare, None).is_empty());
 }

@@ -2,7 +2,7 @@ use gasho_gpui::state::{
     AskedOption, AskedQuestion, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
     QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, TokenDay, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, display_name,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1094,7 +1094,7 @@ fn reads_the_results_of_launch_and_history() {
     let HubToClient::CommandResult { result, .. } = read(
         r#"{"type":"command.result","requestId":"r3","machine":"m1","result":{"ok":true,"history":[
         {"sessionId":"c1","title":"Fix login","cwd":"/a","lastActivityAt":1700000000000},
-        {"sessionId":"c2","cwd":"/a/b","lastActivityAt":1690000000000.5}]}}"#,
+        {"sessionId":"c2","agent":"codex","cwd":"/a/b","lastActivityAt":1690000000000.5}]}}"#,
     ) else {
         panic!()
     };
@@ -1103,12 +1103,14 @@ fn reads_the_results_of_launch_and_history() {
         Some(vec![
             PastConversation {
                 session_id: "c1".into(),
+                agent: None,
                 title: Some("Fix login".into()),
                 cwd: "/a".into(),
                 last_activity_at: 1_700_000_000_000.0,
             },
             PastConversation {
                 session_id: "c2".into(),
+                agent: Some("codex".into()),
                 title: None,
                 cwd: "/a/b".into(),
                 last_activity_at: 1_690_000_000_000.5,
@@ -2064,4 +2066,89 @@ fn reads_write_stamps_and_conflicts_alongside_older_success_replies() {
     assert!(conflict.conflict && conflict.written.is_none());
     let legacy: CommandResult = serde_json::from_value(json!({"ok":true})).unwrap();
     assert!(!legacy.conflict && legacy.written.is_none());
+}
+
+fn machine_with_agents(agents: Value) -> MachineInfo {
+    serde_json::from_value(json!({"id":"m1","name":"desk","connected":true,"agents":agents})).unwrap()
+}
+
+#[test]
+fn a_session_without_an_agent_is_claude_codes() {
+    let mut s = session("/a");
+    assert_eq!(s.agent(), "claude");
+    s.agent = Some("codex".into());
+    assert_eq!(s.agent(), "codex");
+    assert_eq!(agent_of(Some("")), "claude");
+    assert_eq!(agent_speaker("claude"), "Claude");
+    assert_eq!(agent_speaker("codex"), "Codex");
+}
+
+#[test]
+fn what_a_session_can_do_follows_its_agents_operations() {
+    let machine = machine_with_agents(json!({
+        "claude": {"status":"available","canLaunch":true,"operations":["model","effort","ultracode","files","fork","background","skills","shell"]},
+        "codex": {"status":"available","canLaunch":true,"operations":["files","fork"]},
+    }));
+    assert!(machine.can_do("claude", "ultracode"));
+    assert!(machine.can_do("codex", "fork") && machine.can_do("codex", "files"));
+    assert!(!machine.can_do("codex", "shell") && !machine.can_do("codex", "skills"));
+    assert!(!machine.can_do("codex", "model"));
+}
+
+#[test]
+fn a_gasho_daemon_that_lists_no_operations_runs_only_claude_code() {
+    for machine in [
+        machine_with_agents(Value::Null),
+        machine_with_agents(json!({"codex": {"status":"available","canLaunch":true}})),
+    ] {
+        assert!(machine.can_do("claude", "shell") && machine.can_do("claude", "fork"));
+        assert!(!machine.can_do("codex", "files") && !machine.can_do("codex", "fork"));
+    }
+}
+
+#[test]
+fn an_agent_is_offered_when_installed_and_launchable_and_usable_when_logged_in() {
+    let machine = machine_with_agents(json!({
+        "codex": {"status":"loginRequired","canLaunch":true},
+        "other": {"status":"available"},
+    }));
+    assert!(machine.offers("claude") && machine.usable("claude"));
+    assert!(machine.offers("codex") && !machine.usable("codex"));
+    assert!(!machine.offers("other") && !machine.usable("other"));
+    assert!(!machine_with_agents(Value::Null).offers("codex"));
+}
+
+#[test]
+fn sessions_show_their_agent_once_codex_can_be_used_somewhere() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine_with_agents(Value::Null)]));
+    assert!(!machines.shows_agents());
+    machines.apply(&snapshot(vec![machine_with_agents(
+        json!({"codex": {"status":"loginRequired","canLaunch":true}}),
+    )]));
+    assert!(!machines.shows_agents());
+    machines.apply(&snapshot(vec![machine_with_agents(
+        json!({"codex": {"status":"available","canLaunch":true}}),
+    )]));
+    assert!(machines.shows_agents());
+}
+
+#[test]
+fn reads_the_plan_limits_codex_told_of_a_session() {
+    let session: SessionInfo = serde_json::from_value(json!({
+        "sessionId":"s1","cwd":"/a","agent":"codex",
+        "context":{"used":64000,"size":258400,"percent":24,"at":1700000000000.0},
+        "codexLimits":{"primary":{"percent":12.5,"minutes":300,"resetsAt":1700000100000.0},
+                       "secondary":{"percent":40},"plan":"plus","at":1700000000000.0}
+    }))
+    .unwrap();
+    let limits = session.codex_limits.unwrap();
+    let primary = limits.primary.unwrap();
+    assert_eq!((primary.percent, primary.minutes), (12.5, Some(300.)));
+    assert_eq!(primary.resets_at, Some(1_700_000_100_000.));
+    assert_eq!(limits.secondary.unwrap().minutes, None);
+    assert_eq!(limits.plan.as_deref(), Some("plus"));
+    assert_eq!(session.context.unwrap().percent, 24.);
+    let none: SessionInfo = serde_json::from_value(json!({"sessionId":"s1","cwd":"/a","codexLimits":null})).unwrap();
+    assert!(none.codex_limits.is_none());
 }
