@@ -13,6 +13,7 @@ fn paired() -> Config {
     Config {
         chat_text_size: None,
         sidebar: Default::default(),
+        notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
             device_id: "dev1".into(),
@@ -157,6 +158,7 @@ fn saves_chat_text_size_and_reads_old_configs() {
     let sized = Config {
         chat_text_size: Some(18),
         sidebar: Default::default(),
+        notify: None,
         ..old
     };
     config::save(&path, &sized).unwrap();
@@ -239,4 +241,29 @@ fn a_sidebar_with_only_some_of_its_parts_takes_the_defaults_for_the_rest() {
         }
     );
     assert_eq!(loaded.device, None);
+}
+
+#[test]
+fn saves_notify_and_reads_old_configs() {
+    let dir = common::temp_dir("notify");
+    let path = dir.join("gpui.json");
+    let old = paired();
+    config::save(&path, &old).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("notify").is_none());
+
+    let notified = Config {
+        notify: Some(config::Notify {
+            enabled: true,
+            kinds: vec!["permission".into(), "idle".into()],
+        }),
+        ..old
+    };
+    config::save(&path, &notified).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["notify"],
+        serde_json::json!({"enabled": true, "kinds": ["permission", "idle"]})
+    );
+    assert_eq!(config::load(&path).unwrap(), Some(notified));
 }

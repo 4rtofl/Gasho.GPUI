@@ -31,6 +31,7 @@ use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::model;
+use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::pending;
@@ -1002,6 +1003,7 @@ pub struct Root {
     devices: devices::Devices,
     settings: settings::Settings,
     chat_text_size: u16,
+    notify: config::Notify,
 }
 
 impl Root {
@@ -1013,6 +1015,7 @@ impl Root {
             .and_then(|c| c.chat_text_size)
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
+        let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -1088,6 +1091,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             settings: settings::Settings::default(),
             chat_text_size,
+            notify,
         };
         root.connect(cx);
         root
@@ -1367,6 +1371,16 @@ impl Root {
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
                 let device_count = live.machines.list.len();
+                // A notification gasho-hub sends again is not news.
+                if let HubToClient::Notification { notification } = &message
+                    && !live.machines.notifications.iter().any(|n| n.id == notification.id)
+                {
+                    let viewing = matches!(&live.route, Route::Session { machine, session_id }
+                        if *machine == notification.machine && *session_id == notification.session_id);
+                    if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
+                        notify::show(notification.title.clone());
+                    }
+                }
                 live.machines.apply(&message);
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
@@ -2788,7 +2802,9 @@ impl Render for Root {
                 pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
-            (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),
+            (Route::Settings, _) => {
+                settings::render(live, self.chat_text_size, &self.notify, &self.settings, cx).into_any_element()
+            }
             (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
         };
         let dock = self.docked_panel(main_width, cx);
@@ -4562,6 +4578,7 @@ mod tests {
             devices: devices::Devices::new(cx),
             settings: settings::Settings::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
+            notify: config::Notify::default(),
         }
     }
 

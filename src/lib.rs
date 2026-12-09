@@ -12,6 +12,7 @@ pub mod hub;
 pub mod launch;
 pub mod markdown;
 pub mod model;
+pub mod notify;
 pub mod outside;
 pub mod palette;
 pub mod pending;

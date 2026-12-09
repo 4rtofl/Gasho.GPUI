@@ -26,9 +26,33 @@ pub struct Config {
     pub device: Option<Device>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_text_size: Option<u16>,
+    /// Absent until the settings screen saves a choice: desktop notifications are off, as Web Push is until it is turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<Notify>,
     /// Kept through a logout, as the URL and the text size are: they are this machine's, not the device's.
     #[serde(default, skip_serializing_if = "Sidebar::is_default")]
     pub sidebar: Sidebar,
+}
+
+/// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notify {
+    pub enabled: bool,
+    /// `GashoNotification::kind`s: "done", "permission", "idle", "error".
+    pub kinds: Vec<String>,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kinds: crate::notify::DEFAULT_KINDS
+                .iter()
+                .map(|&kind| kind.to_owned())
+                .collect(),
+        }
+    }
 }
 
 /// How the sidebar was left, read back when the app opens. A file without it (or without some of it) opens as the app
