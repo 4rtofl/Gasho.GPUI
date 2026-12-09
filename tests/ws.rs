@@ -1003,6 +1003,50 @@ fn exchanges_release_checks_updates_and_launch_defaults() {
 }
 
 #[test]
+fn exchanges_the_plugin_commands_and_what_they_change() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    for (command, expected) in [
+        (
+            ClientToHub::PluginCatalogGet { refresh: true },
+            json!({"type":"plugin.catalog.get","refresh":true}),
+        ),
+        (
+            ClientToHub::PluginInstall {
+                request_id: "install".into(),
+                plugin: "github".into(),
+            },
+            json!({"type":"plugin.install","requestId":"install","plugin":"github"}),
+        ),
+        (
+            ClientToHub::PluginEnable {
+                request_id: "enable".into(),
+                plugin: "github".into(),
+                enabled: false,
+            },
+            json!({"type":"plugin.enable","requestId":"enable","plugin":"github","enabled":false}),
+        ),
+    ] {
+        client.send(&command).unwrap();
+        assert_eq!(json_of(&conn.text()), expected);
+    }
+    conn.send(r#"{"type":"plugin.catalog","catalog":{"repo":"r","checkedAt":1,"plugins":[]}}"#);
+    conn.send(r#"{"type":"plugins","plugins":[{"id":"github","manifest":{"name":"GitHub"},"enabled":false}]}"#);
+    conn.send(r#"{"type":"plugin.result","requestId":"install","result":{"ok":false,"error":"取れません"}}"#);
+
+    assert!(matches!(message(&events), HubToClient::PluginCatalog { catalog } if catalog.repo == "r"));
+    assert!(matches!(message(&events), HubToClient::Plugins { plugins }
+        if plugins.len() == 1 && !plugins[0].enabled));
+    assert!(
+        matches!(message(&events), HubToClient::PluginResult { request_id, result }
+        if request_id == "install" && !result.ok && result.error.as_deref() == Some("取れません"))
+    );
+    client.join();
+}
+
+#[test]
 fn exchanges_graph_directory_file_and_write_messages() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());

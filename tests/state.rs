@@ -43,6 +43,8 @@ fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
         sent_at: None,
         server: None,
         latest: None,
+        plugins: vec![],
+        catalog: None,
     }
 }
 
@@ -112,7 +114,10 @@ fn an_unknown_type_is_unrecognized() {
         read(r#"{"type":"future.message","anything":[1,2]}"#),
         HubToClient::Unrecognized
     );
-    assert_eq!(read(r#"{"type":"plugins","plugins":[]}"#), HubToClient::Unrecognized);
+    assert_eq!(
+        read(r#"{"type":"plugin.future","plugins":[]}"#),
+        HubToClient::Unrecognized
+    );
 }
 
 #[test]

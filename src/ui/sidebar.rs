@@ -73,6 +73,15 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
             (unread > 0).then(|| unread.to_string()),
         ))
         .child(page("devices", "端末", "key-round", Route::Devices, None))
+        .child(page(
+            "plugins",
+            "プラグイン",
+            "puzzle",
+            Route::Plugins,
+            Some(super::plugins::update_count(live))
+                .filter(|n| *n > 0)
+                .map(|n| n.to_string()),
+        ))
         .child(page("settings", "設定", "settings", Route::Settings, None));
     let heading = if collapsed {
         div()
@@ -221,6 +230,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
     match route {
         Route::Home => Some("home"),
         Route::Devices => Some("devices"),
+        Route::Plugins => Some("plugins"),
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,
     }
