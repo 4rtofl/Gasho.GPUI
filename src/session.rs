@@ -54,10 +54,12 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
         id: device.device_id.clone(),
         name: device.name.clone(),
     };
+    let kept = config::load(path).ok().flatten();
     let config = Config {
         server: server.clone(),
         device: Some(device.clone()),
-        chat_text_size: config::load(path).ok().flatten().and_then(|c| c.chat_text_size),
+        chat_text_size: kept.as_ref().and_then(|c| c.chat_text_size),
+        sidebar: kept.map(|c| c.sidebar).unwrap_or_default(),
     };
     config::save(path, &config).map_err(file_error)?;
     Ok(Connected { server, me, device })

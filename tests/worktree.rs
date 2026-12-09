@@ -4,7 +4,10 @@ use gasho_gpui::state::{
     GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo, SessionParent,
     SessionStatus, SessionWorktree,
 };
-use gasho_gpui::worktree::{self, Row, WorktreeStatus, basename, key, narrow, parents, repo_choices, rows, worktrees};
+use gasho_gpui::worktree::{
+    self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
+    siblings, worktrees,
+};
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
     MachineInfo {
@@ -440,4 +443,96 @@ fn removing_asks_first_when_it_stops_work_in_the_background_or_drops_inputs() {
     assert!(worktree::removal_asks(&s));
     s.status = SessionStatus::Busy;
     assert!(worktree::removal_asks(&s));
+}
+
+/// The worktrees `/x`, `/y` and `/z`, the one used last first.
+fn flat() -> Vec<worktree::WorktreeEntry> {
+    worktrees(&[machine(
+        "a",
+        vec![
+            session("x", "/x", Some(3.)),
+            session("y", "/y", Some(2.)),
+            session("z", "/z", Some(1.)),
+        ],
+    )])
+}
+
+fn keys(entries: &[worktree::WorktreeEntry]) -> Vec<String> {
+    entries.iter().map(|e| e.key.clone()).collect()
+}
+
+fn ks(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|p| key("a", p)).collect()
+}
+
+#[test]
+fn without_a_saved_order_the_list_keeps_its_own() {
+    assert_eq!(keys(&arrange(flat(), &[])), ks(&["/x", "/y", "/z"]));
+}
+
+#[test]
+fn the_saved_order_wins_and_a_worktree_it_lacks_comes_first_while_one_it_names_in_vain_is_left_out() {
+    let saved = [ks(&["/z", "/gone", "/x"]), vec![]].concat();
+    assert_eq!(keys(&arrange(flat(), &saved)), ks(&["/y", "/z", "/x"]));
+}
+
+#[test]
+fn a_key_saved_twice_is_placed_at_its_first() {
+    let saved = ks(&["/y", "/x", "/y"]);
+    assert_eq!(keys(&arrange(flat(), &saved)), ks(&["/z", "/y", "/x"]));
+}
+
+#[test]
+fn dragging_a_row_onto_another_takes_its_place_and_the_others_make_room() {
+    let all = ks(&["/x", "/y", "/z"]);
+    let moved = |from: &str, to: &str| move_among(&all, &all, &key("a", from), &key("a", to));
+    assert_eq!(moved("/z", "/x"), Some(ks(&["/z", "/x", "/y"])));
+    assert_eq!(moved("/x", "/z"), Some(ks(&["/y", "/z", "/x"])));
+    assert_eq!(moved("/x", "/y"), Some(ks(&["/y", "/x", "/z"])));
+    assert_eq!(moved("/x", "/x"), None);
+    assert_eq!(moved("/x", "/nowhere"), None);
+}
+
+#[test]
+fn rows_not_shown_stay_where_they_were_when_the_shown_ones_are_moved() {
+    let all = ks(&["/a", "/b", "/c", "/d", "/e"]);
+    let shown = ks(&["/a", "/c", "/e"]);
+    assert_eq!(
+        move_among(&all, &shown, &key("a", "/e"), &key("a", "/a")),
+        Some(ks(&["/e", "/b", "/a", "/d", "/c"]))
+    );
+}
+
+#[test]
+fn only_worktrees_under_the_same_parent_are_siblings() {
+    let mut list = family();
+    list.extend(worktrees(&[machine("a", vec![session("t", "/t", Some(0.))])]));
+    let (p, c, g, t) = (key("a", "/p"), key("a", "/c"), key("a", "/g"), key("a", "/t"));
+    assert_eq!(siblings(&list, &p), [p.clone(), t.clone()]);
+    assert_eq!(siblings(&list, &t), [p, t]);
+    assert_eq!(siblings(&list, &c), [c]);
+    assert_eq!(siblings(&list, &g), [g]);
+}
+
+#[test]
+fn a_row_nested_under_another_tells_which() {
+    let list = family();
+    let shown = rows(&list, &HashSet::new(), None);
+    let under: Vec<_> = shown.iter().map(|r| r.under.map(|i| list[i].title())).collect();
+    assert_eq!(under, [None, Some("main"), Some("child")]);
+}
+
+#[test]
+fn what_is_saved_is_the_new_order_then_the_saved_keys_not_in_it_up_to_the_limit() {
+    assert_eq!(
+        remember_order(ks(&["/y", "/x"]), &ks(&["/x", "/gone", "/z"])),
+        ks(&["/y", "/x", "/gone", "/z"])
+    );
+    let old: Vec<String> = (0..worktree::MAX_SAVED_ORDER).map(|i| format!("old{i}")).collect();
+    let saved = remember_order(ks(&["/y", "/x"]), &old);
+    assert_eq!(saved.len(), worktree::MAX_SAVED_ORDER);
+    assert_eq!(saved[..3], [ks(&["/y", "/x"]), vec!["old0".to_owned()]].concat());
+    // The ones shown are all kept, past the limit.
+    let many: Vec<String> = (0..worktree::MAX_SAVED_ORDER + 5).map(|i| format!("w{i}")).collect();
+    assert_eq!(remember_order(many.clone(), &old), many);
 }
