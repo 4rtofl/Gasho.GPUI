@@ -24,6 +24,30 @@ pub struct Config {
     pub device: Option<Device>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_text_size: Option<u16>,
+    /// Absent until the settings screen saves a choice: desktop notifications are off, as Web Push is until it is turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<Notify>,
+}
+
+/// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notify {
+    pub enabled: bool,
+    /// `GashoNotification::kind`s: "done", "permission", "idle", "error".
+    pub kinds: Vec<String>,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kinds: crate::notify::DEFAULT_KINDS
+                .iter()
+                .map(|&kind| kind.to_owned())
+                .collect(),
+        }
+    }
 }
 
 /// What `POST /api/pair` gave this device: sent back as the `gasho_device` cookie.
