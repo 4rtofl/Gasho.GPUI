@@ -4,6 +4,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::notify;
 use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, CommandResult, agent_name};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
@@ -31,6 +32,7 @@ enum Section {
     Model,
     Effort,
     Versions,
+    Notify,
 }
 
 impl Section {
@@ -67,6 +69,14 @@ impl Section {
                     "Codex のセッションと、開き直し・フォークには使いません。"
                 ),
             ),
+            Self::Notify => (
+                "bell",
+                "デスクトップ通知",
+                concat!(
+                    "Gasho を見ていないときに、セッションの名前と通知の種類を OS の通知で出します。会話の中身は出しません。",
+                    "Gasho を前面に出して、その通知のセッションを開いているあいだは出しません。この端末だけの設定です。"
+                ),
+            ),
             Self::Versions => (
                 "info",
                 "バージョン",
@@ -89,8 +99,9 @@ struct PendingChange {
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 5],
+    open: [bool; 6],
     text_error: Option<SharedString>,
+    notify_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
@@ -126,22 +137,38 @@ impl Settings {
 }
 
 impl Root {
+    /// Writes what `update` changes into the saved file: the device's token and the other settings stay as they were.
+    fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
+        let path = self.path.as_ref().map_err(Clone::clone)?;
+        let mut saved = config::load(path)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+        update(&mut saved);
+        config::save(path, &saved).map_err(|e| e.to_string())
+    }
+
     fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
         if self.task.is_some() || self.chat_text_size == size {
             return;
         }
         self.chat_text_size = size;
-        let save = || -> Result<(), String> {
-            let path = self.path.as_ref().map_err(Clone::clone)?;
-            let mut saved = config::load(path)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
-            saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size);
-            config::save(path, &saved).map_err(|e| e.to_string())
-        };
-        self.settings.text_error = save()
+        self.settings.text_error = self
+            .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
             .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+        cx.notify();
+    }
+
+    fn set_notify(&mut self, change: impl FnOnce(&mut config::Notify), cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        change(&mut self.notify);
+        let notify = self.notify.clone();
+        self.settings.notify_error = self
+            .save_config(|saved| saved.notify = Some(notify))
+            .err()
+            .map(|e| format!("通知の設定を保存できませんでした。{e}").into());
         cx.notify();
     }
 
@@ -221,7 +248,13 @@ impl Root {
     }
 }
 
-pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn render(
+    live: &Live,
+    size: u16,
+    notify: &config::Notify,
+    settings: &Settings,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let server = live.machines.server.as_ref();
     let machines = &live.machines.list;
     let has_pro = machines
@@ -292,6 +325,15 @@ pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<R
                         })
                         .into_any_element(),
                     || text_size(size, cx).children(error(settings.text_error.as_ref())),
+                    cx,
+                ))
+                .child(accordion(
+                    settings,
+                    Section::Notify,
+                    div()
+                        .child(if notify.enabled { "オン" } else { "オフ" })
+                        .into_any_element(),
+                    || notify_choices(notify, settings, cx),
                     cx,
                 ))
                 .when(server.is_some(), |b| {
@@ -404,6 +446,75 @@ fn accordion(
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
     error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
+}
+
+fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> Div {
+    let toggle = |id: gpui::ElementId, label: &'static str, on: bool| {
+        if on {
+            button(id, label, true)
+        } else {
+            quiet_button(id, label, true)
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .children([(false, "オフ"), (true, "オン")].map(|(enabled, label)| {
+                    toggle(
+                        ("notify-enabled", usize::from(enabled)).into(),
+                        label,
+                        notify.enabled == enabled,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_notify(|n| n.enabled = enabled, cx)))
+                })),
+        )
+        .when(notify.enabled, |b| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+                        let on = notify.kinds.iter().any(|k| k == kind);
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(div().text_sm().child(*label))
+                                    .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
+                            )
+                            .child(
+                                toggle(
+                                    ("notify-kind", index).into(),
+                                    if on { "通知する" } else { "通知しない" },
+                                    on,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_notify(
+                                        |n| {
+                                            if on {
+                                                n.kinds.retain(|k| k != kind);
+                                            } else {
+                                                n.kinds.push((*kind).to_owned());
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                })),
+                            )
+                    })),
+            )
+        })
+        .children(error(settings.notify_error.as_ref()))
 }
 
 fn text_size(size: u16, cx: &Context<Root>) -> Div {
