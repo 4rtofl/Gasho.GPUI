@@ -1012,7 +1012,8 @@ fn catalog_card(
         })
 }
 
-#[cfg(test)]
+// Linux only, as `ui::tests`, whose Root these use.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use serde_json::json;
 
