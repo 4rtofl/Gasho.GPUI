@@ -1,10 +1,10 @@
 //! The line at the bottom of the session screen, as gasho-web's `components/session-footer.tsx` draws it: the
 //! connection, the machine's memory, the session's context and the plan's limits, opening on their details.
 
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo, agent_name};
 use gasho_gpui::usage::{
-    LimitRow, Tone, clamp_percent, footer_rows, latest_reported, limit_rows, memory_amount, memory_percent,
-    memory_tone, now_ms, relative_time, reset_label, short_tokens, tone,
+    LimitRow, Tone, clamp_percent, codex_plan_name, footer_rows, memory_amount, memory_percent, memory_tone, now_ms,
+    relative_time, reset_label, session_limit_rows, short_tokens, tone,
 };
 use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
 
@@ -90,7 +90,7 @@ pub fn render(
         .then(|| live.machines.memory.get(&machine.id))
         .flatten();
     let known = live.machines.usage.get(&machine.id);
-    let rows = limit_rows(known.and_then(|k| k.usage.as_ref()), latest_reported(machine)).unwrap_or_default();
+    let rows = session_limit_rows(machine, session, known.and_then(|k| k.usage.as_ref()));
     let shown = footer_rows(&rows, now);
     let item = |first: bool| {
         div()
@@ -211,7 +211,11 @@ pub fn render(
         }))
         // Nothing read yet, or the first read failed: the details still open, to read again from there.
         .when(
-            session.context.is_none() && shown.is_empty() && machine.connected && machine.can_read_usage,
+            session.agent() == CLAUDE
+                && session.context.is_none()
+                && shown.is_empty()
+                && machine.connected
+                && machine.can_read_usage,
             |b| {
                 let failed = known.is_some_and(|k| k.error.is_some());
                 b.child(
@@ -305,6 +309,7 @@ fn render_details(
     } else {
         None
     };
+    let claude = session.agent() == CLAUDE;
     let section = |first: bool| {
         div()
             .flex()
@@ -340,42 +345,59 @@ fn render_details(
             )))
             .child(small(format!("最後の返答の時点（{}）", relative_time(context.at, now))))
     });
-    let limits_part = section(take_first())
-        .gap_2()
-        .children(rows.iter().map(|row| render_limit(row, now)))
-        .when_some(read_at.filter(|_| !rows.is_empty()), |b, at| {
-            b.child(small(format!("Claude.ai から読んだ値（{}）", relative_time(at, now))))
-        })
-        .children(note.map(|n| small(n.to_owned())))
-        .when_some(problem, |b, problem| {
-            b.child(div().text_xs().text_color(rgb(0xfbbf24)).child(problem))
-        })
-        .when(machine.connected && machine.can_read_usage, |b| {
-            b.child(
-                div().flex().justify_end().child(
-                    div()
-                        .id("usage-reread")
-                        .px(px(10.))
-                        .py_1()
-                        .rounded(px(RADIUS_MD))
-                        .bg(rgba(0xffffff14))
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
-                        .when(reading, |b| b.opacity(0.5))
-                        .when(!reading, |b| {
-                            b.cursor_pointer()
-                                .hover(|b| b.bg(rgba(0xffffff24)))
-                                .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
-                        })
-                        .child(if reading {
-                            "読んでいます…"
-                        } else {
-                            "読み直す"
-                        }),
-                ),
-            )
-        });
+    let codex_part = (!claude && !rows.is_empty()).then(|| {
+        let limits = session.codex_limits.as_ref();
+        let plan = codex_plan_name(limits.and_then(|l| l.plan.as_deref()));
+        section(take_first())
+            .gap_2()
+            .children(rows.iter().map(|row| render_limit(row, now)))
+            .children(limits.map(|l| {
+                small(format!(
+                    "{}{}から受け取った値（{}）",
+                    agent_name(session.agent()),
+                    plan.map_or_else(String::new, |p| format!("（{p} プラン）")),
+                    relative_time(l.at, now)
+                ))
+            }))
+    });
+    let claude_part = claude.then(|| {
+        section(take_first())
+            .gap_2()
+            .children(rows.iter().map(|row| render_limit(row, now)))
+            .when_some(read_at.filter(|_| !rows.is_empty()), |b, at| {
+                b.child(small(format!("Claude.ai から読んだ値（{}）", relative_time(at, now))))
+            })
+            .children(note.map(|n| small(n.to_owned())))
+            .when_some(problem, |b, problem| {
+                b.child(div().text_xs().text_color(rgb(0xfbbf24)).child(problem))
+            })
+            .when(machine.connected && machine.can_read_usage, |b| {
+                b.child(
+                    div().flex().justify_end().child(
+                        div()
+                            .id("usage-reread")
+                            .px(px(10.))
+                            .py_1()
+                            .rounded(px(RADIUS_MD))
+                            .bg(rgba(0xffffff14))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(FOREGROUND))
+                            .when(reading, |b| b.opacity(0.5))
+                            .when(!reading, |b| {
+                                b.cursor_pointer()
+                                    .hover(|b| b.bg(rgba(0xffffff24)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
+                            })
+                            .child(if reading {
+                                "読んでいます…"
+                            } else {
+                                "読み直す"
+                            }),
+                    ),
+                )
+            })
+    });
     deferred(
         div()
             .id("usage-details")
@@ -398,7 +420,8 @@ fn render_details(
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .children(memory_part)
             .children(context_part)
-            .child(limits_part),
+            .children(claude_part)
+            .children(codex_part),
     )
     .with_priority(1)
 }

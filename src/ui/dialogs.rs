@@ -1188,10 +1188,10 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     menu_item("menu-session-rename", "pencil", "名前を変更…", ok, false)
                         .when(ok, |b| b.on_click(target(SessionAction::Rename))),
                 )
-                .child(
+                .children(m.can_do(s.agent(), "fork").then(|| {
                     menu_item("menu-session-fork", "git-fork", "フォーク…", ok && m.can_launch, false)
-                        .when(ok && m.can_launch, |b| b.on_click(target(SessionAction::Fork))),
-                )
+                        .when(ok && m.can_launch, |b| b.on_click(target(SessionAction::Fork)))
+                }))
                 .child(separator())
                 .child(
                     menu_item("menu-session-remove", "trash-2", "削除…", ok, true)

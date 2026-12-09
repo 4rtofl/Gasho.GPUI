@@ -3,7 +3,7 @@
 //! right end; then the header, which can be hidden.
 
 use gasho_gpui::hub;
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
+use gasho_gpui::state::{CLAUDE, CODEX, MachineInfo, SessionInfo, SessionStatus, agent_name, agent_of, display_name};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::shown_status;
 use gpui::{
@@ -205,6 +205,7 @@ fn tab_bar(
 ) -> gpui::Div {
     let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    let marks = live.machines.shows_agents();
     div()
         .flex_none()
         .h(px(37.))
@@ -233,7 +234,7 @@ fn tab_bar(
                                 }),
                         )
                         .when(popover == Some(Popover::History), |b| {
-                            b.child(render_history(history, cx))
+                            b.child(render_history(history, marks, cx))
                         }),
                 )
                 .children(sessions)
@@ -339,7 +340,28 @@ fn render_tab(
 }
 
 /// The worktree's past conversations, under the history button.
-fn render_history(history: &History, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The mark of the agent that runs a session or kept a conversation: its name in its color.
+pub(super) fn agent_mark(agent: &str) -> Option<gpui::Div> {
+    let color = match agent {
+        CLAUDE => 0xd97757,
+        CODEX => 0x7a9dff,
+        _ => return None,
+    };
+    Some(
+        div()
+            .flex_none()
+            .px_1()
+            .rounded(px(RADIUS_SM))
+            .bg(rgba((color << 8) | 0x26))
+            .text_size(px(10.))
+            .line_height(px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(color))
+            .child(agent_name(agent).to_owned()),
+    )
+}
+
+fn render_history(history: &History, marks: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let resuming = history.resuming.is_some();
     let body = if history.reading.is_some() {
         div()
@@ -372,8 +394,16 @@ fn render_history(history: &History, cx: &Context<Root>) -> impl IntoElement + u
                     })
                     .child(
                         div()
-                            .truncate()
-                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(marks.then(|| agent_mark(agent_of(c.agent.as_deref()))).flatten())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
+                            ),
                     )
                     .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(format!(
                         "{} · {}",
@@ -508,7 +538,7 @@ pub fn render_header(
                             .items_center()
                             .gap_1()
                             .when(session.managed && !detail.editing_name && !detail.confirm_remove, |b| {
-                                b.child(render_actions(machine, detail, cx))
+                                b.child(render_actions(machine, session, detail, cx))
                             })
                             .child(status_badge(machine, session)),
                     )
@@ -566,8 +596,14 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
 }
 
 /// Renaming, forking and removing a session started from Gasho.
-fn render_actions(machine: &MachineInfo, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_actions(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let online = machine.connected;
+    let can_fork = machine.can_do(session.agent(), "fork");
     let forking = detail.forking.is_some();
     div()
         .flex()
@@ -576,13 +612,13 @@ fn render_actions(machine: &MachineInfo, detail: &Detail, cx: &Context<Root>) ->
             icon_button("header-rename", "pencil", 28., 14.)
                 .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx))),
         )
-        .child(
+        .children(can_fork.then(|| {
             icon_button("header-fork", "git-fork", 28., 14.)
                 .when(!online || forking, |b| b.opacity(0.4))
                 .when(online && !forking, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.fork(cx)))
-                }),
-        )
+                })
+        }))
         .child(
             icon_button("header-remove", "trash-2", 28., 14.)
                 .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),

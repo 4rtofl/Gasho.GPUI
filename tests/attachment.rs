@@ -391,6 +391,31 @@ fn allows_attachments_checks_machine_feature_and_session_agent() {
     assert!(!allows_attachments(&machine_without_files, &claude));
     assert!(allows_attachments(&legacy_machine, &claude));
     assert!(!allows_attachments(&legacy_machine, &codex));
+
+    // A gasho-daemon that lists what Codex can do decides for it.
+    let codex_with_files: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m4",
+        "name": "m4",
+        "connected": true,
+        "features": ["files"],
+        "agents": {
+            "claude": {"status": "available", "operations": ["files"]},
+            "codex": {"status": "available", "canLaunch": true, "operations": ["files", "fork"]}
+        },
+        "sessions": []
+    }))
+    .unwrap();
+    assert!(allows_attachments(&codex_with_files, &codex));
+    let codex_without_files: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m5",
+        "name": "m5",
+        "connected": true,
+        "features": ["files"],
+        "agents": {"codex": {"status": "available", "canLaunch": true, "operations": ["fork"]}},
+        "sessions": []
+    }))
+    .unwrap();
+    assert!(!allows_attachments(&codex_without_files, &codex));
 }
 
 #[test]
