@@ -4686,31 +4686,80 @@ mod tests {
                 assert_eq!(d.sessions.len(), 1);
                 assert_eq!(d.sessions[0].session_id, "ext-2");
 
-                // Retrying via confirm_end_outside preserves prior ended_so_far and warnings.
-                root.confirm_end_outside(cx);
-                let Screen::Connected(live) = &root.screen else {
-                    panic!("expected connected screen");
-                };
-                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
-                    panic!("dialog must stay open after offline retry");
-                };
-                assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
-                assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
-
-                // Simulate retry completing batch 2: combined count (2) and combined warnings are reported.
-                if let Screen::Connected(live) = &mut root.screen
-                    && let Some(dialogs::Dialog::EndOutside(d)) = &mut live.dialog
-                {
-                    d.busy = Some("req-b2".into());
-                    d.error = None;
+                // Attach a live loopback WebSocket so retrying via confirm_end_outside exercises the real Ok(request_id)
+                // send branch and preserves prior ended_so_far and warnings.
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (sent_tx, sent_rx) = std::sync::mpsc::channel::<String>();
+                let server = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut sock = tungstenite::accept(stream).unwrap();
+                    if let Ok(tungstenite::Message::Text(text)) = sock.read() {
+                        let _ = sent_tx.send(text.to_string());
+                    }
+                    let _ = sock.close(None);
+                });
+                let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+                let ws_client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &config::Device {
+                        device_id: "dev".into(),
+                        token: "tok".into(),
+                        name: "test".into(),
+                    },
+                    ws::Options {
+                        poll: std::time::Duration::from_millis(10),
+                        ..ws::Options::default()
+                    },
+                    move |ev| {
+                        let _ = ev_tx.send(ev);
+                    },
+                )
+                .unwrap();
+                loop {
+                    match ev_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+                        ws::Event::Connected => break,
+                        ws::Event::Connecting => continue,
+                        other => panic!("unexpected ws event before connected: {other:?}"),
+                    }
                 }
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.ws = Some((ws_client, cx.spawn(async |_, _| {})));
+                }
+
+                root.confirm_end_outside(cx);
+                let retry_req_id = {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                        panic!("dialog must remain open while retry request is in flight");
+                    };
+                    assert!(d.error.is_none());
+                    assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                    assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                };
+                let wire: serde_json::Value =
+                    serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();
+                assert_eq!(wire["type"], "session.end");
+                assert_eq!(wire["requestId"], retry_req_id);
+                assert_eq!(wire["sessionIds"], serde_json::json!(["ext-2"]));
+
+                // Completing the retry request reports combined count (2) and combined warnings.
                 let res_b2: CommandResult = serde_json::from_value(serde_json::json!({
                     "ok": true,
                     "ended": ["ext-2"],
                     "warning": "warn-2"
                 }))
                 .unwrap();
-                root.dialog_result("req-b2", &res_b2, cx);
+                root.dialog_result(&retry_req_id, &res_b2, cx);
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.stop();
+                }
+                server.join().unwrap();
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
