@@ -4585,6 +4585,140 @@ mod tests {
                     root.outside_notices.get(&key_repo2).map(|s| s.as_ref()),
                     Some(outside::end_notice(101, None).as_str())
                 );
+
+                // Follow-up batch failure: viewing an ended session from batch 1 must navigate away immediately (not
+                // stay stranded on the ended session), and retrying the remaining batch must preserve prior ended count
+                // and warnings in the final notice.
+                let key_repo3 = worktree::key("m1", "/repo3");
+                let machine3: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-keep",
+                            "cwd": "/repo3",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 50.0
+                        },
+                        {
+                            "sessionId": "ext-1",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1001,
+                            "lastActivityAt": 300.0
+                        },
+                        {
+                            "sessionId": "ext-2",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1002,
+                            "lastActivityAt": 200.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine3];
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-1".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo3".into(),
+                        worktree_key: key_repo3.clone(),
+                        sessions: vec![
+                            dialogs::OutsideRow {
+                                session_id: "ext-1".into(),
+                                pid: Some(1001),
+                                name: "ext-1".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                            dialogs::OutsideRow {
+                                session_id: "ext-2".into(),
+                                pid: Some(1002),
+                                name: "ext-2".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                        ],
+                        busy: Some("req-b1".into()),
+                        pending: vec!["ext-2".into()],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                // Batch 1 ends ext-1 (with warning), then batch 2 send fails (ws is None in test).
+                let res_b1: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-1"],
+                    "warning": "warn-1"
+                }))
+                .unwrap();
+                root.dialog_result("req-b1", &res_b1, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                // Immediately switched off ended ext-1 to non-pending managed-keep despite batch 2 error.
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-keep".into(),
+                    }
+                );
+                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                    panic!("dialog must stay open showing batch-2 send error");
+                };
+                assert!(d.error.is_some());
+                assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                assert_eq!(d.sessions.len(), 1);
+                assert_eq!(d.sessions[0].session_id, "ext-2");
+
+                // Retrying via confirm_end_outside preserves prior ended_so_far and warnings.
+                root.confirm_end_outside(cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                    panic!("dialog must stay open after offline retry");
+                };
+                assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+
+                // Simulate retry completing batch 2: combined count (2) and combined warnings are reported.
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some(dialogs::Dialog::EndOutside(d)) = &mut live.dialog
+                {
+                    d.busy = Some("req-b2".into());
+                    d.error = None;
+                }
+                let res_b2: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-2"],
+                    "warning": "warn-2"
+                }))
+                .unwrap();
+                root.dialog_result("req-b2", &res_b2, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    root.outside_notices.get(&key_repo3).map(|s| s.as_ref()),
+                    Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
+                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });

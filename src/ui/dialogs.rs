@@ -1678,7 +1678,64 @@ impl Root {
         self.open_dialog(Dialog::EndOutside(dialog), cx);
     }
 
-    fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
+    /// Leaves the currently viewed session if it was just ended, opening a remaining session in the same worktree
+    /// (preferring one not still queued for ending in follow-up batches), or falling back to `Route::Worktree`.
+    fn leave_ended_session(
+        &mut self,
+        machine: &str,
+        worktree_path: &str,
+        worktree_key: &str,
+        ended: &[String],
+        pending: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if ended.is_empty() {
+            return;
+        }
+        let next_entry = {
+            let Some(live) = self.live_mut() else {
+                return;
+            };
+            let viewing_ended = matches!(
+                &live.route,
+                Route::Session { machine: m, session_id }
+                    if m == machine && ended.contains(session_id)
+            );
+            if !viewing_ended {
+                return;
+            }
+            worktree::worktrees(&live.machines.list)
+                .into_iter()
+                .find(|e| e.key == worktree_key)
+        };
+        let next_session = next_entry.and_then(|mut entry| {
+            let non_pending: Vec<_> = entry
+                .sessions
+                .iter()
+                .filter(|s| !pending.contains(&s.session_id))
+                .cloned()
+                .collect();
+            if !non_pending.is_empty() {
+                entry.sessions = non_pending;
+            }
+            entry
+                .session_to_open(self.last_opened.get(worktree_key).map(String::as_str))
+                .map(str::to_owned)
+        });
+        let route = match next_session {
+            Some(session_id) => Route::Session {
+                machine: machine.to_owned(),
+                session_id,
+            },
+            None => Route::Worktree {
+                machine: machine.to_owned(),
+                path: worktree_path.to_owned(),
+            },
+        };
+        self.go(route, cx);
+    }
+
+    pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
         let now = now_ms();
         let (machine_id, worktree_path, confirmed) = {
             let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
@@ -1720,9 +1777,26 @@ impl Root {
                         .zip(&confirmed)
                         .all(|(f, (id, pid, working))| f.session_id == *id && f.pid == *pid && f.working == *working);
                 if fresh.is_empty() {
-                    if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                        d.sessions = fresh;
-                        d.error = Some("終了できる外部セッションはもうありません。".into());
+                    let prior = self.live_mut().and_then(|l| match l.dialog.as_mut() {
+                        Some(Dialog::EndOutside(d)) if !d.ended_so_far.is_empty() => {
+                            let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
+                            Some((
+                                d.worktree_key.clone(),
+                                outside::end_notice(d.ended_so_far.len(), warning.as_deref()),
+                            ))
+                        }
+                        Some(Dialog::EndOutside(d)) => {
+                            d.sessions = fresh;
+                            d.error = Some("終了できる外部セッションはもうありません。".into());
+                            None
+                        }
+                        _ => None,
+                    });
+                    if let Some((worktree_key, notice)) = prior {
+                        if let Some(live) = self.live_mut() {
+                            live.dialog = None;
+                        }
+                        self.outside_notices.insert(worktree_key, notice.into());
                     }
                     cx.notify();
                     return;
@@ -1752,8 +1826,6 @@ impl Root {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
                     d.pending = pending;
-                    d.ended_so_far.clear();
-                    d.warnings.clear();
                     d.error = None;
                 }
                 Err(e) => {
@@ -1910,17 +1982,28 @@ impl Root {
                 }
                 let ended_this_batch = result.ended.clone();
                 let machine = d.machine.clone();
+                let worktree_path = d.worktree_path.clone();
+                let worktree_key = d.worktree_key.clone();
                 if result.ok {
                     if let Some(warning) = result.warning.as_deref().filter(|w| !w.is_empty()) {
                         d.warnings.push(warning.to_owned());
                     }
                     if !d.pending.is_empty() {
                         let next_batch = take_end_batch(&mut d.pending);
+                        let still_pending: Vec<String> = next_batch.iter().chain(&d.pending).cloned().collect();
                         if !ended_this_batch.is_empty()
                             && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
                         {
                             m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
                         }
+                        self.leave_ended_session(
+                            &machine,
+                            &worktree_path,
+                            &worktree_key,
+                            &ended_this_batch,
+                            &still_pending,
+                            cx,
+                        );
                         let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
                             request_id,
                             machine,
@@ -1936,44 +2019,15 @@ impl Root {
                             }
                         }
                     } else {
-                        let worktree_path = d.worktree_path.clone();
-                        let worktree_key = d.worktree_key.clone();
                         let ended_all = std::mem::take(&mut d.ended_so_far);
                         let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
                         let notice = outside::end_notice(ended_all.len(), warning.as_deref());
-                        let viewing_ended = matches!(
-                            &live.route,
-                            Route::Session { machine: m, session_id }
-                                if *m == machine && ended_all.contains(session_id)
-                        );
                         if let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine) {
                             m.sessions.retain(|s| !ended_all.contains(&s.session_id));
                         }
-                        let next_entry = viewing_ended.then(|| {
-                            worktree::worktrees(&live.machines.list)
-                                .into_iter()
-                                .find(|e| e.key == worktree_key)
-                        });
                         live.dialog = None;
                         self.outside_notices.insert(worktree_key.clone(), notice.into());
-                        if let Some(entry_opt) = next_entry {
-                            let route = entry_opt
-                                .and_then(|e| {
-                                    e.session_to_open(self.last_opened.get(&worktree_key).map(String::as_str))
-                                        .map(str::to_owned)
-                                })
-                                .map_or_else(
-                                    || Route::Worktree {
-                                        machine: machine.clone(),
-                                        path: worktree_path,
-                                    },
-                                    |session_id| Route::Session {
-                                        machine: machine.clone(),
-                                        session_id,
-                                    },
-                                );
-                            self.go(route, cx);
-                        }
+                        self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_all, &[], cx);
                     }
                 } else {
                     d.pending.clear();
@@ -1983,6 +2037,7 @@ impl Root {
                     {
                         m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
                     }
+                    self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_this_batch, &[], cx);
                 }
             }
         }
