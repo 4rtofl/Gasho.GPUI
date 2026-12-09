@@ -1,5 +1,7 @@
-//! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token.
+//! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token, and how the
+//! sidebar was left.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -27,6 +29,9 @@ pub struct Config {
     /// Absent until the settings screen saves a choice: desktop notifications are off, as Web Push is until it is turned on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<Notify>,
+    /// Kept through a logout, as the URL and the text size are: they are this machine's, not the device's.
+    #[serde(default, skip_serializing_if = "Sidebar::is_default")]
+    pub sidebar: Sidebar,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
@@ -47,6 +52,31 @@ impl Default for Notify {
                 .map(|&kind| kind.to_owned())
                 .collect(),
         }
+    }
+}
+
+/// How the sidebar was left, read back when the app opens. A file without it (or without some of it) opens as the app
+/// does when new.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sidebar {
+    /// Folded to its icons.
+    pub collapsed: bool,
+    /// Its width in px when dragged off its own; `None` for its own.
+    pub width: Option<u16>,
+    /// The repositories the list is narrowed to.
+    pub repos: Vec<String>,
+    /// The worktrees' keys in the order they were dragged into.
+    pub order: Vec<String>,
+    /// The worktrees whose nested worktrees are folded, by key.
+    pub folded: Vec<String>,
+    /// The session each worktree had open last, by the worktree's key.
+    pub last_opened: BTreeMap<String, String>,
+}
+
+impl Sidebar {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 

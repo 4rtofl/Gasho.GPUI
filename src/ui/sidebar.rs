@@ -3,7 +3,8 @@
 
 use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    rgb, rgba,
 };
 
 use super::dialogs::Menu;
@@ -23,6 +24,33 @@ pub const COLLAPSED: f32 = 56.;
 const ROW_TEXT: u32 = 0xa3a3a3;
 /// neutral-900: the ground of a row under the mouse.
 const ROW_HOVER: u32 = 0x171717;
+
+/// What a dragged row of the list carries: dropped on a sibling, it takes that one's place.
+#[derive(Clone)]
+struct DraggedWorktree {
+    key: String,
+    /// The key of the worktree it is nested under, if any: it goes among its siblings only.
+    parent: Option<String>,
+    title: SharedString,
+}
+
+/// What follows the pointer while a row is dragged.
+struct DragGhost(SharedString);
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(rgb(SIDEBAR_BORDER))
+            .bg(rgb(SECONDARY))
+            .text_sm()
+            .text_color(rgb(FOREGROUND))
+            .child(self.0.clone())
+    }
+}
 
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
@@ -167,6 +195,7 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                 render_row(
                     entry,
                     row,
+                    row.under.map(|i| list.entries[i].key.clone()),
                     list.open == Some(entry.key.as_str()),
                     collapsed,
                     several,
@@ -303,6 +332,7 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
 fn render_row(
     entry: &WorktreeEntry,
     row: &Row,
+    parent: Option<String>,
     open: bool,
     collapsed: bool,
     several: bool,
@@ -323,8 +353,27 @@ fn render_row(
     let key = entry.key.clone();
     let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
+    let dragged = DraggedWorktree {
+        key: entry.key.clone(),
+        parent: parent.clone(),
+        title: entry.title().to_owned().into(),
+    };
+    let (target, over) = (entry.key.clone(), (entry.key.clone(), parent));
     let button = nav_row(id, open, collapsed)
         .py_1()
+        .on_drag(dragged, |dragged, _, _, cx| {
+            cx.new(|_| DragGhost(dragged.title.clone()))
+        })
+        .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
+            if dragged.key != over.0 && dragged.parent == over.1 {
+                style.bg(rgb(SECONDARY))
+            } else {
+                style
+            }
+        })
+        .on_drop::<DraggedWorktree>(
+            cx.listener(move |this, dragged: &DraggedWorktree, _, cx| this.move_worktree_to(&dragged.key, &target, cx)),
+        )
         .child(slot(dot(status_color(entry.status()))))
         .when(!collapsed, |b| {
             b.child(

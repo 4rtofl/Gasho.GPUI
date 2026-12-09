@@ -117,6 +117,8 @@ pub struct SidebarState {
     repos: HashSet<String>,
     /// The worktrees whose nested worktrees are folded, by key.
     folded: HashSet<String>,
+    /// The keys of the worktrees in the order they were dragged into; empty until one is.
+    order: Vec<String>,
 }
 
 /// What a row of the command palette does.
@@ -1017,7 +1019,10 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
-        let server = saved.map_or_else(|| DEFAULT_SERVER.into(), |c| c.server);
+        let (server, kept) = saved.map_or_else(
+            || (DEFAULT_SERVER.into(), config::Sidebar::default()),
+            |c| (c.server, c.sidebar),
+        );
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
@@ -1048,19 +1053,22 @@ impl Root {
             inputs,
             focus: cx.focus_handle(),
             sidebar: SidebarState {
-                collapsed: false,
-                width: sidebar::WIDTH,
+                collapsed: kept.collapsed,
+                width: kept.width.map_or(sidebar::WIDTH, |w| {
+                    f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
+                }),
                 resizing: false,
                 filter_open: false,
-                repos: HashSet::new(),
-                folded: HashSet::new(),
+                repos: kept.repos.into_iter().collect(),
+                folded: kept.folded.into_iter().collect(),
+                order: kept.order,
             },
             palette: None,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
             show_server: false,
-            last_opened: HashMap::new(),
+            last_opened: kept.last_opened.into_iter().collect(),
             message: None,
             task: None,
             next_request: 0,
@@ -1691,10 +1699,13 @@ impl Root {
             return;
         }
         let awaiting = live.machines.session(machine, session_id).is_none();
+        let mut remembered = false;
         if let Some((_, session)) = live.machines.session(machine, session_id) {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-            self.last_opened
+            let before = self
+                .last_opened
                 .insert(worktree::key(machine, path), session_id.to_owned());
+            remembered = before.as_deref() != Some(session_id);
         }
         live.route = Route::Session {
             machine: machine.to_owned(),
@@ -1728,6 +1739,9 @@ impl Root {
         self.set_value(INPUT, &draft_text, cx);
         self.set_value(RENAME, "", cx);
         self.sync_forms(cx);
+        if remembered {
+            self.keep_sidebar();
+        }
         cx.notify();
     }
 
@@ -2904,10 +2918,81 @@ impl Root {
 impl Root {
     /// The worktrees of the sidebar, narrowed to the repositories picked, and their rows as they show.
     fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
-        let entries = worktree::narrow(worktree::worktrees(&live.machines.list), &self.sidebar.repos);
+        let entries = worktree::narrow(self.arranged(live), &self.sidebar.repos);
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    /// The worktrees of all working servers, in the order dragged into where there is one.
+    fn arranged(&self, live: &Live) -> Vec<WorktreeEntry> {
+        worktree::arrange(worktree::worktrees(&live.machines.list), &self.sidebar.order)
+    }
+
+    /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
+    fn move_worktree_to(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let all = self.arranged(live);
+        let shown = worktree::narrow(all.clone(), &self.sidebar.repos);
+        let all: Vec<String> = all.into_iter().map(|e| e.key).collect();
+        let Some(order) = worktree::move_among(&all, &worktree::siblings(&shown, from), from, to) else {
+            return;
+        };
+        self.sidebar.order = worktree::remember_order(order, &self.sidebar.order);
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    /// Moves the open worktree one place up (-1) or down (1) among its siblings, as the sidebar shows them.
+    fn shift_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (entries, _) = self.sidebar_list(live);
+        let Some(open) = open_worktree_key(live, &entries) else {
+            return;
+        };
+        let siblings = worktree::siblings(&entries, &open);
+        let at = siblings.iter().position(|k| *k == open);
+        if let Some(to) = at
+            .and_then(|at| at.checked_add_signed(step))
+            .and_then(|i| siblings.get(i))
+        {
+            self.move_worktree_to(&open, &to.clone(), cx);
+        }
+    }
+
+    /// Keeps how the sidebar was left, so that the app opens it the same next time.
+    fn keep_sidebar(&mut self) {
+        let sorted = |set: &HashSet<String>| {
+            let mut keys: Vec<String> = set.iter().cloned().collect();
+            keys.sort();
+            keys
+        };
+        let sidebar = config::Sidebar {
+            collapsed: self.sidebar.collapsed,
+            width: (self.sidebar.width != sidebar::WIDTH).then_some(self.sidebar.width.round() as u16),
+            repos: sorted(&self.sidebar.repos),
+            order: self.sidebar.order.clone(),
+            folded: sorted(&self.sidebar.folded),
+            last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        };
+        let save = || -> Result<(), String> {
+            let path = self.path.as_ref().map_err(Clone::clone)?;
+            let mut saved = config::load(path)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            if saved.sidebar == sidebar {
+                return Ok(());
+            }
+            saved.sidebar = sidebar;
+            config::save(path, &saved).map_err(|e| e.to_string())
+        };
+        if let Err(e) = save() {
+            self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+        }
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -2993,6 +3078,7 @@ impl Root {
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.collapsed = !self.sidebar.collapsed;
         self.sidebar.filter_open = false;
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -3011,6 +3097,7 @@ impl Root {
                 }
             }
         }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -3018,6 +3105,7 @@ impl Root {
         if !self.sidebar.folded.remove(key) {
             self.sidebar.folded.insert(key.to_owned());
         }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -3026,6 +3114,7 @@ impl Root {
         if clicks >= 2 {
             self.sidebar.width = sidebar::WIDTH;
             self.sidebar.resizing = false;
+            self.keep_sidebar();
         } else {
             self.sidebar.resizing = true;
         }
@@ -3050,6 +3139,7 @@ impl Root {
 
     fn stop_resize(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.sidebar.resizing) {
+            self.keep_sidebar();
             cx.notify();
         }
     }
@@ -3140,6 +3230,7 @@ impl Root {
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
+            "up" | "down" if m.secondary() && m.alt && m.shift => self.shift_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
@@ -4486,6 +4577,7 @@ mod tests {
                 filter_open: false,
                 repos: HashSet::new(),
                 folded: HashSet::new(),
+                order: vec![],
             },
             palette: None,
             palette_query: String::new(),
