@@ -16,6 +16,7 @@ mod input;
 mod launcher;
 mod pages;
 mod palette;
+mod plugins;
 mod session_tabs;
 mod settings;
 mod sidebar;
@@ -99,6 +100,7 @@ pub enum Route {
         path: String,
     },
     Devices,
+    Plugins,
     Settings,
 }
 
@@ -1001,6 +1003,7 @@ pub struct Root {
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
+    plugins: plugins::Plugins,
     settings: settings::Settings,
     chat_text_size: u16,
     notify: config::Notify,
@@ -1089,6 +1092,7 @@ impl Root {
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
+            plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
             chat_text_size,
             notify,
@@ -1259,6 +1263,7 @@ impl Root {
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
+                this.plugins_reset(cx);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1271,6 +1276,7 @@ impl Root {
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
+        self.plugins_reset(cx);
         self.settings = settings::Settings::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
@@ -1342,6 +1348,10 @@ impl Root {
                     features: FEATURES.to_vec(),
                 })
                 .ok();
+                // As gasho-web: connecting again with the plugins screen open reads a catalog older than 10 minutes.
+                if live.route == Route::Plugins {
+                    live.send(&ClientToHub::PluginCatalogGet { refresh: false }).ok();
+                }
                 live.watching.forget();
                 live.sync_watch();
                 self.clear_inflight_inputs();
@@ -1353,6 +1363,7 @@ impl Root {
                 self.clear_inflight_inputs();
                 self.panel_connection_lost(cx);
                 self.devices.connection_lost();
+                self.plugins.connection_lost();
                 self.settings.connection_lost();
             }
             ws::Event::Message(message) => {
@@ -1393,7 +1404,8 @@ impl Root {
                 }
                 let answered = match &message {
                     HubToClient::CommandResult { request_id, result, .. }
-                    | HubToClient::ServerResult { request_id, result } => Some((request_id.clone(), result.clone())),
+                    | HubToClient::ServerResult { request_id, result }
+                    | HubToClient::PluginResult { request_id, result } => Some((request_id.clone(), result.clone())),
                     _ => None,
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
@@ -1488,6 +1500,7 @@ impl Root {
                     self.dialog_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
+                    self.plugins_result(&request_id, &result, cx);
                     self.settings.result(&request_id, &result);
                     self.worktree_history_result(&request_id, &result, cx);
                 }
@@ -1512,6 +1525,7 @@ impl Root {
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
+                self.plugins_reset(cx);
                 self.screen = Screen::Pair;
             }
         }
@@ -2802,6 +2816,7 @@ impl Render for Root {
                 pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
+            (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
             (Route::Settings, _) => {
                 settings::render(live, self.chat_text_size, &self.notify, &self.settings, cx).into_any_element()
             }
@@ -2875,7 +2890,7 @@ fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(worktree::key(machine, path))
         }
-        Route::Home | Route::Devices | Route::Settings => None,
+        Route::Home | Route::Devices | Route::Plugins | Route::Settings => None,
     }
     .filter(|key| entries.iter().any(|e| e.key == *key))
 }
@@ -3009,8 +3024,12 @@ impl Root {
             self.popover = None;
             self.dismissed = None;
         }
-        if matches!(live.route, Route::Devices) {
+        let (devices, plugins) = (live.route == Route::Devices, live.route == Route::Plugins);
+        if devices {
             self.devices_reload(cx);
+        }
+        if plugins {
+            self.request_catalog(false, cx);
         }
         cx.notify();
     }
@@ -3167,6 +3186,12 @@ impl Root {
             .chain(
                 (unobscured && self.devices_open())
                     .then(|| self.devices.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                (unobscured && self.plugins_open())
+                    .then(|| self.plugins.inputs())
                     .into_iter()
                     .flatten(),
             )
@@ -3399,6 +3424,13 @@ impl Root {
                 String::new(),
                 "key-round",
                 Command::Go(Route::Devices),
+            ),
+            entry(
+                "ページ",
+                "プラグイン",
+                String::new(),
+                "puzzle",
+                Command::Go(Route::Plugins),
             ),
             entry(
                 "ページ",
@@ -4485,7 +4517,7 @@ fn default_download_dir() -> PathBuf {
 mod tests {
     use super::*;
 
-    fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
+    pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
         let inputs = [
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
@@ -4576,6 +4608,7 @@ mod tests {
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
+            plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),

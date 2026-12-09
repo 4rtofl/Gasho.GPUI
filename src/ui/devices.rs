@@ -555,11 +555,11 @@ pub(super) fn render(
         )
 }
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center()
 }
 
-fn card() -> Div {
+pub(super) fn card() -> Div {
     div()
         .flex()
         .flex_col()
@@ -580,7 +580,7 @@ fn title(name: &'static str, label: &'static str) -> Div {
         .child(div().flex_1().min_w_0().child(label))
 }
 
-fn note(text: impl Into<SharedString>) -> Div {
+pub(super) fn note(text: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
         .line_height(px(16.))
@@ -588,7 +588,7 @@ fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn small_button(
+pub(super) fn small_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     glyph: Option<&'static str>,

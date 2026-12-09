@@ -16,6 +16,7 @@ pub mod notify;
 pub mod outside;
 pub mod palette;
 pub mod pending;
+pub mod plugin;
 pub mod prompt_history;
 pub mod question;
 pub mod session;

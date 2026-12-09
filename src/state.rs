@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::plugin::{PluginCatalog, PluginInfo};
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -270,6 +273,38 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// Reads the catalog of plugins again if it is older than 10 minutes, or at once with `refresh`: answered with
+    /// `plugin.catalog`, to every screen.
+    #[serde(rename = "plugin.catalog.get")]
+    PluginCatalogGet {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
+    /// The plugin commands are answered with `plugin.result`.
+    #[serde(rename = "plugin.enable", rename_all = "camelCase")]
+    PluginEnable {
+        request_id: String,
+        plugin: String,
+        enabled: bool,
+    },
+    /// A plugin's setting that gasho-hub keeps (its scope is "server"); `value` is absent to go back to the default.
+    #[serde(rename = "plugin.setting", rename_all = "camelCase")]
+    PluginSetting {
+        request_id: String,
+        plugin: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+    },
+    /// Adds a plugin of the catalog and enables it.
+    #[serde(rename = "plugin.install", rename_all = "camelCase")]
+    PluginInstall { request_id: String, plugin: String },
+    /// Replaces an installed plugin with the catalog's newer version.
+    #[serde(rename = "plugin.update", rename_all = "camelCase")]
+    PluginUpdate { request_id: String, plugin: String },
+    /// Removes a plugin's files (only the link, for one being developed) and the settings gasho-hub keeps for it.
+    #[serde(rename = "plugin.remove", rename_all = "camelCase")]
+    PluginRemove { request_id: String, plugin: String },
 }
 
 /// A conversation named in `transcript.watch`.
@@ -372,6 +407,12 @@ pub enum HubToClient {
         server: Option<Box<ServerInfo>>,
         #[serde(default)]
         latest: Option<Box<LatestVersions>>,
+        /// The installed plugins (absent from a gasho-hub without plugins).
+        #[serde(default, deserialize_with = "null_as_default")]
+        plugins: Vec<PluginInfo>,
+        /// The catalog of plugins that can be added, as last read.
+        #[serde(default)]
+        catalog: Option<Box<PluginCatalog>>,
     },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
@@ -465,6 +506,18 @@ pub enum HubToClient {
     /// The answer to the commands gasho-hub carries out itself.
     #[serde(rename = "server.result", rename_all = "camelCase")]
     ServerResult { request_id: String, result: CommandResult },
+    /// The installed plugins, whenever one of them changes (files, state, settings, its daemon parts).
+    #[serde(rename = "plugins")]
+    Plugins {
+        #[serde(default, deserialize_with = "null_as_default")]
+        plugins: Vec<PluginInfo>,
+    },
+    /// The catalog of plugins, whenever it was read again or is being read.
+    #[serde(rename = "plugin.catalog")]
+    PluginCatalog { catalog: PluginCatalog },
+    /// The answer to the plugin commands.
+    #[serde(rename = "plugin.result", rename_all = "camelCase")]
+    PluginResult { request_id: String, result: CommandResult },
     #[serde(other)]
     Unrecognized,
 }
@@ -1219,7 +1272,7 @@ where
 }
 
 /// `null` read as the type's default, as an absent field is.
-fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -1444,6 +1497,10 @@ pub struct Machines {
     pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
     /// Whether a working server has told its days.
     pub token_days_reported: bool,
+    /// The plugins installed on gasho-hub.
+    pub plugins: Vec<PluginInfo>,
+    /// The catalog of plugins, as gasho-hub last read it.
+    pub catalog: Option<PluginCatalog>,
 }
 
 /// The most operations kept, as gasho-web keeps them.
@@ -1469,6 +1526,8 @@ impl Machines {
                 server,
                 latest,
                 sent_at,
+                plugins,
+                catalog,
                 ..
             } => {
                 self.list.clear();
@@ -1481,6 +1540,8 @@ impl Machines {
                 self.usage = usage.clone();
                 self.server = server.as_deref().cloned();
                 self.latest = latest.as_deref().cloned();
+                self.plugins = plugins.clone();
+                self.catalog = catalog.as_deref().cloned();
                 // An older gasho-hub tells its operations among the events.
                 let operations = if operations.is_empty() {
                     events.iter().filter(|e| is_operation(e)).cloned().collect()
@@ -1534,6 +1595,8 @@ impl Machines {
             }
             HubToClient::Server { server } => self.server = Some(server.clone()),
             HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
+            HubToClient::Plugins { plugins } => self.plugins = plugins.clone(),
+            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog.clone()),
             HubToClient::Event { event } => {
                 if is_operation(event) {
                     self.operations.push(event.clone());
@@ -1572,6 +1635,7 @@ impl Machines {
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
+            | HubToClient::PluginResult { .. }
             | HubToClient::Unrecognized => {}
         }
     }
