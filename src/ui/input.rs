@@ -45,12 +45,20 @@ pub enum Nav {
     Close,
 }
 
+#[cfg(all(test, target_os = "linux"))]
+type TestShaper = Box<dyn Fn(&str) -> Layout>;
+
 pub struct TextInput {
     focus: FocusHandle,
     buffer: TextBuffer,
     placeholder: SharedString,
     /// The text as last painted, to find a place in it by the mouse or for the IME.
     layout: Option<Layout>,
+    /// Font and bounds from the most recent paint, used to re-shape on demand if a key/IME/pointer event arrives
+    /// after text changed and invalidated `layout` before the next paint.
+    last_paint: Option<PaintMetrics>,
+    #[cfg(all(test, target_os = "linux"))]
+    test_shaper: Option<TestShaper>,
     /// Visual row chosen by vertical movement or pointer click, breaking ties at soft-wrap boundaries where the end of
     /// one wrapped row and the start of the next share the same UTF-8 byte offset.
     visual_line: Option<usize>,
@@ -198,6 +206,15 @@ impl LayoutLine {
     }
 }
 
+#[derive(Clone)]
+struct PaintMetrics {
+    origin: Point<Pixels>,
+    width: Pixels,
+    font_size: Pixels,
+    line_height: Pixels,
+    font: gpui::Font,
+}
+
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
 struct Layout {
     lines: Vec<LayoutLine>,
@@ -334,6 +351,9 @@ impl TextInput {
             buffer,
             placeholder: placeholder.into(),
             layout: None,
+            last_paint: None,
+            #[cfg(all(test, target_os = "linux"))]
+            test_shaper: None,
             visual_line: None,
             selecting: false,
             scroll: ScrollHandle::new(),
@@ -413,7 +433,38 @@ impl TextInput {
         self.changed(cx);
     }
 
+    fn ensure_layout(&mut self, window: &mut Window) {
+        if self.layout.is_some() {
+            return;
+        }
+        let Some(metrics) = self.last_paint.clone() else {
+            return;
+        };
+        let wrap = self.editor_wrap != Some(false);
+        if wrap && metrics.width <= px(0.) {
+            return;
+        }
+        let (text, runs, placeholder) = self.runs_with_font(metrics.font);
+        let lines = window
+            .text_system()
+            .shape_text(text, metrics.font_size, &runs, wrap.then_some(metrics.width), None)
+            .map(|lines| lines.into_vec())
+            .unwrap_or_default();
+        self.layout = Some(Layout {
+            lines: lines.into_iter().map(|l| LayoutLine::Painted(Box::new(l))).collect(),
+            origin: metrics.origin,
+            line_height: metrics.line_height,
+            placeholder,
+        });
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        #[cfg(all(test, target_os = "linux"))]
+        if self.layout.is_none()
+            && let Some(shaper) = &self.test_shaper
+        {
+            self.layout = Some(shaper(self.buffer.text()));
+        }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
@@ -622,6 +673,7 @@ impl TextInput {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
+        self.ensure_layout(window);
         self.selecting = true;
         self.mouse_to(event.position, event.modifiers.shift, cx);
     }
@@ -630,8 +682,9 @@ impl TextInput {
         self.selecting = false;
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
+            self.ensure_layout(window);
             self.mouse_to(event.position, true, cx);
         }
     }
@@ -648,10 +701,13 @@ impl TextInput {
     /// The text to paint, and how each part of it looks: the selection on the accent's ground, the IME's text being
     /// composed underlined.
     fn runs(&self, window: &Window) -> (SharedString, Vec<TextRun>, bool) {
-        let style = window.text_style();
+        self.runs_with_font(window.text_style().font())
+    }
+
+    fn runs_with_font(&self, font: gpui::Font) -> (SharedString, Vec<TextRun>, bool) {
         let run = |len: usize, color: u32| TextRun {
             len,
-            font: style.font(),
+            font: font.clone(),
             color: rgb(color).into(),
             background_color: None,
             underline: None,
@@ -781,9 +837,10 @@ impl EntityInputHandler for TextInput {
         &mut self,
         range_utf16: Range<usize>,
         _element_bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        self.ensure_layout(window);
         let layout = self.layout.as_ref()?;
         let range = self.buffer.range_from_utf16(&range_utf16);
         let start = layout.position(range.start);
@@ -799,9 +856,10 @@ impl EntityInputHandler for TextInput {
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
+        self.ensure_layout(window);
         let layout = self.layout.as_ref()?;
         let offset = layout.offset(point - layout.origin);
         Some(self.buffer.offset_to_utf16(offset))
@@ -817,7 +875,10 @@ impl Render for TextInput {
             .key_context("TextInput")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.ensure_layout(window);
+                this.key_down(event, cx);
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -1007,12 +1068,21 @@ impl Element for TextElement {
             line_height,
             placeholder,
         };
+        let style = window.text_style();
+        let metrics = PaintMetrics {
+            origin: bounds.origin,
+            width: bounds.size.width,
+            font_size: style.font_size.to_pixels(window.rem_size()),
+            line_height,
+            font: style.font(),
+        };
         self.input.update(cx, |input, _| {
             if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
                 let at = bounds.origin + layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
                 input.scroll_to(at, line_height, window);
             }
             input.layout = Some(layout);
+            input.last_paint = Some(metrics);
         });
     }
 }
@@ -1350,6 +1420,50 @@ mod tests {
                 "Down before repaint after recalling multiline history must move to line 2, not recall history"
             );
             assert_eq!(prompt.read(cx).buffer.cursor(), "line1\n".len());
+
+            // Recalling a long single-paragraph Japanese prompt (no '\n', soft-wrapped across visual rows) via
+            // set_text_at invalidates `layout`; pressing ↓ before repaint re-shapes on demand so it moves to visual
+            // row 1 instead of exiting history via the '\n'-only fallback.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.test_shaper = Some(Box::new(move |s| {
+                    let mut stops = Vec::new();
+                    let mut boundaries = Vec::new();
+                    let mut x = px(0.);
+                    for (char_ix, (byte_idx, _)) in s.char_indices().enumerate() {
+                        stops.push((byte_idx, x));
+                        if char_ix > 0 && char_ix % 8 == 0 {
+                            boundaries.push(byte_idx);
+                        }
+                        x += glyph_w;
+                    }
+                    stops.push((s.len(), x));
+                    Layout {
+                        lines: vec![LayoutLine::TestWrapped {
+                            len: s.len(),
+                            stops,
+                            boundaries,
+                        }],
+                        origin: point(px(0.), px(0.)),
+                        line_height,
+                        placeholder: s.is_empty(),
+                    }
+                }));
+                p.set_text_at(text, 0, cx);
+                assert!(p.layout.is_none());
+                p.key_down(&key("down"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "Down before repaint after recalling soft-wrapped history must move to visual row 1, not exit history"
+            );
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().expect("key_down must rebuild layout on demand");
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1);
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+            });
         });
     }
 }
