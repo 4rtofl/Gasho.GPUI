@@ -173,6 +173,7 @@ fn arranged() -> Sidebar {
         order: vec!["m\u{1f}/b".into(), "m\u{1f}/a".into()],
         folded: vec!["m\u{1f}/a".into()],
         last_opened: [("m\u{1f}/a".to_owned(), "s1".to_owned())].into(),
+        selected: Some("m\u{1f}/a".into()),
     }
 }
 
@@ -197,7 +198,38 @@ fn saves_the_sidebar_and_reads_it_again() {
             "order": ["m\u{1f}/b", "m\u{1f}/a"],
             "folded": ["m\u{1f}/a"],
             "lastOpened": {"m\u{1f}/a": "s1"},
+            "selected": "m\u{1f}/a",
         })
+    );
+}
+
+#[test]
+fn no_worktree_selected_is_not_written_and_a_sidebar_without_it_selects_none() {
+    let dir = common::temp_dir("sidebar-selected");
+    let path = dir.join("gpui.json");
+    let config = Config {
+        sidebar: Sidebar {
+            selected: None,
+            ..arranged()
+        },
+        ..paired()
+    };
+    config::save(&path, &config).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(json["sidebar"].get("selected").is_none());
+    assert_eq!(config::load(&path).unwrap(), Some(config));
+
+    // A gpui.json from before keeps its last_opened and selects nothing.
+    std::fs::write(
+        &path,
+        r#"{"server":"http://127.0.0.1:7742","sidebar":{"lastOpened":{"m\u001f/a":"s1"}}}"#,
+    )
+    .unwrap();
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert_eq!(loaded.sidebar.selected, None);
+    assert_eq!(
+        loaded.sidebar.last_opened.get("m\u{1f}/a").map(String::as_str),
+        Some("s1")
     );
 }
 

@@ -965,6 +965,10 @@ pub struct Root {
     show_server: bool,
     /// The session each worktree had open last, by its key.
     last_opened: HashMap<String, String>,
+    /// The key of the worktree whose page or session was open last: opened again when the app starts.
+    selected: Option<String>,
+    /// Connected and waiting for the first snapshot, to open [`Self::selected`] again with it.
+    restoring: bool,
     message: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
@@ -1069,6 +1073,8 @@ impl Root {
             palette_follow: false,
             show_server: false,
             last_opened: kept.last_opened.into_iter().collect(),
+            selected: kept.selected,
+            restoring: false,
             message: None,
             task: None,
             next_request: 0,
@@ -1294,6 +1300,7 @@ impl Root {
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
         }));
+        self.restoring = true;
         self.open_ws(cx);
     }
 
@@ -1333,6 +1340,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let mut restore = false;
         let open_key = live
             .detail
             .as_ref()
@@ -1375,6 +1383,7 @@ impl Root {
                     return;
                 }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
+                restore = snapshot && std::mem::take(&mut self.restoring);
                 let machines_changed = matches!(
                     message,
                     HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
@@ -1528,6 +1537,9 @@ impl Root {
                 self.plugins_reset(cx);
                 self.screen = Screen::Pair;
             }
+        }
+        if restore {
+            self.restore_selected(cx);
         }
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
@@ -1739,7 +1751,7 @@ impl Root {
         self.set_value(INPUT, &draft_text, cx);
         self.set_value(RENAME, "", cx);
         self.sync_forms(cx);
-        if remembered {
+        if self.select_open() || remembered {
             self.keep_sidebar();
         }
         cx.notify();
@@ -2883,16 +2895,23 @@ impl Render for Root {
 
 /// The key of the worktree whose page or session is open, when the sidebar lists it.
 fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
+    route_worktree_key(live)
+        .flatten()
+        .filter(|key| entries.iter().any(|e| e.key == *key))
+}
+
+/// The key of the worktree whose page or session the route opens: `Some(None)` for a screen of no worktree, `None`
+/// for a session not known yet.
+fn route_worktree_key(live: &Live) -> Option<Option<String>> {
     match &live.route {
-        Route::Worktree { machine, path } => Some(worktree::key(machine, path)),
+        Route::Worktree { machine, path } => Some(Some(worktree::key(machine, path))),
         Route::Session { machine, session_id } => {
             let (_, session) = live.machines.session(machine, session_id)?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-            Some(worktree::key(machine, path))
+            Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Settings => None,
+        Route::Home | Route::Devices | Route::Plugins | Route::Settings => Some(None),
     }
-    .filter(|key| entries.iter().any(|e| e.key == *key))
 }
 
 /// The notifications of the home screen.
@@ -2978,6 +2997,7 @@ impl Root {
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            selected: self.selected.clone(),
         };
         let save = || -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -3031,7 +3051,40 @@ impl Root {
         if plugins {
             self.request_catalog(false, cx);
         }
+        if self.select_open() {
+            self.keep_sidebar();
+        }
         cx.notify();
+    }
+
+    /// Takes the worktree the route opens as the one to open again when the app starts. Returns whether it changed.
+    fn select_open(&mut self) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        // A session not known yet leaves the one before: its worktree is not known either.
+        let Some(key) = route_worktree_key(live) else {
+            return false;
+        };
+        let changed = self.selected != key;
+        self.selected = key;
+        changed
+    }
+
+    /// Opens again the worktree open when the app was left, with the session it had open: the home stays when it is
+    /// gone, its working server is not connected, or something else was opened meanwhile.
+    fn restore_selected(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if live.route != Route::Home || live.launcher.is_some() {
+            return;
+        }
+        let entries = worktree::worktrees(&live.machines.list);
+        let Some(key) = worktree::to_restore(&entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+            return;
+        };
+        self.open_worktree(&key, cx);
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -4585,6 +4638,8 @@ mod tests {
             palette_follow: false,
             show_server: false,
             last_opened: HashMap::new(),
+            selected: None,
+            restoring: false,
             message: None,
             task: None,
             next_request: 0,
@@ -5003,6 +5058,119 @@ mod tests {
                     Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
                 );
             });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// The home of a root just connected, waiting for its first snapshot, that had `selected` open last.
+    fn restoring_root(selected: Option<String>, cx: &mut Context<Root>) -> Root {
+        let mut root = root_for_test("m1", "s0", cx);
+        if let Screen::Connected(live) = &mut root.screen {
+            live.route = Route::Home;
+            live.detail = None;
+        }
+        root.selected = selected;
+        root.restoring = true;
+        root
+    }
+
+    /// A snapshot of the working server m1, with the sessions s1 and s2 (used last) in the folder /repo.
+    fn snapshot_of_m1(connected: bool) -> ws::Event {
+        ws::Event::Message(
+            serde_json::from_value(serde_json::json!({
+                "type": "snapshot",
+                "machines": [{
+                    "id": "m1",
+                    "name": "box",
+                    "connected": connected,
+                    "sessions": [
+                        {"sessionId": "s1", "cwd": "/repo", "status": "idle", "lastActivityAt": 100.0},
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "lastActivityAt": 200.0}
+                    ]
+                }]
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn route_of(root: &Root) -> Route {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        live.route.clone()
+    }
+
+    #[test]
+    fn the_first_snapshot_opens_again_the_worktree_and_the_session_open_last() {
+        gpui::Application::headless().run(|cx| {
+            let key = worktree::key("m1", "/repo");
+            let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
+            root.update(cx, |root, cx| {
+                root.last_opened.insert(key.clone(), "s1".into());
+                root.ws_event(snapshot_of_m1(true), cx);
+                let s1 = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                };
+                assert_eq!(route_of(root), s1);
+                assert_eq!(root.selected.as_deref(), Some(key.as_str()));
+                assert!(!root.restoring);
+
+                // The home taken since is what is opened again next; a snapshot of a later connection opens nothing.
+                root.go(Route::Home, cx);
+                assert_eq!(root.selected, None);
+                root.ws_event(snapshot_of_m1(true), cx);
+                assert_eq!(route_of(root), Route::Home);
+
+                // Opening a session selects its worktree.
+                root.open_session("m1", "s2", cx);
+                assert_eq!(root.selected.as_deref(), Some(key.as_str()));
+                assert_eq!(root.last_opened.get(&key).map(String::as_str), Some("s2"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_session_used_last_opens_when_the_one_open_last_is_gone() {
+        gpui::Application::headless().run(|cx| {
+            let key = worktree::key("m1", "/repo");
+            let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
+            root.update(cx, |root, cx| {
+                root.last_opened.insert(key.clone(), "gone".into());
+                root.ws_event(snapshot_of_m1(true), cx);
+                let s2 = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s2".into(),
+                };
+                assert_eq!(route_of(root), s2);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_home_opens_when_nothing_is_selected_or_the_worktree_cannot_be_opened() {
+        gpui::Application::headless().run(|cx| {
+            let cases = [
+                // A gpui.json from before: nothing selected.
+                (None, true),
+                // The worktree is gone, or its working server's registration with it.
+                (Some(worktree::key("m1", "/gone")), true),
+                (Some(worktree::key("m9", "/repo")), true),
+                // Its working server is not connected.
+                (Some(worktree::key("m1", "/repo")), false),
+            ];
+            for (selected, connected) in cases {
+                let root = cx.new(|cx| restoring_root(selected.clone(), cx));
+                root.update(cx, |root, cx| {
+                    root.ws_event(snapshot_of_m1(connected), cx);
+                    assert_eq!(route_of(root), Route::Home, "{selected:?} {connected}");
+                    assert!(!root.restoring);
+                    // Kept for the next start, when it may be there again.
+                    assert_eq!(root.selected, selected);
+                });
+            }
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }

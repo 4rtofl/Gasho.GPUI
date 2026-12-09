@@ -6,7 +6,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::worktree::{
     self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
-    siblings, worktrees,
+    siblings, to_restore, worktrees,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -260,6 +260,21 @@ fn the_session_to_open_is_the_one_open_last_while_it_is_there_else_the_one_used_
     assert_eq!(list[0].session_to_open(None), Some("new"));
     assert_eq!(list[0].session_to_open(Some("old")), Some("old"));
     assert_eq!(list[0].session_to_open(Some("gone")), Some("new"));
+}
+
+#[test]
+fn the_worktree_to_restore_is_the_selected_one_while_it_is_listed_and_connected() {
+    let mut offline = machine("b", vec![session("s2", "/off", Some(1.))]);
+    offline.connected = false;
+    let list = worktrees(&[machine("a", vec![session("s1", "/w", Some(1.))]), offline]);
+    let found = to_restore(&list, Some(&key("a", "/w"))).map(|e| e.key.as_str());
+    assert_eq!(found, Some(key("a", "/w").as_str()));
+    // Nothing selected (a gpui.json from before), a worktree gone, one on a working server gone, one offline.
+    assert_eq!(to_restore(&list, None), None);
+    assert_eq!(to_restore(&list, Some(&key("a", "/gone"))), None);
+    assert_eq!(to_restore(&list, Some(&key("gone", "/w"))), None);
+    assert_eq!(to_restore(&list, Some(&key("b", "/off"))), None);
+    assert_eq!(to_restore(&[], Some(&key("a", "/w"))), None);
 }
 
 /// The worktrees `/p` (parent), `/c` (started from `/p`) and `/g` (started from inside `/c`, a git worktree).

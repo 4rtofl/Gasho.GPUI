@@ -113,6 +113,13 @@ impl WorktreeEntry {
     }
 }
 
+/// The worktree to open again when the app starts: the one `selected` names, while it is still listed and its working
+/// server is connected. `None` sends the app to the home, as when nothing was selected.
+pub fn to_restore<'a>(entries: &'a [WorktreeEntry], selected: Option<&str>) -> Option<&'a WorktreeEntry> {
+    let selected = selected?;
+    entries.iter().find(|e| e.key == selected && e.connected)
+}
+
 /// A worktree's key: its working server's id and its folder.
 pub fn key(machine: &str, path: &str) -> String {
     format!("{machine}\u{1f}{path}")
