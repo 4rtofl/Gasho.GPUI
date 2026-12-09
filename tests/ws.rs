@@ -677,6 +677,7 @@ fn sends_the_session_commands_and_reads_their_results() {
         history.history,
         Some(vec![PastConversation {
             session_id: "c1".into(),
+            agent: None,
             title: Some("Fix login".into()),
             cwd: "/a".into(),
             last_activity_at: 1_700_000_000_000.0,

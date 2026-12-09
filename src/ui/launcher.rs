@@ -8,12 +8,13 @@ use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
 use gasho_gpui::launch::{LaunchFlow, ago};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, PastConversation};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, PastConversation, agent_of};
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
 
 use super::dialogs::{field_label, modal, notice_box};
 use super::icons::icon;
 use super::input::TextInput;
+use super::session_tabs::agent_mark;
 use super::theme::*;
 use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, Tool, failed};
 
@@ -104,7 +105,7 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
                     .child("選んでいた working server では、いま起動できません。ほかの working server を選んでください。"),
             )
             .into_any_element(),
-        Some(machine) => render_form(machine, &candidates, launcher, inputs, cx),
+        Some(machine) => render_form(machine, &candidates, launcher, inputs, live.machines.shows_agents(), cx),
     };
     modal(
         "launcher",
@@ -173,6 +174,7 @@ fn render_form(
     candidates: &[&MachineInfo],
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
+    marks: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let busy = launcher.busy();
@@ -406,7 +408,7 @@ fn render_form(
         }
     };
     if machine.can_resume {
-        form = form.child(render_history(launcher, composing, cx));
+        form = form.child(render_history(launcher, composing, marks, cx));
     }
     form.into_any_element()
 }
@@ -516,7 +518,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
 }
 
 /// The past conversations of the folder in the field, each to open again.
-fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_history(launcher: &Launcher, blocked: bool, marks: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let reading = launcher.reading.is_some();
     let busy = launcher.busy();
     let now = SystemTime::now()
@@ -574,7 +576,7 @@ fn render_history(launcher: &Launcher, blocked: bool, cx: &Context<Root>) -> imp
         history
             .iter()
             .enumerate()
-            .map(|(i, past)| render_past(i, past, now, !busy && !blocked, cx)),
+            .map(|(i, past)| render_past(i, past, now, !busy && !blocked, marks, cx)),
     )
 }
 
@@ -583,8 +585,10 @@ fn render_past(
     past: &PastConversation,
     now: f64,
     enabled: bool,
+    marks: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let mark = marks.then(|| agent_mark(agent_of(past.agent.as_deref()))).flatten();
     let title: SharedString = past
         .title
         .as_deref()
@@ -610,7 +614,14 @@ fn render_past(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().truncate().child(title))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(mark)
+                        .child(div().min_w_0().truncate().child(title)),
+                )
                 .child(div().truncate().text_xs().text_color(rgb(SUBTLE_FG)).child(format!(
                     "{} ・ {}",
                     past.cwd,

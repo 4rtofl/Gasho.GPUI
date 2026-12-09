@@ -6,8 +6,8 @@
 use gasho_gpui::attachment;
 use gasho_gpui::model;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo, PlanMode,
-    SessionInfo, SessionStatus, SkillInfo,
+    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
+    PlanMode, SessionInfo, SessionStatus, SkillInfo, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -78,10 +78,11 @@ pub fn render(
                             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
                             match (form, &request.questions, &request.plan) {
                                 (Some(form), Some(questions), _) if !questions.is_empty() => {
-                                    render_questions(i, request, questions, form, detail, cx).into_any_element()
+                                    render_questions(i, request, questions, form, detail, session.agent(), cx)
+                                        .into_any_element()
                                 }
                                 (Some(form), _, Some(plan)) => {
-                                    render_plan(i, request, plan, form, detail, cx).into_any_element()
+                                    render_plan(i, request, plan, form, detail, session.agent(), cx).into_any_element()
                                 }
                                 _ => render_permission(i, request, detail, cx).into_any_element(),
                             }
@@ -94,7 +95,7 @@ pub fn render(
             )
             .children(render_hibernation(machine, session, detail, cx))
             .child(render_prompt(machine, session, detail, input.clone(), view, cx))
-            .child(render_hints(session, detail, input, cx))
+            .child(render_hints(machine, session, detail, input, cx))
             .into_any_element(),
     };
     div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
@@ -206,7 +207,7 @@ fn card(edge_color: u32) -> gpui::Div {
         .text_sm()
 }
 
-fn card_title(name: &'static str, color: u32, text: u32, title: &'static str) -> impl IntoElement {
+fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -216,7 +217,7 @@ fn card_title(name: &'static str, color: u32, text: u32, title: &'static str) ->
         .text_xs()
         .text_color(rgb(text))
         .child(icon(name, 16., rgb(color)))
-        .child(title)
+        .child(title.into())
 }
 
 fn answering(detail: &Detail, request: &PermissionRequestInfo) -> bool {
@@ -400,11 +401,13 @@ fn render_questions(
     questions: &[AskedQuestion],
     form: &PermissionForm,
     detail: &Detail,
+    agent: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
     let ready = idle && !composing && form.draft.is_complete();
+    let speaker = agent_speaker(agent).to_owned();
     let can_deny = idle && !composing;
     let (send_id, deny_id) = (request.id.clone(), request.id.clone());
     card(SKY)
@@ -412,7 +415,7 @@ fn render_questions(
             "message-circle-question",
             SKY_400,
             SKY_300,
-            "Claude からの質問",
+            format!("{speaker} からの質問"),
         ))
         .when(request.answer_as_message, |b| {
             b.child(
@@ -593,8 +596,10 @@ fn render_plan(
     plan: &str,
     form: &PermissionForm,
     detail: &Detail,
+    agent: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let speaker = agent_speaker(agent).to_owned();
     let idle = !answering(detail, request);
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
@@ -618,7 +623,7 @@ fn render_plan(
                 .pt_1()
                 .text_xs()
                 .text_color(rgb(MUTED_FG))
-                .child("Claude が計画を立てました。この計画で進めますか？"),
+                .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
             div()
@@ -908,7 +913,7 @@ fn render_hibernation(
     }
     let failed = session.hibernation.as_deref() == Some("hibernated") && session.resume_error.is_some();
     let text = match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => "Claude Code を再開しています。".to_owned(),
+        (Some("resuming"), _) => format!("{} を再開しています。", agent_name(session.agent())),
         (Some("hibernated"), Some(error)) => format!("再開できませんでした：{error}"),
         _ => return None,
     };
@@ -969,7 +974,8 @@ fn render_prompt(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
-    let shell = is_shell_input(&text);
+    let agent = session.agent();
+    let shell = machine.can_do(agent, "shell") && is_shell_input(&text);
     let managed = session.managed;
     let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
@@ -983,7 +989,8 @@ fn render_prompt(
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
-    let claude = matches!(session.agent.as_deref(), None | Some("claude"));
+    // The pickers list Claude Code's models and effort levels: another agent that can switch them has lists of its own.
+    let claude = agent == CLAUDE;
     let picks = &detail.picks;
     let model_name = picks
         .model
@@ -991,6 +998,8 @@ fn render_prompt(
         .and_then(|id| machine.models.iter().find(|m| m.id == *id))
         .map(model_label)
         .or_else(|| session.model.clone());
+    let offers_model = claude && machine.can_do(agent, "model");
+    let offers_effort = claude && machine.can_do(agent, "effort");
     let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
     let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
     let effort_name = effort_now
@@ -1119,7 +1128,7 @@ fn render_prompt(
                                     )),
                             )
                         })
-                        .when(claude, |b| {
+                        .when(offers_model, |b| {
                             b.child(
                                 div()
                                     .relative()
@@ -1145,7 +1154,9 @@ fn render_prompt(
                                         b.child(render_models(machine, session, detail, cx))
                                     }),
                             )
-                            .child(
+                        })
+                        .when(offers_effort, |b| {
+                            b.child(
                                 div()
                                     .relative()
                                     .child(
@@ -1165,14 +1176,17 @@ fn render_prompt(
                                     }),
                             )
                         })
-                        .when(managed && !session.background.is_empty(), |b| {
-                            b.child(
-                                tool("toggle-background", true)
-                                    .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
-                                    .child(format!("{}", session.background.len()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
-                            )
-                        }),
+                        .when(
+                            managed && machine.can_do(agent, "background") && !session.background.is_empty(),
+                            |b| {
+                                b.child(
+                                    tool("toggle-background", true)
+                                        .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                        .child(format!("{}", session.background.len()))
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                                )
+                            },
+                        ),
                 )
                 .child(
                     div()
@@ -1386,7 +1400,7 @@ fn render_efforts(
     let current = detail.picks.effort.clone().or_else(|| session.effort.clone());
     let ultracode = detail.picks.ultracode.unwrap_or(session.ultracode);
     let now = session.ultracode;
-    let can_ultracode = switches(machine, "ultracode");
+    let can_ultracode = switches(machine, "ultracode") && machine.can_do(session.agent(), "ultracode");
     deferred(
         picker("effort-picker", cx)
             .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {
@@ -1411,6 +1425,7 @@ fn render_efforts(
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
 fn render_hints(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
@@ -1418,7 +1433,7 @@ fn render_hints(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text();
     let count = text.chars().count();
-    let shell = is_shell_input(text);
+    let shell = machine.can_do(session.agent(), "shell") && is_shell_input(text);
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()

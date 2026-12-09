@@ -39,8 +39,9 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, display_name,
+    CLAUDE, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision,
+    PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
@@ -698,13 +699,15 @@ impl Live {
     /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
     /// the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
-        let Some((machine, _)) = self.open_session() else {
+        let Some((machine, session)) = self.open_session() else {
             return;
         };
+        // The skills and the plan usage are Claude Code's: a session of another agent shows neither.
+        let agent = session.agent();
         let (id, skills, usage) = (
             machine.id.clone(),
-            machine.connected && machine.can_list_skills,
-            machine.connected && machine.can_read_usage,
+            machine.connected && machine.can_list_skills && machine.can_do(agent, "skills"),
+            machine.connected && machine.can_read_usage && agent == CLAUDE,
         );
         if usage {
             self.send(&ClientToHub::UsageGet {
@@ -2134,6 +2137,15 @@ impl Root {
         }
     }
 
+    /// Whether the message box holds a shell command ("!") that the open session's agent runs.
+    fn shell_input_open(&self, cx: &gpui::App) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        live.open_session().is_some_and(|(m, s)| m.can_do(s.agent(), "shell"))
+            && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
+    }
+
     /// Whether the currently open session accepts file attachments.
     fn can_attach_open(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
@@ -2161,7 +2173,7 @@ impl Root {
         else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2237,7 +2249,7 @@ impl Root {
         }) else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2287,7 +2299,7 @@ impl Root {
         }) else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2382,7 +2394,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let can_attach = self.can_attach_open();
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         let Some(detail) = self.detail_mut() else {
             return;
         };

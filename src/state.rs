@@ -480,9 +480,72 @@ pub struct MachineInfo {
     pub can_list_skills: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_usage: bool,
+    /// The agents found on it, by name ("claude", "codex"). Absent from a gasho-daemon that does not look for them:
+    /// there, only Claude Code runs.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub agents: HashMap<String, AgentInfo>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+}
+
+/// An agent installed on a working server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    /// "available", "loginRequired" or "unknown".
+    #[serde(default)]
+    pub status: String,
+    /// gasho-daemon starts sessions of this agent. Absent from one that only reports the agent.
+    #[serde(default)]
+    pub can_launch: bool,
+    /// What its sessions can do ("model", "effort", "ultracode", "files", "fork", "background", "skills", "shell").
+    /// Absent from a gasho-daemon that does not tell.
+    #[serde(default)]
+    pub operations: Option<Vec<String>>,
+}
+
+/// Claude Code's name for the agent of a session that names none.
+pub const CLAUDE: &str = "claude";
+pub const CODEX: &str = "codex";
+
+/// What the agent is called as the one who works and answers in a session ("Claude からの質問").
+pub fn agent_speaker(agent: &str) -> &str {
+    match agent {
+        CLAUDE => "Claude",
+        other => agent_name(other),
+    }
+}
+
+/// What the screen calls an agent.
+pub fn agent_name(agent: &str) -> &str {
+    match agent {
+        CLAUDE => "Claude Code",
+        CODEX => "Codex",
+        other => other,
+    }
+}
+
+impl MachineInfo {
+    /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
+    /// Code always is.
+    pub fn offers(&self, agent: &str) -> bool {
+        agent == CLAUDE || self.agents.get(agent).is_some_and(|a| a.can_launch)
+    }
+
+    /// Whether the agent is offered here and logged in.
+    pub fn usable(&self, agent: &str) -> bool {
+        self.offers(agent) && (agent == CLAUDE || self.agents.get(agent).is_some_and(|a| a.status == "available"))
+    }
+
+    /// Whether a session of `agent` can do `operation`. A gasho-daemon that does not list what its agents can do
+    /// runs only Claude Code, which can do all of it.
+    pub fn can_do(&self, agent: &str, operation: &str) -> bool {
+        match self.agents.get(agent).and_then(|a| a.operations.as_ref()) {
+            Some(operations) => operations.iter().any(|o| o == operation),
+            None => agent == CLAUDE,
+        }
+    }
 }
 
 /// A repository registered with a working server.
@@ -706,6 +769,31 @@ pub struct UsageWindow {
     pub percent: f64,
     /// ms since the epoch.
     pub resets_at: f64,
+}
+
+/// A usage limit of the plan Codex uses.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CodexLimitWindow {
+    /// 0-100.
+    pub percent: f64,
+    /// The window's length in minutes (300: 5 hours, 10080: a week), when Codex tells it.
+    pub minutes: Option<f64>,
+    /// ms since the epoch, when Codex tells it.
+    pub resets_at: Option<f64>,
+}
+
+/// The usage limits of the ChatGPT plan Codex uses. The windows depend on the plan: the free plan has a single one of
+/// 30 days.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CodexLimits {
+    pub primary: Option<CodexLimitWindow>,
+    pub secondary: Option<CodexLimitWindow>,
+    /// The plan as Codex names it ("free", "plus", "pro", …).
+    pub plan: Option<String>,
+    /// ms since the epoch, the working server's clock.
+    pub at: f64,
 }
 
 /// Work Claude Code runs in the background for a session.
@@ -980,6 +1068,9 @@ pub struct SessionInfo {
     pub context: Option<ContextWindow>,
     #[serde(default)]
     pub limits: Option<PlanLimits>,
+    /// Sessions of Codex: the usage limits of the ChatGPT plan Codex uses, as its app-server last told them.
+    #[serde(default)]
+    pub codex_limits: Option<CodexLimits>,
     /// Work run in the background for it, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub background: Vec<BackgroundTask>,
@@ -995,6 +1086,18 @@ pub struct SessionInfo {
     /// The ids it had before /clear, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub previous_session_ids: Vec<String>,
+}
+
+impl SessionInfo {
+    /// The agent that runs the session: one that names none is Claude Code.
+    pub fn agent(&self) -> &str {
+        agent_of(self.agent.as_deref())
+    }
+}
+
+/// The agent a session or a past conversation names: none is Claude Code.
+pub fn agent_of(agent: Option<&str>) -> &str {
+    agent.filter(|a| !a.is_empty()).unwrap_or(CLAUDE)
 }
 
 /// A permission Claude Code asks for before using a tool.
@@ -1229,6 +1332,9 @@ pub struct SkillInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PastConversation {
     pub session_id: String,
+    /// Whose conversation it is. Absent from a gasho-daemon that lists only Claude Code's: it is Claude Code's.
+    #[serde(default)]
+    pub agent: Option<String>,
     /// Its name, or the title Claude Code gave it, or the start of its first message.
     #[serde(default)]
     pub title: Option<String>,
@@ -1382,6 +1488,11 @@ impl Machines {
     fn trim_operations(&mut self) {
         let over = self.operations.len().saturating_sub(MAX_OPERATIONS);
         self.operations.drain(..over);
+    }
+
+    /// Whether the sessions say which agent runs them: once an agent besides Claude Code can be used somewhere.
+    pub fn shows_agents(&self) -> bool {
+        self.list.iter().any(|m| m.usable(CODEX))
     }
 
     /// The notifications not read yet.

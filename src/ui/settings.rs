@@ -4,7 +4,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
-use gasho_gpui::state::{ClientToHub, CommandResult};
+use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, CommandResult, agent_name};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
     prelude::*, px, relative, rgb, rgba,
@@ -27,6 +27,7 @@ const MODELS: [(&str, &str); 4] = [
 #[derive(Clone, Copy)]
 enum Section {
     Text,
+    Agent,
     Model,
     Effort,
     Versions,
@@ -39,6 +40,14 @@ impl Section {
                 "type",
                 "会話の文字の大きさ",
                 "セッション画面の会話の文字です。入力欄の文字は変わりません。",
+            ),
+            Self::Agent => (
+                "bot",
+                "既定のエージェント",
+                concat!(
+                    "新しく起動するセッションのエージェントです。どの端末でも同じです。",
+                    "選んだエージェントを使えない working server では、Claude Code を起動します。"
+                ),
             ),
             Self::Model => (
                 "cpu",
@@ -80,8 +89,9 @@ struct PendingChange {
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 4],
+    open: [bool; 5],
     text_error: Option<SharedString>,
+    agent: Change,
     model: Change,
     effort: Change,
     copied: Option<gpui::Task<()>>,
@@ -97,7 +107,7 @@ impl Settings {
     }
 
     fn finish(&mut self, id: &str, error: Option<SharedString>) -> bool {
-        for change in [&mut self.model, &mut self.effort] {
+        for change in [&mut self.agent, &mut self.model, &mut self.effort] {
             if change.pending.take_if(|pending| pending.request_id == id).is_some() {
                 change.error = error;
                 return true;
@@ -107,7 +117,7 @@ impl Settings {
     }
 
     pub(super) fn connection_lost(&mut self) {
-        for change in [&mut self.model, &mut self.effort] {
+        for change in [&mut self.agent, &mut self.model, &mut self.effort] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
             }
@@ -135,12 +145,24 @@ impl Root {
         cx.notify();
     }
 
-    fn set_claude_default(&mut self, section: Section, value: Option<&str>, cx: &mut Context<Self>) {
+    fn set_default(&mut self, section: Section, value: Option<&str>, cx: &mut Context<Self>) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
             return;
         };
         let (change, message) = match section {
+            Section::Agent => {
+                let Some(agent) = value else {
+                    return;
+                };
+                (
+                    &mut self.settings.agent,
+                    ClientToHub::DefaultAgentSet {
+                        request_id: request_id.clone(),
+                        agent: agent.to_owned(),
+                    },
+                )
+            }
             Section::Model => (
                 &mut self.settings.model,
                 ClientToHub::DefaultModelSet {
@@ -211,6 +233,13 @@ pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<R
             .any(|m| m.claude_subscription_type.as_deref() != Some("pro"));
     let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
     let effort = server.and_then(|s| s.default_effort.as_deref());
+    let default_agent = server.and_then(|s| s.default_agent.as_deref());
+    // Offered once an agent besides Claude Code can be started somewhere.
+    let offers_codex = machines.iter().any(|m| m.offers(CODEX));
+    let agent_choices: Vec<&str> = std::iter::once(CLAUDE)
+        .chain((offers_codex || default_agent == Some(CODEX)).then_some(CODEX))
+        .collect();
+    let show_agent = default_agent.is_some() && offers_codex;
 
     div()
         .id("settings")
@@ -266,7 +295,18 @@ pub(super) fn render(live: &Live, size: u16, settings: &Settings, cx: &Context<R
                     cx,
                 ))
                 .when(server.is_some(), |b| {
-                    b.child(accordion(
+                    b.when(show_agent, |b| {
+                        b.child(accordion(
+                            settings,
+                            Section::Agent,
+                            div()
+                                .child(default_agent.map_or("", agent_name).to_owned())
+                                .into_any_element(),
+                            || agent_choices_view(&agent_choices, default_agent, &settings.agent, cx),
+                            cx,
+                        ))
+                    })
+                    .child(accordion(
                         settings,
                         Section::Model,
                         div().child(model_name).into_any_element(),
@@ -451,6 +491,31 @@ fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, chang
         .children(error(change.error.as_ref()))
 }
 
+fn agent_choices_view(agents: &[&'static str], current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(agents.iter().enumerate().map(|(index, agent)| {
+                    choice(
+                        ("settings-agent", index),
+                        agent_name(agent),
+                        Some(*agent) == current,
+                        change,
+                        Section::Agent,
+                        Some(agent),
+                        cx,
+                    )
+                })),
+        )
+        .children(error(change.error.as_ref()))
+}
+
 fn choice(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -466,7 +531,7 @@ fn choice(
         quiet_button(id, label, change.pending.is_none())
     })
     .when(change.pending.is_none(), |b| {
-        b.on_click(cx.listener(move |this, _, _, cx| this.set_claude_default(section, value, cx)))
+        b.on_click(cx.listener(move |this, _, _, cx| this.set_default(section, value, cx)))
     })
 }
 
@@ -545,7 +610,7 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
                                 .top(hit_position.y - label_position.y - px(6.))
                                 .when(change.pending.is_none(), |b| {
                                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_claude_default(Section::Effort, Some(id), cx);
+                                        this.set_default(Section::Effort, Some(id), cx);
                                     }))
                                 }),
                         )
