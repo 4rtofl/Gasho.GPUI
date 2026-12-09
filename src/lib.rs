@@ -2,6 +2,7 @@
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
 pub mod attachment;
+pub mod bulk_update;
 pub mod config;
 pub mod dashboard;
 pub mod file_text;

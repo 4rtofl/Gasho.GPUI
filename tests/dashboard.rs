@@ -5,8 +5,8 @@ use gasho_gpui::dashboard::{
     status_summary, token_day_of, token_trend, waiting_text,
 };
 use gasho_gpui::state::{
-    BackgroundTask, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo, SessionStatus,
-    TokenDay, TokenUsage,
+    BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
+    SessionStatus, TokenDay, TokenUsage,
 };
 
 const HOUR: f64 = 3_600_000.;
@@ -114,11 +114,39 @@ fn counts_the_instructions_sent_in_each_two_hours_and_the_day_before() {
         operation("Gasho:session.input", NOW - HOUR, "last step"),
         operation("Gasho:session.input", NOW - 0.5 * HOUR, "last step"),
     ];
-    let trend = sent_trend(&operations, NOW);
+    let trend = sent_trend(&operations, None, NOW);
     assert_eq!(trend.total, 3);
     assert_eq!(trend.steps.len(), 12);
     assert_eq!((trend.steps[0], trend.steps[11]), (1, 2));
     assert_eq!(trend.previous, Some(1));
+}
+
+#[test]
+fn counts_the_instructions_from_the_times_gasho_hub_sends_not_from_the_few_operations() {
+    // gasho-hub sends the latest operations only: the times are what the count comes from.
+    let operations = [operation("Gasho:session.input", NOW - HOUR, "only one of them")];
+    let sent_at = [
+        NOW - 30. * HOUR,
+        NOW - 23. * HOUR,
+        NOW - 3. * HOUR,
+        NOW - HOUR,
+        NOW - 0.5 * HOUR,
+    ];
+    let trend = sent_trend(&operations, Some(&sent_at), NOW);
+    assert_eq!(trend.total, 4);
+    assert_eq!((trend.steps[0], trend.steps[10], trend.steps[11]), (1, 1, 2));
+    assert_eq!(trend.previous, Some(1));
+    // Without times (an older gasho-hub), the same operations are what is counted.
+    assert_eq!(sent_trend(&operations, None, NOW).total, 1);
+}
+
+#[test]
+fn the_day_before_is_unknown_when_the_most_times_are_kept_and_the_oldest_is_within_48_hours() {
+    let sent_at: Vec<f64> = (0..MAX_OPERATIONS).map(|i| NOW - 10. * HOUR + i as f64).collect();
+    assert_eq!(sent_trend(&[], Some(&sent_at), NOW).previous, None);
+    let mut older = sent_at;
+    older[0] = NOW - 49. * HOUR;
+    assert_eq!(sent_trend(&[], Some(&older), NOW).previous, Some(0));
 }
 
 fn usage(input: u64, output: u64, cache_write: u64, cache_read: u64) -> TokenUsage {

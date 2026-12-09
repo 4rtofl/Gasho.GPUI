@@ -2,7 +2,8 @@
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
 use crate::state::{
-    CLAUDE, CODEX, CodexLimits, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo,
+    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
+    SessionInfo,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +247,34 @@ pub fn relative_time(at: f64, now: f64) -> String {
         60..1440 => format!("{} 時間前", minutes / 60),
         _ => format!("{} 日前", minutes / 1440),
     }
+}
+
+/// How long ago `since` was, for something still going on ("40 秒", "12 分", "1 時間 5 分", "2 日").
+pub fn elapsed_time(since: f64, now: f64) -> String {
+    let seconds = ((now - since) / 1000.).max(0.).floor() as u64;
+    if seconds < 60 {
+        return format!("{seconds} 秒");
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes} 分");
+    }
+    let hours = minutes / 60;
+    match (hours, minutes % 60) {
+        (24.., _) => format!("{} 日", hours / 24),
+        (_, 0) => format!("{hours} 時間"),
+        (_, m) => format!("{hours} 時間 {m} 分"),
+    }
+}
+
+/// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.
+pub fn db_write_warning(failure: &DbWriteFailure, now: f64) -> String {
+    format!(
+        "データベース（hub.db）に書き込めていません（{}前から。最後の失敗は{}）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。{}",
+        elapsed_time(failure.since, now),
+        relative_time(failure.at, now),
+        failure.error
+    )
 }
 
 /// How long until a limit is reset ("2 時間 13 分後にリセット"), or that it has been.

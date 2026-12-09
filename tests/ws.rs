@@ -44,6 +44,7 @@ fn options() -> Options {
 struct Conn {
     socket: WebSocket<TcpStream>,
     path: String,
+    query: Option<String>,
     headers: Vec<(String, String)>,
     /// When the handshake ended.
     at: Instant,
@@ -89,9 +90,11 @@ fn hub() -> (String, Receiver<Conn>) {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
             let mut path = String::new();
+            let mut query = None;
             let mut headers = vec![];
             let socket = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
                 path = request.uri().path().to_owned();
+                query = request.uri().query().map(str::to_owned);
                 headers = request
                     .headers()
                     .iter()
@@ -106,6 +109,7 @@ fn hub() -> (String, Receiver<Conn>) {
                 .send(Conn {
                     socket,
                     path,
+                    query,
                     headers,
                     at,
                 })
@@ -160,6 +164,8 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
     assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connecting);
     let mut conn = accept(&conns);
     assert_eq!(conn.path, "/ws/client");
+    // Only the latest operations: the instructions are counted from the times gasho-hub sends.
+    assert_eq!(conn.query.as_deref(), Some("operations=latest"));
     assert_eq!(conn.header("cookie"), Some("gasho_device=dev1.tok1"));
     assert_eq!(conn.header("origin"), None);
     assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
@@ -269,7 +275,7 @@ fn stops_at_401_from_the_handshake() {
     let started = Instant::now();
     client.join();
     assert!(started.elapsed() < Duration::from_secs(1));
-    assert_eq!(hub.routes(), vec!["GET /ws/client"]);
+    assert_eq!(hub.routes(), vec!["GET /ws/client?operations=latest"]);
 }
 
 #[test]

@@ -39,9 +39,9 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    CLAUDE, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision,
-    PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    display_name,
+    CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines,
+    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus,
+    SkillInfo, Transcript, TranscriptBlock, Watching, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
@@ -163,6 +163,10 @@ struct Live {
     tab_launch: Option<(String, String, String)>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
+    /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
+    hidden: HiddenTranscripts,
+    /// Which conversation gasho-hub was told is open.
+    watching: Watching,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -686,6 +690,30 @@ impl Live {
             self.read_extras(USAGE_MAX_AGE_MS);
         } else if !listed && !detail.awaiting && detail.removing.is_some() {
             self.detail = None;
+        }
+    }
+
+    /// Tells gasho-hub which conversation is open, when it was not told that yet: it sends the appends of that one only.
+    fn sync_watch(&mut self) {
+        let shown = self
+            .detail
+            .as_ref()
+            .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        if let Some(message) = self.watching.tell(shown)
+            && self.send(&message).is_err()
+        {
+            self.watching.forget();
+        }
+    }
+
+    /// Keeps the open session's transcript for a minute, as the session is left.
+    fn hide_detail(&mut self) -> bool {
+        match self.detail.take() {
+            Some(detail) => {
+                self.hidden.hide(detail.transcript, Instant::now());
+                true
+            }
+            None => false,
         }
     }
 
@@ -1245,6 +1273,8 @@ impl Root {
             removing: None,
             tab_launch: None,
             dialog: None,
+            hidden: HiddenTranscripts::default(),
+            watching: Watching::default(),
         }));
         self.open_ws(cx);
     }
@@ -1295,6 +1325,13 @@ impl Root {
                 live.link = Link::Online;
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
+                // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
+                live.send(&ClientToHub::Features {
+                    features: FEATURES.to_vec(),
+                })
+                .ok();
+                live.watching.forget();
+                live.sync_watch();
                 self.clear_inflight_inputs();
             }
             ws::Event::Reconnecting { error } => {
@@ -1323,6 +1360,9 @@ impl Root {
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
                 let device_count = live.machines.list.len();
                 live.machines.apply(&message);
+                for machine in live.machines.take_stale() {
+                    live.send(&ClientToHub::MachineGet { machine }).ok();
+                }
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
@@ -1370,6 +1410,7 @@ impl Root {
                 let resent = live.resent_images(&message);
                 let transcript_changed = live.message_for_detail(message);
                 live.follow_open_session();
+                live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
@@ -1428,6 +1469,7 @@ impl Root {
                     self.settings.result(&request_id, &result);
                     self.worktree_history_result(&request_id, &result, cx);
                 }
+                self.update_all_step(cx);
                 if reload_devices {
                     self.devices_reload(cx);
                 }
@@ -1603,6 +1645,7 @@ impl Root {
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
+            self.devices.leave();
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -1630,7 +1673,16 @@ impl Root {
             session_id: session_id.to_owned(),
         };
         live.launcher = None;
-        live.detail = Some(Detail::new(machine, session_id, awaiting));
+        let hid = live.hide_detail();
+        let mut opened = Detail::new(machine, session_id, awaiting);
+        if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
+            opened.transcript = kept;
+        }
+        live.detail = Some(opened);
+        live.sync_watch();
+        if hid {
+            Self::forget_hidden_later(cx);
+        }
         if !awaiting {
             live.load(Loading::Last);
             live.read_extras(USAGE_MAX_AGE_MS);
@@ -2073,6 +2125,22 @@ impl Root {
                 self.message = Some(failed("送信できませんでした", result));
             }
         }
+    }
+
+    /// Forgets the transcripts kept for a session no longer open once [`KEEP_HIDDEN`] has passed.
+    fn forget_hidden_later(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(KEEP_HIDDEN + Duration::from_millis(50))
+                .await;
+            this.update(cx, |this, _| {
+                if let Screen::Connected(live) = &mut this.screen {
+                    live.hidden.expire(Instant::now());
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -2823,7 +2891,17 @@ impl Root {
             return;
         };
         live.launcher = None;
-        live.detail = None;
+        let hid = live.hide_detail();
+        live.sync_watch();
+        if hid {
+            Self::forget_hidden_later(cx);
+        }
+        if route != Route::Devices {
+            self.devices.leave();
+        }
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
         if live.route != route {
             live.worktree_history = History::default();
             live.route = route;
@@ -4343,6 +4421,8 @@ mod tests {
             removing: None,
             tab_launch: None,
             dialog: None,
+            hidden: HiddenTranscripts::default(),
+            watching: Watching::default(),
         };
         Root {
             agent: hub::agent(),
