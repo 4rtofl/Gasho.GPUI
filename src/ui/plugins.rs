@@ -510,14 +510,20 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                     b.child(
                         section("GashoPlugins にあるもの")
                             .child(
-                                row()
-                                    .h_9()
-                                    .gap_2()
-                                    .px_3()
-                                    .rounded(px(RADIUS_XL))
-                                    .bg(rgb(super::theme::CARD))
-                                    .child(icon("search", 14., rgb(MUTED_FG)))
-                                    .child(div().flex_1().min_w_0().child(plugins.search.clone())),
+                                // Inside a row, as devices.rs has it: as a child of the column the field was laid out
+                                // 24px wide (its placeholder one character to a line) under the bar drawn full width.
+                                row().child(
+                                    row()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_9()
+                                        .gap_2()
+                                        .px_3()
+                                        .rounded(px(RADIUS_XL))
+                                        .bg(rgb(super::theme::CARD))
+                                        .child(icon("search", 14., rgb(MUTED_FG)))
+                                        .child(div().flex_1().min_w_0().child(plugins.search.clone())),
+                                ),
                             )
                             .child(if available.is_empty() {
                                 note(if !query.trim().is_empty() {
@@ -712,7 +718,13 @@ fn installed_card(
                         .when_some(info.manifest.description.as_ref(), |b, d| {
                             b.child(note(d.clone()).mt_1())
                         })
-                        .child(note(info.id.clone()).mt_1().font_family(MONO).text_size(px(11.))),
+                        .child(
+                            note(info.id.clone())
+                                .mt_1()
+                                .truncate()
+                                .font_family(MONO)
+                                .text_size(px(11.)),
+                        ),
                 )
                 .child(
                     row()
