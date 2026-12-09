@@ -4469,4 +4469,124 @@ mod tests {
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
+
+    #[test]
+    fn end_outside_routes_to_remaining_session_or_empty_worktree_and_batches_over_100() {
+        let mut all_ids: Vec<String> = (0..105).map(|i| format!("ext-{i}")).collect();
+        let batch1 = dialogs::take_end_batch(&mut all_ids);
+        let batch2 = dialogs::take_end_batch(&mut all_ids);
+        assert_eq!(batch1.len(), 100);
+        assert_eq!(batch2.len(), 5);
+        assert!(all_ids.is_empty());
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "ext-b", cx));
+            root.update(cx, |root, cx| {
+                let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-a",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 200.0
+                        },
+                        {
+                            "sessionId": "ext-b",
+                            "cwd": "/repo",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1234,
+                            "lastActivityAt": 100.0
+                        },
+                        {
+                            "sessionId": "ext-only",
+                            "cwd": "/repo2",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 5678,
+                            "lastActivityAt": 100.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                let key_repo = worktree::key("m1", "/repo");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine];
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo".into(),
+                        worktree_key: key_repo.clone(),
+                        sessions: vec![],
+                        busy: Some("req-1".into()),
+                        pending: vec![],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-b"] })).unwrap();
+                root.dialog_result("req-1", &res, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-a".into(),
+                    }
+                );
+                assert!(root.outside_notices.contains_key(&key_repo));
+
+                // When no sessions remain in the worktree (even across >100 batched ends), route to Route::Worktree
+                // and report the combined count from all batches.
+                let key_repo2 = worktree::key("m1", "/repo2");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-only".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo2".into(),
+                        worktree_key: key_repo2.clone(),
+                        sessions: vec![],
+                        busy: Some("req-2".into()),
+                        pending: vec![],
+                        ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res2: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-only"] })).unwrap();
+                root.dialog_result("req-2", &res2, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Worktree {
+                        machine: "m1".into(),
+                        path: "/repo2".into(),
+                    }
+                );
+                assert_eq!(
+                    root.outside_notices.get(&key_repo2).map(|s| s.as_ref()),
+                    Some(outside::end_notice(101, None).as_str())
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 }

@@ -109,6 +109,14 @@ pub struct OutsideRow {
     pub working: bool,
 }
 
+/// Hub's per-request limit for `session.end` (`maxEndSessions` in Gasho.Hub).
+const MAX_END_SESSIONS: usize = 100;
+
+pub(super) fn take_end_batch(pending: &mut Vec<String>) -> Vec<String> {
+    let take = pending.len().min(MAX_END_SESSIONS);
+    pending.drain(..take).collect()
+}
+
 /// Confirmation dialog for ending Claude Code sessions started outside Gasho in one worktree.
 pub struct EndOutside {
     pub machine: String,
@@ -117,6 +125,12 @@ pub struct EndOutside {
     pub worktree_key: String,
     pub sessions: Vec<OutsideRow>,
     pub busy: Option<String>,
+    /// Remaining session IDs queued for follow-up `session.end` batches when there are more than `MAX_END_SESSIONS`.
+    pub pending: Vec<String>,
+    /// Session IDs already ended in earlier batches of the current confirmation run.
+    pub ended_so_far: Vec<String>,
+    /// Warnings collected across batches of the current confirmation run.
+    pub warnings: Vec<String>,
     pub error: Option<SharedString>,
 }
 
@@ -196,6 +210,7 @@ impl Dialog {
             }
             Self::EndOutside(d) => {
                 if d.busy.take().is_some() {
+                    d.pending.clear();
                     d.error = Some(LOST.into());
                 }
             }
@@ -1654,6 +1669,9 @@ impl Root {
                 worktree_key: worktree::key(machine_id, worktree_path),
                 sessions,
                 busy: None,
+                pending: Vec::new(),
+                ended_so_far: Vec::new(),
+                warnings: Vec::new(),
                 error: None,
             }
         };
@@ -1722,7 +1740,8 @@ impl Root {
                 }
             }
         }
-        let session_ids: Vec<String> = confirmed.into_iter().map(|(id, _, _)| id).collect();
+        let mut pending: Vec<String> = confirmed.into_iter().map(|(id, _, _)| id).collect();
+        let session_ids = take_end_batch(&mut pending);
         let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
             request_id,
             machine: machine_id,
@@ -1732,9 +1751,15 @@ impl Root {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
+                    d.pending = pending;
+                    d.ended_so_far.clear();
+                    d.warnings.clear();
                     d.error = None;
                 }
-                Err(e) => d.error = Some(e),
+                Err(e) => {
+                    d.pending.clear();
+                    d.error = Some(e);
+                }
             }
         }
         cx.notify();
@@ -1879,32 +1904,85 @@ impl Root {
                 if d.busy.take_if(|r| r == request_id).is_none() {
                     return;
                 }
+                if !result.ended.is_empty() {
+                    d.ended_so_far.extend(result.ended.iter().cloned());
+                    d.sessions.retain(|s| !result.ended.contains(&s.session_id));
+                }
+                let ended_this_batch = result.ended.clone();
+                let machine = d.machine.clone();
                 if result.ok {
-                    let machine = d.machine.clone();
-                    let worktree_path = d.worktree_path.clone();
-                    let worktree_key = d.worktree_key.clone();
-                    let notice = outside::end_notice(result.ended.len(), result.warning.as_deref());
-                    let viewing_ended = matches!(
-                        &live.route,
-                        Route::Session { machine: m, session_id }
-                            if *m == machine && result.ended.contains(session_id)
-                    );
-                    if let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine) {
-                        m.sessions.retain(|s| !result.ended.contains(&s.session_id));
+                    if let Some(warning) = result.warning.as_deref().filter(|w| !w.is_empty()) {
+                        d.warnings.push(warning.to_owned());
                     }
-                    live.dialog = None;
-                    self.outside_notices.insert(worktree_key, notice.into());
-                    if viewing_ended {
-                        self.go(
-                            Route::Worktree {
-                                machine,
-                                path: worktree_path,
-                            },
-                            cx,
+                    if !d.pending.is_empty() {
+                        let next_batch = take_end_batch(&mut d.pending);
+                        if !ended_this_batch.is_empty()
+                            && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
+                        {
+                            m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
+                        }
+                        let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
+                            request_id,
+                            machine,
+                            session_ids: next_batch,
+                        });
+                        if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                            match sent {
+                                Ok(request_id) => d.busy = Some(request_id),
+                                Err(e) => {
+                                    d.pending.clear();
+                                    d.error = Some(e);
+                                }
+                            }
+                        }
+                    } else {
+                        let worktree_path = d.worktree_path.clone();
+                        let worktree_key = d.worktree_key.clone();
+                        let ended_all = std::mem::take(&mut d.ended_so_far);
+                        let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
+                        let notice = outside::end_notice(ended_all.len(), warning.as_deref());
+                        let viewing_ended = matches!(
+                            &live.route,
+                            Route::Session { machine: m, session_id }
+                                if *m == machine && ended_all.contains(session_id)
                         );
+                        if let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine) {
+                            m.sessions.retain(|s| !ended_all.contains(&s.session_id));
+                        }
+                        let next_entry = viewing_ended.then(|| {
+                            worktree::worktrees(&live.machines.list)
+                                .into_iter()
+                                .find(|e| e.key == worktree_key)
+                        });
+                        live.dialog = None;
+                        self.outside_notices.insert(worktree_key.clone(), notice.into());
+                        if let Some(entry_opt) = next_entry {
+                            let route = entry_opt
+                                .and_then(|e| {
+                                    e.session_to_open(self.last_opened.get(&worktree_key).map(String::as_str))
+                                        .map(str::to_owned)
+                                })
+                                .map_or_else(
+                                    || Route::Worktree {
+                                        machine: machine.clone(),
+                                        path: worktree_path,
+                                    },
+                                    |session_id| Route::Session {
+                                        machine: machine.clone(),
+                                        session_id,
+                                    },
+                                );
+                            self.go(route, cx);
+                        }
                     }
                 } else {
+                    d.pending.clear();
                     d.error = Some(failed("終了できませんでした", result));
+                    if !ended_this_batch.is_empty()
+                        && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
+                    {
+                        m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
+                    }
                 }
             }
         }
