@@ -1,7 +1,7 @@
-use gasho_gpui::state::{MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow, UsageWindow};
+use gasho_gpui::state::{DbWriteFailure, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow, UsageWindow};
 use gasho_gpui::usage::{
-    LimitKind, Tone, clamp_percent, footer_rows, limit_rows, memory_amount, memory_percent, parse_iso, relative_time,
-    reset_label, short_tokens, tone,
+    LimitKind, Tone, clamp_percent, db_write_warning, elapsed_time, footer_rows, limit_rows, memory_amount,
+    memory_percent, parse_iso, relative_time, reset_label, short_tokens, tone,
 };
 
 #[test]
@@ -89,4 +89,31 @@ fn reads_iso_times() {
     assert_eq!(parse_iso("2026-01-02T03:04:05.5Z"), Some(1_767_323_045_500.));
     assert_eq!(parse_iso("2026-01-02T12:04:05+09:00"), Some(1_767_323_045_000.));
     assert_eq!(parse_iso("nope"), None);
+}
+
+#[test]
+fn elapsed_time_is_for_what_still_goes_on() {
+    const MIN: f64 = 60_000.;
+    let say = |ms: f64| elapsed_time(0., ms);
+    assert_eq!(say(40_000.), "40 秒");
+    assert_eq!(say(12. * MIN), "12 分");
+    assert_eq!(say(60. * MIN), "1 時間");
+    assert_eq!(say(65. * MIN), "1 時間 5 分");
+    assert_eq!(say(48. * 60. * MIN), "2 日");
+    // A clock that is behind is not a negative time.
+    assert_eq!(elapsed_time(10_000., 0.), "0 秒");
+}
+
+#[test]
+fn the_warning_for_a_hub_that_cannot_write_says_since_when_and_why() {
+    let failure = DbWriteFailure {
+        since: 0.,
+        at: 11. * 60_000.,
+        error: "disk full".into(),
+    };
+    let text = db_write_warning(&failure, 12. * 60_000.);
+    assert!(text.contains("hub.db"), "{text}");
+    assert!(text.contains("12 分前から"), "{text}");
+    assert!(text.contains("最後の失敗は1 分前"), "{text}");
+    assert!(text.ends_with("disk full"), "{text}");
 }

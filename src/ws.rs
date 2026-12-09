@@ -86,7 +86,9 @@ impl Client {
         options: Options,
         emit: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, Error> {
-        let url = hub::ws_url(server)?;
+        // The latest operations only: the instructions are counted from their times (`sentAt`). An older gasho-hub
+        // ignores it and sends those of 48 hours.
+        let url = format!("{}?operations=latest", hub::ws_url(server)?);
         let mut request = url
             .as_str()
             .into_client_request()

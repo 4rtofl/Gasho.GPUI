@@ -3,6 +3,7 @@
 //! transcript the screen shows from it.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type")]
 pub enum ClientToHub {
+    /// What this app takes beyond what every client does, said when it connects. An older gasho-hub ignores it.
+    #[serde(rename = "features")]
+    Features { features: Vec<&'static str> },
+    /// Sends the working server again with `machine`, after a `machine.sessions` that could not be applied.
+    #[serde(rename = "machine.get")]
+    MachineGet { machine: String },
+    /// The conversations shown now, in place of those said before: gasho-hub sends the `transcript.append` of these
+    /// only (gasho-hub 1.12.0 and later; an older one ignores it and sends all).
+    #[serde(rename = "transcript.watch")]
+    TranscriptWatch { sessions: Vec<WatchedSession> },
     #[serde(rename = "transcript.get", rename_all = "camelCase")]
     TranscriptGet {
         machine: String,
@@ -261,6 +272,17 @@ pub enum ClientToHub {
     },
 }
 
+/// A conversation named in `transcript.watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedSession {
+    pub machine: String,
+    pub session_id: String,
+}
+
+/// The `features` this app says: only the sessions that changed, rather than the whole machine.
+pub const FEATURES: &[&str] = &["machine.sessions"];
+
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InputFile {
@@ -342,6 +364,10 @@ pub enum HubToClient {
         /// By machine id.
         #[serde(default, deserialize_with = "null_as_default")]
         usage: HashMap<String, MachineUsage>,
+        /// The times of the instructions sent from Gasho in the last 48 hours, oldest first, to a screen that asked
+        /// for the latest operations only (absent from an older gasho-hub, whose `operations` hold them).
+        #[serde(default, rename = "sentAt")]
+        sent_at: Option<Vec<f64>>,
         #[serde(default)]
         server: Option<Box<ServerInfo>>,
         #[serde(default)]
@@ -349,6 +375,17 @@ pub enum HubToClient {
     },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
+    /// What changed in a working server's sessions, instead of `machine`: `ids` is every session's id in the list's
+    /// order (those not in it are gone), `sessions` those added or changed. `seq` is the machine's `sessions_seq` after it.
+    #[serde(rename = "machine.sessions")]
+    MachineSessions {
+        machine: String,
+        seq: u64,
+        #[serde(default, deserialize_with = "null_as_default")]
+        ids: Vec<String>,
+        #[serde(default, deserialize_with = "null_as_default")]
+        sessions: Vec<SessionInfo>,
+    },
     #[serde(rename = "machine.removed")]
     MachineRemoved { id: String },
     /// A working server's memory; absent once it is no longer known.
@@ -441,6 +478,10 @@ pub struct MachineInfo {
     pub connected: bool,
     #[serde(default)]
     pub sessions: Vec<SessionInfo>,
+    /// Counts the lists of `sessions` gasho-hub took: one more with each `machine.sessions`. Absent from an older
+    /// gasho-hub, which sends none.
+    #[serde(default)]
+    pub sessions_seq: Option<u64>,
     /// Whether sessions can be started on it (`session.launch`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch: bool,
@@ -857,6 +898,24 @@ pub struct ServerInfo {
     pub default_effort: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
+    /// Its writes to its database (hub.db) fail. Absent while they work, and from an older gasho-hub.
+    #[serde(default)]
+    pub db_write_failed: Option<DbWriteFailure>,
+}
+
+/// How the writes of gasho-hub to its database fail.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbWriteFailure {
+    /// When they began to fail (ms since the epoch).
+    #[serde(default)]
+    pub since: f64,
+    /// When one last failed (ms since the epoch).
+    #[serde(default)]
+    pub at: f64,
+    /// The database's error.
+    #[serde(default)]
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -1263,8 +1322,18 @@ pub struct Machines {
     pub usage: HashMap<String, MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
-    /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`].
+    /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`]. Only
+    /// the latest few from a gasho-hub that tells [`Self::sent`].
     pub operations: Vec<MachineHookEvent>,
+    /// The times of the instructions sent from Gasho (`Gasho:session.input`), oldest first, at most
+    /// [`MAX_OPERATIONS`]: as gasho-hub told them (`sentAt`) and since. Absent from an older gasho-hub, whose
+    /// `operations` hold them.
+    pub sent: Option<Vec<f64>>,
+    /// The working servers to send `machine.get` for: a `machine.sessions` could not be applied to them. Taken by
+    /// [`Machines::take_stale`].
+    stale: Vec<String>,
+    /// The working servers asked for again, until `machine` or a snapshot brings them: asked once.
+    asked_again: HashSet<String>,
     /// The tokens per day by machine id, once `token.days` has come.
     pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
     /// Whether a working server has told its days.
@@ -1273,6 +1342,9 @@ pub struct Machines {
 
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
+
+/// The event gasho-hub records for an instruction sent from Gasho.
+pub const SENT_EVENT: &str = "Gasho:session.input";
 
 fn is_operation(event: &MachineHookEvent) -> bool {
     event.event.starts_with("Gasho:")
@@ -1290,6 +1362,7 @@ impl Machines {
                 usage,
                 server,
                 latest,
+                sent_at,
                 ..
             } => {
                 self.list.clear();
@@ -1310,8 +1383,20 @@ impl Machines {
                 };
                 self.operations = operations;
                 self.trim_operations();
+                self.sent = sent_at.clone();
+                self.trim_sent();
+                self.asked_again.clear();
             }
-            HubToClient::Machine { machine } => self.upsert(machine),
+            HubToClient::Machine { machine } => {
+                self.asked_again.remove(&machine.id);
+                self.upsert(machine);
+            }
+            HubToClient::MachineSessions {
+                machine,
+                seq,
+                ids,
+                sessions,
+            } => self.apply_sessions(machine, *seq, ids, sessions),
             HubToClient::MachineRemoved { id } => {
                 self.list.retain(|m| m.id != *id);
                 self.memory.remove(id);
@@ -1347,6 +1432,12 @@ impl Machines {
                 if is_operation(event) {
                     self.operations.push(event.clone());
                     self.trim_operations();
+                    if event.event == SENT_EVENT
+                        && let Some(sent) = &mut self.sent
+                    {
+                        sent.push(event.at);
+                        self.trim_sent();
+                    }
                 }
             }
             HubToClient::TokenDays { days, reported } => {
@@ -1376,6 +1467,48 @@ impl Machines {
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
             | HubToClient::Unrecognized => {}
+        }
+    }
+
+    /// The working servers a `machine.get` is to ask for, once each until its answer comes.
+    pub fn take_stale(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.stale)
+    }
+
+    /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
+    /// did not change stay as they were. Otherwise the whole machine is asked for again.
+    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: &[SessionInfo]) {
+        let known = self.list.iter_mut().find(|m| m.id == machine);
+        // Already in it: a machine asked for again came first.
+        if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
+            return;
+        }
+        let rebuilt = known.and_then(|m| {
+            let next = m.sessions_seq.is_some_and(|s| s + 1 == seq);
+            let list = next.then(|| {
+                ids.iter()
+                    .map(|id| {
+                        sessions
+                            .iter()
+                            .chain(&m.sessions)
+                            .find(|s| s.session_id == *id)
+                            .cloned()
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })??;
+            m.sessions = list;
+            m.sessions_seq = Some(seq);
+            Some(())
+        });
+        if rebuilt.is_none() && self.asked_again.insert(machine.to_owned()) {
+            self.stale.push(machine.to_owned());
+        }
+    }
+
+    fn trim_sent(&mut self) {
+        if let Some(sent) = &mut self.sent {
+            let over = sent.len().saturating_sub(MAX_OPERATIONS);
+            sent.drain(..over);
         }
     }
 
@@ -1484,10 +1617,21 @@ impl Transcript {
             // Appended before the first page came: newer than it, unless it has them too.
             if !self.loaded {
                 last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
+                self.start = start;
+            } else {
+                // The older pages read stay above the latest one read again, when they reach it.
+                let above = start.saturating_sub(self.start) as usize;
+                if self.start < start && above <= self.entries.len() {
+                    let mut kept: Vec<TranscriptEntry> =
+                        self.entries.drain(..above).filter(|e| unseen(&mut seen, e)).collect();
+                    kept.append(&mut last);
+                    last = kept;
+                } else {
+                    self.start = start;
+                }
             }
             self.entries = last;
-            self.start = start;
-            self.total = total.max(start + self.entries.len() as u64);
+            self.total = total.max(self.start + self.entries.len() as u64);
         }
         self.loaded = true;
         true
@@ -1519,4 +1663,81 @@ fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
 /// those is an entry of its own.
 fn unseen(seen: &mut HashSet<String>, entry: &TranscriptEntry) -> bool {
     entry.uuid.is_empty() || seen.insert(entry.uuid.clone())
+}
+
+/// How long a conversation no longer shown is kept, in case it is shown again, as gasho-web keeps it.
+pub const KEEP_HIDDEN: Duration = Duration::from_secs(60);
+
+/// The transcripts of the conversations no longer shown, each kept for [`KEEP_HIDDEN`]: one shown again within it
+/// comes back with the pages read before (the latest page is read again, as what was added meanwhile was not sent).
+#[derive(Debug, Default)]
+pub struct HiddenTranscripts {
+    kept: Vec<(Transcript, Instant)>,
+}
+
+impl HiddenTranscripts {
+    /// Keeps `transcript` from `now`, in place of one of the same session. One no page has come for holds nothing.
+    pub fn hide(&mut self, transcript: Transcript, now: Instant) {
+        self.kept
+            .retain(|(t, _)| !t.is_for(&transcript.machine, &transcript.session_id));
+        if transcript.loaded {
+            self.kept.push((transcript, now));
+        }
+    }
+
+    /// Takes the session's transcript back, when it is still kept.
+    pub fn show(&mut self, machine: &str, session_id: &str, now: Instant) -> Option<Transcript> {
+        self.expire(now);
+        let at = self.kept.iter().position(|(t, _)| t.is_for(machine, session_id))?;
+        Some(self.kept.remove(at).0)
+    }
+
+    /// Forgets those kept for [`KEEP_HIDDEN`]. `true` when any was.
+    pub fn expire(&mut self, now: Instant) -> bool {
+        let before = self.kept.len();
+        self.kept
+            .retain(|(_, at)| now.saturating_duration_since(*at) < KEEP_HIDDEN);
+        self.kept.len() != before
+    }
+
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+}
+
+/// Which conversation gasho-hub was last told is shown (`transcript.watch`), so that it is told again only when that
+/// changes, and again on each connection.
+#[derive(Debug, Default)]
+pub struct Watching {
+    /// `None` until told on this connection.
+    told: Option<Option<(String, String)>>,
+}
+
+impl Watching {
+    /// A new connection: gasho-hub knows nothing of what was told before.
+    pub fn forget(&mut self) {
+        self.told = None;
+    }
+
+    /// The message that tells gasho-hub the conversation `shown` (none: no conversation is shown), unless it was told
+    /// that already.
+    pub fn tell(&mut self, shown: Option<(&str, &str)>) -> Option<ClientToHub> {
+        let shown = shown.map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()));
+        if self.told.as_ref() == Some(&shown) {
+            return None;
+        }
+        let sessions = shown
+            .iter()
+            .map(|(machine, session_id)| WatchedSession {
+                machine: machine.clone(),
+                session_id: session_id.clone(),
+            })
+            .collect();
+        self.told = Some(shown);
+        Some(ClientToHub::TranscriptWatch { sessions })
+    }
 }

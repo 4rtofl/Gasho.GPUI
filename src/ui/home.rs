@@ -117,7 +117,7 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
     let tile_inner = |size: Size| tile_width(size) - 32.;
     let rows = home_sessions(machines);
     let summary = status_summary(machines);
-    let sent = sent_trend(&live.machines.operations, now);
+    let sent = sent_trend(&live.machines.operations, live.machines.sent.as_deref(), now);
     let tokens = token_trend(&rows, now);
     let unread: Vec<&GashoNotification> = live
         .machines

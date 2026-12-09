@@ -104,15 +104,22 @@ pub struct Trend {
     pub previous: Option<u64>,
 }
 
-/// The instructions sent from Gasho (`Gasho:session.input`) in the last 24 hours before `now` (ms since the epoch).
-/// The 24 hours before are known when fewer operations than the most kept are on hand, or the oldest is older than
-/// 48 hours.
-pub fn sent_trend(operations: &[MachineHookEvent], now: f64) -> Trend {
-    let sent: Vec<f64> = operations
-        .iter()
-        .filter(|e| e.event == "Gasho:session.input")
-        .map(|e| e.at)
-        .collect();
+/// The instructions sent from Gasho in the last 24 hours before `now` (ms since the epoch): their times as gasho-hub
+/// told them (`sent_at`), or, from an older gasho-hub that tells none, those of the `Gasho:session.input` operations.
+/// The 24 hours before are known when fewer times than the most kept are on hand, or the oldest is older than 48 hours.
+pub fn sent_trend(operations: &[MachineHookEvent], sent_at: Option<&[f64]>, now: f64) -> Trend {
+    let from_operations: Vec<f64>;
+    let sent = match sent_at {
+        Some(times) => times,
+        None => {
+            from_operations = operations
+                .iter()
+                .filter(|e| e.event == crate::state::SENT_EVENT)
+                .map(|e| e.at)
+                .collect();
+            &from_operations
+        }
+    };
     let start = now - 24. * HOUR;
     let steps: Vec<u64> = (0..12)
         .map(|i| {
@@ -120,8 +127,11 @@ pub fn sent_trend(operations: &[MachineHookEvent], now: f64) -> Trend {
             sent.iter().filter(|&&at| at >= from && at < from + 2. * HOUR).count() as u64
         })
         .collect();
-    let oldest = operations.first().map_or(now, |e| e.at);
-    let covered = operations.len() < crate::state::MAX_OPERATIONS || oldest <= now - 48. * HOUR;
+    let (kept, oldest) = match sent_at {
+        Some(times) => (times.len(), times.first().copied()),
+        None => (operations.len(), operations.first().map(|e| e.at)),
+    };
+    let covered = kept < crate::state::MAX_OPERATIONS || oldest.unwrap_or(now) <= now - 48. * HOUR;
     let previous = covered.then(|| sent.iter().filter(|&&at| at >= now - 48. * HOUR && at < start).count() as u64);
     Trend {
         total: steps.iter().sum(),
