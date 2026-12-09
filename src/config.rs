@@ -72,6 +72,10 @@ pub struct Sidebar {
     pub folded: Vec<String>,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,
+    /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when
+    /// another screen (the home) was. Kept through a logout, as `last_opened` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
 }
 
 impl Sidebar {
