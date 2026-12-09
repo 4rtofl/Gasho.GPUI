@@ -31,8 +31,10 @@ use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::model;
+use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::pending;
+use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
@@ -48,7 +50,7 @@ use gpui::{
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use input::{InputEvent, Nav, TextInput};
+use input::{HistoryNav, InputEvent, Nav, TextInput};
 use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -403,6 +405,7 @@ struct Sending {
     text: String,
     attachment_ids: Vec<u64>,
     picks: Picks,
+    browse_gen: u64,
 }
 
 /// Unsent composer text and attachments preserved while switching away from a session.
@@ -410,6 +413,17 @@ struct Draft {
     text: String,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
+}
+
+/// Data rendered in the banner above session/worktree tabs for outside-started sessions.
+#[derive(Clone)]
+pub struct OutsideBanner {
+    pub machine_id: String,
+    pub worktree_path: String,
+    pub worktree_key: String,
+    pub outside_ids: Vec<String>,
+    pub usable: bool,
+    pub notice: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -939,6 +953,12 @@ pub struct Root {
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
+    /// Sent prompt history per session (machine, session), recalled with ↑/↓.
+    prompt_histories: HashMap<(String, String), PromptHistory>,
+    /// Outside-started sessions dismissed from the banner per worktree key.
+    outside_dismissed: OutsideDismissed,
+    /// Post-`session.end` banner notices per worktree key.
+    outside_notices: HashMap<String, SharedString>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
@@ -1017,6 +1037,9 @@ impl Root {
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
@@ -1187,6 +1210,9 @@ impl Root {
                 this.drafts.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
+                this.prompt_histories.clear();
+                this.outside_dismissed.clear();
+                this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
@@ -1346,6 +1372,7 @@ impl Root {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
                     self.sending_inputs.remove(&key);
+                    self.prompt_histories.remove(&key);
                 }
                 if transcript_changed {
                     self.settle_open_pending();
@@ -1412,6 +1439,9 @@ impl Root {
                 self.drafts.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
+                self.prompt_histories.clear();
+                self.outside_dismissed.clear();
+                self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
@@ -1493,6 +1523,10 @@ impl Root {
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
+            InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
+            InputEvent::History(_) => {}
+            InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
@@ -1872,6 +1906,7 @@ impl Root {
             while_working: false,
             sent_at: None,
         });
+        let browse_gen = self.prompt_histories.get(&key).map_or(0, PromptHistory::browse_gen);
         self.sending_inputs.insert(
             key,
             Sending {
@@ -1879,6 +1914,7 @@ impl Root {
                 text,
                 attachment_ids,
                 picks: sent_picks,
+                browse_gen,
             },
         );
         cx.notify();
@@ -1964,6 +2000,14 @@ impl Root {
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
+            if !sending.text.is_empty() {
+                let history = self.prompt_histories.entry(key.clone()).or_default();
+                if history.browse_gen() == sending.browse_gen {
+                    history.on_edit();
+                }
+                history.push(&sending.text);
+            }
+            let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
             if let Some(list) = self.pending_inputs.get_mut(&key)
                 && let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id)
@@ -1990,7 +2034,7 @@ impl Root {
                         detail.picks = Picks::default();
                     }
                 }
-                if !sending.text.is_empty() && !self.inputs[INPUT].read(cx).is_composing() {
+                if !sending.text.is_empty() && !browsing_history && !self.inputs[INPUT].read(cx).is_composing() {
                     self.inputs[INPUT].update(cx, |input, cx| {
                         if input.text().trim() == sending.text {
                             input.set_text("", cx);
@@ -2003,7 +2047,7 @@ impl Root {
                 for id in &sending.attachment_ids {
                     draft.thumbs.remove(id);
                 }
-                if !sending.text.is_empty() && draft.text.trim() == sending.text {
+                if !sending.text.is_empty() && !browsing_history && draft.text.trim() == sending.text {
                     draft.text.clear();
                 }
                 if draft.text.trim().is_empty() && draft.attachments.is_empty() {
@@ -2626,6 +2670,10 @@ impl Render for Root {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let sending = self.sending_inputs.contains_key(&key);
+                let outside_banner = live.open_session().and_then(|(m, s)| {
+                    let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
+                    self.outside_banner_for(live, &m.id, folder)
+                });
                 let view = detail::View {
                     header_open: self.header_open,
                     popover: self.popover,
@@ -2633,6 +2681,7 @@ impl Render for Root {
                     chat_text_size: self.chat_text_size,
                     pending,
                     sending,
+                    outside_banner,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -2641,7 +2690,8 @@ impl Render for Root {
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
-                pages::render_worktree(live, entry, self.popover, cx).into_any_element()
+                let outside_banner = self.outside_banner_for(live, machine, path);
+                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),
@@ -4102,7 +4152,71 @@ impl Root {
     }
 
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
+        self.history_edited();
         self.set_value(INPUT, &slash::complete(skill), cx);
+        cx.notify();
+    }
+
+    fn history_edited(&mut self) {
+        if let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            && let Some(history) = self.prompt_histories.get_mut(&key)
+        {
+            history.on_edit();
+        }
+    }
+
+    fn recall_history(&mut self, nav: HistoryNav, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+        else {
+            return;
+        };
+        let current = self.inputs[INPUT].read(cx).text().to_owned();
+        let Some(history) = self.prompt_histories.get_mut(&key) else {
+            return;
+        };
+        let next = match nav {
+            HistoryNav::Up => history.recall_up(&current).map(|s| (s.to_owned(), 0usize)),
+            HistoryNav::Down => history.recall_down().map(|s| (s.to_owned(), s.len())),
+        };
+        if let Some((text, cursor)) = next {
+            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+            cx.notify();
+        }
+    }
+
+    fn outside_banner_for(&self, live: &Live, machine_id: &str, worktree_path: &str) -> Option<OutsideBanner> {
+        let worktree_key = worktree::key(machine_id, worktree_path);
+        let notice = self.outside_notices.get(&worktree_key).cloned();
+        let machine = live.machines.list.iter().find(|m| m.id == machine_id)?;
+        let outside_ids: Vec<String> = outside::outside_sessions(machine, worktree_path)
+            .into_iter()
+            .map(|s| s.session_id.clone())
+            .collect();
+        let visible = self.outside_dismissed.is_visible(&worktree_key, &outside_ids);
+        if !visible && notice.is_none() {
+            return None;
+        }
+        Some(OutsideBanner {
+            machine_id: machine_id.to_owned(),
+            worktree_path: worktree_path.to_owned(),
+            worktree_key,
+            outside_ids,
+            usable: machine.connected && machine.can_end,
+            notice,
+        })
+    }
+
+    fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        cx.notify();
+    }
+
+    fn clear_outside_notice(&mut self, worktree_key: &str, cx: &mut Context<Self>) {
+        self.outside_notices.remove(worktree_key);
         cx.notify();
     }
 
@@ -4168,4 +4282,494 @@ fn default_download_dir() -> PathBuf {
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
+        let inputs = [
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+        ];
+        let connected = Connected {
+            server: "http://127.0.0.1:0".into(),
+            device: config::Device {
+                device_id: "dev".into(),
+                token: "tok".into(),
+                name: "test".into(),
+            },
+            me: hub::Me {
+                id: "dev".into(),
+                name: "test".into(),
+            },
+        };
+        let live = Live {
+            connected,
+            link: Link::Online,
+            machines: Machines::default(),
+            route: Route::Session {
+                machine: open_machine.into(),
+                session_id: open_session.into(),
+            },
+            ws: None,
+            detail: Some(Detail::new(open_machine, open_session, false)),
+            worktree_history: History::default(),
+            launcher: None,
+            removing: None,
+            tab_launch: None,
+            dialog: None,
+        };
+        Root {
+            agent: hub::agent(),
+            download_agent: hub::download_agent(),
+            path: Err("test".into()),
+            screen: Screen::Connected(Box::new(live)),
+            inputs,
+            focus: cx.focus_handle(),
+            sidebar: SidebarState {
+                collapsed: false,
+                width: sidebar::WIDTH,
+                resizing: false,
+                filter_open: false,
+                repos: HashSet::new(),
+                folded: HashSet::new(),
+            },
+            palette: None,
+            palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
+            palette_follow: false,
+            show_server: false,
+            last_opened: HashMap::new(),
+            message: None,
+            task: None,
+            next_request: 0,
+            next_media: 0,
+            next_file_op: 0,
+            images: vec![],
+            header_open: true,
+            popover: None,
+            dismissed: None,
+            slash_query: None,
+            drafts: HashMap::new(),
+            sending_inputs: HashMap::new(),
+            pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
+            menu: None,
+            panel: SidePanel::None,
+            panel_width: dock_panel::DEFAULT_WIDTH,
+            panel_drag: None,
+            graph: graph_panel::GraphPanel::default(),
+            files: files_panel::Files::default(),
+            devices: devices::Devices::new(cx),
+            settings: settings::Settings::default(),
+            chat_text_size: config::CHAT_TEXT_DEFAULT,
+        }
+    }
+
+    #[test]
+    fn handle_input_result_records_history_for_origin_session_after_tab_switch_and_preserves_browse() {
+        gpui::Application::headless().run(|cx| {
+            // Session A ("m1", "s1") sent "hello from A", then user switched to Session B ("m1", "s2")
+            // before CommandResult arrived.
+            let root = cx.new(|cx| root_for_test("m1", "s2", cx));
+            let key_a = ("m1".to_owned(), "s1".to_owned());
+            let key_b = ("m1".to_owned(), "s2".to_owned());
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("typing in B", cx));
+                root.drafts.insert(
+                    key_a.clone(),
+                    Draft {
+                        text: "hello from A".into(),
+                        attachments: AttachmentQueue::default(),
+                        thumbs: HashMap::new(),
+                    },
+                );
+                root.sending_inputs.insert(
+                    key_a.clone(),
+                    Sending {
+                        request_id: "req-a".into(),
+                        text: "hello from A".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: 0,
+                    },
+                );
+                let ok: CommandResult = serde_json::from_value(serde_json::json!({ "ok": true })).unwrap();
+                root.handle_input_result("req-a", &ok, cx);
+
+                // History is recorded on origin session A, not open session B; B's live input is untouched.
+                assert_eq!(
+                    root.prompt_histories.get(&key_a).map(PromptHistory::entries),
+                    Some(&["hello from A".to_owned()][..])
+                );
+                assert!(!root.prompt_histories.contains_key(&key_b));
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
+                assert!(!root.drafts.contains_key(&key_a));
+
+                // While open on B, send starts at browse_gen 0, then user starts browsing prior history in B before
+                // the response arrives (browse_gen becomes 1 != 0).
+                let hb = root.prompt_histories.entry(key_b.clone()).or_default();
+                hb.push("older in B");
+                let sent_gen = hb.browse_gen();
+                assert_eq!(hb.recall_up("new draft B"), Some("older in B"));
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("older in B", cx));
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-b".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: sent_gen,
+                    },
+                );
+                root.handle_input_result("req-b", &ok, cx);
+
+                // Active browsing and unsent draft are preserved, and live input is not wiped while browsing.
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "older in B");
+                assert_eq!(hb.recall_down(), Some("new draft B"));
+
+                // Sending a recalled entry that fails must keep browsing state so ↓ still restores the unsent draft.
+                assert_eq!(hb.recall_up("unsent before fail"), Some("older in B"));
+                let fail_gen = hb.browse_gen();
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-fail".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: fail_gen,
+                    },
+                );
+                let err: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": false, "error": "boom" })).unwrap();
+                root.handle_input_result("req-fail", &err, cx);
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(hb.recall_down(), Some("unsent before fail"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn end_outside_routes_to_remaining_session_or_empty_worktree_and_batches_over_100() {
+        let mut all_ids: Vec<String> = (0..105).map(|i| format!("ext-{i}")).collect();
+        let batch1 = dialogs::take_end_batch(&mut all_ids);
+        let batch2 = dialogs::take_end_batch(&mut all_ids);
+        assert_eq!(batch1.len(), 100);
+        assert_eq!(batch2.len(), 5);
+        assert!(all_ids.is_empty());
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "ext-b", cx));
+            root.update(cx, |root, cx| {
+                let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-a",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 200.0
+                        },
+                        {
+                            "sessionId": "ext-b",
+                            "cwd": "/repo",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1234,
+                            "lastActivityAt": 100.0
+                        },
+                        {
+                            "sessionId": "ext-only",
+                            "cwd": "/repo2",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 5678,
+                            "lastActivityAt": 100.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                let key_repo = worktree::key("m1", "/repo");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine];
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo".into(),
+                        worktree_key: key_repo.clone(),
+                        sessions: vec![],
+                        busy: Some("req-1".into()),
+                        pending: vec![],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-b"] })).unwrap();
+                root.dialog_result("req-1", &res, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-a".into(),
+                    }
+                );
+                assert!(root.outside_notices.contains_key(&key_repo));
+
+                // When no sessions remain in the worktree (even across >100 batched ends), route to Route::Worktree
+                // and report the combined count from all batches.
+                let key_repo2 = worktree::key("m1", "/repo2");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-only".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo2".into(),
+                        worktree_key: key_repo2.clone(),
+                        sessions: vec![],
+                        busy: Some("req-2".into()),
+                        pending: vec![],
+                        ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res2: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-only"] })).unwrap();
+                root.dialog_result("req-2", &res2, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Worktree {
+                        machine: "m1".into(),
+                        path: "/repo2".into(),
+                    }
+                );
+                assert_eq!(
+                    root.outside_notices.get(&key_repo2).map(|s| s.as_ref()),
+                    Some(outside::end_notice(101, None).as_str())
+                );
+
+                // Follow-up batch failure: viewing an ended session from batch 1 must navigate away immediately (not
+                // stay stranded on the ended session), and retrying the remaining batch must preserve prior ended count
+                // and warnings in the final notice.
+                let key_repo3 = worktree::key("m1", "/repo3");
+                let machine3: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-keep",
+                            "cwd": "/repo3",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 50.0
+                        },
+                        {
+                            "sessionId": "ext-1",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1001,
+                            "lastActivityAt": 300.0
+                        },
+                        {
+                            "sessionId": "ext-2",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1002,
+                            "lastActivityAt": 200.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine3];
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-1".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo3".into(),
+                        worktree_key: key_repo3.clone(),
+                        sessions: vec![
+                            dialogs::OutsideRow {
+                                session_id: "ext-1".into(),
+                                pid: Some(1001),
+                                name: "ext-1".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                            dialogs::OutsideRow {
+                                session_id: "ext-2".into(),
+                                pid: Some(1002),
+                                name: "ext-2".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                        ],
+                        busy: Some("req-b1".into()),
+                        pending: vec!["ext-2".into()],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                // Batch 1 ends ext-1 (with warning), then batch 2 send fails (ws is None in test).
+                let res_b1: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-1"],
+                    "warning": "warn-1"
+                }))
+                .unwrap();
+                root.dialog_result("req-b1", &res_b1, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                // Immediately switched off ended ext-1 to non-pending managed-keep despite batch 2 error.
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-keep".into(),
+                    }
+                );
+                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                    panic!("dialog must stay open showing batch-2 send error");
+                };
+                assert!(d.error.is_some());
+                assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                assert_eq!(d.sessions.len(), 1);
+                assert_eq!(d.sessions[0].session_id, "ext-2");
+
+                // Attach a live loopback WebSocket so retrying via confirm_end_outside exercises the real Ok(request_id)
+                // send branch and preserves prior ended_so_far and warnings.
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (sent_tx, sent_rx) = std::sync::mpsc::channel::<String>();
+                let server = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut sock = tungstenite::accept(stream).unwrap();
+                    if let Ok(tungstenite::Message::Text(text)) = sock.read() {
+                        let _ = sent_tx.send(text.to_string());
+                    }
+                    let _ = sock.close(None);
+                });
+                let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+                let ws_client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &config::Device {
+                        device_id: "dev".into(),
+                        token: "tok".into(),
+                        name: "test".into(),
+                    },
+                    ws::Options {
+                        poll: std::time::Duration::from_millis(10),
+                        ..ws::Options::default()
+                    },
+                    move |ev| {
+                        let _ = ev_tx.send(ev);
+                    },
+                )
+                .unwrap();
+                loop {
+                    match ev_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+                        ws::Event::Connected => break,
+                        ws::Event::Connecting => continue,
+                        other => panic!("unexpected ws event before connected: {other:?}"),
+                    }
+                }
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.ws = Some((ws_client, cx.spawn(async |_, _| {})));
+                }
+
+                root.confirm_end_outside(cx);
+                let retry_req_id = {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                        panic!("dialog must remain open while retry request is in flight");
+                    };
+                    assert!(d.error.is_none());
+                    assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                    assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                };
+                let wire: serde_json::Value =
+                    serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();
+                assert_eq!(wire["type"], "session.end");
+                assert_eq!(wire["requestId"], retry_req_id);
+                assert_eq!(wire["sessionIds"], serde_json::json!(["ext-2"]));
+
+                // Completing the retry request reports combined count (2) and combined warnings.
+                let res_b2: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-2"],
+                    "warning": "warn-2"
+                }))
+                .unwrap();
+                root.dialog_result(&retry_req_id, &res_b2, cx);
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.stop();
+                }
+                server.join().unwrap();
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    root.outside_notices.get(&key_repo3).map(|s| s.as_ref()),
+                    Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 }

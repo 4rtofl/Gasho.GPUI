@@ -14,7 +14,75 @@ use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, History, Live, Popover, Root};
+use super::{Detail, History, Live, OutsideBanner, Popover, Root};
+
+/// Banner above the tabs when Claude Code sessions started outside Gasho are open in the same worktree,
+/// or after ending them (`components/outside-sessions.tsx`).
+pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let text: SharedString = match banner.notice.clone() {
+        Some(notice) => notice,
+        None => format!("Gasho の外で {} 件の会話が開いています", banner.outside_ids.len()).into(),
+    };
+    let is_notice = banner.notice.is_some();
+    let usable = banner.usable;
+    let machine_id = banner.machine_id;
+    let worktree_path = banner.worktree_path;
+    let worktree_key_dismiss = banner.worktree_key.clone();
+    let worktree_key_clear = banner.worktree_key;
+    let outside_ids = banner.outside_ids;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py(px(6.))
+        .border_b_1()
+        .border_color(border())
+        .bg(rgb(SURFACE))
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .child(div().flex_1().min_w_0().child(text))
+        .child(if is_notice {
+            icon_button("outside-notice-close", "x", 24., 14.)
+                .on_click(cx.listener(move |this, _, _, cx| this.clear_outside_notice(&worktree_key_clear, cx)))
+                .into_any_element()
+        } else {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .id("outside-move")
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(RADIUS_MD))
+                        .border_1()
+                        .border_color(border())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .when(usable, |b| {
+                            b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.ask_end_outside(&machine_id, &worktree_path, cx)
+                                }),
+                            )
+                        })
+                        .when(!usable, |b| b.opacity(0.4))
+                        .child("Gasho に移す"),
+                )
+                .child(
+                    icon_button("outside-dismiss", "x", 24., 14.).on_click(cx.listener(move |this, _, _, cx| {
+                        this.dismiss_outside(&worktree_key_dismiss, outside_ids.clone(), cx)
+                    })),
+                )
+                .into_any_element()
+        })
+}
 
 /// A round button of an icon, in the muted color that brightens under the mouse.
 pub fn icon_button(

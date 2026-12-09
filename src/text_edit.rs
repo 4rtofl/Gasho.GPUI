@@ -69,6 +69,27 @@ impl TextBuffer {
         }
     }
 
+    /// Whether the cursor sits on the first logical line (no `\n` before it).
+    pub fn is_on_first_line(&self) -> bool {
+        !self.text[..self.cursor()].contains('\n')
+    }
+
+    /// Whether the cursor sits on the last logical line (no `\n` after it).
+    pub fn is_on_last_line(&self) -> bool {
+        !self.text[self.cursor()..].contains('\n')
+    }
+
+    /// Replaces the text and places the collapsed cursor at `cursor` (clamped to a valid UTF-8 boundary).
+    pub fn set_text_at(&mut self, text: &str, cursor: usize) {
+        self.text = self.clean(text);
+        self.marked_range = None;
+        let mut at = cursor.min(self.text.len());
+        while at > 0 && !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.collapse(at);
+    }
+
     /// The UTF-8 offset of a UTF-16 one: back to the start of the character it falls in, and to the end past it.
     pub fn offset_from_utf16(&self, offset: usize) -> usize {
         let mut utf8 = 0;

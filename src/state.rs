@@ -921,6 +921,9 @@ pub struct SessionInfo {
     /// Absent means Claude Code.
     #[serde(default)]
     pub agent: Option<String>,
+    /// OS process id of an outside-started session when gasho-daemon knows it (`can_end` target).
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub cwd: String,
     #[serde(default)]
     pub name: Option<String>,
