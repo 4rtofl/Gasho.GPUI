@@ -42,6 +42,10 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
         limit: u64,
+        /// Asks for all the turns of the conversation with the page (the Beta feature session-paging): gasho-daemon
+        /// adds them only while the feature is enabled.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        turns: bool,
     },
     #[serde(rename = "git.graph.get", rename_all = "camelCase")]
     GitGraphGet {
@@ -452,8 +456,12 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// GPUI already follows the daemon's account-picking capabilities for these features.
-pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers"];
+/// GPUI already follows the daemon's account-picking capabilities for these features, and shows the conversation a
+/// turn at a time with [`SESSION_PAGING`].
+pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers", SESSION_PAGING];
+
+/// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
+pub const SESSION_PAGING: &str = "session-paging";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -657,6 +665,17 @@ pub enum HubToClient {
         total: u64,
         #[serde(default)]
         error: Option<String>,
+        /// All the turns of the conversation, oldest first: when `transcript.get` asked for them and the Beta feature
+        /// session-paging is enabled.
+        #[serde(default)]
+        turns: Option<Vec<TranscriptTurn>>,
+    },
+    /// A turn of a conversation shown that began, or whose title was made (the Beta feature session-paging).
+    #[serde(rename = "transcript.turn", rename_all = "camelCase")]
+    TranscriptTurn {
+        machine: String,
+        session_id: String,
+        turn: TranscriptTurn,
     },
     /// New entries of a session whose transcript this connection asked for.
     #[serde(rename = "transcript.append", rename_all = "camelCase")]
@@ -1800,6 +1819,59 @@ pub struct TranscriptEntry {
     /// Where Claude Code summarized the conversation: "mark" where it did, "summary" for the summary after it.
     #[serde(default)]
     pub compaction: Option<String>,
+    /// Sent while Claude worked and taken in before that work ended (Claude Code's queued_command): more of the same
+    /// turn, not a new one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub queued: bool,
+    /// A system entry with no blocks where a Stop hook kept Claude from ending its turn, and Claude went on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub stop_blocked: bool,
+}
+
+/// A turn of a conversation: one instruction of the person's, and what came of it until the next (the Beta feature
+/// session-paging, Gasho.Hub's docs/session-paging.md).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptTurn {
+    /// The index of the entry it starts at, as [`Transcript::start`] counts.
+    pub index: u64,
+    /// The uuid of the instruction's entry.
+    pub uuid: String,
+    /// When the instruction was written.
+    #[serde(default)]
+    pub ts: Option<String>,
+    /// The instruction, its first 300 characters.
+    #[serde(default)]
+    pub prompt: String,
+    /// When its last entry was written.
+    #[serde(default)]
+    pub end_ts: Option<String>,
+    /// The first sentence of its last reply, its first 120 characters.
+    #[serde(default)]
+    pub answer: Option<String>,
+    /// Made once its work was done.
+    #[serde(default)]
+    pub title: Option<TurnTitle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TurnTitle {
+    pub text: String,
+    pub state: TitleState,
+    /// "haiku": made from the reply by Claude Code's Haiku; "mark": taken from the ✅, ⏳ or ❓ the reply began with.
+    #[serde(default)]
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleState {
+    Done,
+    Ask,
+    Progress,
+    /// A state this app does not know: shown as no state.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -2061,6 +2133,20 @@ impl Machines {
         Some(&beta.features)
     }
 
+    /// Whether this app uses the Beta feature `id`: on the Beta channel, on, and every part it needs there but
+    /// gasho-web. gasho-hub judges a screen by the version of the gasho-web that served it, which this app is not:
+    /// for this app it lists `web` as missing whatever it says, so that is left out here, as the gasho-daemons are
+    /// judged without it.
+    pub fn beta_enabled(&self, id: &str) -> bool {
+        self.beta_features()
+            .into_iter()
+            .flatten()
+            .find(|feature| feature.id == id)
+            .is_some_and(|feature| {
+                feature.enabled || (feature.on && feature.missing.iter().all(|missing| missing.part == "web"))
+            })
+    }
+
     pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {
         self.beta_features()?.iter().find(|feature| feature.id == id)?;
         Some(ClientToHub::BetaSet {
@@ -2214,6 +2300,7 @@ impl Machines {
             | HubToClient::Dir { .. }
             | HubToClient::File { .. }
             | HubToClient::TranscriptPage { .. }
+            | HubToClient::TranscriptTurn { .. }
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
@@ -2359,6 +2446,11 @@ pub struct Transcript {
     pub loaded: bool,
     /// The last page's error. The entries shown before it stay.
     pub error: Option<String>,
+    /// All the turns of the conversation, oldest first (the Beta feature session-paging): from the latest page read
+    /// with them, and as `transcript.turn` tells them since.
+    pub turns: Option<Vec<TranscriptTurn>>,
+    /// The latest page was asked for with its turns: a conversation that comes without them has none.
+    pub asked_turns: bool,
 }
 
 impl Transcript {
@@ -2425,6 +2517,19 @@ impl Transcript {
             self.total = total.max(self.start + self.entries.len() as u64);
         }
         self.loaded = true;
+        true
+    }
+
+    /// Takes a turn told on its own (`transcript.turn`). The turns come with the first page read with them: one told
+    /// before belongs to it. `false` when it is of another session, or no page brought the turns.
+    pub fn apply_turn(&mut self, machine: &str, session_id: &str, turn: &TranscriptTurn) -> bool {
+        if !self.is_for(machine, session_id) {
+            return false;
+        }
+        let Some(turns) = &mut self.turns else {
+            return false;
+        };
+        crate::turns::with_turn(turns, turn.clone());
         true
     }
 

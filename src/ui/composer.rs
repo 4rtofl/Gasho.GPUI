@@ -48,7 +48,8 @@ pub fn render(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let near_end = detail.near_end();
+    // The pages have their own way to the latest (the pill over the ticks).
+    let near_end = detail.near_end() || (view.page_query.is_some() && live.shown_turns().is_some());
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()

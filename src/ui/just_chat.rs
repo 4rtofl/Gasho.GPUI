@@ -1117,6 +1117,8 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             sending: root.sending_inputs.contains_key(&detail_key),
             outside_banner: None,
             working: None,
+            page_query: None,
+            narrow: false,
         };
         view::Body::Session(
             detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, cx).into_any_element(),

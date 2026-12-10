@@ -1,0 +1,1145 @@
+//! The session screen of the Beta feature session-paging (4rtofl/Gasho.Epic#312, #402), as gasho-web's
+//! `components/session-pages.tsx` lays it out: a Claude conversation a turn at a time. A page is one instruction of
+//! the person's and Claude's last answer to it; what came between is folded, counted. A row of ticks over the message
+//! box flips through the turns (the newest on the right), and a list looks one up. While the window is narrow, a thin
+//! bar of the turns' states stands for the ticks, and ‹ › and the list stay.
+
+use gasho_gpui::markdown;
+use gasho_gpui::state::{CLAUDE, SESSION_PAGING, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptTurn};
+use gasho_gpui::transcript_group;
+use gasho_gpui::turns::{self, PageParts, TurnState};
+use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px, rgb, rgba,
+};
+
+use super::detail::{self, COLUMN, chat_px, column};
+use super::icons::icon;
+use super::input::TextInput;
+use super::theme::*;
+use super::{Detail, INPUT, Live, PAGE_QUERY, Root, Route, Screen};
+
+/// The most entries read at once to reach a page far back, as gasho-web reads them.
+const MAX_PAGE: u64 = 500;
+
+/// Where the pages of the open conversation are.
+#[derive(Default)]
+pub(super) struct Paging {
+    /// The page shown: `None` follows the latest turn.
+    at: Option<usize>,
+    list_open: bool,
+    steps_open: bool,
+    /// The latest turn and its state when the person left it for an earlier page: the pill says when it has ended
+    /// since.
+    away: Option<(String, TurnState)>,
+    /// The tick under the pointer.
+    hover: Option<usize>,
+    scroll: ScrollHandle,
+    list_scroll: ScrollHandle,
+}
+
+impl Paging {
+    /// The page shown, among `count` turns.
+    pub(super) fn current(&self, count: usize) -> usize {
+        let last = count.saturating_sub(1);
+        self.at.map_or(last, |at| at.min(last))
+    }
+
+    /// An instruction was sent: the latest page is shown.
+    pub(super) fn show_latest(&mut self) {
+        self.at = None;
+        self.list_open = false;
+        self.steps_open = false;
+        self.away = None;
+    }
+}
+
+fn states(turns: &[TranscriptTurn], status: SessionStatus) -> Vec<TurnState> {
+    let last = turns.len().saturating_sub(1);
+    turns
+        .iter()
+        .enumerate()
+        .map(|(i, turn)| turns::turn_state(turn, i == last, status))
+        .collect()
+}
+
+impl Live {
+    /// The turns of the open conversation while the screen shows it a turn at a time: the Beta feature is enabled,
+    /// the session is Claude Code's, and gasho-daemon listed its turns.
+    pub(super) fn shown_turns(&self) -> Option<&[TranscriptTurn]> {
+        if !self.machines.beta_enabled(SESSION_PAGING) || !matches!(self.route, Route::Session { .. }) {
+            return None;
+        }
+        let (_, session) = self.open_session()?;
+        if session.agent() != CLAUDE {
+            return None;
+        }
+        self.detail.as_ref()?.transcript.turns.as_deref()
+    }
+
+    fn open_status(&self) -> SessionStatus {
+        self.open_session().map_or(SessionStatus::Unknown, |(_, s)| s.status)
+    }
+
+    /// Reads back to the page shown when its entries are not loaded yet.
+    pub(super) fn load_for_page(&mut self) {
+        let Some(turns) = self.shown_turns() else {
+            return;
+        };
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let Some(turn) = turns.get(detail.paging.current(turns.len())) else {
+            return;
+        };
+        let start = detail.transcript.start;
+        if turn.index >= start || !detail.can_load_older() || detail.older_error.is_some() {
+            return;
+        }
+        let limit = (start - turn.index).clamp(super::PAGE, MAX_PAGE);
+        self.load_older(limit);
+    }
+
+    /// A conversation read before the pages were on (the Beta feature turned on) has no turns: it is read again with
+    /// them.
+    pub(super) fn ask_turns(&mut self) {
+        let enabled = self.machines.beta_enabled(SESSION_PAGING);
+        if let Some(detail) = &self.detail
+            && enabled
+            && detail.transcript.loaded
+            && !detail.transcript.asked_turns
+            && detail.loading.is_none()
+        {
+            self.load(super::Loading::Last);
+        }
+    }
+}
+
+impl Root {
+    fn live_pages(&mut self) -> Option<(&mut Live, usize, Vec<TurnState>)> {
+        let Screen::Connected(live) = &mut self.screen else {
+            return None;
+        };
+        let turns = live.shown_turns()?;
+        let count = turns.len();
+        let states = states(turns, live.open_status());
+        (count > 0).then_some((live, count, states))
+    }
+
+    /// Shows the page of turn `i` (past the last: the latest).
+    pub(super) fn go_page(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some((live, count, states)) = self.live_pages() else {
+            return;
+        };
+        let last = count - 1;
+        let latest_uuid = live.shown_turns().and_then(|t| t.last()).map(|t| t.uuid.clone());
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let paging = &mut detail.paging;
+        let cur = paging.current(count);
+        let to = i.min(last);
+        paging.list_open = false;
+        paging.hover = None;
+        if to != cur {
+            if cur == last
+                && let Some(uuid) = latest_uuid
+            {
+                paging.away = Some((uuid, states[last]));
+            }
+            paging.at = (to != last).then_some(to);
+            paging.steps_open = false;
+            paging.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        live.load_for_page();
+        cx.notify();
+    }
+
+    fn toggle_turn_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.paging.list_open = !detail.paging.list_open;
+        if detail.paging.list_open {
+            detail.paging.list_scroll.set_offset(point(px(0.), px(0.)));
+            self.set_value(PAGE_QUERY, "", cx);
+            window.focus(&self.focus(PAGE_QUERY, cx));
+        } else {
+            window.focus(&self.focus(INPUT, cx));
+        }
+        cx.notify();
+    }
+
+    fn toggle_steps(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.paging.steps_open = !detail.paging.steps_open;
+            cx.notify();
+        }
+    }
+
+    fn hover_tick(&mut self, i: usize, hovered: bool, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            let hover = &mut detail.paging.hover;
+            if hovered {
+                *hover = Some(i);
+            } else if *hover == Some(i) {
+                *hover = None;
+            }
+            cx.notify();
+        }
+    }
+
+    /// Whether the list of the turns is open, for its field to be among those shown.
+    pub(super) fn turn_list_open(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.shown_turns().is_some()
+            && live.detail.as_ref().is_some_and(|d| d.paging.list_open))
+    }
+
+    /// Enter in the list's field: the first turn listed.
+    pub(super) fn pick_listed(&mut self, cx: &mut Context<Self>) {
+        let query = self.inputs[PAGE_QUERY].read(cx).text().to_owned();
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if let Some(first) = live
+            .shown_turns()
+            .and_then(|t| turns::listed(t, &query).first().copied())
+        {
+            self.go_page(first, cx);
+        }
+    }
+
+    /// Esc closes the list, then goes to the latest page; only then does it stop Claude. `true` when it did either.
+    pub(super) fn paging_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((live, count, _)) = self.live_pages() else {
+            return false;
+        };
+        let Some(detail) = &mut live.detail else {
+            return false;
+        };
+        if detail.paging.list_open {
+            detail.paging.list_open = false;
+            window.focus(&self.focus(INPUT, cx));
+            cx.notify();
+            true
+        } else if detail.paging.current(count) != count - 1 {
+            self.go_page(usize::MAX, cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// ←→ flip the pages, from the message box while it is empty. `true` when they did.
+    pub(super) fn flip_page(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) -> bool {
+        let in_box = self.focus(INPUT, cx).is_focused(window) && self.inputs[INPUT].read(cx).text().is_empty();
+        if !in_box && !self.focus.is_focused(window) {
+            return false;
+        }
+        let Some((live, count, _)) = self.live_pages() else {
+            return false;
+        };
+        let Some(detail) = &live.detail else {
+            return false;
+        };
+        if !detail.attachments.is_empty() {
+            return false;
+        }
+        let cur = detail.paging.current(count);
+        if let Some(to) = cur.checked_add_signed(step) {
+            self.go_page(to, cx);
+        }
+        true
+    }
+}
+
+/// The conversation a turn at a time, with the ticks, the list and the pill over the message box.
+pub(super) fn render(
+    live: &Live,
+    detail: &Detail,
+    turns: &[TranscriptTurn],
+    query: Entity<TextInput>,
+    narrow: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let session = live.open_session().map(|(_, s)| s);
+    let status = session.map_or(SessionStatus::Unknown, |s| s.status);
+    let states = states(turns, status);
+    let paging = &detail.paging;
+    let cur = paging.current(turns.len());
+    let last = turns.len().saturating_sub(1);
+    let latest = cur == last;
+    let online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let note = |text: SharedString| {
+        div()
+            .flex()
+            .justify_center()
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    let body = if turns.is_empty() {
+        note("まだ会話がありません".into()).into_any_element()
+    } else {
+        page_view(detail, turns, cur, &states, online, scale, cx)
+    };
+    let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id("session-page")
+                .track_scroll(&paging.scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(column(div().pt_6().pb_8().child(body))),
+        )
+        .when(!turns.is_empty(), |b| {
+            b.child(
+                div().flex().flex_col().items_center().px_6().pb_2().child(
+                    div()
+                        .w_full()
+                        .max_w(px(COLUMN))
+                        .flex()
+                        .flex_col()
+                        .when_some(pill, |b, pill| {
+                            b.child(
+                                div().flex().justify_center().mb_2().child(
+                                    div()
+                                        .id("page-latest")
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .h(px(36.))
+                                        .px(px(14.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(border())
+                                        .bg(rgb(SURFACE_RAISED))
+                                        .text_size(px(13.))
+                                        .text_color(rgba(0xfafafad9))
+                                        .cursor_pointer()
+                                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                                        .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
+                                        .child(pill)
+                                        .child(icon("chevron-right", 14., rgb(MUTED_FG))),
+                                ),
+                            )
+                        })
+                        .child(controls(turns, &states, paging, query, narrow, cx)),
+                ),
+            )
+        })
+}
+
+fn timestamp(ts: Option<&str>, now: f64) -> Option<String> {
+    ts.and_then(parse_iso).map(|at| relative_time(at, now))
+}
+
+fn state_badge(state: TurnState) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(px(10.))
+        .py(px(2.))
+        .rounded_full()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(state.color()))
+        .bg(rgba((state.color() << 8) | 0x1f))
+        .child(state.label())
+}
+
+/// The texts of an entry, as its answer.
+fn texts(entry: &TranscriptEntry) -> String {
+    entry
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            TranscriptBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+/// One turn's page.
+fn page_view(
+    detail: &Detail,
+    turns: &[TranscriptTurn],
+    i: usize,
+    states: &[TurnState],
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let transcript = &detail.transcript;
+    let turn = &turns[i];
+    let next = turns.get(i + 1);
+    let state = states[i];
+    let now = now_ms();
+    let range = turns::turn_range(turns, i, transcript.start, transcript.entries.len());
+    let entries = range.clone().map(|r| &transcript.entries[r]);
+    let first = transcript.start + range.as_ref().map_or(0, |r| r.start as u64);
+    let parts = entries.map(|e| turns::page_parts(e, &turn.uuid));
+    // A slash or shell command shows its entries as they are.
+    let as_is = parts.as_ref().is_some_and(|p| p.prompt.is_none());
+    let asks_before = i > 0 && turns::turn_state(&turns[i - 1], false, SessionStatus::Unknown) == TurnState::Ask;
+    let header = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(10.))
+        .mb_1()
+        .child(div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
+            match timestamp(turn.ts.as_deref(), now) {
+                Some(at) => format!("{} 件目 · あなた · {at}", i + 1),
+                None => format!("{} 件目 · あなた", i + 1),
+            },
+        ))
+        .when(asks_before, |b| {
+            b.child(
+                div()
+                    .id("page-asked")
+                    .text_size(chat_px(13., scale))
+                    .text_color(rgb(0x7dd3fc))
+                    .cursor_pointer()
+                    .hover(|b| b.underline())
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
+                    .child(format!("{i} 件目の確認への答え")),
+            )
+        });
+    let mut page = div().flex().flex_col().text_size(chat_px(16., scale)).child(header);
+    let (Some(entries), Some(parts)) = (entries, parts) else {
+        // Its entries are older than those loaded: they are read.
+        let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
+        return page
+            .child(
+                div()
+                    .mb_6()
+                    .text_size(chat_px(15., scale))
+                    .text_color(rgba(0xfafafab3))
+                    .child(turn.prompt.clone()),
+            )
+            .child(match older_error {
+                Some(error) => div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_size(chat_px(13., scale))
+                    .child(
+                        div()
+                            .text_color(rgb(0xf87171))
+                            .child(format!("会話を読み込めませんでした：{error}")),
+                    )
+                    .child(
+                        quiet_button("page-retry", "もう一度", true).on_click(cx.listener(|this, _, _, cx| {
+                            if let Screen::Connected(live) = &mut this.screen {
+                                if let Some(detail) = &mut live.detail {
+                                    detail.older_error = None;
+                                }
+                                live.load_for_page();
+                            }
+                            cx.notify();
+                        })),
+                    ),
+                None => div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(chat_px(13., scale))
+                    .text_color(rgb(MUTED_FG))
+                    .child(icon("loader-circle", 16., rgb(MUTED_FG)))
+                    .child("読み込み中…"),
+            })
+            .into_any_element();
+    };
+    // The entries' items, by their place in the whole transcript, but for those of the page's own parts.
+    let items = |shown: &dyn Fn(usize) -> bool| -> Vec<AnyElement> {
+        transcript_group::group(entries)
+            .iter()
+            .filter(|item| shown(item.entry()))
+            .map(|item| {
+                let number = first + item.entry() as u64;
+                detail::render_item(item, number, entries, first, now, detail, online, scale, cx)
+            })
+            .collect()
+    };
+    let user = |key: &str, at: usize| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(
+                entries[at]
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(b, block)| match block {
+                        TranscriptBlock::Text { text } => Some(detail::user_text(
+                            &format!("{key}-{}-{b}", first + at as u64),
+                            text,
+                            detail,
+                            scale,
+                            cx,
+                        )),
+                        _ => None,
+                    }),
+            )
+    };
+    if as_is {
+        page = page.child(div().flex().flex_col().gap_4().children(items(&|_| true)));
+    } else {
+        page = page
+            .child(
+                div()
+                    .mb_6()
+                    .text_size(chat_px(15., scale))
+                    .text_color(rgba(0xfafafab3))
+                    .child(match parts.prompt {
+                        Some(at) => user("page-prompt", at).into_any_element(),
+                        None => div().child(turn.prompt.clone()).into_any_element(),
+                    }),
+            )
+            .children(parts.added.iter().map(|&at| {
+                div()
+                    .mb_6()
+                    .text_size(chat_px(15., scale))
+                    .text_color(rgba(0xfafafab3))
+                    .child(
+                        div().text_size(chat_px(12., scale)).text_color(rgb(MUTED_FG)).child(
+                            match detail::time_of(&entries[at], now) {
+                                Some(at) => format!("追加 · {at} に届きました"),
+                                None => "追加".to_owned(),
+                            },
+                        ),
+                    )
+                    .child(user("page-added", at))
+            }));
+        page = match state {
+            TurnState::Work => page.child(working_view(&parts, entries, scale)),
+            TurnState::Wait => page.child(waiting_view(scale)),
+            _ => {
+                let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
+                page.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .mb_2()
+                        .when(!state.label().is_empty(), |b| b.child(state_badge(state)))
+                        .children(timestamp(turn.end_ts.as_deref(), now).map(|end| {
+                            div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
+                                match turns::minutes_of(turn) {
+                                    Some(minutes) => format!("{end} · {minutes} 分"),
+                                    None => end,
+                                },
+                            )
+                        })),
+                )
+                .child(
+                    div()
+                        .mb_4()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(6.))
+                        .text_size(chat_px(26., scale))
+                        .line_height(gpui::relative(1.375))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if turn.title.is_some() {
+                            rgb(FOREGROUND)
+                        } else {
+                            rgba(0xfafafa99)
+                        })
+                        .when(turn.title.as_ref().is_some_and(|t| t.by == "haiku"), |b| {
+                            b.child(
+                                div()
+                                    .text_size(chat_px(18., scale))
+                                    .text_color(rgb(MUTED_FG))
+                                    .child("✦"),
+                            )
+                        })
+                        .child(turns::heading_of(turn).to_owned()),
+                )
+                .child(answers(&parts, entries, first, mark, detail, scale, cx))
+                .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
+                    b.child(
+                        div()
+                            .id("page-answer")
+                            .mt_4()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .max_w_full()
+                            .min_h(px(44.))
+                            .px(px(14.))
+                            .rounded(px(RADIUS_LG))
+                            .border_1()
+                            .border_color(rgb(0x0c4a6e))
+                            .bg(rgba(0x082f4999))
+                            .text_size(chat_px(14., scale))
+                            .text_color(rgb(0xbae6fd))
+                            .cursor_pointer()
+                            .hover(|b| b.bg(rgb(0x082f49)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
+                            .child(div().min_w_0().truncate().child(format!(
+                                "この確認への答え: 「{}」（{} 件目）",
+                                next.prompt,
+                                i + 2
+                            )))
+                            .child(icon("chevron-right", 14., rgb(0xbae6fd))),
+                    )
+                })
+            }
+        };
+        if parts.said > 0 || parts.tools > 0 {
+            let steps = parts.steps.clone();
+            page = page
+                .child(
+                    div()
+                        .mt_5()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(chat_px(13., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(format!(
+                            "途中の発言 {} 件とツール {} 回は出していません",
+                            parts.said, parts.tools
+                        ))
+                        .child(
+                            div()
+                                .id("page-steps")
+                                .px_1()
+                                .text_color(rgb(0x7dd3fc))
+                                .cursor_pointer()
+                                .hover(|b| b.underline())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_steps(cx)))
+                                .child(if detail.paging.steps_open {
+                                    "閉じる"
+                                } else {
+                                    "途中の発言を見る"
+                                }),
+                        ),
+                )
+                .when(detail.paging.steps_open, |b| {
+                    b.child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .px_4()
+                            .py_3()
+                            .rounded(px(RADIUS_LG))
+                            .bg(rgba(0x121212b3))
+                            .text_size(chat_px(14., scale))
+                            .children(items(&|entry| steps.contains(&entry))),
+                    )
+                });
+        }
+    }
+    page.into_any_element()
+}
+
+/// A page's answers, whole: Claude's answer before each place a Stop hook kept it going, then its last. `mark`: the
+/// title was taken from the last answer's first line, which is left out.
+fn answers(
+    parts: &PageParts,
+    entries: &[TranscriptEntry],
+    first: u64,
+    mark: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let answer = |at: usize, mark: bool| {
+        let text = texts(&entries[at]);
+        let text = if mark { turns::without_mark_line(&text) } else { &text };
+        div().text_size(chat_px(14., scale)).child(detail::markdown_body(
+            &format!("page-answer-{}", first + at as u64),
+            markdown::parse(text),
+            detail,
+            scale,
+            cx,
+        ))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .children(parts.stops.iter().flat_map(|stop| {
+            [
+                stop.map(|at| answer(at, false).into_any_element()),
+                Some(
+                    div()
+                        .my_4()
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child("Stop の hook で続けました")
+                        .into_any_element(),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+        }))
+        .children(parts.answer.map(|at| answer(at, mark)))
+}
+
+/// The latest page while Claude works: which tool it runs, until its answer comes.
+fn working_view(parts: &PageParts, entries: &[TranscriptEntry], scale: f32) -> impl IntoElement + use<> {
+    let tool = parts
+        .last_tool
+        .and_then(|(entry, block)| match &entries[entry].blocks[block] {
+            TranscriptBlock::ToolUse { name, summary, .. } => Some(summary.clone().unwrap_or_else(|| name.clone())),
+            _ => None,
+        });
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py(px(14.))
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(rgba(0x78350f80))
+                .bg(rgb(SURFACE))
+                .child(icon("loader-circle", 20., rgb(0xfbbf24)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(chat_px(13., scale))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xfbbf24))
+                                .child(if parts.tools > 0 {
+                                    format!("作業中 · ツール {} 回目", parts.tools)
+                                } else {
+                                    "作業中".to_owned()
+                                }),
+                        )
+                        .children(tool.map(|tool| {
+                            div()
+                                .truncate()
+                                .font_family(MONO)
+                                .text_size(chat_px(14., scale))
+                                .text_color(rgba(0xfafafae6))
+                                .child(tool)
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .mt(px(14.))
+                .text_size(chat_px(13., scale))
+                .text_color(rgb(MUTED_FG))
+                .child("終わると、ここに回答が出ます。"),
+        )
+}
+
+/// The latest page while Claude waits for the person's answer, which the message box takes.
+fn waiting_view(scale: f32) -> impl IntoElement {
+    div()
+        .px_4()
+        .py(px(14.))
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(rgba(0x0c4a6e99))
+        .bg(rgb(SURFACE))
+        .child(
+            div()
+                .text_size(chat_px(13., scale))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(0x7dd3fc))
+                .child("確認を待っています"),
+        )
+        .child(
+            div()
+                .mt_0p5()
+                .text_size(chat_px(14., scale))
+                .text_color(rgba(0xfafafacc))
+                .child("入力欄で答えてください"),
+        )
+}
+
+/// A turn's tick: a bar, or a round dot for one that asks; the page shown is taller, ringed.
+fn tick_mark(state: TurnState, current: bool, width: f32) -> impl IntoElement {
+    let round = matches!(state, TurnState::Ask | TurnState::Wait);
+    let (w, h) = if round {
+        let size = if current { 12. } else { 8. };
+        (size, size)
+    } else {
+        ((width - 4.).clamp(2., 6.), if current { 24. } else { 14. })
+    };
+    div()
+        .flex_none()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(if round { 6. } else { 2. }))
+        .bg(rgb(state.color()))
+        .opacity(if current { 1. } else { 0.7 })
+        .when(current, |b| b.border_1().border_color(rgb(0xededed)))
+}
+
+fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(36.))
+        .h(px(44.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(to, |b, to| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.go_page(to, cx)))
+        })
+        .when(to.is_none(), |b| b.opacity(0.3))
+        .child(icon(name, 18., rgba(0xfafafabf)))
+}
+
+/// The ticks (a thin bar while the window is narrow), the page's number, ‹ › and the list, over the message box.
+fn controls(
+    turns: &[TranscriptTurn],
+    states: &[TurnState],
+    paging: &Paging,
+    query: Entity<TextInput>,
+    narrow: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let count = turns.len();
+    let cur = paging.current(count);
+    let from = count.saturating_sub(turns::MAX_TICKS);
+    let preview = paging.hover.filter(|_| !narrow).and_then(|i| {
+        let turn = turns.get(i)?;
+        let state = states[i];
+        let label = if state.label().is_empty() {
+            format!("{} 件目", i + 1)
+        } else {
+            format!("{} 件目 · {}", i + 1, state.label())
+        };
+        Some(
+            div()
+                .absolute()
+                .bottom_full()
+                .right_0()
+                .mb_2()
+                .w(px(280.))
+                .px(px(14.))
+                .py_3()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(rgba(0xffffff1a))
+                .bg(rgb(0x171717))
+                .shadow_lg()
+                .child(div().mb_1().text_xs().text_color(rgb(state.color())).child(label))
+                .child(
+                    div()
+                        .mb_1()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .child(turns::heading_of(turn).to_owned()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .line_clamp(2)
+                        .child(format!("あなた: {}", turn.prompt)),
+                ),
+        )
+    });
+    let row = if narrow {
+        // A phone's row: a thin bar of the turns' states, the page shown brighter.
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(4.))
+            .gap(px(1.))
+            .rounded_full()
+            .overflow_hidden()
+            .children(states[from..].iter().enumerate().map(|(k, state)| {
+                div()
+                    .h_full()
+                    .flex_1()
+                    .min_w(px(1.))
+                    .bg(rgb(state.color()))
+                    .opacity(if from + k == cur { 1. } else { 0.35 })
+            }))
+            .into_any_element()
+    } else {
+        let width = turns::tick_width(count - from);
+        div()
+            .id("ticks")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_end()
+            .overflow_hidden()
+            .when(from > 0, |b| {
+                b.child(
+                    div()
+                        .id("ticks-more")
+                        .mr_auto()
+                        .flex_none()
+                        .px(px(6.))
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
+                        .child(format!("前の {from} 件")),
+                )
+            })
+            .children((from..count).map(|i| {
+                let gap = i > from && turns::gap_before(turns, i).is_some();
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .when(gap, |b| b.child(div().w(px(if width >= 8. { 12. } else { 8. }))))
+                    .child(
+                        div()
+                            .id(("tick", i))
+                            .w(px(width))
+                            .h(px(44.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.go_page(i, cx)))
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_tick(i, *hovered, cx)))
+                            .child(tick_mark(states[i], i == cur, width)),
+                    )
+            }))
+            .into_any_element()
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .mb_2()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(SURFACE))
+        .children(preview)
+        .when(paging.list_open, |b| {
+            b.child(turn_list(turns, states, paging, query, cx))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .px(px(6.))
+                .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), cx))
+                .child(row)
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(px(56.))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(rgba(0xfafafacc))
+                        .child(format!("{} / {count}", cur + 1)),
+                )
+                .child(arrow(
+                    "page-next",
+                    "chevron-right",
+                    (cur + 1 < count).then_some(cur + 1),
+                    cx,
+                ))
+                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(rgba(0xffffff1a)))
+                .child(
+                    div()
+                        .id("turn-list-toggle")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(44.))
+                        .px(px(10.))
+                        .text_size(px(13.))
+                        .text_color(if paging.list_open {
+                            rgb(FOREGROUND)
+                        } else {
+                            rgba(0xfafafabf)
+                        })
+                        .cursor_pointer()
+                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
+                        .child(icon("list", 16., rgb(MUTED_FG)))
+                        .child("一覧"),
+                ),
+        )
+}
+
+/// The list of the turns, newest first, narrowed by what is typed in its field.
+fn turn_list(
+    turns: &[TranscriptTurn],
+    states: &[TurnState],
+    paging: &Paging,
+    query: Entity<TextInput>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let typed = query.read(cx).text().trim().to_owned();
+    let rows = turns::listed(turns, &typed);
+    let cur = paging.current(turns.len());
+    let now = now_ms();
+    let count = if typed.is_empty() {
+        format!("全 {} 件・新しい順", turns.len())
+    } else {
+        format!("{} 件", rows.len())
+    };
+    let empty = rows.is_empty();
+    div()
+        .flex()
+        .flex_col()
+        .max_h(px(360.))
+        .min_h_0()
+        .border_b_1()
+        .border_color(rgba(0xffffff0f))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px_3()
+                .pt(px(10.))
+                .pb_2()
+                .child(div().flex_1().min_w_0().child(query))
+                .child(div().flex_none().text_xs().text_color(rgb(MUTED_FG)).child(count)),
+        )
+        .child(
+            div()
+                .id("turn-list")
+                .track_scroll(&paging.list_scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(6.))
+                .pb_2()
+                .children(rows.into_iter().map(|i| {
+                    let turn = &turns[i];
+                    let state = states[i];
+                    let gap = typed.is_empty().then(|| turns::gap_before(turns, i + 1)).flatten();
+                    div()
+                        .when_some(gap, |b, gap| {
+                            b.child(
+                                div()
+                                    .mx_3()
+                                    .mt_2()
+                                    .mb_1()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(format!("— ここで {} 空いています", turns::pause_text(gap))),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(("turn-row", i))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .min_h(px(48.))
+                                .px(px(10.))
+                                .py(px(6.))
+                                .rounded(px(RADIUS_LG))
+                                .cursor_pointer()
+                                .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
+                                .when(i != cur, |b| b.hover(|b| b.bg(rgba(0xffffff0a))))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.go_page(i, cx);
+                                    window.focus(&this.focus(INPUT, cx));
+                                }))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(24.))
+                                        .flex()
+                                        .justify_end()
+                                        .font_family(MONO)
+                                        .text_xs()
+                                        .text_color(rgb(MUTED_FG))
+                                        .child((i + 1).to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(12.))
+                                        .flex()
+                                        .justify_center()
+                                        .child(tick_mark(state, false, 8.)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_sm()
+                                                .text_color(if turn.title.is_some() {
+                                                    rgb(FOREGROUND)
+                                                } else {
+                                                    rgba(0xfafafa99)
+                                                })
+                                                .child(turns::heading_of(turn).to_owned()),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(rgb(MUTED_FG))
+                                                .child(turn.prompt.clone()),
+                                        ),
+                                )
+                                .when(state != TurnState::Done && !state.label().is_empty(), |b| {
+                                    b.child(
+                                        div()
+                                            .flex_none()
+                                            .px_2()
+                                            .rounded_full()
+                                            .text_xs()
+                                            .text_color(rgb(state.color()))
+                                            .bg(rgba((state.color() << 8) | 0x1f))
+                                            .child(state.label()),
+                                    )
+                                })
+                                .children(
+                                    timestamp(turn.ts.as_deref(), now)
+                                        .map(|at| div().flex_none().text_xs().text_color(rgb(MUTED_FG)).child(at)),
+                                ),
+                        )
+                }))
+                .when(empty, |b| {
+                    b.child(
+                        div()
+                            .mx_3()
+                            .my_4()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED_FG))
+                            .child("当てはまるやりとりはありません"),
+                    )
+                }),
+        )
+}

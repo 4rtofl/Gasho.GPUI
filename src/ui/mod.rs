@@ -24,6 +24,7 @@ mod launcher;
 mod pages;
 mod palette;
 mod plugins;
+mod session_pages;
 mod session_tabs;
 mod settings;
 mod sidebar;
@@ -56,8 +57,8 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
+    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
+    SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -727,6 +728,8 @@ struct Detail {
     copied: Option<String>,
     /// A session to open once this message is taken (a fork, a resumed conversation).
     open_next: Option<(String, String)>,
+    /// The page shown, while the conversation shows a turn at a time.
+    paging: session_pages::Paging,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -790,6 +793,7 @@ impl Detail {
             waking: None,
             copied: None,
             open_next: None,
+            paging: session_pages::Paging::default(),
         }
     }
 
@@ -1088,6 +1092,15 @@ impl Live {
 
     /// Asks for the last entries of the open transcript, or for those before the ones shown.
     fn load(&mut self, which: Loading) {
+        self.load_page(which, PAGE);
+    }
+
+    /// Asks for `limit` entries before the ones shown.
+    fn load_older(&mut self, limit: u64) {
+        self.load_page(Loading::Older, limit);
+    }
+
+    fn load_page(&mut self, which: Loading, limit: u64) {
         let Some(detail) = &self.detail else {
             return;
         };
@@ -1100,17 +1113,21 @@ impl Live {
             Loading::Older if detail.can_load_older() => Some(transcript.start),
             Loading::Older => return,
         };
+        // The pages of session-paging list all the turns: the latest page brings them (older pages have them already).
+        let turns = which == Loading::Last && self.machines.beta_enabled(SESSION_PAGING);
         let message = ClientToHub::TranscriptGet {
             machine: transcript.machine.clone(),
             session_id: transcript.session_id.clone(),
             before,
-            limit: PAGE,
+            limit,
+            turns,
         };
         let sent = self.send(&message);
         if let Some(detail) = &mut self.detail {
             match sent {
                 Ok(()) => {
                     detail.loading = Some(which);
+                    detail.transcript.asked_turns |= turns;
                     if which == Loading::Older {
                         detail.older_error = None;
                     }
@@ -1123,6 +1140,16 @@ impl Live {
 
     /// What a message changes on the open session's screen. Returns `true` when the open transcript changed.
     fn message_for_detail(&mut self, message: HubToClient) -> bool {
+        let page = matches!(message, HubToClient::TranscriptPage { .. });
+        let changed = self.message_for_open_detail(message);
+        if page {
+            // A page shown far back is read on.
+            self.load_for_page();
+        }
+        changed
+    }
+
+    fn message_for_open_detail(&mut self, message: HubToClient) -> bool {
         if self.detail.is_none() {
             return false;
         }
@@ -1146,6 +1173,7 @@ impl Live {
                 start,
                 total,
                 error,
+                turns,
             } => {
                 // Asked for before the session was opened again: the page asked for since comes after it.
                 let Some(loading) = detail.loading else {
@@ -1164,6 +1192,9 @@ impl Live {
                 if error.is_none() {
                     // A page read again after the connection came back: the older pages may be read again too.
                     detail.older_error = None;
+                    if turns.is_some() {
+                        detail.transcript.turns = turns;
+                    }
                 }
                 if let Some(error) = error {
                     if older {
@@ -1182,6 +1213,11 @@ impl Live {
                     return true;
                 }
             }
+            HubToClient::TranscriptTurn {
+                machine,
+                session_id,
+                turn,
+            } => return detail.transcript.apply_turn(&machine, &session_id, &turn),
             HubToClient::TranscriptAppend {
                 machine,
                 session_id,
@@ -1274,6 +1310,8 @@ const NAMES_SEARCH: usize = 15;
 const NAMES_REPLACE: usize = 16;
 /// A registered device's new name, in its dialog on the devices' screen.
 const DEVICE_NAME: usize = 17;
+/// What narrows the list of the turns, on the pages of the Beta feature session-paging.
+const PAGE_QUERY: usize = 18;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1290,8 +1328,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`] and [`DEVICE_NAME`].
-    inputs: [Entity<TextInput>; 18],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`] and [`PAGE_QUERY`].
+    inputs: [Entity<TextInput>; 19],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1399,6 +1437,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -1801,6 +1840,9 @@ impl Root {
                 if let HubToClient::ServerResult { request_id, result } = &message {
                     live.beta_result(request_id, result);
                 }
+                if let HubToClient::Beta { .. } = &message {
+                    live.ask_turns();
+                }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
                 }
@@ -2027,17 +2069,20 @@ impl Root {
                         &[HEADING_NEW]
                     };
                 }
+                let listing = self.turn_list_open();
                 match &live.detail {
                     Some(detail) if detail.viewing() => &[],
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        if self.header_open && detail.editing_name {
-                            &[RENAME, INPUT]
-                        } else {
-                            &[INPUT]
+                        match (self.header_open && detail.editing_name, listing) {
+                            (true, true) => &[RENAME, PAGE_QUERY, INPUT],
+                            (true, false) => &[RENAME, INPUT],
+                            (false, true) => &[PAGE_QUERY, INPUT],
+                            (false, false) => &[INPUT],
                         }
                     }
+                    Some(_) if listing => &[PAGE_QUERY],
                     _ => &[],
                 }
             }
@@ -2137,6 +2182,7 @@ impl Root {
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
+            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
@@ -2172,6 +2218,10 @@ impl Root {
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 DEVICE_NAME => self.save_device_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
+                PAGE_QUERY => {
+                    self.pick_listed(cx);
+                    window.focus(&self.focus(INPUT, cx));
+                }
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 HEADING_NEW => self.add_heading(cx),
@@ -2556,6 +2606,7 @@ impl Root {
                 Ok(()) => {
                     detail.error = None;
                     detail.scroll.scroll_to_bottom();
+                    detail.paging.show_latest();
                 }
                 Err(e) => {
                     detail.error = Some(format!("送信できませんでした: {e}").into());
@@ -3442,6 +3493,8 @@ impl Render for Root {
                     sending,
                     outside_banner,
                     working,
+                    page_query: Some(self.inputs[PAGE_QUERY].clone()),
+                    narrow: self.sidebar.narrow,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -4266,6 +4319,13 @@ impl Root {
             "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
                 self.clear_worktree_selection(cx)
             }
+            // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
+            "escape" if self.paging_escape(window, cx) => {}
+            "left" | "right"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if in_prompt && self.open_busy() => self.interrupt(cx),
             "escape" if self.sidebar.drawer => self.close_drawer(cx),
@@ -5917,6 +5977,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -6074,6 +6135,7 @@ mod tests {
                     start,
                     total: 100,
                     error,
+                    turns: None,
                 };
                 live.detail.as_mut().unwrap().loading = Some(Loading::Last);
                 live.message_for_detail(page(50, None));
@@ -6106,6 +6168,134 @@ mod tests {
                 assert!(!live.detail.as_ref().unwrap().can_load_older());
                 live.load(Loading::Older);
                 assert!(live.detail.as_ref().unwrap().loading.is_none());
+                if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_pages_ask_for_the_turns_read_back_to_a_page_far_back_and_follow_the_latest() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..2 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.list = vec![MachineInfo {
+                    id: "m1".into(),
+                    connected: true,
+                    sessions: vec![SessionInfo {
+                        session_id: "s1".into(),
+                        status: SessionStatus::Idle,
+                        ..SessionInfo::default()
+                    }],
+                    ..MachineInfo::default()
+                }];
+                live.machines.beta = serde_json::from_value(json!({
+                    "channel": "beta",
+                    "features": [{
+                        "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
+                        "status": "trial", "default": true, "requires": {"web": "1.51.0", "daemon": "1.51.0"},
+                        "on": true, "chosen": false, "enabled": false,
+                        "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
+                    }]
+                }))
+                .unwrap();
+
+                live.load(Loading::Last);
+                assert!(live.detail.as_ref().unwrap().transcript.asked_turns);
+                assert_eq!(
+                    sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                    json!({"type": "transcript.get", "machine": "m1", "sessionId": "s1", "limit": PAGE, "turns": true})
+                );
+                // Without its turns (as gasho-daemon sends another agent's), the conversation scrolls as a whole.
+                assert!(live.shown_turns().is_none());
+
+                let page: HubToClient = serde_json::from_value(json!({
+                    "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 100, "total": 110,
+                    "entries": (100..110).map(|i| json!({"uuid": format!("e{i}"), "role": "user", "blocks": []}))
+                        .collect::<Vec<_>>(),
+                    "turns": [
+                        {"index": 0, "uuid": "e0", "prompt": "最初"},
+                        {"index": 60, "uuid": "e60", "prompt": "途中"},
+                        {"index": 105, "uuid": "e105", "prompt": "最新"}
+                    ]
+                }))
+                .unwrap();
+                live.message_for_detail(page);
+                assert_eq!(live.shown_turns().map(<[_]>::len), Some(3));
+                // The latest page's entries are loaded: nothing more is read.
+                assert!(live.detail.as_ref().unwrap().loading.is_none());
+
+                // The first page is far back: what is before it is read at once.
+                root.go_page(0, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let detail = live.detail.as_ref().unwrap();
+                assert!(detail.loading == Some(Loading::Older));
+                assert_eq!(detail.paging.current(3), 0);
+                assert_eq!(
+                    sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                    json!({"type": "transcript.get", "machine": "m1", "sessionId": "s1", "before": 100, "limit": 100})
+                );
+
+                // A turn that began joins the list; the page shown stays where it is.
+                let turn: HubToClient = serde_json::from_value(json!({
+                    "type": "transcript.turn", "machine": "m1", "sessionId": "s1",
+                    "turn": {"index": 110, "uuid": "e110", "prompt": "次"}
+                }))
+                .unwrap();
+                assert!(live.message_for_detail(turn));
+                assert_eq!(live.shown_turns().map(<[_]>::len), Some(4));
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 0);
+
+                // The list narrows to the typed words, and Enter opens the first.
+                root.set_value(PAGE_QUERY, "途中", cx);
+                root.pick_listed(cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 1);
+
+                // Sent an instruction, the latest page is shown, and follows what comes.
+                live.detail.as_mut().unwrap().paging.show_latest();
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 3);
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(5), 4);
                 if let Some((client, _)) = live.ws.take() {
                     client.join();
                 }

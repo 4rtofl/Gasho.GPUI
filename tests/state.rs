@@ -1,9 +1,10 @@
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, CODEX,
     ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo,
-    Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile,
-    SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING,
+    SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay,
+    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, Watching, WorktreeChanges, agent_of,
+    agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -709,6 +710,7 @@ fn transcript_get_leaves_before_out_unless_given() {
         session_id: "s1".into(),
         before: None,
         limit: 50,
+        turns: false,
     };
     assert_eq!(
         sent(&get),
@@ -721,6 +723,119 @@ fn transcript_get_leaves_before_out_unless_given() {
         sent(&get),
         json!({"type":"transcript.get","machine":"m1","sessionId":"s1","before":120,"limit":50})
     );
+    if let ClientToHub::TranscriptGet { before, turns, .. } = &mut get {
+        *before = None;
+        *turns = true;
+    }
+    assert_eq!(
+        sent(&get),
+        json!({"type":"transcript.get","machine":"m1","sessionId":"s1","limit":50,"turns":true})
+    );
+}
+
+#[test]
+fn reads_the_turns_of_a_page_and_those_told_on_their_own() {
+    let message = read(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":3,
+        "entries":[
+          {"uuid":"u1","role":"user","blocks":[{"type":"text","text":"直して"}]},
+          {"uuid":"u2","role":"user","blocks":[{"type":"text","text":"追加"}],"queued":true},
+          {"uuid":"u3","role":"system","blocks":[],"stopBlocked":true}],
+        "turns":[{"index":0,"uuid":"u1","ts":"2026-12-11T09:00:00Z","prompt":"直して","endTs":"2026-12-11T09:05:00Z",
+          "answer":"直しました。","title":{"text":"版を直した","state":"done","by":"haiku"}}]}"#,
+    );
+    let HubToClient::TranscriptPage { entries, turns, .. } = message else {
+        panic!("{message:?}");
+    };
+    assert!(!entries[0].queued && entries[1].queued && entries[2].stop_blocked);
+    let turns = turns.unwrap();
+    assert_eq!(turns[0].end_ts.as_deref(), Some("2026-12-11T09:05:00Z"));
+    let title = turns[0].title.as_ref().unwrap();
+    assert_eq!(
+        (title.text.as_str(), title.state, title.by.as_str()),
+        ("版を直した", TitleState::Done, "haiku")
+    );
+    // A page without them (another agent's, a feature off) has none.
+    let HubToClient::TranscriptPage { turns, .. } =
+        read(r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","entries":[]}"#)
+    else {
+        panic!();
+    };
+    assert!(turns.is_none());
+
+    let mut transcript = Transcript::new("m1", "s1");
+    let turn = read(
+        r#"{"type":"transcript.turn","machine":"m1","sessionId":"s1",
+        "turn":{"index":4,"uuid":"u5","prompt":"次","title":{"text":"?","state":"later","by":"mark"}}}"#,
+    );
+    let HubToClient::TranscriptTurn { turn, .. } = turn else {
+        panic!("{turn:?}");
+    };
+    assert_eq!(turn.title.as_ref().unwrap().state, TitleState::Unknown);
+    // Told before the first page with the turns: it comes with that page.
+    assert!(!transcript.apply_turn("m1", "s1", &turn));
+    transcript.turns = Some(turns_of(&[(0, "u1")]));
+    assert!(!transcript.apply_turn("m1", "other", &turn));
+    assert!(transcript.apply_turn("m1", "s1", &turn));
+    assert_eq!(transcript.turns.as_ref().unwrap().len(), 2);
+}
+
+fn turns_of(list: &[(u64, &str)]) -> Vec<TranscriptTurn> {
+    list.iter()
+        .map(|(index, uuid)| TranscriptTurn {
+            index: *index,
+            uuid: (*uuid).into(),
+            ts: None,
+            prompt: String::new(),
+            end_ts: None,
+            answer: None,
+            title: None,
+        })
+        .collect()
+}
+
+#[test]
+fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs() {
+    let mut machines = Machines::default();
+    let mut beta = json!({
+        "channel": "beta",
+        "features": [{
+            "id": "session-paging", "name": "やりとりを 1 件ずつめくるセッション画面", "description": "",
+            "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true,
+            "requires": {"web":"1.51.0", "daemon":"1.51.0"}, "on": true, "chosen": false, "enabled": false,
+            "missing": [{"part":"web", "need":"1.51.0", "reason":"version"}]
+        }],
+        "concluded": []
+    });
+    assert!(BETA_FEATURES.contains(&SESSION_PAGING));
+    assert!(!machines.beta_enabled(SESSION_PAGING));
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    // gasho-hub lists gasho-web as missing for this app, which is not gasho-web.
+    assert!(machines.beta_enabled(SESSION_PAGING));
+    assert!(!machines.beta_enabled("unknown"));
+
+    // A gasho-daemon that does not have it.
+    beta["features"][0]["missing"] = json!([
+        {"part":"web", "need":"1.51.0", "reason":"version"},
+        {"part":"daemon", "need":"1.51.0", "reason":"undeclared", "have":"1.51.0", "machine":"m1"}
+    ]);
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    assert!(!machines.beta_enabled(SESSION_PAGING));
+
+    beta["features"][0]["missing"] = json!([]);
+    beta["features"][0]["on"] = json!(false);
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    assert!(!machines.beta_enabled(SESSION_PAGING));
+
+    beta["features"][0]["on"] = json!(true);
+    beta["features"][0]["enabled"] = json!(true);
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    assert!(machines.beta_enabled(SESSION_PAGING));
+
+    // Never on the Stable channel.
+    beta["channel"] = json!("stable");
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    assert!(!machines.beta_enabled(SESSION_PAGING));
 }
 
 #[test]
@@ -769,6 +884,8 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         interrupted: false,
         is_sidechain: false,
         compaction: None,
+        queued: false,
+        stop_blocked: false,
     }
 }
 
@@ -795,6 +912,7 @@ fn reads_a_transcript_page_with_every_block() {
         start,
         total,
         error,
+        ..
     } = message
     else {
         panic!("{message:?}");
@@ -846,6 +964,7 @@ fn reads_a_transcript_page_with_an_error() {
             start: 0,
             total: 0,
             error: Some("no transcript".into()),
+            turns: None,
         }
     );
 }
@@ -1082,7 +1201,8 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
             beta: BETA_FEATURES.to_vec(),
         })
         .unwrap(),
-        json!({"type":"features","features":["machine.sessions"],"beta":["session-accounts","codex-account-servers"]})
+        json!({"type":"features","features":["machine.sessions"],
+            "beta":["session-accounts","codex-account-servers","session-paging"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
