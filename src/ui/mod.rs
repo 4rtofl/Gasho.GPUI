@@ -46,6 +46,7 @@ use gasho_gpui::state::{
     SkillInfo, Transcript, TranscriptBlock, Watching, display_name,
 };
 use gasho_gpui::transcript_group;
+use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
@@ -539,6 +540,7 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    working_rows: u8,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: HashSet<String>,
@@ -606,6 +608,7 @@ impl Detail {
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
+            working_rows: 0,
             toggled: HashSet::new(),
             media: HashMap::new(),
             picks: Picks::default(),
@@ -1030,6 +1033,7 @@ pub struct Root {
     message: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
+    working_tick: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
     /// For the generation of the next image asked for.
@@ -1125,6 +1129,7 @@ impl Root {
             restoring: false,
             message: None,
             task: None,
+            working_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,
@@ -2255,6 +2260,42 @@ impl Root {
         .detach();
     }
 
+    fn sync_working(&mut self, cx: &mut Context<Self>) -> Option<Working> {
+        let mut working = None;
+        if let Screen::Connected(live) = &mut self.screen
+            && matches!(live.route, Route::Session { .. })
+        {
+            if matches!(live.link, Link::Online)
+                && let Some(detail) = &live.detail
+                && let Some((machine, session)) = live.open_session()
+            {
+                working = working::shown(machine, session, &live.machines.events, &detail.transcript.entries);
+            }
+            if let Some(detail) = &mut live.detail {
+                let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
+                if rows != detail.working_rows && detail.near_end() {
+                    detail.scroll.scroll_to_bottom();
+                }
+                detail.working_rows = rows;
+            }
+        }
+        if working.as_ref().is_some_and(|work| work.started_at.is_some()) {
+            self.working_tick.get_or_insert_with(|| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    this.update(cx, |this, cx| {
+                        this.working_tick = None;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            });
+        } else {
+            self.working_tick = None;
+        }
+        working
+    }
+
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
     fn schedule_pending_cleanup(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -2799,6 +2840,7 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
+        let working = self.sync_working(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
             self.focus_panel_file_input(window, cx);
         }
@@ -2882,6 +2924,7 @@ impl Render for Root {
                     pending,
                     sending,
                     outside_banner,
+                    working,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -4733,6 +4776,7 @@ mod tests {
             restoring: false,
             message: None,
             task: None,
+            working_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,

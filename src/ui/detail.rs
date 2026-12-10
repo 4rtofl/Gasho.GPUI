@@ -5,6 +5,7 @@ use gasho_gpui::markdown::{self, Block, Inline};
 use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gasho_gpui::working::Working;
 use gpui::{
     AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString,
     StyledText, div, img, prelude::*, px, relative, rgb, rgba,
@@ -31,6 +32,7 @@ pub struct View<'a> {
     pub pending: &'a [Pending],
     pub sending: bool,
     pub outside_banner: Option<OutsideBanner>,
+    pub working: Option<Working>,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -85,7 +87,14 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(render_transcript(detail, view.pending, online, scale, cx))
+                .child(render_transcript(
+                    detail,
+                    view.pending,
+                    view.working.as_ref(),
+                    online,
+                    scale,
+                    cx,
+                ))
                 .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
         )
         .when_some(open, |b, (machine, session)| {
@@ -104,6 +113,7 @@ fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
 fn render_transcript(
     detail: &Detail,
     pending: &[Pending],
+    working: Option<&Working>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -199,7 +209,49 @@ fn render_transcript(
             )
         }))
         .children(pending.iter().map(|p| column(render_pending(p, scale))))
+        .when_some(working, |b, work| {
+            b.child(column(render_working(work, now, scale)).flex_none())
+        })
         .child(div().flex_none().h(px(32.)))
+}
+
+fn render_working(work: &Working, now: f64, scale: f32) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .text_size(chat_px(14., scale))
+                .child("✻")
+                .child(div().flex_none().child("作業中…"))
+                .when_some(work.meta(now), |b, meta| {
+                    b.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(chat_px(12., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(format!("({meta})")),
+                    )
+                }),
+        )
+        .when_some(work.tool.clone(), |b, tool| {
+            b.child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap_2()
+                    .pl_7()
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgb(MUTED_FG))
+                    .child("⎿")
+                    .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
+            )
+        })
 }
 
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].

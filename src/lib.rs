@@ -26,5 +26,6 @@ pub mod state;
 pub mod text_edit;
 pub mod transcript_group;
 pub mod usage;
+pub mod working;
 pub mod worktree;
 pub mod ws;
