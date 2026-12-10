@@ -119,12 +119,15 @@ pub enum ClientToHub {
         machine: String,
         login_id: String,
     },
+    /// Refused with `inUse` while a running or hibernated session uses the account, unless `force`.
     #[serde(rename = "account.logout", rename_all = "camelCase")]
     AccountLogout {
         request_id: String,
         machine: String,
         agent: &'static str,
         account: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force: Option<bool>,
     },
     #[serde(rename = "account.default.set", rename_all = "camelCase")]
     AccountDefaultSet {
@@ -154,6 +157,9 @@ pub enum ClientToHub {
         /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
         #[serde(skip_serializing_if = "Option::is_none")]
         profile: Option<SessionProfile>,
+        /// The account to start it with (only where [`MachineInfo::can_pick`]); the agent's default when absent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -185,6 +191,9 @@ pub enum ClientToHub {
         session_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// The account to start it with; the source session's when absent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     #[serde(rename = "session.remove", rename_all = "camelCase")]
     SessionRemove {
@@ -207,6 +216,9 @@ pub enum ClientToHub {
         request_id: String,
         machine: String,
         session_id: String,
+        /// The account to start it with; when absent, the one the conversation was recorded with, else the default.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// The skills and custom commands the session's Claude Code takes after "/", answered with `skills`.
     #[serde(rename = "session.skills", rename_all = "camelCase")]
@@ -698,6 +710,13 @@ pub struct MachineInfo {
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_manage_accounts: bool,
     pub accounts: Option<Box<MachineAccounts>>,
+    /// Whether a Claude Code session can be started with a chosen account (`session.launch`'s `account`). Only while
+    /// gasho-daemon's Beta feature `session-accounts` is on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pick_account: bool,
+    /// The same for Codex (Beta feature `codex-account-servers`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pick_codex_account: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -904,6 +923,23 @@ impl MachineInfo {
             CODEX => accounts.codex.as_ref(),
             _ => None,
         }
+    }
+
+    /// Whether a session of `agent` can be started here with a chosen account.
+    pub fn can_pick(&self, agent: &str) -> bool {
+        match agent {
+            CLAUDE => self.can_pick_account,
+            _ => false,
+        }
+    }
+
+    /// The account the session runs with, when it is not its agent's default.
+    pub fn session_account(&self, session: &SessionInfo) -> Option<&AgentAccount> {
+        let id = session.account.as_deref()?;
+        self.agent_accounts(session.agent())?
+            .accounts
+            .iter()
+            .find(|a| a.id == id && !a.is_default)
     }
 
     /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
@@ -1539,6 +1575,9 @@ pub struct SessionInfo {
     /// The profile it was started with (`session.launch`'s `profile`); absent for an ordinary session.
     #[serde(default)]
     pub profile: Option<SessionProfile>,
+    /// The id of the account it runs with, for a session started from Gasho on a working server that can pick one.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 impl SessionInfo {
@@ -1788,6 +1827,9 @@ pub struct CommandResult {
     pub ended: Vec<String>,
     pub login: Option<AccountLogin>,
     pub stopped_turns: Option<u32>,
+    /// `account.logout` without `force`: refused, as these sessions use the account.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub in_use: Vec<String>,
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,

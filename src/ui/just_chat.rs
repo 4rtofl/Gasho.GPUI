@@ -306,6 +306,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
         model: chat.options.model.clone(),
         effort: chat.options.effort.clone(),
         profile: Some(SessionProfile::Chat),
+        account: None,
     }
 }
 
@@ -610,6 +611,7 @@ impl Root {
                         request_id,
                         machine: key.machine,
                         session_id: id,
+                        account: None,
                     },
                     cx,
                 );

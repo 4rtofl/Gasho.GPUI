@@ -576,6 +576,7 @@ fn sends_the_session_commands_and_reads_their_results() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let commands = [
         ClientToHub::SessionLaunch {
+            account: None,
             request_id: "r1".into(),
             machine: "m1".into(),
             cwd: "/a".into(),
@@ -609,6 +610,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             subfolders: Some(true),
         },
         ClientToHub::SessionResume {
+            account: None,
             request_id: "r6".into(),
             machine: "m1".into(),
             session_id: "c1".into(),
@@ -647,6 +649,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             message: Some("plan again".into()),
         },
         Launch {
+            account: None,
             machine: "m1".into(),
             cwd: "/a".into(),
             name: None,
@@ -722,6 +725,7 @@ fn a_launch_is_sent_again_with_trust_only_once_agreed() {
     let mut conn = accept(&conns);
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let launch = Launch {
+        account: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: None,
@@ -763,6 +767,7 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let mut flow = LaunchFlow::default();
     let launch = Launch {
+        account: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: Some("x".into()),
@@ -806,6 +811,7 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
         .unwrap();
     client
         .send(&ClientToHub::SessionFork {
+            account: None,
             request_id: "r2".into(),
             machine: "m1".into(),
             session_id: "s1".into(),

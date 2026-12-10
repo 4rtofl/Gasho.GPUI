@@ -7,10 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
-use gasho_gpui::launch::{LaunchFlow, agent_choices, ago, offers_agent_choice};
-use gasho_gpui::state::{CLAUDE, ClientToHub, CommandResult, MachineInfo, PastConversation, agent_name, agent_of};
+use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, ago, launch_account, offers_agent_choice};
+use gasho_gpui::state::{
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, PastConversation, agent_name, agent_of,
+};
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
 
+use super::accounts::account_name;
 use super::dialogs::{field_label, modal, notice_box};
 use super::icons::icon;
 use super::input::TextInput;
@@ -219,6 +222,44 @@ fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Ro
         .into_any_element()
 }
 
+/// The accounts to start the session with, as chips, the default first and picked until another is.
+fn account_picker(accounts: &[&AgentAccount], picked: Option<&str>, busy: bool, cx: &Context<Root>) -> AnyElement {
+    field_label("アカウント")
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(accounts.iter().enumerate().map(|(i, account)| {
+                    let on = picked.map_or(account.is_default, |id| id == account.id);
+                    let id = account.id.clone();
+                    let name = account_name(account);
+                    div()
+                        .id(("launch-account", i))
+                        .flex()
+                        .items_center()
+                        .h(px(32.))
+                        .px_3()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(if on { border_hover() } else { border() })
+                        .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                        .text_sm()
+                        .when(!busy, |b| {
+                            b.cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_account(&id, cx)))
+                        })
+                        .child(if account.is_default {
+                            format!("{name}（既定）")
+                        } else {
+                            name.to_owned()
+                        })
+                })),
+        )
+        .into_any_element()
+}
+
 fn render_form(
     machine: &MachineInfo,
     candidates: &[&MachineInfo],
@@ -241,6 +282,11 @@ fn render_form(
     }
     if offers_agent_choice(machine) {
         form = form.child(agent_picker(machine, agent, busy, cx));
+    }
+    let accounts = account_choices(machine, agent);
+    if !accounts.is_empty() {
+        let picked = launch_account(machine, agent, launcher.account.as_deref());
+        form = form.child(account_picker(&accounts, picked.as_deref(), busy, cx));
     }
     let name_label = if agent == CLAUDE {
         "名前（任意。公式アプリにこの名前で出ます）"
@@ -706,10 +752,22 @@ impl Root {
         }
         if let Some(launcher) = &mut live.launcher {
             launcher.agent = Some(agent);
+            // Accounts are the agent's own: another agent starts with its default.
+            launcher.account = None;
             launcher.flow.cancel();
             launcher.error = None;
             cx.notify();
         }
+    }
+
+    fn pick_launch_account(&mut self, account: &str, cx: &mut Context<Self>) {
+        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+            return;
+        };
+        launcher.account = Some(account.to_owned());
+        launcher.flow.cancel();
+        launcher.error = None;
+        cx.notify();
     }
 
     fn toggle_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {

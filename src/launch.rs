@@ -1,7 +1,9 @@
 //! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
 //! with `trust` only once the person agrees.
 
-use crate::state::{CLAUDE, ClientToHub, CommandResult, MachineInfo, OTHER_AGENTS, agent_login_command, agent_name};
+use crate::state::{
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, OTHER_AGENTS, agent_login_command, agent_name,
+};
 
 pub fn offers_agent_choice(machine: &MachineInfo) -> bool {
     OTHER_AGENTS.iter().any(|&agent| machine.offers(agent))
@@ -35,13 +37,42 @@ pub fn launch_agent<'a>(machine: &MachineInfo, picked: Option<&'a str>, default:
         .unwrap_or(CLAUDE)
 }
 
-/// What to start on the machine, with the name and agent when given.
+/// The accounts a session of `agent` can be started with, the default first: none where the working server cannot pick
+/// one, or has a single account to use.
+pub fn account_choices<'a>(machine: &'a MachineInfo, agent: &str) -> Vec<&'a AgentAccount> {
+    if !machine.can_pick(agent) {
+        return vec![];
+    }
+    let mut accounts: Vec<_> = machine
+        .agent_accounts(agent)
+        .into_iter()
+        .flat_map(|a| &a.accounts)
+        .filter(|a| a.status == "available")
+        .collect();
+    if accounts.len() < 2 {
+        return vec![];
+    }
+    accounts.sort_by_key(|a| !a.is_default);
+    accounts
+}
+
+/// The account picked, while the working server still offers it for `agent`; `None` starts with the default.
+pub fn launch_account(machine: &MachineInfo, agent: &str, picked: Option<&str>) -> Option<String> {
+    let picked = picked?;
+    account_choices(machine, agent)
+        .iter()
+        .any(|a| a.id == picked)
+        .then(|| picked.to_owned())
+}
+
+/// What to start on the machine, with the name, agent and account when given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
     pub machine: String,
     pub cwd: String,
     pub name: Option<String>,
     pub agent: Option<String>,
+    pub account: Option<String>,
 }
 
 impl Launch {
@@ -57,6 +88,7 @@ impl Launch {
             model: None,
             effort: None,
             profile: None,
+            account: self.account.clone(),
         }
     }
 }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gasho_gpui::state::{
     AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, SessionStatus,
-    agent_name,
+    agent_name, display_name,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px,
@@ -51,7 +51,11 @@ enum Operation {
     Start(usize),
     Code(String),
     Cancel(String),
-    Logout(String),
+    /// `in_use`: the sessions gasho-daemon said use the account, which the person agreed to log out anyway (`force`).
+    Logout {
+        account: String,
+        in_use: Vec<String>,
+    },
     Switch(String),
 }
 
@@ -60,7 +64,7 @@ impl Operation {
         Duration::from_secs(match self {
             Self::Start(_) => 25,
             Self::Code(_) => 45,
-            Self::Switch(_) | Self::Logout(_) => 75,
+            Self::Switch(_) | Self::Logout { .. } => 75,
             Self::Cancel(_) => 30,
         })
     }
@@ -70,7 +74,7 @@ impl Operation {
             Self::Start(_) => "ログインを準備しています…",
             Self::Code(_) => "コードを送信しています…",
             Self::Cancel(_) => "ログインを取り消しています…",
-            Self::Logout(_) => "ログアウトしています…",
+            Self::Logout { .. } => "ログアウトしています…",
             Self::Switch(_) => "既定のアカウントを切り替えています…",
         }
     }
@@ -125,6 +129,15 @@ impl AgentUi {
     }
 
     fn finish(&mut self, operation: Operation, result: &CommandResult, count: usize) {
+        if let Operation::Logout { account, .. } = &operation
+            && !result.in_use.is_empty()
+        {
+            self.confirm = Some(Operation::Logout {
+                account: account.clone(),
+                in_use: result.in_use.clone(),
+            });
+            return;
+        }
         if !result.ok {
             self.notice = Some(Err(result
                 .error
@@ -162,7 +175,7 @@ impl AgentUi {
                     "ログインを取り消しました。"
                 }
             }
-            Operation::Logout(_) => "ログアウトしました。",
+            Operation::Logout { .. } => "ログアウトしました。",
             Operation::Switch(_) => "既定のアカウントを切り替えました。新しく始めるセッションから使います。",
         };
         let mut done = done.to_owned();
@@ -277,7 +290,7 @@ fn status_label(status: Option<&str>) -> &'static str {
     }
 }
 
-fn account_name(account: &AgentAccount) -> &str {
+pub(super) fn account_name(account: &AgentAccount) -> &str {
     account.email.as_deref().unwrap_or(if account.id == "home" {
         "この機械の既存のログイン"
     } else {
@@ -383,11 +396,12 @@ impl Root {
                 machine: target,
                 login_id: login_id.clone(),
             },
-            Operation::Logout(account) => ClientToHub::AccountLogout {
+            Operation::Logout { account, in_use } => ClientToHub::AccountLogout {
                 request_id,
                 machine: target,
                 agent,
                 account: account.clone(),
+                force: (!in_use.is_empty()).then_some(true),
             },
             Operation::Switch(account) => ClientToHub::AccountDefaultSet {
                 request_id,
@@ -650,7 +664,12 @@ fn render_agent(
                 .when(a.status != "loginRequired", |b| {
                     b.child(
                         quiet_button("logout", "ログアウト", can_edit)
-                            .when(can_edit, |b| b.on_click(ask(Operation::Logout(a.id.clone())))),
+                            .when(can_edit, |b| {
+                                b.on_click(ask(Operation::Logout {
+                                    account: a.id.clone(),
+                                    in_use: vec![],
+                                }))
+                            }),
                     )
                 })
         }))
@@ -744,10 +763,25 @@ fn render_agent(
                     ),
                     "切り替える",
                 ),
-                Operation::Logout(id) => {
+                Operation::Logout { account: id, in_use } => {
                     let account = known.and_then(|a| a.accounts.iter().find(|a| a.id == *id));
                     let name = account.map_or("このアカウント", account_name);
-                    let mut text = format!("{name} をログアウトしますか？");
+                    let mut text = if in_use.is_empty() {
+                        format!("{name} をログアウトしますか？")
+                    } else {
+                        let sessions = in_use
+                            .iter()
+                            .map(|id| {
+                                machine
+                                    .sessions
+                                    .iter()
+                                    .find(|s| s.session_id == *id)
+                                    .map_or_else(|| id.chars().take(8).collect(), display_name)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        format!("{name} は、動いているか休止しているセッション（{sessions}）が使っています。それでもログアウトしますか？")
+                    };
                     if account.is_some_and(|a| a.is_default && a.id != "home") {
                         text.push_str("既定はこの機械の既存のログインに戻ります。");
                         let turns = codex_turns(machine, agent);
@@ -865,6 +899,44 @@ mod tests {
             "既定のアカウントを切り替えました。新しく始めるセッションから使います。Codex のターンが 2 個止まりました。"
         );
         assert!(accounts.machines["second"][CODEX].notice.is_none());
+    }
+
+    #[test]
+    fn a_logout_refused_for_sessions_in_use_asks_again_to_force_it() {
+        let mut row = AgentUi::default();
+        let logout = |in_use: Vec<String>| Operation::Logout {
+            account: "a1".into(),
+            in_use,
+        };
+        row.finish(
+            logout(vec![]),
+            &CommandResult {
+                error: Some("使っているセッションがあります。".into()),
+                in_use: vec!["s1".into()],
+                ..Default::default()
+            },
+            2,
+        );
+        assert!(row.notice.is_none());
+        let Some(Operation::Logout { account, in_use }) = &row.confirm else {
+            panic!("not asked again");
+        };
+        assert_eq!(
+            (account.as_str(), in_use.as_slice()),
+            ("a1", ["s1".to_owned()].as_slice())
+        );
+
+        row.confirm = None;
+        row.finish(
+            logout(vec!["s1".into()]),
+            &CommandResult {
+                ok: true,
+                ..Default::default()
+            },
+            1,
+        );
+        assert!(row.confirm.is_none());
+        assert_eq!(row.notice, Some(Ok("ログアウトしました。".into())));
     }
 
     #[test]
