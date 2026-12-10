@@ -12,6 +12,7 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use super::accounts::account_name;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
@@ -495,6 +496,9 @@ pub fn render_header(
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark(s.agent()));
+    let account = open
+        .and_then(|(m, s)| m.session_account(s))
+        .map(|a| account_name(a).to_owned());
     div()
         .flex_none()
         .flex()
@@ -549,6 +553,14 @@ pub fn render_header(
                                 .line_height(px(16.))
                                 .text_color(rgb(MUTED_FG))
                                 .children(mark)
+                                .children(account.map(|name| {
+                                    div()
+                                        .flex_none()
+                                        .max_w(px(240.))
+                                        .truncate()
+                                        .text_color(rgb(FOREGROUND))
+                                        .child(name)
+                                }))
                                 .child(div().min_w_0().truncate().child(place)),
                         ),
                 )

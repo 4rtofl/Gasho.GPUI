@@ -40,7 +40,7 @@ use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_agent};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
 use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
@@ -53,7 +53,7 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines,
     PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus,
-    SkillInfo, Transcript, TranscriptBlock, Watching, display_name,
+    SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -305,6 +305,8 @@ enum Tool {
 struct Launcher {
     machine: String,
     agent: Option<&'static str>,
+    /// The account picked for the agent; its default until one is.
+    account: Option<String>,
     flow: LaunchFlow,
     /// Whether `session.history` also reads the folders inside the one given.
     subfolders: bool,
@@ -332,6 +334,7 @@ impl Launcher {
         Self {
             machine: machine.into(),
             agent: None,
+            account: None,
             flow: LaunchFlow::Idle,
             subfolders: true,
             reading: None,
@@ -4578,7 +4581,9 @@ impl Root {
         let Some(machine) = launcher::selected_machine(live, launcher) else {
             return;
         };
-        let agent = Some(launcher.effective_agent(machine, live).to_owned());
+        let agent = launcher.effective_agent(machine, live);
+        let account = launch_account(machine, agent, launcher.account.as_deref());
+        let agent = Some(agent.to_owned());
         let Some(cwd) = self.launch_folder(cx) else {
             return;
         };
@@ -4592,6 +4597,7 @@ impl Root {
                     cwd,
                     name,
                     agent,
+                    account,
                 };
                 let message = made.message(request_id, false);
                 launch = Some(made);
@@ -4663,15 +4669,32 @@ impl Root {
     }
 
     fn resume(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_none_or(|l| l.busy()) {
+        let Screen::Connected(live) = &self.screen else {
             return;
-        }
+        };
+        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy()) else {
+            return;
+        };
+        // The account picked, for a conversation of the agent it was picked for; else the one it was recorded with.
+        let account = launcher::selected_machine(live, launcher).and_then(|machine| {
+            let agent = launcher.effective_agent(machine, live);
+            let past = launcher
+                .history
+                .as_ref()?
+                .1
+                .iter()
+                .find(|p| p.session_id == session_id)?;
+            (agent_of(past.agent.as_deref()) == agent)
+                .then(|| launch_account(machine, agent, launcher.account.as_deref()))
+                .flatten()
+        });
         let sent = self.send_for_launcher(
             "再開できませんでした",
             |request_id, launcher| ClientToHub::SessionResume {
                 request_id: request_id.into(),
                 machine: launcher.machine.clone(),
                 session_id: session_id.into(),
+                account,
             },
             cx,
         );
@@ -5152,6 +5175,7 @@ impl Root {
                 request_id,
                 machine,
                 session_id,
+                account: None,
             },
             true,
             cx,
@@ -5222,6 +5246,7 @@ impl Root {
             cwd: cwd.clone(),
             name: None,
             agent: None,
+            account: None,
         }
         .message(&request_id, false);
         match live.send(&message) {
@@ -5281,6 +5306,7 @@ impl Root {
                 machine,
                 session_id,
                 name: None,
+                account: None,
             },
             cx,
         );

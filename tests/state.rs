@@ -1226,6 +1226,7 @@ fn a_machine_without_profiles_starts_none() {
 #[test]
 fn a_launch_carries_its_profile_only_when_it_has_one() {
     let launch = |profile| ClientToHub::SessionLaunch {
+        account: None,
         request_id: "r1".into(),
         machine: "m1".into(),
         cwd: "/chats/a".into(),
@@ -1409,6 +1410,7 @@ fn reads_the_results_of_launch_and_history() {
 #[test]
 fn session_commands_are_written_as_the_protocol_has_them() {
     let launch = |name: Option<&str>, trust: Option<bool>| ClientToHub::SessionLaunch {
+        account: None,
         request_id: "r1".into(),
         machine: "m1".into(),
         cwd: "/a".into(),
@@ -1468,6 +1470,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
     );
     assert_eq!(
         sent(&ClientToHub::SessionResume {
+            account: None,
             request_id: "r6".into(),
             machine: "m1".into(),
             session_id: "c1".into(),
@@ -1888,6 +1891,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {
+            account: None,
             request_id: "r2".into(),
             machine: "m1".into(),
             session_id: "s1".into(),
@@ -1897,6 +1901,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {
+            account: None,
             request_id: "r2".into(),
             machine: "m1".into(),
             session_id: "s1".into(),
@@ -2659,4 +2664,164 @@ fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
     desk.connected = false;
     machines.apply(&HubToClient::Machine { machine: desk });
     assert_eq!(machines.waiting_profile_sessions(), 0);
+}
+
+#[test]
+fn account_commands_are_written_as_gasho_hub_reads_them() {
+    let logout = |force| ClientToHub::AccountLogout {
+        request_id: "r4".into(),
+        machine: "m1".into(),
+        agent: "claude",
+        account: "a1".into(),
+        force,
+    };
+    for (command, expected) in [
+        (
+            ClientToHub::AccountLoginStart {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                agent: "codex",
+            },
+            json!({"type":"account.login.start","requestId":"r1","machine":"m1","agent":"codex"}),
+        ),
+        (
+            ClientToHub::AccountLoginCode {
+                request_id: "r2".into(),
+                machine: "m1".into(),
+                login_id: "l1".into(),
+                code: "abc#def".into(),
+            },
+            json!({"type":"account.login.code","requestId":"r2","machine":"m1","loginId":"l1","code":"abc#def"}),
+        ),
+        (
+            ClientToHub::AccountLoginCancel {
+                request_id: "r3".into(),
+                machine: "m1".into(),
+                login_id: "l1".into(),
+            },
+            json!({"type":"account.login.cancel","requestId":"r3","machine":"m1","loginId":"l1"}),
+        ),
+        (
+            logout(None),
+            json!({"type":"account.logout","requestId":"r4","machine":"m1","agent":"claude","account":"a1"}),
+        ),
+        (
+            logout(Some(true)),
+            json!({"type":"account.logout","requestId":"r4","machine":"m1","agent":"claude","account":"a1","force":true}),
+        ),
+        (
+            ClientToHub::AccountDefaultSet {
+                request_id: "r5".into(),
+                machine: "m1".into(),
+                agent: "claude",
+                account: "home".into(),
+            },
+            json!({"type":"account.default.set","requestId":"r5","machine":"m1","agent":"claude","account":"home"}),
+        ),
+    ] {
+        assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
+fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
+    let account = Some("a1".to_owned());
+    assert_eq!(
+        sent(&ClientToHub::SessionLaunch {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            cwd: "/a".into(),
+            name: None,
+            agent: None,
+            trust: None,
+            model: None,
+            effort: None,
+            profile: None,
+            account: account.clone(),
+        }),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionFork {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            name: None,
+            account: account.clone(),
+        }),
+        json!({"type":"session.fork","requestId":"r2","machine":"m1","sessionId":"s1","account":"a1"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::SessionResume {
+            request_id: "r3".into(),
+            machine: "m1".into(),
+            session_id: "c1".into(),
+            account,
+        }),
+        json!({"type":"session.resume","requestId":"r3","machine":"m1","sessionId":"c1","account":"a1"})
+    );
+}
+
+#[test]
+fn reads_the_accounts_of_a_machine_and_of_its_sessions() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true,
+        "canManageAccounts": true, "canPickAccount": true, "canPickCodexAccount": true,
+        "accounts": {
+            "claude": {
+                "accounts": [
+                    {"id": "home", "status": "available", "email": "home@example.com", "plan": "max", "default": true},
+                    {"id": "a1", "status": "available", "email": "work@example.com", "default": false},
+                ],
+                "login": {"loginId": "l1", "url": "https://example.com/login", "needsCode": true},
+            },
+        },
+        "sessions": [
+            {"sessionId": "s1", "cwd": "/a", "account": "a1"},
+            {"sessionId": "s2", "cwd": "/a", "account": "home"},
+            {"sessionId": "s3", "cwd": "/a"},
+            {"sessionId": "s4", "cwd": "/a", "account": "gone"},
+            {"sessionId": "s5", "cwd": "/a", "agent": "codex", "account": "a1"},
+        ],
+    }))
+    .unwrap();
+    assert!(machine.can_manage_accounts && machine.can_pick_account && machine.can_pick_codex_account);
+    let claude = machine.agent_accounts("claude").unwrap();
+    assert_eq!(claude.accounts[1].email.as_deref(), Some("work@example.com"));
+    assert!(claude.accounts[0].is_default);
+    assert!(claude.login.as_ref().unwrap().needs_code);
+    assert_eq!(machine.sessions[0].account.as_deref(), Some("a1"));
+    // Only a session of an account other than its agent's default names it.
+    let accounts: Vec<_> = machine
+        .sessions
+        .iter()
+        .map(|s| machine.session_account(s).and_then(|a| a.email.as_deref()))
+        .collect();
+    assert_eq!(accounts, [Some("work@example.com"), None, None, None, None]);
+
+    let older: MachineInfo =
+        serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true, "canPickAccount": null})).unwrap();
+    assert!(!older.can_manage_accounts && !older.can_pick_account && !older.can_pick_codex_account);
+    assert!(!older.can_pick("claude"));
+}
+
+#[test]
+fn reads_the_results_of_the_account_commands() {
+    let result = |json: Value| {
+        let HubToClient::CommandResult { result, .. } = serde_json::from_value(
+            json!({"type": "command.result", "requestId": "r1", "machine": "m1", "result": json}),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        result
+    };
+    let started = result(json!({"ok": true, "login": {
+        "loginId": "l1", "url": "https://example.com/device", "userCode": "ABCD", "needsCode": false,
+    }}));
+    assert_eq!(started.login.unwrap().user_code.as_deref(), Some("ABCD"));
+    assert_eq!(result(json!({"ok": true, "stoppedTurns": 2})).stopped_turns, Some(2));
+    let refused = result(json!({"ok": false, "error": "in use", "inUse": ["s1", "s2"]}));
+    assert_eq!(refused.in_use, ["s1", "s2"]);
+    assert!(result(json!({"ok": true, "inUse": null})).in_use.is_empty());
 }
