@@ -532,3 +532,334 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
     )
     .with_priority(1)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gasho_gpui::config;
+    use gasho_gpui::state::MachineInfo;
+    use gasho_gpui::worktree;
+    use gpui::{Keystroke, MouseMoveEvent, point};
+
+    use super::super::tests::root_for_test;
+    use super::super::{Screen, WorktreeKey, worktree_key};
+    use super::*;
+
+    /// A `gpui.json` of the test's own under the system's temporary folder, holding `json`: the user's own file is
+    /// never touched, and the tests running at once each write their own.
+    fn config_file(json: &serde_json::Value) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gasho-gpui-sidebar-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gpui.json");
+        std::fs::write(&path, serde_json::to_vec(json).unwrap()).unwrap();
+        path
+    }
+
+    fn paired() -> serde_json::Value {
+        serde_json::json!({
+            "server": "http://127.0.0.1:7742",
+            "deviceId": "dev",
+            "token": "tok",
+            "name": "test",
+        })
+    }
+
+    /// The `sidebar` of the file as written, `null` when it is not.
+    fn written(path: &Path) -> serde_json::Value {
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        json.get("sidebar").cloned().unwrap_or_default()
+    }
+
+    fn saved(path: &Path) -> config::Sidebar {
+        config::load(path).unwrap().unwrap().sidebar
+    }
+
+    /// The working server m1 with the worktrees /a, /b and /c (used last first), a session in each: sa, sb and sc.
+    fn machines() -> Vec<MachineInfo> {
+        vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "m1",
+                "name": "box",
+                "connected": true,
+                "sessions": [
+                    {"sessionId": "sa", "cwd": "/a", "status": "idle", "lastActivityAt": 300.0, "github": {"owner": "o", "name": "ra"}},
+                    {"sessionId": "sb", "cwd": "/b", "status": "idle", "lastActivityAt": 200.0, "github": {"owner": "o", "name": "rb"}},
+                    {"sessionId": "sc", "cwd": "/c", "status": "idle", "lastActivityAt": 100.0, "github": {"owner": "o", "name": "rb"}}
+                ]
+            }))
+            .unwrap(),
+        ]
+    }
+
+    /// A root with the session sb of m1 open, keeping its state in a `gpui.json` of its own, which holds `json`.
+    fn saving_root(json: &serde_json::Value, cx: &mut Context<Root>) -> (Root, PathBuf) {
+        let path = config_file(json);
+        let mut root = root_for_test("m1", "sb", cx);
+        root.path = Ok(path.clone());
+        if let Screen::Connected(live) = &mut root.screen {
+            live.machines.list = machines();
+        }
+        (root, path)
+    }
+
+    fn order(root: &Root) -> Vec<String> {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        root.arranged(live).into_iter().map(|e| e.path).collect()
+    }
+
+    #[test]
+    fn the_sidebar_opens_as_it_was_left_with_its_width_within_bounds() {
+        gpui::Application::headless().run(|cx| {
+            let cases = [
+                (Some(50), MIN_WIDTH),
+                (Some(1000), MAX_WIDTH),
+                (Some(MIN_WIDTH as u16 - 1), MIN_WIDTH),
+                (Some(MAX_WIDTH as u16 + 1), MAX_WIDTH),
+                (Some(300), 300.),
+                (None, WIDTH),
+            ];
+            for (width, opened) in cases {
+                let mut json = paired();
+                json["sidebar"] = serde_json::json!({
+                    "collapsed": true,
+                    "width": width,
+                    "repos": ["ra"],
+                    "order": ["k2", "k1"],
+                    "folded": ["k1"],
+                    "lastOpened": {"k1": "s1"},
+                    "selected": "k1",
+                });
+                let path = config_file(&json);
+                let kept = config::load(&path).unwrap().unwrap().sidebar;
+                let root = cx.new(|cx| root_for_test("m1", "s0", cx));
+                root.update(cx, |root, _| {
+                    root.restore_sidebar(kept);
+                    assert_eq!(root.sidebar.width, opened, "{width:?}");
+                    assert!(root.sidebar.collapsed);
+                    assert_eq!(root.sidebar.repos, ["ra".to_owned()].into());
+                    assert_eq!(root.sidebar.order, ["k2", "k1"]);
+                    assert_eq!(root.sidebar.folded, ["k1".to_owned()].into());
+                    assert_eq!(root.last_opened.get("k1").map(String::as_str), Some("s1"));
+                    assert_eq!(root.selected.as_deref(), Some("k1"));
+                });
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_file_without_the_sidebar_opens_it_as_new() {
+        gpui::Application::headless().run(|cx| {
+            let path = config_file(&paired());
+            let kept = config::load(&path).unwrap().unwrap().sidebar;
+            let root = cx.new(|cx| root_for_test("m1", "s0", cx));
+            root.update(cx, |root, _| {
+                root.restore_sidebar(kept);
+                assert!(!root.sidebar.collapsed);
+                assert_eq!(root.sidebar.width, WIDTH);
+                assert!(root.sidebar.repos.is_empty() && root.sidebar.folded.is_empty());
+                assert!(root.sidebar.order.is_empty());
+                assert!(root.last_opened.is_empty());
+                assert_eq!(root.selected, None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn its_own_width_is_not_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
+                root.toggle_sidebar(cx);
+                assert_eq!(written(&path)["collapsed"], true);
+                assert!(written(&path)["width"].is_null());
+                assert_eq!(saved(&path).width, None);
+
+                // A width brought within bounds when the app opened is written as it is now.
+                let mut json = paired();
+                json["sidebar"] = serde_json::json!({"width": 1000});
+                let path = config_file(&json);
+                root.path = Ok(path.clone());
+                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
+                root.toggle_sidebar(cx);
+                assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn folding_the_sidebar_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.toggle_sidebar(cx);
+                assert!(saved(&path).collapsed);
+                root.toggle_sidebar(cx);
+                assert!(!saved(&path).collapsed);
+                assert!(written(&path).is_null(), "a sidebar as new leaves no trace");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn narrowing_the_list_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.pick_repo(Some("rb"), cx);
+                root.pick_repo(Some("ra"), cx);
+                assert_eq!(saved(&path).repos, ["ra", "rb"]);
+                root.pick_repo(Some("rb"), cx);
+                assert_eq!(saved(&path).repos, ["ra"]);
+                root.pick_repo(None, cx);
+                assert!(saved(&path).repos.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn folding_a_worktree_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let (a, b) = (worktree::key("m1", "/a"), worktree::key("m1", "/b"));
+                root.toggle_fold_worktree(&b, cx);
+                root.toggle_fold_worktree(&a, cx);
+                assert_eq!(saved(&path).folded, [a.clone(), b.clone()]);
+                root.toggle_fold_worktree(&b, cx);
+                assert_eq!(saved(&path).folded, [a]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn its_width_is_written_once_dragged() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let drag = |x: f32| MouseMoveEvent {
+                    position: point(px(x), px(10.)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Default::default(),
+                };
+                root.start_resize(1, cx);
+                root.resize_to(&drag(300.4), cx);
+                // Written when the button is let go, not while it is dragged.
+                assert_eq!(saved(&path).width, None);
+                root.stop_resize(cx);
+                assert_eq!(saved(&path).width, Some(300));
+
+                // Dragged past its bounds, it stops at them.
+                root.start_resize(1, cx);
+                root.resize_to(&drag(9999.), cx);
+                root.stop_resize(cx);
+                assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
+
+                // Pressed twice, its edge takes it back to its own width, which is not written.
+                root.start_resize(2, cx);
+                assert_eq!(root.sidebar.width, WIDTH);
+                assert_eq!(saved(&path).width, None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn reordering_the_worktrees_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let (a, c) = (worktree::key("m1", "/a"), worktree::key("m1", "/c"));
+                root.move_worktree_to(&c, &a, cx);
+                assert_eq!(order(root), ["/c", "/a", "/b"]);
+                let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+                assert_eq!(saved(&path).order, keys);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn opening_a_session_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let c = worktree::key("m1", "/c");
+                root.open_session("m1", "sc", cx);
+                let kept = saved(&path);
+                assert_eq!(kept.last_opened.get(&c).map(String::as_str), Some("sc"));
+                assert_eq!(kept.selected.as_deref(), Some(c.as_str()));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn ctrl_alt_shift_up_and_down_move_the_open_worktree() {
+        let key = |s: &str| worktree_key(&Keystroke::parse(s).unwrap());
+        assert_eq!(key("ctrl-alt-shift-up"), Some(WorktreeKey::Shift(-1)));
+        assert_eq!(key("ctrl-alt-shift-down"), Some(WorktreeKey::Shift(1)));
+        assert_eq!(key("ctrl-alt-up"), Some(WorktreeKey::Move(-1)));
+        assert_eq!(key("ctrl-alt-down"), Some(WorktreeKey::Move(1)));
+        for other in [
+            "ctrl-shift-up",
+            "alt-shift-down",
+            "shift-up",
+            "up",
+            "ctrl-alt-shift-left",
+        ] {
+            assert_eq!(key(other), None, "{other}");
+        }
+
+        gpui::Application::headless().run(move |cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let shift = |root: &mut Root, keys: &str, cx: &mut Context<Root>| {
+                    let Some(WorktreeKey::Shift(step)) = key(keys) else {
+                        panic!("{keys} moves no worktree");
+                    };
+                    root.shift_worktree(step, cx);
+                };
+                // sb's worktree /b is open.
+                assert_eq!(order(root), ["/a", "/b", "/c"]);
+                shift(root, "ctrl-alt-shift-up", cx);
+                assert_eq!(order(root), ["/b", "/a", "/c"]);
+                // It stops at the ends.
+                shift(root, "ctrl-alt-shift-up", cx);
+                assert_eq!(order(root), ["/b", "/a", "/c"]);
+                shift(root, "ctrl-alt-shift-down", cx);
+                shift(root, "ctrl-alt-shift-down", cx);
+                assert_eq!(order(root), ["/a", "/c", "/b"]);
+                shift(root, "ctrl-alt-shift-down", cx);
+                assert_eq!(order(root), ["/a", "/c", "/b"]);
+                let keys: Vec<String> = ["/a", "/c", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+                assert_eq!(saved(&path).order, keys);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+}
