@@ -22,6 +22,19 @@ use super::{CLONE_AS, CLONE_REPO, FOLDER, Live, REPO_PATH, Root, Route, Screen, 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = 0xdc2626;
 
+pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
+    if !machine.connected {
+        Some(format!("{} はオフラインです。", machine.name))
+    } else if !daemon_at_least(machine.daemon_version.as_deref(), 0, 9) {
+        Some(format!(
+            "{} の gasho-daemon を 0.9.0 以上に更新すると使えます。",
+            machine.name
+        ))
+    } else {
+        None
+    }
+}
+
 /// What the lost connection leaves untold.
 const LOST: &str = "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
 
@@ -1162,16 +1175,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             let Some((m, s)) = live.machines.session(machine, session_id) else {
                 return div().into_any_element();
             };
-            let unavailable = if !m.connected {
-                Some(format!("{} はオフラインです。", m.name))
-            } else if !daemon_at_least(m.daemon_version.as_deref(), 0, 9) {
-                Some(format!(
-                    "{} の gasho-daemon を 0.9.0 以上に更新すると使えます。",
-                    m.name
-                ))
-            } else {
-                None
-            };
+            let unavailable = session_actions_unavailable(m);
             let ok = unavailable.is_none() && s.managed;
             let target = |action: SessionAction| {
                 let (machine, session_id) = (machine.clone(), session_id.clone());

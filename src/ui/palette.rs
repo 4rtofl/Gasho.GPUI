@@ -53,6 +53,7 @@ pub fn render(
             Some(color) => div().size(px(8.)).rounded_full().bg(rgb(color)).into_any_element(),
             None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
         };
+        let description = entry.unavailable.as_ref().unwrap_or(&entry.item.description);
         list = list.child(
             div()
                 .id(("palette-row", row))
@@ -62,10 +63,12 @@ pub fn render(
                 .px(px(10.))
                 .py_2()
                 .rounded(px(RADIUS_MD))
-                .cursor_pointer()
+                .when(entry.unavailable.is_none(), |b| b.cursor_pointer())
                 .when(row == active, |b| b.bg(rgb(SURFACE_RAISED)))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
-                .on_click(cx.listener(move |this, _, window, cx| this.run_palette_row(row, window, cx)))
+                .when(entry.unavailable.is_none(), |b| {
+                    b.on_click(cx.listener(move |this, _, window, cx| this.run_palette_row(row, window, cx)))
+                })
                 .child(
                     div()
                         .size(px(20.))
@@ -73,6 +76,7 @@ pub fn render(
                         .flex()
                         .items_center()
                         .justify_center()
+                        .when(entry.unavailable.is_some(), |b| b.opacity(0.5))
                         .child(mark),
                 )
                 .child(
@@ -81,14 +85,20 @@ pub fn render(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().text_sm().child(entry.item.label.clone()))
-                        .when(!entry.item.description.is_empty(), |b| {
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .when(entry.unavailable.is_some(), |b| b.opacity(0.5))
+                                .child(entry.item.label.clone()),
+                        )
+                        .when(!description.is_empty(), |b| {
                             b.child(
                                 div()
                                     .truncate()
                                     .text_xs()
                                     .text_color(rgb(MUTED_FG))
-                                    .child(entry.item.description.clone()),
+                                    .child(description.clone()),
                             )
                         }),
                 )

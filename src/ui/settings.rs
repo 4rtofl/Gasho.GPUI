@@ -1,11 +1,14 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
+use std::collections::HashSet;
 use std::f32::consts::PI;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::notify;
-use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, CommandResult, agent_name};
+use gasho_gpui::state::{
+    AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name,
+};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
     prelude::*, px, relative, rgb, rgba,
@@ -17,6 +20,7 @@ use super::theme::*;
 use super::{Live, Root, Screen, failed};
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
+const CODEX_DEFAULT: &str = "Codex の既定";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
 const MODELS: [(&str, &str); 4] = [
     ("opus", "Opus"),
@@ -33,6 +37,7 @@ enum Section {
     Effort,
     Versions,
     Notify,
+    Codex,
 }
 
 impl Section {
@@ -69,6 +74,14 @@ impl Section {
                     "Codex のセッションと、開き直し・フォークには使いません。"
                 ),
             ),
+            Self::Codex => (
+                "cpu",
+                "Codex の既定のモデルと Effort",
+                concat!(
+                    "新しく起動する Codex のセッションのモデルと Effort です。どの端末でも同じです。",
+                    "「Codex の既定」を選ぶと、working server の Codex の設定で起動します。"
+                ),
+            ),
             Self::Notify => (
                 "bell",
                 "デスクトップ通知",
@@ -94,41 +107,45 @@ struct Change {
 
 struct PendingChange {
     request_id: String,
+    reset_codex_effort: bool,
     _timeout: gpui::Task<()>,
 }
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 6],
+    open: [bool; 7],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
+    codex: Change,
     copied: Option<gpui::Task<()>>,
 }
 
 impl Settings {
-    pub(super) fn result(&mut self, id: &str, result: &CommandResult) {
-        self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)));
+    fn result(&mut self, id: &str, result: &CommandResult) -> bool {
+        self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)))
+            .is_some_and(|pending| result.ok && pending.reset_codex_effort)
     }
 
     fn timeout(&mut self, id: &str) -> bool {
         self.finish(id, Some("設定の変更がタイムアウトしました。".into()))
+            .is_some()
     }
 
-    fn finish(&mut self, id: &str, error: Option<SharedString>) -> bool {
-        for change in [&mut self.agent, &mut self.model, &mut self.effort] {
-            if change.pending.take_if(|pending| pending.request_id == id).is_some() {
+    fn finish(&mut self, id: &str, error: Option<SharedString>) -> Option<PendingChange> {
+        for change in [&mut self.agent, &mut self.model, &mut self.effort, &mut self.codex] {
+            if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
                 change.error = error;
-                return true;
+                return Some(pending);
             }
         }
-        false
+        None
     }
 
     pub(super) fn connection_lost(&mut self) {
-        for change in [&mut self.agent, &mut self.model, &mut self.effort] {
+        for change in [&mut self.agent, &mut self.model, &mut self.effort, &mut self.codex] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
             }
@@ -206,31 +223,45 @@ impl Root {
             ),
             _ => return,
         };
-        if change.pending.is_some() {
+        send_change(live, change, request_id, &message, false, cx);
+    }
+
+    pub(super) fn settings_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        if self.settings.result(id, result) {
+            self.set_codex_default(AgentDefaultField::Effort, None, cx);
+        }
+    }
+
+    fn set_codex_default(&mut self, field: AgentDefaultField, value: Option<&str>, cx: &mut Context<Self>) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
             return;
-        }
-        change.error = None;
-        match live.send(&message) {
-            Ok(()) => {
-                let id = request_id.clone();
-                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-                let timeout = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    this.update(cx, |this, cx| {
-                        if this.settings.timeout(&id) {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                change.pending = Some(PendingChange {
-                    request_id,
-                    _timeout: timeout,
-                });
+        };
+        let Some(defaults) = live.machines.server.as_ref().and_then(|s| s.agent_defaults.as_ref()) else {
+            return;
+        };
+        let saved_effort = defaults.get(CODEX).and_then(|saved| saved.effort.as_deref());
+        let reset_codex_effort = match (field, saved_effort) {
+            (AgentDefaultField::Model, Some(effort)) => {
+                let models = codex_models(&live.machines.list);
+                !models.is_empty() && !codex_efforts(&models, value).contains(&effort)
             }
-            Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
-        }
-        cx.notify();
+            _ => false,
+        };
+        let message = ClientToHub::AgentDefaultSet {
+            request_id: request_id.clone(),
+            agent: CODEX.to_owned(),
+            field,
+            value: value.map(str::to_owned),
+        };
+        send_change(
+            live,
+            &mut self.settings.codex,
+            request_id,
+            &message,
+            reset_codex_effort,
+            cx,
+        );
     }
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
@@ -246,6 +277,42 @@ impl Root {
         }));
         cx.notify();
     }
+}
+
+fn send_change(
+    live: &Live,
+    change: &mut Change,
+    request_id: String,
+    message: &ClientToHub,
+    reset_codex_effort: bool,
+    cx: &mut Context<Root>,
+) {
+    if change.pending.is_some() {
+        return;
+    }
+    change.error = None;
+    match live.send(message) {
+        Ok(()) => {
+            let id = request_id.clone();
+            let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
+            let timeout = cx.spawn(async move |this, cx| {
+                timer.await;
+                this.update(cx, |this, cx| {
+                    if this.settings.timeout(&id) {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            });
+            change.pending = Some(PendingChange {
+                request_id,
+                reset_codex_effort,
+                _timeout: timeout,
+            });
+        }
+        Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
+    }
+    cx.notify();
 }
 
 pub(super) fn render(
@@ -370,6 +437,12 @@ pub(super) fn render(
                         cx,
                     ))
                 })
+                .children(
+                    server
+                        .and_then(|s| s.agent_defaults.as_ref())
+                        .filter(|_| offers_codex)
+                        .map(|defaults| codex_defaults(machines, defaults.get(CODEX), settings, cx)),
+                )
                 .child(versions(live, settings, cx)),
         )
 }
@@ -585,8 +658,7 @@ fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, chang
                             label,
                             id == current,
                             change,
-                            Section::Model,
-                            id,
+                            move |this, cx| this.set_default(Section::Model, id, cx),
                             cx,
                         )
                     }),
@@ -618,8 +690,10 @@ fn agent_choices_view(agents: &[&'static str], current: Option<&str>, change: &C
                         agent_name(agent),
                         Some(*agent) == current,
                         change,
-                        Section::Agent,
-                        Some(agent),
+                        {
+                            let agent = *agent;
+                            move |this, cx| this.set_default(Section::Agent, Some(agent), cx)
+                        },
                         cx,
                     )
                 })),
@@ -629,11 +703,10 @@ fn agent_choices_view(agents: &[&'static str], current: Option<&str>, change: &C
 
 fn choice(
     id: impl Into<gpui::ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     selected: bool,
     change: &Change,
-    section: Section,
-    value: Option<&'static str>,
+    pick: impl Fn(&mut Root, &mut Context<Root>) + 'static,
     cx: &Context<Root>,
 ) -> Stateful<Div> {
     (if selected {
@@ -642,8 +715,133 @@ fn choice(
         quiet_button(id, label, change.pending.is_none())
     })
     .when(change.pending.is_none(), |b| {
-        b.on_click(cx.listener(move |this, _, _, cx| this.set_default(section, value, cx)))
+        b.on_click(cx.listener(move |this, _, _, cx| pick(this, cx)))
     })
+}
+
+fn codex_models(machines: &[MachineInfo]) -> Vec<&AgentModel> {
+    let mut seen = HashSet::new();
+    machines
+        .iter()
+        .filter_map(|machine| machine.agents.get(CODEX))
+        .flat_map(|agent| &agent.models)
+        .filter(|model| seen.insert(model.id.as_str()))
+        .collect()
+}
+
+fn codex_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a str> {
+    if let Some(model) = models.iter().find(|m| Some(m.id.as_str()) == model) {
+        return model.efforts.iter().map(String::as_str).collect();
+    }
+    let mut seen = HashSet::new();
+    models
+        .iter()
+        .flat_map(|m| m.efforts.iter().map(String::as_str))
+        .filter(|effort| seen.insert(*effort))
+        .collect()
+}
+
+fn codex_effort_name(effort: &str) -> &str {
+    match effort {
+        "none" => "None",
+        "minimal" => "Minimal",
+        "ultra" => "Ultra",
+        _ => EFFORTS
+            .iter()
+            .find(|(id, ..)| *id == effort)
+            .map_or(effort, |(_, name, _)| name),
+    }
+}
+
+fn codex_defaults(
+    machines: &[MachineInfo],
+    saved: Option<&AgentDefault>,
+    settings: &Settings,
+    cx: &Context<Root>,
+) -> Div {
+    let models = codex_models(machines);
+    let model = saved.and_then(|saved| saved.model.as_deref());
+    let effort = saved.and_then(|saved| saved.effort.as_deref());
+    let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
+    let levels = codex_efforts(&models, model);
+    let unlisted_model = model.filter(|_| listed.is_none());
+    let unlisted_effort = effort.filter(|effort| !levels.contains(effort));
+    let no_efforts = listed.is_some_and(|m| m.efforts.is_empty());
+    let model_name = listed.map(|m| m.name.as_str()).or(model).unwrap_or(CODEX_DEFAULT);
+    let effort_name = effort.map_or(
+        if no_efforts { "Effort なし" } else { CODEX_DEFAULT },
+        codex_effort_name,
+    );
+    let pick = |field, group, options: Vec<(Option<&str>, SharedString)>, current| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(options.into_iter().enumerate().map(|(index, (value, label))| {
+                let selected = value == current;
+                let value = value.map(str::to_owned);
+                choice(
+                    (group, index),
+                    label,
+                    selected,
+                    &settings.codex,
+                    move |this, cx| {
+                        if !selected {
+                            this.set_codex_default(field, value.as_deref(), cx);
+                        }
+                    },
+                    cx,
+                )
+            }))
+    };
+    accordion(
+        settings,
+        Section::Codex,
+        div()
+            .max_w(px(230.))
+            .truncate()
+            .child(format!("{model_name}・{effort_name}"))
+            .into_any_element(),
+        || {
+            let model_options = std::iter::once((None, CODEX_DEFAULT.into()))
+                .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
+                .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
+                .collect();
+            let effort_options = std::iter::once((None, CODEX_DEFAULT.into()))
+                .chain(
+                    levels
+                        .into_iter()
+                        .chain(unlisted_effort)
+                        .map(|id| (Some(id), codex_effort_name(id).to_owned().into())),
+                )
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_sm().child("Codex の既定のモデル"))
+                .child(pick(AgentDefaultField::Model, "codex-model", model_options, model))
+                .when(models.is_empty(), |b| {
+                    b.child(div().text_xs().text_color(rgb(MUTED_FG))
+                        .child("Codex のセッションを開くと、Codex のモデルの一覧から選べます。"))
+                })
+                .child(div().text_sm().child("Codex の既定の Effort"))
+                .child(pick(AgentDefaultField::Effort, "codex-effort", effort_options, effort))
+                .when_some(unlisted_model.filter(|_| !models.is_empty()), |b, id| {
+                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                        "既定のモデル「{id}」は、どの working server の Codex の一覧にもありません。起動時は Codex の既定のモデルを使います。"
+                    )))
+                })
+                .when_some(unlisted_effort.filter(|_| !models.is_empty()), |b, id| {
+                    let on = listed.map_or("Codex のどのモデルでも".into(), |m| format!("{} では", m.name));
+                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                        "既定の Effort「{id}」は、{on}選べません。起動時は Codex の既定の Effort を使います。"
+                    )))
+                })
+                .children(error(settings.codex.error.as_ref()))
+        },
+        cx,
+    )
 }
 
 fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
@@ -701,11 +899,10 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
                         .child(
                             choice(
                                 ("effort-label", i),
-                                label,
+                                *label,
                                 active,
                                 change,
-                                Section::Effort,
-                                Some(id),
+                                move |this, cx| this.set_default(Section::Effort, Some(id), cx),
                                 cx,
                             )
                             .border_0()
@@ -743,8 +940,7 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
             CLAUDE_DEFAULT,
             selected.is_none(),
             change,
-            Section::Effort,
-            None,
+            |this, cx| this.set_default(Section::Effort, None, cx),
             cx,
         ))
         .children(error(change.error.as_ref()))
@@ -843,6 +1039,7 @@ mod tests {
     fn pending(request_id: &str) -> PendingChange {
         PendingChange {
             request_id: request_id.into(),
+            reset_codex_effort: false,
             _timeout: gpui::Task::ready(()),
         }
     }
@@ -891,6 +1088,66 @@ mod tests {
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));
+    }
+
+    #[test]
+    fn codex_model_save_resets_effort_only_after_success_and_shows_rejection() {
+        let mut settings = Settings::default();
+        settings.codex.pending = Some(PendingChange {
+            reset_codex_effort: true,
+            ..pending("model")
+        });
+        let success = CommandResult {
+            ok: true,
+            ..Default::default()
+        };
+        let rejection = CommandResult {
+            error: Some("モデルまたは Effort の指定が正しくありません。".into()),
+            ..Default::default()
+        };
+
+        assert!(!settings.result("unrelated", &success));
+        assert!(!settings.result("model", &rejection));
+        assert!(
+            settings
+                .codex
+                .error
+                .as_ref()
+                .unwrap()
+                .contains(rejection.error.as_ref().unwrap())
+        );
+        assert!(!settings.result("model", &success));
+
+        settings.codex.pending = Some(PendingChange {
+            reset_codex_effort: true,
+            ..pending("retry")
+        });
+        assert!(settings.result("retry", &success));
+        assert!(settings.codex.error.is_none());
+    }
+
+    #[test]
+    fn codex_defaults_use_first_model_by_id_and_its_efforts() {
+        let machines: Vec<MachineInfo> = serde_json::from_value(serde_json::json!([
+            {"id": "a", "name": "A", "connected": true, "agents": {"codex": {"models": [
+                {"id": "first", "name": "First", "efforts": ["low", "high"]}
+            ]}}},
+            {"id": "b", "name": "B", "connected": true, "agents": {"codex": {"models": [
+                {"id": "first", "name": "Duplicate", "efforts": ["xhigh"]},
+                {"id": "second", "name": "Second", "efforts": ["low", "ultra"]}
+            ]}}}
+        ]))
+        .unwrap();
+        let models = codex_models(&machines);
+
+        assert_eq!(
+            models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["First", "Second"]
+        );
+        assert_eq!(codex_efforts(&models, Some("first")), ["low", "high"]);
+        assert_eq!(codex_efforts(&models, Some("second")), ["low", "ultra"]);
+        assert_eq!(codex_efforts(&models, None), ["low", "high", "ultra"]);
+        assert_eq!(codex_efforts(&models, Some("removed")), ["low", "high", "ultra"]);
     }
 
     #[test]

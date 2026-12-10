@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::state::{MachineInfo, SessionInfo, SessionStatus};
 
+pub mod grouping;
+
 /// A worktree's state in the sidebar: that of its most pressing session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeStatus {
@@ -437,13 +439,22 @@ pub struct Row {
 /// The rows of `entries` (in the order given) nested under those they were started from. A folded parent still shows
 /// the way to `open`; one whose parent is not among them stays at the top.
 pub fn rows(entries: &[WorktreeEntry], folded: &HashSet<String>, open: Option<&str>) -> Vec<Row> {
+    rows_in_order(entries, 0..entries.len(), folded, open)
+}
+
+fn rows_in_order(
+    entries: &[WorktreeEntry],
+    order: impl IntoIterator<Item = usize>,
+    folded: &HashSet<String>,
+    open: Option<&str>,
+) -> Vec<Row> {
     let parents = parents(entries);
     let index: HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.key.as_str(), i)).collect();
     let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut roots = Vec::new();
     let mut under: HashMap<usize, usize> = HashMap::new();
-    for (i, e) in entries.iter().enumerate() {
-        match parents.get(&e.key).and_then(|p| index.get(p.as_str())) {
+    for i in order {
+        match parents.get(&entries[i].key).and_then(|p| index.get(p.as_str())) {
             Some(&p) => {
                 children.entry(p).or_default().push(i);
                 under.insert(i, p);

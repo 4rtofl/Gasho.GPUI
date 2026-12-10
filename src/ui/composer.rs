@@ -20,7 +20,7 @@ use super::detail::{COLUMN, View, render_markdown};
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, Root, over_limit};
+use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, QuestionControls, Root, over_limit};
 
 const AMBER_300: u32 = 0xfcd34d;
 const AMBER_400: u32 = 0xfbbf24;
@@ -70,6 +70,7 @@ pub fn render(
                         .id("permissions")
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&detail.permission_scroll)
                         .mb_2()
                         .flex()
                         .flex_col()
@@ -531,7 +532,8 @@ fn render_questions(
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
-    let ready = idle && !composing && form.draft.is_complete();
+    let ready = form.question_ready(detail, cx);
+    let controls = form.question.as_ref().expect("question controls");
     let speaker = agent_speaker(agent).to_owned();
     let can_deny = idle && !composing;
     let (send_id, deny_id) = (request.id.clone(), request.id.clone());
@@ -557,6 +559,7 @@ fn render_questions(
                 .id(("questions", index))
                 .max_h(px(360.))
                 .overflow_y_scroll()
+                .track_scroll(&controls.scroll)
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -566,7 +569,7 @@ fn render_questions(
                     questions
                         .iter()
                         .enumerate()
-                        .map(|(q, question)| render_question(index, q, question, &request.id, form, cx)),
+                        .map(|(q, question)| render_question(index, q, question, &request.id, form, controls, cx)),
                 ),
         )
         .child(
@@ -579,9 +582,25 @@ fn render_questions(
                 .pt_3()
                 .pb(px(10.))
                 .child(
-                    card_button(("answer-questions", index), "回答する", Look::Primary, ready).when(ready, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
-                    }),
+                    card_button(("answer-questions", index), "回答する", Look::Primary, ready)
+                        .track_scroll(&controls.answer.layout)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .when(ready, |b| {
+                            let keyboard_id = send_id.clone();
+                            b.track_focus(&controls.answer.handle)
+                                .focus(|b| b.border_color(rgb(SKY_400)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
+                                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    if !event.is_held
+                                        && !event.keystroke.modifiers.modified()
+                                        && matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                    {
+                                        this.answer_questions(&keyboard_id, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                        }),
                 )
                 .child(
                     card_button(("deny-questions", index), "答えずに止める", Look::Quiet, can_deny).when(
@@ -602,6 +621,7 @@ fn render_question(
     question: &AskedQuestion,
     permission_id: &str,
     form: &PermissionForm,
+    controls: &QuestionControls,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let multi = question.multi_select;
@@ -666,11 +686,23 @@ fn render_question(
                 .children(question.options.iter().enumerate().map(|(o, option)| {
                     let picked = form.draft.is_picked(q, o);
                     let permission = permission_id.to_owned();
+                    let keyboard_id = permission.clone();
                     picked_box(picked)
                         .id(SharedString::from(format!("option-{index}-{q}-{o}")))
                         .py_2()
                         .cursor_pointer()
                         .when(!picked, |b| b.hover(|b| b.border_color(border_hover())))
+                        .when_some(
+                            controls.options.get(q).and_then(|options| options.get(o)),
+                            |b, focus| {
+                                b.track_focus(&focus.handle)
+                                    .track_scroll(&focus.layout)
+                                    .focus(|b| b.border_color(rgb(SKY_400)))
+                                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                                        this.question_option_key(&keyboard_id, (q, o, multi), event, window, cx);
+                                    }))
+                            },
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, o, cx)))
                         .child(div().flex_none().mt(px(2.)).child(choice_mark(multi, picked)))
                         .child(
@@ -705,6 +737,8 @@ fn render_question(
                 .when_some(field, |b, field| {
                     b.child(
                         picked_box(written)
+                            .id(("question-text", q))
+                            .track_scroll(&controls.text[q].layout)
                             .items_center()
                             .py(px(6.))
                             .child(choice_mark(multi, written))
