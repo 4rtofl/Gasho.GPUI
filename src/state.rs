@@ -233,6 +233,32 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Adds a heading of the sidebar's worktrees at the end (`ServerInfo::headings`); answered with `server.result`.
+    #[serde(rename = "heading.add", rename_all = "camelCase")]
+    HeadingAdd { request_id: String, title: String },
+    /// Renames a heading; its id stays.
+    #[serde(rename = "heading.rename", rename_all = "camelCase")]
+    HeadingRename {
+        request_id: String,
+        id: String,
+        title: String,
+    },
+    /// Moves a heading one up (-1) or down (1), not past either end.
+    #[serde(rename = "heading.move", rename_all = "camelCase")]
+    HeadingMove { request_id: String, id: String, delta: i8 },
+    /// Removes a heading: the worktrees put under it are under none.
+    #[serde(rename = "heading.remove", rename_all = "camelCase")]
+    HeadingRemove { request_id: String, id: String },
+    /// Puts a worktree under a heading (`MachineInfo::worktree_headings`), or without `heading` under none; answered
+    /// with `server.result`, and every client gets the machine again.
+    #[serde(rename = "worktree.place", rename_all = "camelCase")]
+    WorktreePlace {
+        request_id: String,
+        machine: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+    },
     /// Removes a worktree that is not the repository's main one, with the sessions in it. Without `force`, one with
     /// changes is left as it is and the result says how many (`changes`). `branch` is deleted with it.
     #[serde(rename = "worktree.remove", rename_all = "camelCase")]
@@ -607,6 +633,9 @@ pub struct MachineInfo {
     /// The names given to its worktrees, by the worktree's top folder.
     #[serde(default, deserialize_with = "null_as_default")]
     pub worktree_names: HashMap<String, String>,
+    /// The id of the heading (`ServerInfo::headings`) each worktree was put under, by the worktree's top folder.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub worktree_headings: HashMap<String, String>,
     /// Models as Claude Code's /model picker names them on it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelOption>,
@@ -1109,7 +1138,23 @@ pub struct ServerInfo {
     /// Its writes to its database (hub.db) fail. Absent while they work, and from an older gasho-hub.
     #[serde(default)]
     pub db_write_failed: Option<DbWriteFailure>,
+    /// The headings the sidebar's worktrees are put under by hand, in their order, the same for every client. Absent
+    /// from an older gasho-hub, which keeps none.
+    #[serde(default)]
+    pub headings: Option<Vec<WorktreeHeading>>,
 }
+
+/// A heading of the sidebar's worktrees, grouped by hand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct WorktreeHeading {
+    /// Stays the same when it is renamed: the order of its worktrees and whether it is folded are kept by it.
+    pub id: String,
+    /// 1 to [`MAX_HEADING_TITLE`] characters, without spaces before and after.
+    pub title: String,
+}
+
+/// How long a heading's name may be, as gasho-hub takes it.
+pub const MAX_HEADING_TITLE: usize = 80;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct AgentDefault {

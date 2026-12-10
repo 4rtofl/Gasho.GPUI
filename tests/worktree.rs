@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gasho_gpui::state::{
     BackgroundTask, GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo,
-    SessionParent, SessionProfile, SessionStatus, SessionWorktree,
+    SessionParent, SessionProfile, SessionStatus, SessionWorktree, WorktreeHeading,
 };
-use gasho_gpui::worktree::grouping::{Grouping, groups};
+use gasho_gpui::worktree::grouping::{Grouping, Manual, OTHER, drop_order, groups};
 use gasho_gpui::worktree::{
     self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
     siblings, to_restore, worktrees,
@@ -47,6 +47,16 @@ fn launched_from(mut s: SessionInfo, cwd: &str) -> SessionInfo {
     s
 }
 
+static NO_ORDER: BTreeMap<String, Vec<String>> = BTreeMap::new();
+
+/// No headings made by hand: for the other groupings.
+fn no_manual() -> Manual<'static> {
+    Manual {
+        headings: &[],
+        order: &NO_ORDER,
+    }
+}
+
 fn titles(entries: &[worktree::WorktreeEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.title()).collect()
 }
@@ -80,7 +90,7 @@ fn repo_groups_use_the_server_and_repo_folder_and_only_resolve_unambiguous_names
             ],
         ),
     ]);
-    let groups = groups(Grouping::Repo, &entries, true, &[], &HashSet::new(), None);
+    let groups = groups(Grouping::Repo, &entries, true, &[], &HashSet::new(), None, no_manual());
     let actual = groups
         .iter()
         .map(|g| {
@@ -140,7 +150,15 @@ fn status_groups_match_the_web_order_and_session_boundaries() {
     without_session.path = "/none".into();
     without_session.sessions.clear();
     entries.push(without_session);
-    let groups = groups(Grouping::Status, &entries, true, &[], &HashSet::new(), None);
+    let groups = groups(
+        Grouping::Status,
+        &entries,
+        true,
+        &[],
+        &HashSet::new(),
+        None,
+        no_manual(),
+    );
     let actual = groups
         .iter()
         .map(|g| {
@@ -176,8 +194,9 @@ fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
         )
     };
     let entries = worktrees(&[machine("a", vec![parent, child])]);
-    let groups_for =
-        |mode, folded: &[String], parents: &HashSet<String>, open| groups(mode, &entries, false, folded, parents, open);
+    let groups_for = |mode, folded: &[String], parents: &HashSet<String>, open| {
+        groups(mode, &entries, false, folded, parents, open, no_manual())
+    };
     let status = groups_for(Grouping::Status, &[], &HashSet::new(), None);
     assert!(status[1].rows.is_empty());
     assert_eq!(status[2].rows.iter().map(|r| r.index).collect::<Vec<_>>(), [1, 0]);
@@ -195,10 +214,164 @@ fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
     assert_eq!((status[2].rows[0].index, status[2].rows[0].under), (0, None));
 
     let narrowed = narrow(entries.clone(), &HashSet::from(["tool".to_owned()]));
-    let repo = groups(Grouping::Repo, &narrowed, false, &[], &folded_parents, None);
+    let repo = groups(
+        Grouping::Repo,
+        &narrowed,
+        false,
+        &[],
+        &folded_parents,
+        None,
+        no_manual(),
+    );
     assert_eq!(repo.len(), 1);
     assert_eq!(repo[0].title, "tool");
     assert_eq!(repo[0].rows[0].under, None);
+}
+
+fn heading(id: &str, title: &str) -> WorktreeHeading {
+    WorktreeHeading {
+        id: id.into(),
+        title: title.into(),
+    }
+}
+
+/// The paths of each category's rows, by its id.
+fn shown(
+    groups: &[gasho_gpui::worktree::grouping::Group],
+    entries: &[worktree::WorktreeEntry],
+) -> Vec<(String, Vec<String>)> {
+    groups
+        .iter()
+        .map(|g| {
+            (
+                g.id.clone(),
+                g.rows.iter().map(|r| entries[r.index].path.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn manual_groups_follow_the_headings_and_put_the_rest_under_other() {
+    let mut m = machine(
+        "a",
+        vec![
+            session("s1", "/one", Some(4.)),
+            session("s2", "/two", Some(3.)),
+            session("s3", "/three", Some(2.)),
+            session("s4", "/gone", Some(1.)),
+        ],
+    );
+    m.worktree_headings = HashMap::from([
+        ("/two".into(), "review".into()),
+        ("/three".into(), "review".into()),
+        // Under a heading removed since: it shows under 「その他」.
+        ("/gone".into(), "removed".into()),
+    ]);
+    let entries = worktrees(&[m]);
+    assert_eq!(entries[1].heading.as_deref(), Some("review"));
+    let headings = [heading("doing", "進行中"), heading("review", "レビュー待ち")];
+    let manual = |order| Manual {
+        headings: &headings,
+        order,
+    };
+    let none = BTreeMap::new();
+    let groups = groups(
+        Grouping::Manual,
+        &entries,
+        false,
+        &[],
+        &HashSet::new(),
+        None,
+        manual(&none),
+    );
+    // Every heading shows in its order, an empty one too, so that a row can be dropped there.
+    assert_eq!(
+        shown(&groups, &entries),
+        [
+            ("doing".to_owned(), vec![]),
+            ("review".to_owned(), vec!["/two".to_owned(), "/three".to_owned()]),
+            (OTHER.to_owned(), vec!["/one".to_owned(), "/gone".to_owned()]),
+        ]
+    );
+    assert_eq!(
+        groups.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
+        ["進行中", "レビュー待ち", "その他"]
+    );
+
+    // The order dragged into, kept on this device; a worktree it does not have comes first.
+    let order = BTreeMap::from([("review".to_owned(), vec![key("a", "/three")])]);
+    let groups = groups_of(&entries, manual(&order));
+    assert_eq!(shown(&groups, &entries)[1].1, ["/two", "/three"]);
+    let order = BTreeMap::from([("review".to_owned(), vec![key("a", "/three"), key("a", "/two")])]);
+    let groups = groups_of(&entries, manual(&order));
+    assert_eq!(shown(&groups, &entries)[1].1, ["/three", "/two"]);
+
+    // 「その他」 shows only while a worktree is in it.
+    let all = [
+        heading("review", "レビュー待ち"),
+        heading("doing", "進行中"),
+        heading("removed", "消える"),
+    ];
+    let placed: Vec<_> = entries.iter().filter(|e| e.heading.is_some()).cloned().collect();
+    let groups = groups_of(
+        &placed,
+        Manual {
+            headings: &all,
+            order: &none,
+        },
+    );
+    assert_eq!(
+        groups.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(),
+        ["review", "doing", "removed"]
+    );
+}
+
+fn groups_of(entries: &[worktree::WorktreeEntry], manual: Manual) -> Vec<gasho_gpui::worktree::grouping::Group> {
+    groups(Grouping::Manual, entries, false, &[], &HashSet::new(), None, manual)
+}
+
+#[test]
+fn a_nested_worktree_follows_its_parent_under_the_headings() {
+    let parent = in_worktree(session("parent", "/app", Some(2.)), "/app", "/app", None);
+    let child = launched_from(
+        in_worktree(session("child", "/tool", Some(1.)), "/tool", "/tool", None),
+        "/app",
+    );
+    let mut m = machine("a", vec![parent, child]);
+    m.worktree_headings = HashMap::from([("/app".into(), "doing".into())]);
+    let entries = worktrees(&[m]);
+    let headings = [heading("doing", "進行中")];
+    let groups = groups_of(
+        &entries,
+        Manual {
+            headings: &headings,
+            order: &NO_ORDER,
+        },
+    );
+    assert_eq!(
+        shown(&groups, &entries),
+        [("doing".to_owned(), vec!["/app".to_owned(), "/tool".to_owned()])]
+    );
+    assert_eq!(groups[0].rows[1].under, Some(0));
+}
+
+#[test]
+fn a_dropped_row_takes_the_place_of_the_row_it_is_dropped_on() {
+    let keys = |k: &[&str]| k.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
+    let shown = keys(&["a", "b", "c"]);
+    // Within its category, down and up.
+    assert_eq!(drop_order(&shown, "a", Some("c")), Some(keys(&["b", "c", "a"])));
+    assert_eq!(drop_order(&shown, "c", Some("a")), Some(keys(&["c", "a", "b"])));
+    assert_eq!(drop_order(&shown, "b", Some("b")), None);
+    // On its own heading: first.
+    assert_eq!(drop_order(&shown, "c", None), Some(keys(&["c", "a", "b"])));
+    assert_eq!(drop_order(&shown, "a", None), None);
+    // From another category: before the row, or first on the heading, also an empty one.
+    assert_eq!(drop_order(&shown, "x", Some("b")), Some(keys(&["a", "x", "b", "c"])));
+    assert_eq!(drop_order(&shown, "x", None), Some(keys(&["x", "a", "b", "c"])));
+    assert_eq!(drop_order(&[], "x", None), Some(keys(&["x"])));
+    assert_eq!(drop_order(&shown, "x", Some("gone")), None);
 }
 
 #[test]

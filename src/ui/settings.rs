@@ -7,17 +7,19 @@ use std::time::Duration;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::notify;
 use gasho_gpui::state::{
-    AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name,
+    AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult, MAX_HEADING_TITLE,
+    MachineInfo, WorktreeHeading, agent_name,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, PathBuilder, SharedString, Stateful, canvas, div, point,
-    prelude::*, px, relative, rgb, rgba,
+    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, SharedString, Stateful, Window, canvas,
+    div, point, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::composer::EFFORTS;
 use super::icons::icon;
+use super::input::TextInput;
 use super::theme::*;
-use super::{Live, Root, Screen, failed};
+use super::{HEADING_NEW, HEADING_TITLE, Live, Root, Screen, failed, headings};
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 const CODEX_DEFAULT: &str = "Codex の既定";
@@ -38,6 +40,7 @@ enum Section {
     Versions,
     Notify,
     Codex,
+    Headings,
 }
 
 impl Section {
@@ -90,6 +93,11 @@ impl Section {
                     "Gasho を前面に出して、その通知のセッションを開いているあいだは出しません。この端末だけの設定です。"
                 ),
             ),
+            Self::Headings => (
+                "tag",
+                "worktree の見出し",
+                "サイドバーの worktree の分け方「手で決めた状態」の見出しです。どの端末でも同じです。",
+            ),
             Self::Versions => (
                 "info",
                 "バージョン",
@@ -113,13 +121,16 @@ struct PendingChange {
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 7],
+    open: [bool; 8],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
     codex: Change,
+    headings: Change,
+    /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
+    pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
 }
 
@@ -135,7 +146,13 @@ impl Settings {
     }
 
     fn finish(&mut self, id: &str, error: Option<SharedString>) -> Option<PendingChange> {
-        for change in [&mut self.agent, &mut self.model, &mut self.effort, &mut self.codex] {
+        for change in [
+            &mut self.agent,
+            &mut self.model,
+            &mut self.effort,
+            &mut self.codex,
+            &mut self.headings,
+        ] {
             if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
                 change.error = error;
                 return Some(pending);
@@ -145,7 +162,13 @@ impl Settings {
     }
 
     pub(super) fn connection_lost(&mut self) {
-        for change in [&mut self.agent, &mut self.model, &mut self.effort, &mut self.codex] {
+        for change in [
+            &mut self.agent,
+            &mut self.model,
+            &mut self.effort,
+            &mut self.codex,
+            &mut self.headings,
+        ] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
             }
@@ -264,6 +287,97 @@ impl Root {
         );
     }
 
+    /// Sends a change of the headings unless one is still in flight; whether it was sent.
+    fn send_heading(&mut self, message: impl FnOnce(String) -> ClientToHub, cx: &mut Context<Self>) -> bool {
+        if self.settings.headings.pending.is_some() {
+            return false;
+        }
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let message = message(request_id.clone());
+        send_change(live, &mut self.settings.headings, request_id, &message, false, cx);
+        self.settings.headings.pending.is_some()
+    }
+
+    /// A heading's name as typed, without spaces before and after; `None` (and why, for a long one) when it cannot be one.
+    fn heading_title(&mut self, field: usize, cx: &mut Context<Self>) -> Option<String> {
+        if self.composing(&[field], cx) {
+            return None;
+        }
+        let title = self.value(field, cx);
+        if title.chars().count() > MAX_HEADING_TITLE {
+            self.settings.headings.error = Some(format!("見出しの名前は {MAX_HEADING_TITLE} 文字までです。").into());
+            cx.notify();
+            return None;
+        }
+        Some(title).filter(|t| !t.is_empty())
+    }
+
+    pub(super) fn add_heading(&mut self, cx: &mut Context<Self>) {
+        let Some(title) = self.heading_title(HEADING_NEW, cx) else {
+            return;
+        };
+        if self.send_heading(|request_id| ClientToHub::HeadingAdd { request_id, title }, cx) {
+            self.set_value(HEADING_NEW, "", cx);
+        }
+    }
+
+    fn start_heading_rename(&mut self, heading: &WorktreeHeading, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.renaming = Some(heading.id.clone());
+        self.set_value(HEADING_TITLE, &heading.title, cx);
+        window.focus(&self.focus(HEADING_TITLE, cx));
+        cx.notify();
+    }
+
+    pub(super) fn cancel_heading_rename(&mut self, cx: &mut Context<Self>) {
+        self.settings.renaming = None;
+        cx.notify();
+    }
+
+    /// Renames the heading being renamed as typed; an empty name, or the same one, changes nothing.
+    pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.settings.renaming.clone() else {
+            return;
+        };
+        if self.composing(&[HEADING_TITLE], cx) {
+            return;
+        }
+        let current = match &self.screen {
+            Screen::Connected(live) => {
+                headings(live).and_then(|hs| hs.iter().find(|h| h.id == id).map(|h| h.title.clone()))
+            }
+            _ => None,
+        };
+        let Some(current) = current else {
+            return self.cancel_heading_rename(cx);
+        };
+        let typed = self.value(HEADING_TITLE, cx);
+        if typed.is_empty() || typed == current {
+            return self.cancel_heading_rename(cx);
+        }
+        let Some(title) = self.heading_title(HEADING_TITLE, cx) else {
+            return;
+        };
+        if self.send_heading(|request_id| ClientToHub::HeadingRename { request_id, id, title }, cx) {
+            self.cancel_heading_rename(cx);
+        }
+    }
+
+    fn move_heading(&mut self, id: &str, delta: i8, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.send_heading(|request_id| ClientToHub::HeadingMove { request_id, id, delta }, cx);
+    }
+
+    fn remove_heading(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.settings.renaming.as_deref() == Some(id) {
+            self.settings.renaming = None;
+        }
+        let id = id.to_owned();
+        self.send_heading(|request_id| ClientToHub::HeadingRemove { request_id, id }, cx);
+    }
+
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let timer = cx.background_executor().timer(Duration::from_secs(2));
@@ -320,6 +434,7 @@ pub(super) fn render(
     size: u16,
     notify: &config::Notify,
     settings: &Settings,
+    inputs: &[Entity<TextInput>],
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let server = live.machines.server.as_ref();
@@ -443,6 +558,22 @@ pub(super) fn render(
                         .filter(|_| offers_codex)
                         .map(|defaults| codex_defaults(machines, defaults.get(CODEX), settings, cx)),
                 )
+                // Not shown with an older gasho-hub, which keeps no headings.
+                .children(headings(live).map(|headings| {
+                    accordion(
+                        settings,
+                        Section::Headings,
+                        div()
+                            .child(if headings.is_empty() {
+                                "なし".to_owned()
+                            } else {
+                                format!("{} 個", headings.len())
+                            })
+                            .into_any_element(),
+                        || heading_list(headings, inputs, settings, cx),
+                        cx,
+                    )
+                }))
                 .child(versions(live, settings, cx)),
         )
 }
@@ -515,6 +646,98 @@ fn accordion(
                 .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
         )
         .when(open, |b| b.child(div().px_4().pb_4().child(body())))
+}
+
+/// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them.
+fn heading_list(
+    headings: &[WorktreeHeading],
+    inputs: &[Entity<TextInput>],
+    settings: &Settings,
+    cx: &Context<Root>,
+) -> Div {
+    let busy = settings.headings.pending.is_some();
+    let count = headings.len();
+    let typed = |field: usize| {
+        let input = inputs[field].read(cx);
+        !input.text().trim().is_empty() && !input.is_composing()
+    };
+    let row = |(i, heading): (usize, &WorktreeHeading)| {
+        let editing = settings.renaming.as_deref() == Some(heading.id.as_str());
+        let id = heading.id.clone();
+        let base = div().id(("heading", i)).flex().items_center().gap_2().min_h(px(32.));
+        if editing {
+            let ready = !busy && typed(HEADING_TITLE);
+            return base
+                .child(div().flex_1().min_w_0().child(inputs[HEADING_TITLE].clone()))
+                .child(button(("heading-save", i), "保存", ready).when(ready, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.save_heading_title(cx)))
+                }))
+                .child(
+                    quiet_button(("heading-cancel", i), "やめる", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_heading_rename(cx))),
+                );
+        }
+        let (up, down, rename, remove) = (id.clone(), id.clone(), heading.clone(), id);
+        base.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(heading.title.clone()),
+        )
+        .child(
+            quiet_button(("heading-up", i), "上へ", !busy && i > 0).when(!busy && i > 0, |b| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.move_heading(&up, -1, cx)))
+            }),
+        )
+        .child(
+            quiet_button(("heading-down", i), "下へ", !busy && i + 1 < count).when(!busy && i + 1 < count, |b| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.move_heading(&down, 1, cx)))
+            }),
+        )
+        .child(
+            quiet_button(("heading-rename", i), "名前を変える", !busy).when(!busy, |b| {
+                b.on_click(cx.listener(move |this, _, window, cx| this.start_heading_rename(&rename, window, cx)))
+            }),
+        )
+        .child(danger_button(("heading-remove", i), "消す", !busy).when(!busy, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| this.remove_heading(&remove, cx)))
+        }))
+    };
+    let ready = !busy && typed(HEADING_NEW);
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div().text_xs().line_height(px(16.)).text_color(rgb(MUTED_FG)).child(concat!(
+                "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
+                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
+                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
+                "どの端末でも同じです。"
+            )),
+        )
+        .child(if count == 0 {
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child("見出しはありません。どの worktree も「その他」に並びます。")
+        } else {
+            div().flex().flex_col().gap_2().children(headings.iter().enumerate().map(row))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(inputs[HEADING_NEW].clone()))
+                .child(
+                    quiet_button("heading-add", "見出しを足す", ready)
+                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))),
+                ),
+        )
+        .children(error(settings.headings.error.as_ref()))
 }
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
@@ -1042,6 +1265,122 @@ mod tests {
             reset_codex_effort: false,
             _timeout: gpui::Task::ready(()),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_headings_are_added_renamed_moved_and_removed_on_gasho_hub() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        use gasho_gpui::ws;
+        use serde_json::Value;
+
+        use super::super::tests::root_for_test;
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..4 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.server = Some(
+                    serde_json::from_value(serde_json::json!({
+                        "headings": [{"id": "h1", "title": "進行中"}, {"id": "h2", "title": "待ち"}]
+                    }))
+                    .unwrap(),
+                );
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                let next = |root: &mut Root, cx: &mut Context<Root>| {
+                    let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert!(root.settings.headings.pending.is_some());
+                    root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
+                    assert!(root.settings.headings.pending.is_none());
+                    wire
+                };
+
+                // Too long a name is not sent.
+                root.set_value(HEADING_NEW, &"あ".repeat(MAX_HEADING_TITLE + 1), cx);
+                root.add_heading(cx);
+                assert!(root.settings.headings.pending.is_none());
+                assert_eq!(
+                    root.settings.headings.error.as_ref().map(SharedString::as_str),
+                    Some("見出しの名前は 80 文字までです。")
+                );
+
+                root.set_value(HEADING_NEW, "  レビュー待ち ", cx);
+                root.add_heading(cx);
+                let wire = next(root, cx);
+                assert_eq!(
+                    (&wire["type"], &wire["title"]),
+                    (&"heading.add".into(), &"レビュー待ち".into())
+                );
+                assert_eq!(root.value(HEADING_NEW, cx), "");
+                assert_eq!(root.settings.headings.error, None);
+
+                // The same name, or none, changes nothing.
+                root.settings.renaming = Some("h1".into());
+                root.set_value(HEADING_TITLE, "進行中", cx);
+                root.save_heading_title(cx);
+                assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_none());
+                root.settings.renaming = Some("h1".into());
+                root.set_value(HEADING_TITLE, "作業中", cx);
+                root.save_heading_title(cx);
+                let wire = next(root, cx);
+                assert_eq!(
+                    (&wire["type"], &wire["id"], &wire["title"]),
+                    (&"heading.rename".into(), &"h1".into(), &"作業中".into())
+                );
+                assert!(root.settings.renaming.is_none());
+
+                root.move_heading("h2", -1, cx);
+                let wire = next(root, cx);
+                assert_eq!(
+                    (&wire["type"], &wire["id"], &wire["delta"]),
+                    (&"heading.move".into(), &"h2".into(), &(-1).into())
+                );
+
+                root.remove_heading("h1", cx);
+                let wire = next(root, cx);
+                assert_eq!((&wire["type"], &wire["id"]), (&"heading.remove".into(), &"h1".into()));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]

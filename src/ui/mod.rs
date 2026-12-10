@@ -139,6 +139,17 @@ pub struct SidebarState {
     order: Vec<String>,
     grouping: Grouping,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// The order dragged into in each heading made by hand ([`config::Sidebar::heading_order`]).
+    heading_order: BTreeMap<String, Vec<String>>,
+    /// The worktrees dropped under another heading, shown there until gasho-hub answers.
+    placing: Vec<Placing>,
+}
+
+/// A worktree's row dropped under another heading: `worktree.place` was sent.
+struct Placing {
+    request_id: String,
+    key: String,
+    heading: Option<String>,
 }
 
 impl SidebarState {
@@ -157,6 +168,8 @@ impl SidebarState {
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
+            heading_order: kept.heading_order.clone(),
+            placing: Vec::new(),
         }
     }
 }
@@ -447,6 +460,11 @@ fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
         Some(warning) => format!("{done}（{warning}）").into(),
         None => done.to_owned().into(),
     }
+}
+
+/// gasho-hub's headings of the worktrees grouped by hand; `None` from an older one, which keeps none.
+fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
+    live.machines.server.as_ref()?.headings.as_deref()
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
@@ -1112,6 +1130,9 @@ const CLONE_AS: usize = 10;
 /// The folder to register a repository by, in the repositories' dialog.
 const REPO_PATH: usize = 11;
 const WORKTREE_NAME: usize = 12;
+/// The name of a heading to add, and of the heading being renamed, on the settings screen.
+const HEADING_NEW: usize = 13;
+const HEADING_TITLE: usize = 14;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1127,8 +1148,9 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`] and [`WORKTREE_NAME`].
-    inputs: [Entity<TextInput>; 13],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`] and
+    /// [`HEADING_TITLE`].
+    inputs: [Entity<TextInput>; 15],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1226,6 +1248,8 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -1450,6 +1474,7 @@ impl Root {
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
+        self.sidebar.placing.clear();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
@@ -1572,6 +1597,7 @@ impl Root {
                 self.settings.connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
+                self.sidebar.placing.clear();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -1718,6 +1744,7 @@ impl Root {
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
                     self.settings_result(&request_id, &result, cx);
+                    self.place_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
                     #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
@@ -1737,6 +1764,7 @@ impl Root {
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.settings.connection_lost();
+                self.sidebar.placing.clear();
                 self.palette = None;
                 self.notice = None;
                 self.drafts.clear();
@@ -1807,6 +1835,13 @@ impl Root {
                         (true, false) => &[RENAME],
                         (false, true) => &[INPUT],
                         (false, false) => &[],
+                    };
+                }
+                if matches!(live.route, Route::Settings) && headings(live).is_some() {
+                    return if self.settings.renaming.is_some() {
+                        &[HEADING_TITLE, HEADING_NEW]
+                    } else {
+                        &[HEADING_NEW]
                     };
                 }
                 match &live.detail {
@@ -1950,6 +1985,8 @@ impl Root {
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
+                HEADING_NEW => self.add_heading(cx),
+                HEADING_TITLE => self.save_heading_title(cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -3160,7 +3197,7 @@ impl Render for Root {
         };
         let all = worktree::worktrees(&live.machines.list);
         let repos = worktree::repo_choices(&all);
-        let entries = self.sidebar_entries(all);
+        let entries = self.sidebar_entries(live, all);
         let open = open_worktree_key(live, &entries);
         let open = open.as_deref();
         let (rows, groups) = self.sidebar_rows(live, &entries, open);
@@ -3201,9 +3238,15 @@ impl Render for Root {
             (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _) => just_chat::render(self, live, main_width, cx),
-            (Route::Settings, _) => {
-                settings::render(live, self.chat_text_size, &self.notify, &self.settings, cx).into_any_element()
-            }
+            (Route::Settings, _) => settings::render(
+                live,
+                self.chat_text_size,
+                &self.notify,
+                &self.settings,
+                &self.inputs,
+                cx,
+            )
+            .into_any_element(),
             (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
         };
         let dock = self.docked_panel(main_width, cx);
@@ -3244,6 +3287,8 @@ impl Render for Root {
             entries: &entries,
             rows: &rows,
             groups: &groups,
+            grouping: self.shown_grouping(live),
+            manual_offered: headings(live).is_some(),
             open,
             repos: &repos,
         };
@@ -3337,8 +3382,26 @@ impl Root {
         (entries, rows)
     }
 
-    fn sidebar_entries(&self, entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
-        let entries = if self.sidebar.grouping == Grouping::Flat {
+    /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
+    /// and gasho-hub keeps no headings (an older one), as in Web.
+    fn shown_grouping(&self, live: &Live) -> Grouping {
+        match self.sidebar.grouping {
+            Grouping::Manual if headings(live).is_none() => Grouping::Flat,
+            grouping => grouping,
+        }
+    }
+
+    fn sidebar_entries(&self, live: &Live, mut entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+        let grouping = self.shown_grouping(live);
+        if grouping == Grouping::Manual {
+            // A row dropped under another heading shows there while gasho-hub has not answered yet.
+            for placing in &self.sidebar.placing {
+                if let Some(entry) = entries.iter_mut().find(|e| e.key == placing.key) {
+                    entry.heading = placing.heading.clone();
+                }
+            }
+        }
+        let entries = if grouping == Grouping::Flat {
             worktree::arrange(entries, &self.sidebar.order)
         } else {
             entries
@@ -3347,7 +3410,7 @@ impl Root {
     }
 
     fn sidebar_rows(&self, live: &Live, entries: &[WorktreeEntry], open: Option<&str>) -> (Vec<Row>, Vec<Group>) {
-        let grouping = self.sidebar.grouping;
+        let grouping = self.shown_grouping(live);
         if grouping == Grouping::Flat {
             return (worktree::rows(entries, &self.sidebar.folded, open), Vec::new());
         }
@@ -3358,8 +3421,89 @@ impl Root {
             self.sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
             &self.sidebar.folded,
             open,
+            grouping::Manual {
+                headings: headings(live).unwrap_or_default(),
+                order: &self.sidebar.heading_order,
+            },
         );
         (Vec::new(), groups)
+    }
+
+    /// Drops the worktree `key` in the category `to` of 「手で決めた状態」, in the place of the row `before` (first
+    /// without one). In its own category it only takes that place, kept on this device; in another, gasho-hub is told
+    /// to put it under that heading (`worktree.place`), the same for every client.
+    fn drop_in_heading(&mut self, key: &str, to: &str, before: Option<&str>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if self.shown_grouping(live) != Grouping::Manual {
+            return;
+        }
+        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let (_, groups) = self.sidebar_rows(live, &entries, None);
+        let keys_of = |id: &str| -> Option<Vec<String>> {
+            let group = groups.iter().find(|g| g.id == id)?;
+            Some(group.rows.iter().map(|r| entries[r.index].key.clone()).collect())
+        };
+        let Some(from) = groups
+            .iter()
+            .find(|g| g.rows.iter().any(|r| entries[r.index].key == key))
+        else {
+            return;
+        };
+        let Some(shown) = keys_of(to) else {
+            return;
+        };
+        let Some(order) = grouping::drop_order(&shown, key, before) else {
+            return;
+        };
+        if from.id != to {
+            let Some(entry) = entries.iter().find(|e| e.key == key) else {
+                return;
+            };
+            let heading = (to != grouping::OTHER).then(|| to.to_owned());
+            let request_id = self.request_id();
+            let Screen::Connected(live) = &self.screen else {
+                return;
+            };
+            let sent = live.send(&ClientToHub::WorktreePlace {
+                request_id: request_id.clone(),
+                machine: entry.machine_id.clone(),
+                path: entry.path.clone(),
+                heading: heading.clone(),
+            });
+            if let Err(e) = sent {
+                self.message = Some(format!("worktree を移せませんでした: {e}").into());
+                cx.notify();
+                return;
+            }
+            self.sidebar.placing.retain(|p| p.key != key);
+            self.sidebar.placing.push(Placing {
+                request_id,
+                key: key.to_owned(),
+                heading,
+            });
+        }
+        let saved = self.sidebar.heading_order.get(to).map_or(&[][..], Vec::as_slice);
+        let order = worktree::remember_order(order, saved);
+        self.sidebar.heading_order.insert(to.to_owned(), order);
+        // The orders of the headings removed since are of no use: a heading's id is not used again.
+        let ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).chain([grouping::OTHER]).collect();
+        self.sidebar.heading_order.retain(|id, _| ids.contains(id.as_str()));
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    /// What gasho-hub answered to a `worktree.place`: the row goes back where it was when it was refused.
+    fn place_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Some(at) = self.sidebar.placing.iter().position(|p| p.request_id == request_id) else {
+            return;
+        };
+        self.sidebar.placing.remove(at);
+        if !result.ok {
+            self.message = Some(failed("worktree を移せませんでした", result));
+        }
+        cx.notify();
     }
 
     /// The worktrees of all working servers, in the order dragged into where there is one.
@@ -3369,12 +3513,12 @@ impl Root {
 
     /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
     fn move_worktree_to(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        if self.sidebar.grouping != Grouping::Flat {
-            return;
-        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if self.shown_grouping(live) != Grouping::Flat {
+            return;
+        }
         let all = self.arranged(live);
         let shown = worktree::narrow(all.clone(), &self.sidebar.repos);
         let all: Vec<String> = all.into_iter().map(|e| e.key).collect();
@@ -3388,12 +3532,12 @@ impl Root {
 
     /// Moves the open worktree one place up (-1) or down (1) among its siblings, as the sidebar shows them.
     fn shift_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
-        if self.sidebar.grouping != Grouping::Flat {
-            return;
-        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if self.shown_grouping(live) != Grouping::Flat {
+            return;
+        }
         let (entries, _) = self.sidebar_list(live);
         let Some(open) = open_worktree_key(live, &entries) else {
             return;
@@ -3423,6 +3567,7 @@ impl Root {
             folded: sorted(&self.sidebar.folded),
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
+            heading_order: self.sidebar.heading_order.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };
@@ -3548,7 +3693,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let entries = self.sidebar_entries(worktree::worktrees(&live.machines.list));
+        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
         let open = open_worktree_key(live, &entries);
         let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
         let keys: Vec<&str> = rows
@@ -3746,6 +3891,9 @@ impl Root {
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
+            "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
+                self.cancel_heading_rename(cx)
+            }
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
@@ -5291,6 +5439,8 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -5341,6 +5491,8 @@ mod tests {
                 order: vec![],
                 grouping: Grouping::default(),
                 folded_groups: Default::default(),
+                heading_order: Default::default(),
+                placing: vec![],
             },
             palette: None,
             palette_query: String::new(),
