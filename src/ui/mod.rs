@@ -147,6 +147,11 @@ pub struct SidebarState {
     heading_order: BTreeMap<String, Vec<String>>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
+    /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
+    /// opened over it from the top bar.
+    narrow: bool,
+    /// Opened over the page while the window is narrow, as gasho-web's drawer.
+    drawer: bool,
     /// The worktrees' rows selected together (pressed with Shift), by key: a menu of one of them is theirs.
     selection: HashSet<String>,
     /// The row a range of them starts from: the one opened last from the sidebar.
@@ -178,8 +183,19 @@ impl SidebarState {
             folded_groups: kept.folded_groups.clone(),
             heading_order: kept.heading_order.clone(),
             placing: Vec::new(),
+            narrow: false,
+            drawer: false,
             selection: HashSet::new(),
             range_start: None,
+        }
+    }
+
+    /// Follows the window's width: widened past [`sidebar::NARROW`], the sidebar is beside the page again, and the
+    /// drawer is closed.
+    fn fit(&mut self, window_width: f32) {
+        self.narrow = sidebar::is_narrow(window_width);
+        if !self.narrow {
+            self.drawer = false;
         }
     }
 }
@@ -3182,6 +3198,8 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
+        let window_width = f32::from(window.viewport_size().width);
+        self.sidebar.fit(window_width);
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
             self.focus_panel_file_input(window, cx);
@@ -3317,6 +3335,7 @@ impl Render for Root {
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
             .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
+            .when(self.sidebar.narrow, |b| b.child(sidebar::render_top_bar(cx)))
             .child(
                 div()
                     .relative()
@@ -3364,9 +3383,19 @@ impl Render for Root {
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
-        page.child(sidebar::render(live, &self.sidebar, list, self.accounts.open, cx))
-            .child(main)
-            .children(viewer)
+        let page = if !self.sidebar.narrow {
+            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
+                .child(main)
+        } else if self.sidebar.drawer {
+            let width = sidebar::drawer_width(window_width);
+            page.child(main).child(sidebar::render_drawer(
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
+                cx,
+            ))
+        } else {
+            page.child(main)
+        };
+        page.children(viewer)
             .when(self.accounts.open, |b| {
                 b.child(accounts::render(self, live, window, cx))
             })
@@ -3823,11 +3852,43 @@ impl Root {
         cx.notify();
     }
 
+    /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.collapsed = !self.sidebar.collapsed;
         self.sidebar.filter_open = false;
-        self.keep_sidebar();
+        if self.sidebar.narrow {
+            self.sidebar.drawer = !self.sidebar.drawer;
+        } else {
+            self.sidebar.collapsed = !self.sidebar.collapsed;
+            self.keep_sidebar();
+        }
         cx.notify();
+    }
+
+    fn open_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.narrow && !self.sidebar.drawer {
+            self.sidebar.drawer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.drawer {
+            self.sidebar.drawer = false;
+            self.sidebar.filter_open = false;
+            cx.notify();
+        }
+    }
+
+    /// A page of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_page(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.go(route, cx);
+    }
+
+    /// A worktree of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.open_worktree(key, cx);
     }
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
@@ -3915,12 +3976,15 @@ impl Root {
     }
 
     fn main_width(&self, window: &Window) -> f32 {
-        let sidebar_width = if self.sidebar.collapsed {
+        let window_width = f32::from(window.viewport_size().width);
+        let sidebar_width = if sidebar::is_narrow(window_width) {
+            0.
+        } else if self.sidebar.collapsed {
             sidebar::COLLAPSED
         } else {
             self.sidebar.width
         };
-        f32::from(window.viewport_size().width) - sidebar_width
+        window_width - sidebar_width
     }
 
     /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
@@ -4042,6 +4106,7 @@ impl Root {
             }
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
+            "escape" if self.sidebar.drawer => self.close_drawer(cx),
             "escape" if self.panel != SidePanel::None && !self.focus(INPUT, cx).is_focused(window) => {
                 if !self.cancel_panel_creation(cx) {
                     self.close_panel(cx);
@@ -4197,10 +4262,10 @@ impl Root {
                 format!("Ctrl+Alt+{key}")
             })
         };
-        let sidebar = if self.sidebar.collapsed {
-            "サイドバーを開く"
-        } else {
-            "サイドバーを畳む"
+        let sidebar = match (self.sidebar.narrow, self.sidebar.drawer, self.sidebar.collapsed) {
+            (true, true, _) => "サイドバーを閉じる",
+            (true, false, _) | (false, _, true) => "サイドバーを開く",
+            (false, _, false) => "サイドバーを畳む",
         };
         let several = live.machines.list.len() > 1;
         let mut items = vec![
@@ -5632,6 +5697,8 @@ mod tests {
                 folded_groups: Default::default(),
                 heading_order: Default::default(),
                 placing: vec![],
+                narrow: false,
+                drawer: false,
                 selection: HashSet::new(),
                 range_start: None,
             },
