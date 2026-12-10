@@ -17,6 +17,7 @@ pub mod outside;
 pub mod palette;
 pub mod pending;
 pub mod plugin;
+pub mod plugin_call;
 pub mod prompt_history;
 pub mod question;
 pub mod session;
