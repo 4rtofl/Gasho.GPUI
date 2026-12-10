@@ -121,7 +121,7 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
     let tokens = token_trend(&rows, now);
     let unread: Vec<&GashoNotification> = live
         .machines
-        .listed_notifications()
+        .home_notifications()
         .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
         .collect();
 
