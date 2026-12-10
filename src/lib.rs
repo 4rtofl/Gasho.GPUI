@@ -3,6 +3,8 @@
 
 pub mod attachment;
 pub mod bulk_update;
+#[cfg(feature = "just-chat")]
+pub mod chat_availability;
 pub mod config;
 pub mod dashboard;
 pub mod emoji;
@@ -10,6 +12,7 @@ pub mod file_text;
 pub mod folders;
 pub mod graph_layout;
 pub mod hub;
+pub mod image_view;
 pub mod launch;
 pub mod markdown;
 pub mod model;

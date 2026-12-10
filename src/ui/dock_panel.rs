@@ -1,4 +1,7 @@
-use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::{
+    file_text::parent_path,
+    state::{ClientToHub, HubToClient},
+};
 use gpui::{
     AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px, rgb,
     rgba,
@@ -121,6 +124,7 @@ impl Root {
         };
         *loading = result.is_ok();
         *error = result.err();
+        self.request_panel_images();
         cx.notify();
     }
 
@@ -178,6 +182,18 @@ impl Root {
                 } else {
                     self.files.error = Some(error.unwrap_or_else(|| "フォルダーを読み込めませんでした".into()));
                 }
+            }
+            HubToClient::Dir {
+                machine,
+                session_id,
+                path,
+                dir: Some(dir),
+                ..
+            } if machine == current_machine
+                && session_id == current_session
+                && matches!(&self.panel, SidePanel::File { path: current } if parent_path(current) == path) =>
+            {
+                self.panel_images_received(path, dir.entries);
             }
             HubToClient::File {
                 machine,

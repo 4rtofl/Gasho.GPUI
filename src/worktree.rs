@@ -124,6 +124,66 @@ pub fn to_restore<'a>(entries: &'a [WorktreeEntry], selected: Option<&str>) -> O
     entries.iter().find(|e| e.key == selected && e.connected)
 }
 
+/// The keys of `shown` from `from` to `to`, both of them in, whichever comes first: the rows pressed with Shift select.
+/// None when one of them does not show.
+pub fn range(shown: &[String], from: &str, to: &str) -> Vec<String> {
+    let at = |key: &str| shown.iter().position(|k| k == key);
+    let (Some(a), Some(b)) = (at(from), at(to)) else {
+        return Vec::new();
+    };
+    shown[a.min(b)..=a.max(b)].to_vec()
+}
+
+/// The longest name, in UTF-16 units as gasho-web counts it (`MAX_SESSION_NAME`).
+pub const MAX_NAME: usize = 60;
+
+/// Why `name` cannot be a worktree's name, or `None`, as gasho-web's `nameProblem`.
+pub fn name_problem(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Some("名前を入れてください。".into())
+    } else if trimmed.encode_utf16().count() > MAX_NAME {
+        Some(format!("名前は{MAX_NAME}文字までです。"))
+    } else if trimmed.chars().any(char::is_control) {
+        Some("名前に改行や制御文字は使えません。".into())
+    } else {
+        None
+    }
+}
+
+/// What replacing a text makes of a worktree's name, when the worktrees selected together are renamed at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Renamed {
+    Unchanged,
+    /// The name is taken away: the worktree shows its branch again.
+    Cleared,
+    Named(String),
+    /// What the replacing made, which cannot be a name, and why.
+    Refused {
+        after: String,
+        error: String,
+    },
+}
+
+/// `search` replaced with `replacement` wherever it is in the name the worktree shows (`name`, or `label` without
+/// one), as Finder renames files and gasho-web's `planName` does. Replacing nothing changes nothing.
+pub fn rename_by_replacing(name: Option<&str>, label: &str, search: &str, replacement: &str) -> Renamed {
+    let before = name.unwrap_or(label);
+    if search.is_empty() {
+        return Renamed::Unchanged;
+    }
+    let after = before.replace(search, replacement).trim().to_owned();
+    if after == before || (after.is_empty() && name.is_none()) {
+        Renamed::Unchanged
+    } else if after.is_empty() {
+        Renamed::Cleared
+    } else if let Some(error) = name_problem(&after) {
+        Renamed::Refused { after, error }
+    } else {
+        Renamed::Named(after)
+    }
+}
+
 /// A worktree's key: its working server's id and its folder.
 pub fn key(machine: &str, path: &str) -> String {
     format!("{machine}\u{1f}{path}")
