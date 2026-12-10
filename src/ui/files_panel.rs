@@ -2,10 +2,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use gasho_gpui::{
     file_text::{
-        EditableText, base_name, decode_base64, format_bytes, is_markdown, join_path, line_count,
+        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, normalize_newlines, parent_path, path_steps,
     },
-    state::{ClientToHub, CommandResult, DirListing, FileContent},
+    state::{ClientToHub, CommandResult, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
@@ -57,6 +57,12 @@ struct CreateForm {
 enum Write {
     Create { folder: FileKey, path: String },
     Save { key: FileKey, value: String },
+}
+
+/// What a picture is drawn from: an image as gasho-daemon sends it, or an SVG's own text.
+enum Picture {
+    Image(FileImage),
+    Svg(Vec<u8>),
 }
 
 enum PreviewImage {
@@ -116,6 +122,11 @@ impl Files {
         }
     }
 
+    /// The picture shown of the file at `path`: an image's, or an SVG's while its text is not asked for.
+    fn picture(&self, path: &str) -> Option<&PreviewImage> {
+        self.image.as_ref().filter(|_| !(self.source && is_svg(path)))
+    }
+
     fn release_image(&mut self, cx: &mut Context<Root>) {
         self.image_task = None;
         if let Some(PreviewImage::Ready(image)) = self.image.take() {
@@ -172,35 +183,57 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, mut file: FileContent, cx: &mut Context<Self>) {
-        self.files.release_image(cx);
-        if let Some(source) = file.image.take() {
-            self.files.image = Some(PreviewImage::Loading);
-            let svg = cx.svg_renderer();
-            let work = cx.background_executor().spawn(async move {
-                let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
-                    return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
-                };
-                let Some(bytes) = decode_base64(&source.data) else {
-                    return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
-                };
-                match Image::from_bytes(format, bytes).to_image_data(svg) {
-                    Ok(image) => PreviewImage::Ready(image),
-                    Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
-                }
-            });
-            self.files.image_task = Some(cx.spawn(async move |this, cx| {
-                let image = work.await;
-                this.update(cx, |this, cx| {
-                    this.files.image = Some(image);
-                    cx.notify();
-                })
-                .ok();
-            }));
-        }
+        let image = file.image.take();
         self.files.file = Some(file);
+        self.draw_panel_picture(image, cx);
         if std::mem::take(&mut self.files.edit_on_load) {
             self.edit_panel_file(cx);
         }
+    }
+
+    /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
+    /// sends an SVG as text. A save changes that text, so the SVG is drawn again then.
+    fn draw_panel_picture(&mut self, image: Option<FileImage>, cx: &mut Context<Self>) {
+        self.files.release_image(cx);
+        let picture = match image {
+            Some(image) => Some(Picture::Image(image)),
+            None => self.files.file.as_ref().and_then(|file| {
+                let text = file.text.as_deref().filter(|_| is_svg(&file.path))?;
+                let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+                (!text.trim().is_empty()).then(|| Picture::Svg(text.as_bytes().to_vec()))
+            }),
+        };
+        let Some(picture) = picture else {
+            return;
+        };
+        self.files.image = Some(PreviewImage::Loading);
+        let svg = cx.svg_renderer();
+        let work = cx.background_executor().spawn(async move {
+            let (format, bytes) = match picture {
+                Picture::Image(source) => {
+                    let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
+                        return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
+                    };
+                    let Some(bytes) = decode_base64(&source.data) else {
+                        return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
+                    };
+                    (format, bytes)
+                }
+                Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
+            };
+            match Image::from_bytes(format, bytes).to_image_data(svg) {
+                Ok(image) => PreviewImage::Ready(image),
+                Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
+            }
+        });
+        self.files.image_task = Some(cx.spawn(async move |this, cx| {
+            let image = work.await;
+            this.update(cx, |this, cx| {
+                this.files.image = Some(image);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
@@ -446,6 +479,8 @@ impl Root {
                 if active {
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
+                    } else if result.ok && is_svg(&key.path) {
+                        self.draw_panel_picture(None, cx);
                     }
                 } else {
                     self.files.prune_draft(&key, cx);
@@ -890,11 +925,15 @@ fn image_name(name: &str) -> bool {
     })
 }
 
+/// Markdown and SVG are shown, or as their text (表示・テキスト).
+fn has_views(path: &str) -> bool {
+    is_markdown(path) || is_svg(path)
+}
+
 fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
     let file = files.file.as_ref();
     let draft = files.draft();
     let dirty = draft.is_some_and(|draft| draft.dirty(cx));
-    let markdown = is_markdown(path);
     let mut body = div()
         .flex()
         .flex_col()
@@ -927,7 +966,7 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
                 .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
                 .when(dirty, |b| b.child(message("未保存", AMBER)))
                 .when(displayed.is_some(), |b| {
-                    b.child(view_options(files, markdown && draft.is_none(), cx))
+                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
                 }),
         );
     }
@@ -951,7 +990,7 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
             .into_any_element();
     }
 
-    body.when_some(file, |b, file| b.child(file_view(files, file, markdown, detail, cx)))
+    body.when_some(file, |b, file| b.child(file_view(files, file, path, detail, cx)))
         .into_any_element()
 }
 
@@ -1037,7 +1076,7 @@ fn conflict_notice(overwrite: bool, reload: bool, cx: &Context<Root>) -> impl In
         )
 }
 
-fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+fn file_view(files: &Files, file: &FileContent, path: &str, detail: &Detail, cx: &Context<Root>) -> AnyElement {
     if file.too_large {
         return message(
             format!(
@@ -1048,7 +1087,7 @@ fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail,
         )
         .into_any_element();
     }
-    if let Some(image) = &files.image {
+    if let Some(image) = files.picture(path) {
         return match image {
             PreviewImage::Loading => message("画像を読み込み中…", MUTED_FG).into_any_element(),
             PreviewImage::Failed(error) => message(error.clone(), DESTRUCTIVE).into_any_element(),
@@ -1080,7 +1119,7 @@ fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail,
     if text.is_empty() {
         return message("空のファイルです。", MUTED_FG).into_any_element();
     }
-    if markdown && !files.source {
+    if is_markdown(path) && !files.source {
         if text.trim().is_empty() {
             return message("空のファイルです。", MUTED_FG).into_any_element();
         }
@@ -1138,4 +1177,114 @@ fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail,
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const SVG: &str =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#;
+    /// A 1×1 PNG.
+    const PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    fn read(path: &str, body: serde_json::Value) -> FileContent {
+        let mut file = json!({"path": path, "size": 1, "mtime": 0, "writable": true});
+        file.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        serde_json::from_value(file).unwrap()
+    }
+
+    /// The picture of the file at `path` once it is drawn: `None` when the panel shows no picture of it.
+    async fn drawn(root: &Entity<Root>, path: &'static str, cx: &mut gpui::AsyncApp) -> Option<bool> {
+        loop {
+            let picture = root
+                .read_with(cx, |root, _| match root.files.picture(path) {
+                    Some(PreviewImage::Loading) => None,
+                    Some(PreviewImage::Ready(_)) => Some(Some(true)),
+                    Some(PreviewImage::Failed(_)) => Some(Some(false)),
+                    None => Some(None),
+                })
+                .unwrap();
+            if let Some(picture) = picture {
+                return picture;
+            }
+            cx.background_executor().timer(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[test]
+    fn markdown_and_svg_have_views_and_other_images_do_not() {
+        assert!(has_views("README.md"));
+        assert!(has_views("logo.SVG"));
+        assert!(!has_views("logo.png"));
+        assert!(!has_views("main.rs"));
+    }
+
+    #[test]
+    fn an_svg_shows_the_picture_drawn_from_its_text_or_the_text_and_a_png_only_its_picture() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                // gasho-daemon sends an SVG as text, and it may start with a BOM.
+                root.panel_file_received(read("logo.svg", json!({"text": format!("\u{feff}{SVG}")})), cx);
+            });
+            cx.spawn(async move |cx| {
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 shows the picture");
+                root.update(cx, |root, _| root.files.source = true).unwrap();
+                assert_eq!(drawn(&root, "logo.svg", cx).await, None, "テキスト shows the text");
+                root.update(cx, |root, _| root.files.source = false).unwrap();
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 again");
+                // As a save leaves the text written in the file read.
+                root.update(cx, |root, cx| {
+                    root.files.file.as_mut().unwrap().text = Some("<svg".into());
+                    root.draw_panel_picture(None, cx);
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "logo.svg", cx).await,
+                    Some(false),
+                    "the text saved is drawn"
+                );
+
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx);
+                })
+                .unwrap();
+                assert_eq!(drawn(&root, "notes.md", cx).await, None, "Markdown has no picture");
+
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx);
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "empty.svg", cx).await,
+                    None,
+                    "an empty SVG shows that it is empty"
+                );
+
+                root.update(cx, |root, cx| {
+                    root.files.source = true;
+                    root.panel_file_received(
+                        read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
+                        cx,
+                    );
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "dot.png", cx).await,
+                    Some(true),
+                    "a PNG shows its picture whatever is picked"
+                );
+
+                cx.update(|cx| cx.quit()).unwrap();
+            })
+            .detach();
+        });
+    }
 }
