@@ -488,18 +488,23 @@ pub struct WatchedSession {
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
-/// at a time with [`SESSION_PAGING`], the images the user sent as small pictures with [`ATTACHMENT_THUMBNAILS`], and
-/// the settings in categories with [`SETTINGS_SIDEBAR`].
+/// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
+/// small pictures with [`ATTACHMENT_THUMBNAILS`], and the settings in categories with [`SETTINGS_SIDEBAR`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
     SESSION_PAGING,
+    SKILL_TAGS,
     ATTACHMENT_THUMBNAILS,
     SETTINGS_SIDEBAR,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
 pub const SESSION_PAGING: &str = "session-paging";
+
+/// The skills used in a turn, as tags of their names on its page (4rtofl/Gasho.Epic#322, #405): with
+/// [`SESSION_PAGING`] only.
+pub const SKILL_TAGS: &str = "skill-tags";
 
 /// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
 pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
@@ -2248,6 +2253,12 @@ impl Machines {
             .is_some_and(|feature| {
                 feature.enabled || (feature.on && feature.missing.iter().all(|missing| missing.part == "web"))
             })
+    }
+
+    /// Whether the pages show the skills used as tags: [`SKILL_TAGS`] is on the pages of [`SESSION_PAGING`], and
+    /// both are used.
+    pub fn skill_tags_enabled(&self) -> bool {
+        self.beta_enabled(SESSION_PAGING) && self.beta_enabled(SKILL_TAGS)
     }
 
     pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {

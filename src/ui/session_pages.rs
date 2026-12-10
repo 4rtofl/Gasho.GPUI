@@ -2,15 +2,17 @@
 //! `components/session-pages.tsx` lays it out: a Claude conversation a turn at a time. A page is one instruction of
 //! the person's and Claude's last answer to it; what came between is folded, counted. A row of ticks over the message
 //! box flips through the turns (the newest on the right), and a list looks one up. While the window is narrow, a thin
-//! bar of the turns' states stands for the ticks, and ‹ › and the list stay.
+//! bar of the turns' states stands for the ticks, and ‹ › and the list stay. With the Beta feature skill-tags too
+//! (4rtofl/Gasho.Epic#322, #405), the skills used in a turn show as tags of their names on its page, as gasho-web's
+//! `components/skill-tags.tsx` shows them.
 
 use gasho_gpui::markdown;
 use gasho_gpui::state::{
-    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, TranscriptBlock, TranscriptEntry,
-    TranscriptTurn,
+    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
+    TranscriptEntry, TranscriptTurn,
 };
 use gasho_gpui::transcript_group;
-use gasho_gpui::turns::{self, PageParts, TurnState};
+use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
     AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px,
@@ -440,10 +442,12 @@ pub(super) fn render(
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
+    // The skills' tags show with both Beta features, once the session's skills are read.
+    let skills = detail.skills.as_deref().filter(|_| live.machines.skill_tags_enabled());
     let body = if turns.is_empty() {
         note("まだ会話がありません".into()).into_any_element()
     } else {
-        page_view(detail, turns, cur, &states, files, scale, cx)
+        page_view(detail, turns, cur, &states, skills, files, scale, cx)
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -530,12 +534,14 @@ fn texts(entry: &TranscriptEntry) -> String {
         .to_owned()
 }
 
-/// One turn's page.
+/// One turn's page. `skills`: the session's skills, while the pages show the skills used as tags.
+#[allow(clippy::too_many_arguments)]
 fn page_view(
     detail: &Detail,
     turns: &[TranscriptTurn],
     i: usize,
     states: &[TurnState],
+    skills: Option<&[SkillInfo]>,
     files: detail::Files,
     scale: f32,
     cx: &Context<Root>,
@@ -548,7 +554,15 @@ fn page_view(
     let range = turns::turn_range(turns, i, transcript.start, transcript.entries.len());
     let entries = range.clone().map(|r| &transcript.entries[r]);
     let first = transcript.start + range.as_ref().map_or(0, |r| r.start as u64);
-    let parts = entries.map(|e| turns::page_parts(e, &turn.uuid));
+    // A skill typed after "/" is the page's instruction; a command not listed as a skill ("/model") shows as it is.
+    let typed = skills.zip(entries).and_then(|(skills, entries)| {
+        let first = entries.iter().find(|e| e.uuid == turn.uuid)?;
+        turns::typed_skill(first, skills)
+    });
+    let parts = entries.map(|e| turns::page_parts(e, &turn.uuid, typed.is_some()));
+    let uses = skills
+        .zip(entries)
+        .map_or_else(Vec::new, |(skills, entries)| turns::skill_uses(entries, skills));
     // A slash or shell command shows its entries as they are.
     let as_is = parts.as_ref().is_some_and(|p| p.prompt.is_none());
     let asks_before = i > 0 && turns::turn_state(&turns[i - 1], false, SessionStatus::Unknown) == TurnState::Ask;
@@ -664,9 +678,10 @@ fn page_view(
                     .mb_6()
                     .text_size(chat_px(15., scale))
                     .text_color(rgba(0xfafafab3))
-                    .child(match parts.prompt {
-                        Some(at) => user("page-prompt", at).into_any_element(),
-                        None => div().child(turn.prompt.clone()).into_any_element(),
+                    .child(match (&typed, parts.prompt) {
+                        (Some(typed), _) => typed_skill(typed, scale).into_any_element(),
+                        (None, Some(at)) => user("page-prompt", at).into_any_element(),
+                        (None, None) => div().child(turn.prompt.clone()).into_any_element(),
                     }),
             )
             .children(parts.added.iter().map(|&at| {
@@ -685,7 +700,7 @@ fn page_view(
                     .child(user("page-added", at))
             }));
         page = match state {
-            TurnState::Work => page.child(working_view(&parts, entries, scale)),
+            TurnState::Work => page.child(working_view(&parts, entries, &uses, skills.is_some(), scale)),
             TurnState::Wait => page.child(waiting_view(scale)),
             _ => {
                 let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
@@ -730,6 +745,9 @@ fn page_view(
                         .child(turns::heading_of(turn).to_owned()),
                 )
                 .child(answers(&parts, entries, first, mark, detail, scale, cx))
+                .when(!uses.is_empty(), |b| {
+                    b.child(div().mt_4().child(skill_trail(&uses, false, scale)))
+                })
                 .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
                     b.child(
                         div()
@@ -854,14 +872,105 @@ fn answers(
         .children(parts.answer.map(|at| answer(at, mark)))
 }
 
-/// The latest page while Claude works: which tool it runs, until its answer comes.
-fn working_view(parts: &PageParts, entries: &[TranscriptEntry], scale: f32) -> impl IntoElement + use<> {
+/// A skill's name in a small purple box; `book` puts a book before it.
+fn skill_tag(name: &str, book: bool, scale: f32) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(5.))
+        .px_2()
+        .py(px(1.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(0x3d3160))
+        .bg(rgb(0x1e1830))
+        .font_family(MONO)
+        .text_size(chat_px(12., scale))
+        .line_height(chat_px(20., scale))
+        .text_color(rgb(0xcdbbff))
+        .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+}
+
+/// A page's instruction that is a skill typed after "/": its tag and arguments, and the start of what the skill does.
+fn typed_skill(typed: &SkillUse, scale: f32) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(skill_tag(&typed.skill.name, true, scale))
+                .when(!typed.args.is_empty(), |b| {
+                    b.child(div().min_w_0().text_color(rgba(0xfafafad9)).child(typed.args.clone()))
+                }),
+        )
+        .children(
+            typed
+                .skill
+                .description
+                .clone()
+                .filter(|d| !d.is_empty())
+                .map(|description| {
+                    div()
+                        .mt(px(6.))
+                        .line_clamp(2)
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(description)
+                }),
+        )
+}
+
+/// The skills used in the turn, in order: under the page's answer, and (`arrows` between them) under what Claude is
+/// at while it works.
+fn skill_trail(uses: &[SkillUse], arrows: bool, scale: f32) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .text_size(chat_px(12., scale))
+        .text_color(rgb(MUTED_FG))
+        .child(div().mr(px(2.)).child("使ったスキル"))
+        .children(uses.iter().enumerate().flat_map(|(i, u)| {
+            [
+                (arrows && i > 0).then(|| icon("chevron-right", 12., rgb(MUTED_FG)).into_any_element()),
+                Some(skill_tag(&u.skill.name, false, scale).into_any_element()),
+            ]
+            .into_iter()
+            .flatten()
+        }))
+}
+
+/// The latest page while Claude works: which tool it runs, until its answer comes; the skill it runs, once it has
+/// run one, and the skills used so far. `tags`: a call of a skill shows the skill, not its input.
+fn working_view(
+    parts: &PageParts,
+    entries: &[TranscriptEntry],
+    uses: &[SkillUse],
+    tags: bool,
+    scale: f32,
+) -> impl IntoElement + use<> {
     let tool = parts
         .last_tool
         .and_then(|(entry, block)| match &entries[entry].blocks[block] {
-            TranscriptBlock::ToolUse { name, summary, .. } => Some(summary.clone().unwrap_or_else(|| name.clone())),
+            TranscriptBlock::ToolUse {
+                name, input, summary, ..
+            } => Some(
+                tags.then(|| turns::skill_line(name, input))
+                    .flatten()
+                    .or_else(|| summary.clone())
+                    .unwrap_or_else(|| name.clone()),
+            ),
             _ => None,
         });
+    let current = uses.last().filter(|u| u.by == SkillBy::Claude);
     div()
         .flex()
         .flex_col()
@@ -892,8 +1001,26 @@ fn working_view(parts: &PageParts, entries: &[TranscriptEntry], scale: f32) -> i
                                     "作業中".to_owned()
                                 }),
                         )
+                        .children(current.map(|current| {
+                            div()
+                                .mt(px(6.))
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .text_size(chat_px(12., scale))
+                                .text_color(rgb(MUTED_FG))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .child(skill_tag(&current.skill.name, true, scale)),
+                                )
+                                .child(div().flex_none().child("を使用中"))
+                        }))
                         .children(tool.map(|tool| {
                             div()
+                                .when(current.is_some(), |b| b.mt(px(6.)))
                                 .truncate()
                                 .font_family(MONO)
                                 .text_size(chat_px(14., scale))
@@ -902,6 +1029,9 @@ fn working_view(parts: &PageParts, entries: &[TranscriptEntry], scale: f32) -> i
                         })),
                 ),
         )
+        .when(current.is_some(), |b| {
+            b.child(div().mt_3().child(skill_trail(uses, true, scale)))
+        })
         .child(
             div()
                 .mt(px(14.))
