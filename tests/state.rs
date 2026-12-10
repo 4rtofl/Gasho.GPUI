@@ -1250,7 +1250,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["session-accounts","codex-account-servers","session-paging","settings-sidebar"]})
+            "beta":["session-accounts","codex-account-servers","session-paging","attachment-thumbnails","settings-sidebar"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

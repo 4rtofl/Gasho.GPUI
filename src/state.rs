@@ -488,16 +488,21 @@ pub struct WatchedSession {
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
-/// at a time with [`SESSION_PAGING`], and the settings in categories with [`SETTINGS_SIDEBAR`].
+/// at a time with [`SESSION_PAGING`], the images the user sent as small pictures with [`ATTACHMENT_THUMBNAILS`], and
+/// the settings in categories with [`SETTINGS_SIDEBAR`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
     SESSION_PAGING,
+    ATTACHMENT_THUMBNAILS,
     SETTINGS_SIDEBAR,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
 pub const SESSION_PAGING: &str = "session-paging";
+
+/// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
+pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
 
 /// The settings screen split into its categories, each with what it is set to now, and the one picked
 /// (4rtofl/Gasho.Epic#320, #401).

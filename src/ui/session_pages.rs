@@ -431,7 +431,7 @@ pub(super) fn render(
     let cur = paging.current(turns.len());
     let last = turns.len().saturating_sub(1);
     let latest = cur == last;
-    let online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let files = detail::Files::of(live);
     let note = |text: SharedString| {
         div()
             .flex()
@@ -443,7 +443,7 @@ pub(super) fn render(
     let body = if turns.is_empty() {
         note("まだ会話がありません".into()).into_any_element()
     } else {
-        page_view(detail, turns, cur, &states, online, scale, cx)
+        page_view(detail, turns, cur, &states, files, scale, cx)
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -536,7 +536,7 @@ fn page_view(
     turns: &[TranscriptTurn],
     i: usize,
     states: &[TurnState],
-    online: bool,
+    files: detail::Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -628,7 +628,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
-                detail::render_item(item, number, entries, first, now, detail, online, scale, cx)
+                detail::render_item(item, number, entries, first, now, detail, files, scale, cx)
             })
             .collect()
     };
@@ -647,6 +647,7 @@ fn page_view(
                             &format!("{key}-{}-{b}", first + at as u64),
                             text,
                             detail,
+                            files,
                             scale,
                             cx,
                         )),
