@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
-use gasho_gpui::launch::{LaunchFlow, ago};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, PastConversation, agent_of};
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use gasho_gpui::launch::{LaunchFlow, agent_choices, ago, offers_agent_choice};
+use gasho_gpui::state::{CLAUDE, ClientToHub, CommandResult, MachineInfo, PastConversation, agent_name, agent_of};
+use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
 
 use super::dialogs::{field_label, modal, notice_box};
 use super::icons::icon;
@@ -32,7 +32,7 @@ fn can_make(machine: &MachineInfo) -> bool {
     daemon_at_least(machine.daemon_version.as_deref(), 0, 10)
 }
 
-fn selected_machine<'a>(live: &'a Live, launcher: &Launcher) -> Option<&'a MachineInfo> {
+pub(super) fn selected_machine<'a>(live: &'a Live, launcher: &Launcher) -> Option<&'a MachineInfo> {
     live.machines
         .list
         .iter()
@@ -60,6 +60,7 @@ pub(super) fn visible_fields(
 
 pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
     let busy = launcher.busy();
+    let candidates = candidates(live);
     let header = div()
         .flex()
         .items_start()
@@ -82,11 +83,14 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
                     div()
                         .text_xs()
                         .text_color(rgb(MUTED_FG))
-                        .child("working server で claude --remote-control を起動します。Gasho から入力でき、公式アプリからも操作できます。"),
+                        .child(if candidates.iter().any(|m| offers_agent_choice(m)) {
+                            "working server でセッションを起動します。Gasho から入力できます。"
+                        } else {
+                            "working server で claude --remote-control を起動します。Gasho から入力でき、公式アプリからも操作できます。"
+                        }),
                 ),
         )
         .child(close_button("launcher-close", busy, cx, |this, cx| this.close_launcher(cx)));
-    let candidates = candidates(live);
     let body = match selected_machine(live, launcher) {
         None if candidates.is_empty() => div()
             .text_sm()
@@ -105,7 +109,15 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
                     .child("選んでいた working server では、いま起動できません。ほかの working server を選んでください。"),
             )
             .into_any_element(),
-        Some(machine) => render_form(machine, &candidates, launcher, inputs, live.machines.shows_agents(), cx),
+        Some(machine) => render_form(
+            machine,
+            &candidates,
+            launcher,
+            inputs,
+            launcher.effective_agent(machine, live),
+            live.machines.shows_agents(),
+            cx,
+        ),
     };
     modal(
         "launcher",
@@ -169,11 +181,50 @@ fn machine_picker(candidates: &[&MachineInfo], picked: &str, busy: bool, cx: &Co
         .into_any_element()
 }
 
+fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Root>) -> AnyElement {
+    let mut chips = div().flex().flex_wrap().gap_2();
+    let mut reasons = Vec::new();
+    for (agent, problem) in agent_choices(machine) {
+        let enabled = !busy && problem.is_none();
+        let on = agent == picked;
+        chips = chips.child(
+            div()
+                .id((ElementId::from("launch-agent"), agent))
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px_3()
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(if on { border_hover() } else { border() })
+                .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                .text_sm()
+                .when(problem.is_some(), |b| b.opacity(0.5))
+                .when(enabled, |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_agent(agent, cx)))
+                })
+                .child(agent_name(agent)),
+        );
+        reasons.extend(problem);
+    }
+    field_label("エージェント")
+        .child(chips)
+        .children(
+            reasons
+                .into_iter()
+                .map(|reason| div().text_xs().text_color(rgb(MUTED_FG)).child(reason)),
+        )
+        .into_any_element()
+}
+
 fn render_form(
     machine: &MachineInfo,
     candidates: &[&MachineInfo],
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
+    agent: &str,
     marks: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -188,7 +239,15 @@ fn render_form(
     if candidates.len() > 1 {
         form = form.child(machine_picker(candidates, &machine.id, busy, cx));
     }
-    form = form.child(field_label("名前（任意。公式アプリにこの名前で出ます）").child(inputs[LAUNCH_NAME].clone()));
+    if offers_agent_choice(machine) {
+        form = form.child(agent_picker(machine, agent, busy, cx));
+    }
+    let name_label = if agent == CLAUDE {
+        "名前（任意。公式アプリにこの名前で出ます）"
+    } else {
+        "名前（任意）"
+    };
+    form = form.child(field_label(name_label).child(inputs[LAUNCH_NAME].clone()));
     let chips = div()
         .flex()
         .flex_wrap()
@@ -635,6 +694,24 @@ fn render_past(
 
 /// The launcher's tools: a folder made, or a repository cloned, inside the folder picked.
 impl Root {
+    fn pick_launch_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy()) else {
+            return;
+        };
+        if !selected_machine(live, launcher).is_some_and(|machine| machine.usable(agent)) {
+            return;
+        }
+        if let Some(launcher) = &mut live.launcher {
+            launcher.agent = Some(agent);
+            launcher.flow.cancel();
+            launcher.error = None;
+            cx.notify();
+        }
+    }
+
     fn toggle_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
             return;

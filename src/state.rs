@@ -109,6 +109,8 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         trust: Option<bool>,
         /// Starts it as such a session; an ordinary one when absent. Only on a working server whose
         /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
@@ -633,6 +635,7 @@ pub struct AgentInfo {
 /// Claude Code's name for the agent of a session that names none.
 pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
+pub const ANTIGRAVITY: &str = "antigravity";
 
 /// What the agent is called as the one who works and answers in a session ("Claude からの質問").
 pub fn agent_speaker(agent: &str) -> &str {
@@ -647,6 +650,7 @@ pub fn agent_name(agent: &str) -> &str {
     match agent {
         CLAUDE => "Claude Code",
         CODEX => "Codex",
+        ANTIGRAVITY => "Antigravity",
         other => other,
     }
 }

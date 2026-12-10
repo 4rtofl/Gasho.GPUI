@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_agent};
 use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
@@ -230,6 +230,7 @@ enum Tool {
 /// The dialog that starts a session on a machine, or opens one of its past conversations again.
 struct Launcher {
     machine: String,
+    agent: Option<&'static str>,
     flow: LaunchFlow,
     /// Whether `session.history` also reads the folders inside the one given.
     subfolders: bool,
@@ -256,6 +257,7 @@ impl Launcher {
     fn new(machine: &str) -> Self {
         Self {
             machine: machine.into(),
+            agent: None,
             flow: LaunchFlow::Idle,
             subfolders: true,
             reading: None,
@@ -269,6 +271,17 @@ impl Launcher {
             made: vec![],
             made_notice: None,
         }
+    }
+
+    fn effective_agent<'a>(&self, machine: &MachineInfo, live: &'a Live) -> &'a str {
+        launch_agent(
+            machine,
+            self.agent,
+            live.machines
+                .server
+                .as_ref()
+                .and_then(|server| server.default_agent.as_deref()),
+        )
     }
 
     /// Whether a launch, a resume or a tool waits for its answer: the dialog stays open to show it.
@@ -3626,8 +3639,13 @@ impl Root {
 
     /// Picks another machine in the open launcher.
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_some_and(|l| !l.busy() && l.machine != machine) {
-            self.open_launcher(machine, "", cx);
+        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let agent = launcher.agent;
+        self.open_launcher(machine, "", cx);
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.agent = agent;
         }
     }
 
@@ -3690,12 +3708,20 @@ impl Root {
     }
 
     fn launch(&mut self, cx: &mut Context<Self>) {
-        if self
-            .launcher_mut()
-            .is_none_or(|l| l.flow != LaunchFlow::Idle || l.busy())
-        {
+        let Screen::Connected(live) = &self.screen else {
             return;
-        }
+        };
+        let Some(launcher) = live
+            .launcher
+            .as_ref()
+            .filter(|l| l.flow == LaunchFlow::Idle && !l.busy())
+        else {
+            return;
+        };
+        let Some(machine) = launcher::selected_machine(live, launcher) else {
+            return;
+        };
+        let agent = Some(launcher.effective_agent(machine, live).to_owned());
         let Some(cwd) = self.launch_folder(cx) else {
             return;
         };
@@ -3708,6 +3734,7 @@ impl Root {
                     machine: launcher.machine.clone(),
                     cwd,
                     name,
+                    agent,
                 };
                 let message = made.message(request_id, false);
                 launch = Some(made);
@@ -4245,6 +4272,7 @@ impl Root {
             machine: machine.clone(),
             cwd: cwd.clone(),
             name: None,
+            agent: None,
         }
         .message(&request_id, false);
         match live.send(&message) {

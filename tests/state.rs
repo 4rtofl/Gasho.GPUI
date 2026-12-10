@@ -1064,6 +1064,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         machine: "m1".into(),
         cwd: "/chats/a".into(),
         name: None,
+        agent: None,
         trust: Some(true),
         profile,
     };
@@ -1244,6 +1245,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         machine: "m1".into(),
         cwd: "/a".into(),
         name: name.map(Into::into),
+        agent: None,
         trust,
         profile: None,
     };

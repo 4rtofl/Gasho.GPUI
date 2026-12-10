@@ -580,6 +580,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             machine: "m1".into(),
             cwd: "/a".into(),
             name: Some("web".into()),
+            agent: None,
             trust: None,
             profile: None,
         },
@@ -643,6 +644,13 @@ fn sends_the_session_commands_and_reads_their_results() {
             mode: None,
             message: Some("plan again".into()),
         },
+        Launch {
+            machine: "m1".into(),
+            cwd: "/a".into(),
+            name: None,
+            agent: Some("codex".into()),
+        }
+        .message("r10", false),
     ];
     for command in &commands {
         client.send(command).unwrap();
@@ -660,6 +668,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             "decision":"allow","mode":"auto"}),
         json!({"type":"permission.answer","requestId":"r9","machine":"m1","sessionId":"s1","permissionId":"p3",
             "decision":"deny","message":"plan again"}),
+        json!({"type":"session.launch","requestId":"r10","machine":"m1","cwd":"/a","agent":"codex"}),
     ];
     for want in expected {
         assert_eq!(json_of(&conn.text()), want);
@@ -714,6 +723,7 @@ fn a_launch_is_sent_again_with_trust_only_once_agreed() {
         machine: "m1".into(),
         cwd: "/new".into(),
         name: None,
+        agent: None,
     };
     let mut flow = LaunchFlow::default();
     send_launch(&client, &mut flow, launch, "r1", false);
@@ -754,6 +764,7 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
         machine: "m1".into(),
         cwd: "/new".into(),
         name: Some("x".into()),
+        agent: None,
     };
     send_launch(&client, &mut flow, launch, "r1", false);
     conn.text();
