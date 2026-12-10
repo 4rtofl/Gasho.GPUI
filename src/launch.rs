@@ -1,14 +1,52 @@
 //! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
 //! with `trust` only once the person agrees.
 
-use crate::state::{ClientToHub, CommandResult};
+use crate::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name};
 
-/// What to start: the folder on the machine, and the name, if one was given.
+const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+
+pub fn offers_agent_choice(machine: &MachineInfo) -> bool {
+    OTHER_AGENTS.iter().any(|&agent| machine.offers(agent))
+}
+
+pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static str, Option<String>)> + '_ {
+    std::iter::once(CLAUDE)
+        .chain(OTHER_AGENTS)
+        .filter(|agent| machine.offers(agent))
+        .map(|agent| {
+            let problem = (!machine.usable(agent)).then(|| {
+                let name = agent_name(agent);
+                let machine_name = &machine.name;
+                if machine.agents[agent].status == "loginRequired" {
+                    let command = if agent == CODEX {
+                        "codex login"
+                    } else {
+                        "agy acp --login"
+                    };
+                    format!("{machine_name} で {command} を実行すると使えます。")
+                } else {
+                    format!("{machine_name} の {name} の状態を確かめられません。")
+                }
+            });
+            (agent, problem)
+        })
+}
+
+/// The hub reports the shared default, but an agent other than Claude Code has to be requested by the client.
+pub fn launch_agent<'a>(machine: &MachineInfo, picked: Option<&'a str>, default: Option<&'a str>) -> &'a str {
+    picked
+        .or(default)
+        .filter(|&agent| (agent == CLAUDE || OTHER_AGENTS.contains(&agent)) && machine.usable(agent))
+        .unwrap_or(CLAUDE)
+}
+
+/// What to start on the machine, with the name and agent when given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
     pub machine: String,
     pub cwd: String,
     pub name: Option<String>,
+    pub agent: Option<String>,
 }
 
 impl Launch {
@@ -19,6 +57,7 @@ impl Launch {
             machine: self.machine.clone(),
             cwd: self.cwd.clone(),
             name: self.name.clone(),
+            agent: self.agent.clone().filter(|agent| agent != CLAUDE),
             trust: trust.then_some(true),
             profile: None,
         }
