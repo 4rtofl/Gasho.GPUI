@@ -1429,6 +1429,16 @@ pub struct LatestVersions {
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionWork {
+    /// ms since the epoch, on gasho-hub's clock.
+    pub started_at: f64,
+    /// The session's output token count when this work began.
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub session_id: String,
     /// Absent means Claude Code.
@@ -1489,6 +1499,9 @@ pub struct SessionInfo {
     pub cost_usd: Option<f64>,
     #[serde(default)]
     pub tokens: Option<TokenUsage>,
+    /// The current work, absent from older hubs.
+    #[serde(default)]
+    pub work: Option<SessionWork>,
     /// The tokens per hour over the last 48 hours, oldest first: the start of the hour (ms since the epoch) and the
     /// tokens. Hours without use are left out.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1834,6 +1847,8 @@ pub struct Machines {
     pub usage: HashMap<String, MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
+    /// The most recent hook events, oldest first, as in gasho-web.
+    pub events: Vec<MachineHookEvent>,
     /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`]. Only
     /// the latest few from a gasho-hub that tells [`Self::sent`].
     pub operations: Vec<MachineHookEvent>,
@@ -1858,6 +1873,7 @@ pub struct Machines {
 
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
+const MAX_EVENTS: usize = 300;
 
 /// The event gasho-hub records for an instruction sent from Gasho.
 pub const SENT_EVENT: &str = "Gasho:session.input";
@@ -1895,6 +1911,7 @@ impl Machines {
                 self.latest = latest.as_deref().cloned();
                 self.plugins = plugins.clone();
                 self.catalog = catalog.as_deref().cloned();
+                self.events = events[events.len().saturating_sub(MAX_EVENTS)..].to_vec();
                 // An older gasho-hub tells its operations among the events.
                 let operations = if operations.is_empty() {
                     events.iter().filter(|e| is_operation(e)).cloned().collect()
@@ -1951,6 +1968,9 @@ impl Machines {
             HubToClient::Plugins { plugins } => self.plugins = plugins.clone(),
             HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog.clone()),
             HubToClient::Event { event } => {
+                self.events.push(event.clone());
+                let over = self.events.len().saturating_sub(MAX_EVENTS);
+                self.events.drain(..over);
                 if is_operation(event) {
                     self.operations.push(event.clone());
                     self.trim_operations();
