@@ -237,11 +237,11 @@ impl Root {
     }
 
     /// The panel in the conversation's place, while the window is narrow; closing it shows the conversation again.
-    pub(super) fn alone_panel(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn alone_panel(&self, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.panel_alone() {
             return None;
         }
-        let body = self.panel_body(true, cx)?;
+        let body = self.panel_body(true, width, cx)?;
         Some(
             div()
                 .flex()
@@ -257,7 +257,7 @@ impl Root {
     }
 
     /// The files or the Git graph; `alone`, a link back to the conversation closes it, rather than its ×.
-    fn panel_body(&self, alone: bool, cx: &Context<Self>) -> Option<AnyElement> {
+    fn panel_body(&self, alone: bool, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
@@ -273,6 +273,7 @@ impl Root {
                         machine.connected && matches!(live.link, Link::Online),
                         repo.as_deref(),
                         &self.graph,
+                        width,
                         alone,
                         cx,
                     )
@@ -304,9 +305,9 @@ impl Root {
         if self.sidebar.narrow {
             return None;
         }
-        let body = self.panel_body(false, cx)?;
         let overlay = panel_is_overlay(room);
         let width = clamp_panel_width(self.panel_width, room);
+        let body = self.panel_body(false, width, cx)?;
         Some(
             div()
                 .relative()

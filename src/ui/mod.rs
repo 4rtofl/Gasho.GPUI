@@ -3526,7 +3526,7 @@ impl Render for Root {
         let (rows, groups) = self.sidebar_rows(live, &entries, open);
         let main_width = self.main_width(window);
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
-        let alone = self.alone_panel(cx);
+        let alone = self.alone_panel(main_width, cx);
         let main = match (&live.route, &live.detail, alone) {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             (Route::Session { .. }, Some(detail), None) => {
@@ -7607,14 +7607,14 @@ mod tests {
                     root.open_panel(panel(), cx);
                     assert!(root.panel == panel());
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert!(root.docked_panel(1200., cx).is_some());
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Narrowed while open: in the conversation's place, which is hidden.
                     root.sidebar.narrow = true;
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(cx).is_some());
+                    assert!(root.alone_panel(400., cx).is_some());
                     assert!(root.docked_panel(1200., cx).is_none());
                     assert!(root.visible_fields(cx).is_empty());
 
@@ -7622,7 +7622,7 @@ mod tests {
                     root.close_panel(cx);
                     assert!(root.panel == SidePanel::None);
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert_eq!(route_of(root), session);
                     assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
@@ -7630,9 +7630,9 @@ mod tests {
                     // Opened while narrow: in the conversation's place at once; widened, beside it.
                     root.open_panel(panel(), cx);
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(cx).is_some());
+                    assert!(root.alone_panel(400., cx).is_some());
                     root.sidebar.narrow = false;
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert!(root.docked_panel(1200., cx).is_some());
                     root.close_panel(cx);
                 }
