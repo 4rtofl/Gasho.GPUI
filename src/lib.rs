@@ -28,6 +28,7 @@ pub mod question;
 pub mod session;
 pub mod slash;
 pub mod state;
+pub mod terminal;
 pub mod text_edit;
 pub mod transcript_group;
 pub mod usage;

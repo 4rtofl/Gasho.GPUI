@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::accounts::account_name;
+use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
@@ -573,6 +574,11 @@ pub fn render_header(
                             .gap_1()
                             .when(session.managed && !detail.editing_name && !detail.confirm_remove, |b| {
                                 b.child(render_actions(machine, session, detail, cx))
+                            })
+                            .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
+                                b.child(icon_button("header-terminal-test", "terminal", 28., 14.).on_click(
+                                    cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
+                                ))
                             })
                             .child(status_badge(machine, session)),
                     )

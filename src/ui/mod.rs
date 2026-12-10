@@ -5,7 +5,6 @@ mod accounts;
 mod attached_image;
 mod auth;
 mod beta;
-#[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
 mod detail;
@@ -27,6 +26,7 @@ mod plugins;
 mod session_tabs;
 mod settings;
 mod sidebar;
+mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
@@ -1249,6 +1249,7 @@ enum SidePanel {
     Graph { repo: Option<String> },
     Folder { path: String },
     File { path: String },
+    Terminal,
 }
 
 pub struct Root {
@@ -1317,6 +1318,8 @@ pub struct Root {
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
+    terminal: Option<terminal::Panel>,
+    terminal_focus: FocusHandle,
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
     notifications: home::Notifications,
@@ -1417,6 +1420,8 @@ impl Root {
             outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
+            terminal: None,
+            terminal_focus: cx.focus_handle(),
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
@@ -1738,6 +1743,15 @@ impl Root {
                     self.panel_message(message, cx);
                     return;
                 }
+                if matches!(
+                    message,
+                    HubToClient::TerminalOpened { .. }
+                        | HubToClient::TerminalOutput { .. }
+                        | HubToClient::TerminalExit { .. }
+                ) {
+                    self.terminal_message(message, cx);
+                    return;
+                }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
                 #[cfg(feature = "just-chat")]
                 let chat_answer = live.chat.hub_message(&message, snapshot);
@@ -1899,6 +1913,10 @@ impl Root {
                     self.chat_plugin_result(&id, result, cx);
                 }
                 self.update_all_step(cx);
+                if snapshot {
+                    self.terminal_snapshot();
+                }
+                self.sync_terminal(cx);
                 if reload_devices {
                     self.devices_reload(cx);
                 }
@@ -1928,6 +1946,7 @@ impl Root {
             ws::Event::ProtocolMismatch(mismatch) => {
                 self.message = None;
                 self.palette = None;
+                self.close_panel(cx);
                 self.screen = Screen::Retry(Some(mismatch));
             }
         }
@@ -3320,6 +3339,7 @@ impl Render for Root {
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
+            && !self.terminal_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -4161,6 +4181,9 @@ impl Root {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
+            return;
+        }
         // What the IME is converting takes the keys first.
         if self
             .visible_fields(cx)
@@ -4305,8 +4328,9 @@ impl Root {
             && let Some(plugin) = builtin_plugins::REGISTERED
                 .iter()
                 .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+            && let Some(route) = plugin.route()
         {
-            self.go(plugin.route(), cx);
+            self.go(route, cx);
         }
     }
 
@@ -5972,6 +5996,8 @@ mod tests {
             outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
+            terminal: None,
+            terminal_focus: cx.focus_handle(),
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
