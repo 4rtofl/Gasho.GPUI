@@ -478,12 +478,16 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// GPUI already follows the daemon's account-picking capabilities for these features, and shows the conversation a
-/// turn at a time with [`SESSION_PAGING`].
-pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers", SESSION_PAGING];
+/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
+/// at a time with [`SESSION_PAGING`], and the skills used on its pages with [`SKILL_TAGS`].
+pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers", SESSION_PAGING, SKILL_TAGS];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
 pub const SESSION_PAGING: &str = "session-paging";
+
+/// The skills used in a turn, as tags of their names on its page (4rtofl/Gasho.Epic#322, #405): with
+/// [`SESSION_PAGING`] only.
+pub const SKILL_TAGS: &str = "skill-tags";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -2200,6 +2204,12 @@ impl Machines {
             .is_some_and(|feature| {
                 feature.enabled || (feature.on && feature.missing.iter().all(|missing| missing.part == "web"))
             })
+    }
+
+    /// Whether the pages show the skills used as tags: [`SKILL_TAGS`] is on the pages of [`SESSION_PAGING`], and
+    /// both are used.
+    pub fn skill_tags_enabled(&self) -> bool {
+        self.beta_enabled(SESSION_PAGING) && self.beta_enabled(SKILL_TAGS)
     }
 
     pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {

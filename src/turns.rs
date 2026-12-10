@@ -1,11 +1,14 @@
 //! The conversation a turn at a time, for the session screen of the Beta feature session-paging (4rtofl/Gasho.Epic#312,
 //! #402), as gasho-web's `lib/turns.ts` reads it. gasho-daemon lists the turns of the whole conversation
 //! ([`TranscriptTurn`]): where each starts, its instruction, and its title once its work is done. The entries loaded
-//! are cut where the turns start.
+//! are cut where the turns start. The skills used in a turn are found in its entries, for their tags (the Beta
+//! feature skill-tags, 4rtofl/Gasho.Epic#322, #405).
 
 use std::ops::Range;
 
-use crate::state::{SessionStatus, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn};
+use crate::state::{
+    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+};
 use crate::usage::parse_iso;
 
 /// What a turn's tick and page show. `Work`: the latest turn, while Claude works on it. `Wait`: the latest turn,
@@ -146,15 +149,17 @@ pub struct PageParts {
     pub last_tool: Option<(usize, usize)>,
 }
 
-pub fn page_parts(entries: &[TranscriptEntry], uuid: &str) -> PageParts {
+/// `typed`: the turn began with a skill typed after "/" ([`typed_skill`]), whose note is its instruction.
+pub fn page_parts(entries: &[TranscriptEntry], uuid: &str, typed: bool) -> PageParts {
     let own = |e: &TranscriptEntry| !e.is_sidechain;
     let prompt = entries.iter().position(|e| e.uuid == uuid).filter(|&i| {
         let first = &entries[i];
-        first.role == TranscriptRole::User
+        let message = first.role == TranscriptRole::User
             && !first
                 .blocks
                 .iter()
-                .any(|b| matches!(b, TranscriptBlock::Text { text } if text.trim_start().starts_with("<bash-")))
+                .any(|b| matches!(b, TranscriptBlock::Text { text } if text.trim_start().starts_with("<bash-")));
+        message || typed && first.role == TranscriptRole::System
     });
     let added: Vec<usize> = (0..entries.len())
         .filter(|&i| own(&entries[i]) && entries[i].role == TranscriptRole::User && entries[i].queued)
@@ -199,6 +204,126 @@ pub fn page_parts(entries: &[TranscriptEntry], uuid: &str) -> PageParts {
     }
     parts.steps = steps;
     parts
+}
+
+/// The tool Claude Code runs a skill with: its input is `{ skill, args }`, its result "Launching skill: <name>".
+pub const SKILL_TOOL: &str = "Skill";
+
+/// The skill and its arguments in the input of a call of [`SKILL_TOOL`]. An input longer than gasho-daemon's limit is
+/// cut and no longer parses: the name is read from what is left.
+pub fn skill_call(input: &str) -> Option<(String, String)> {
+    if let Ok(call) = serde_json::from_str::<serde_json::Value>(input) {
+        let skill = call.get("skill")?.as_str().filter(|s| !s.is_empty())?;
+        let args = call.get("args").and_then(|a| a.as_str()).unwrap_or("").trim();
+        return Some((skill.to_owned(), args.to_owned()));
+    }
+    let mut rest = input;
+    while let Some(at) = rest.find("\"skill\"") {
+        rest = &rest[at + "\"skill\"".len()..];
+        let Some(value) = rest.trim_start().strip_prefix(':').map(str::trim_start) else {
+            continue;
+        };
+        let Some(value) = value.strip_prefix('"') else {
+            continue;
+        };
+        let name = &value[..value.find(['"', '\\']).unwrap_or(value.len())];
+        if !name.is_empty() && value[name.len()..].starts_with('"') {
+            return Some((name.to_owned(), String::new()));
+        }
+    }
+    None
+}
+
+/// What a call of [`SKILL_TOOL`] says on its line, in place of its input: "pr-draft --repo Gasho.Web". None for
+/// another tool.
+pub fn skill_line(name: &str, input: &str) -> Option<String> {
+    let (skill, args) = skill_call(input).filter(|_| name == SKILL_TOOL)?;
+    Some(if args.is_empty() {
+        skill
+    } else {
+        format!("{skill} {args}")
+    })
+}
+
+/// The skill called `name` among the session's. A plugin's skill is listed with its plugin's name before it
+/// ("gasho:launch-gasho-session"): a name without it is the one listed skill that ends so, if only one does. A name
+/// not listed (a command of Claude Code's own, "/model") is none.
+pub fn find_skill<'a>(skills: &'a [SkillInfo], name: &str) -> Option<&'a SkillInfo> {
+    if let Some(listed) = skills.iter().find(|k| k.name == name) {
+        return Some(listed);
+    }
+    if name.contains(':') {
+        return None;
+    }
+    let suffix = format!(":{name}");
+    let mut found = skills.iter().filter(|k| k.name.ends_with(&suffix));
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// Who used a skill: the person, typing it after "/", or Claude, running it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillBy {
+    Person,
+    Claude,
+}
+
+/// A skill used in a turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillUse<'a> {
+    pub skill: &'a SkillInfo,
+    pub args: String,
+    pub by: SkillBy,
+}
+
+/// The skill a note of a typed slash command ("/impl-review 245") ran, with its arguments; none for one not listed.
+pub fn typed_skill<'a>(entry: &TranscriptEntry, skills: &'a [SkillInfo]) -> Option<SkillUse<'a>> {
+    let [TranscriptBlock::Text { text }] = entry.blocks.as_slice() else {
+        return None;
+    };
+    if entry.role != TranscriptRole::System {
+        return None;
+    }
+    let typed = text.trim().strip_prefix('/')?;
+    let (name, args) = typed.split_once(char::is_whitespace).unwrap_or((typed, ""));
+    if name.is_empty() {
+        return None;
+    }
+    Some(SkillUse {
+        skill: find_skill(skills, name)?,
+        args: args.trim().to_owned(),
+        by: SkillBy::Person,
+    })
+}
+
+/// The skills used in a turn's entries, in order: typed after "/" by the person, or run by Claude.
+pub fn skill_uses<'a>(entries: &[TranscriptEntry], skills: &'a [SkillInfo]) -> Vec<SkillUse<'a>> {
+    let mut uses = vec![];
+    for e in entries.iter().filter(|e| !e.is_sidechain) {
+        if let Some(typed) = typed_skill(e, skills) {
+            uses.push(typed);
+            continue;
+        }
+        for block in &e.blocks {
+            if let TranscriptBlock::ToolUse {
+                name,
+                input,
+                sent: None,
+                ..
+            } = block
+                && name == SKILL_TOOL
+                && let Some((skill, args)) = skill_call(input)
+                && let Some(skill) = find_skill(skills, &skill)
+            {
+                uses.push(SkillUse {
+                    skill,
+                    args,
+                    by: SkillBy::Claude,
+                });
+            }
+        }
+    }
+    uses
 }
 
 /// The text of an answer to show, without its first line when that is the mark its title was taken from
@@ -389,7 +514,7 @@ mod tests {
             tool("t2"),
             text("a", TranscriptRole::Assistant, "直しました"),
         ];
-        let parts = page_parts(&entries, "p");
+        let parts = page_parts(&entries, "p", false);
         assert_eq!(parts.prompt, Some(0));
         assert_eq!(parts.added, [3]);
         assert_eq!(parts.answer, Some(5));
@@ -402,7 +527,7 @@ mod tests {
     #[test]
     fn a_shell_command_has_no_instruction_and_a_stop_hook_keeps_the_answer_before_it() {
         let entries = vec![text("p", TranscriptRole::User, "<bash-input>ls</bash-input>")];
-        assert_eq!(page_parts(&entries, "p").prompt, None);
+        assert_eq!(page_parts(&entries, "p", false).prompt, None);
 
         let mut stop = entry("x", TranscriptRole::System, vec![]);
         stop.stop_blocked = true;
@@ -415,7 +540,7 @@ mod tests {
             stop2,
             text("a2", TranscriptRole::Assistant, "本当に終わりました"),
         ];
-        let parts = page_parts(&entries, "p");
+        let parts = page_parts(&entries, "p", false);
         // Two stops with no text between are one.
         assert_eq!(parts.stops, [Some(1)]);
         assert_eq!(parts.answer, Some(4));
@@ -474,5 +599,138 @@ mod tests {
         assert_eq!(pill_label(&turns, TurnState::Done, Some(&away)), "2 件目が完了 · 見る");
         let away = ("a".to_owned(), TurnState::Done);
         assert_eq!(pill_label(&turns, TurnState::Ask, Some(&away)), "2 件目で確認 · 見る");
+    }
+
+    fn skill(name: &str) -> SkillInfo {
+        SkillInfo {
+            name: name.into(),
+            description: None,
+        }
+    }
+
+    fn call(uuid: &str, name: &str, input: &str) -> TranscriptEntry {
+        entry(
+            uuid,
+            TranscriptRole::Assistant,
+            vec![TranscriptBlock::ToolUse {
+                id: None,
+                name: name.into(),
+                input: input.into(),
+                summary: None,
+                sent: None,
+            }],
+        )
+    }
+
+    fn names<'a>(uses: &'a [SkillUse<'a>]) -> Vec<(&'a str, &'a str, SkillBy)> {
+        uses.iter()
+            .map(|u| (u.skill.name.as_str(), u.args.as_str(), u.by))
+            .collect()
+    }
+
+    #[test]
+    fn a_skill_call_is_read_from_its_input_even_when_cut() {
+        assert_eq!(
+            skill_call(r#"{"skill":"pr-draft","args":" --repo Gasho.Web "}"#),
+            Some(("pr-draft".into(), "--repo Gasho.Web".into()))
+        );
+        assert_eq!(skill_call(r#"{"skill":"pdf"}"#), Some(("pdf".into(), String::new())));
+        assert_eq!(skill_call(r#"{"skill":"","args":"x"}"#), None);
+        assert_eq!(skill_call(r#"{"command":"ls"}"#), None);
+        // Cut by gasho-daemon's limit: the name is read from what is left.
+        assert_eq!(
+            skill_call(r#"{"skill" : "gasho:launch-gasho-session","args":"とても長い"#),
+            Some(("gasho:launch-gasho-session".into(), String::new()))
+        );
+        assert_eq!(skill_call(r#"{"skill":"pr-dra"#), None);
+        assert_eq!(
+            skill_line(SKILL_TOOL, r#"{"skill":"pr-draft","args":"--repo Gasho.Web"}"#).as_deref(),
+            Some("pr-draft --repo Gasho.Web")
+        );
+        assert_eq!(skill_line(SKILL_TOOL, r#"{"skill":"pdf"}"#).as_deref(), Some("pdf"));
+        assert_eq!(skill_line("Bash", r#"{"skill":"pdf"}"#), None);
+    }
+
+    #[test]
+    fn a_skill_is_found_by_its_name_or_by_the_one_plugin_skill_that_ends_so() {
+        let skills = [
+            skill("impl-review"),
+            skill("gasho:launch-gasho-session"),
+            skill("a:pdf"),
+            skill("b:pdf"),
+        ];
+        assert_eq!(find_skill(&skills, "impl-review").unwrap().name, "impl-review");
+        assert_eq!(
+            find_skill(&skills, "launch-gasho-session").unwrap().name,
+            "gasho:launch-gasho-session"
+        );
+        assert_eq!(
+            find_skill(&skills, "gasho:launch-gasho-session").unwrap().name,
+            "gasho:launch-gasho-session"
+        );
+        // Two plugins have it: which one is not known.
+        assert_eq!(find_skill(&skills, "pdf"), None);
+        assert_eq!(find_skill(&skills, "other:impl-review"), None);
+        assert_eq!(find_skill(&skills, "model"), None);
+    }
+
+    #[test]
+    fn the_skills_used_in_a_turn_are_those_typed_and_those_claude_ran_in_order() {
+        let skills = [skill("impl-review"), skill("gasho:launch-gasho-session"), skill("pdf")];
+        let mut sidechain = call("x", SKILL_TOOL, r#"{"skill":"pdf"}"#);
+        sidechain.is_sidechain = true;
+        let entries = vec![
+            text("p", TranscriptRole::System, "/impl-review  245 "),
+            call("c1", SKILL_TOOL, r#"{"skill":"launch-gasho-session","args":"--cwd ."}"#),
+            tool("t1"),
+            sidechain,
+            // Not one of the session's skills, nor a skill's call.
+            call("c2", SKILL_TOOL, r#"{"skill":"unknown"}"#),
+            call("c3", "Bash", r#"{"skill":"pdf"}"#),
+            call("c4", SKILL_TOOL, r#"{"skill":"pdf"}"#),
+            text("a", TranscriptRole::Assistant, "終わりました"),
+        ];
+        assert_eq!(
+            names(&skill_uses(&entries, &skills)),
+            [
+                ("impl-review", "245", SkillBy::Person),
+                ("gasho:launch-gasho-session", "--cwd .", SkillBy::Claude),
+                ("pdf", "", SkillBy::Claude),
+            ]
+        );
+        // A turn that used none.
+        assert!(skill_uses(&entries[2..3], &skills).is_empty());
+        assert!(skill_uses(&entries, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_typed_skill_is_the_page_s_instruction_and_a_command_not_listed_is_not() {
+        let skills = [skill("impl-review")];
+        let typed = text("p", TranscriptRole::System, "/impl-review");
+        assert_eq!(
+            names(&[typed_skill(&typed, &skills).unwrap()]),
+            [("impl-review", "", SkillBy::Person)]
+        );
+        assert_eq!(
+            typed_skill(&text("p", TranscriptRole::System, "/model opus"), &skills),
+            None
+        );
+        assert_eq!(
+            typed_skill(&text("p", TranscriptRole::User, "/impl-review"), &skills),
+            None
+        );
+        assert_eq!(
+            typed_skill(&text("p", TranscriptRole::System, "impl-review"), &skills),
+            None
+        );
+        assert_eq!(
+            typed_skill(&text("p", TranscriptRole::System, "/ impl-review"), &skills),
+            None
+        );
+
+        let entries = vec![typed, text("a", TranscriptRole::Assistant, "見ました")];
+        // Without the skills read, a slash command shows its entries as they are.
+        assert_eq!(page_parts(&entries, "p", false).prompt, None);
+        assert_eq!(page_parts(&entries, "p", true).prompt, Some(0));
     }
 }

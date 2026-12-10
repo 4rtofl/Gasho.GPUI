@@ -2,9 +2,9 @@ use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, CODEX,
     ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo,
     Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay,
-    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, Watching, WorktreeChanges, agent_of,
-    agent_speaker, display_name,
+    SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState,
+    TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, Watching, WorktreeChanges,
+    agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -839,6 +839,34 @@ fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs(
 }
 
 #[test]
+fn skill_tags_show_only_while_both_they_and_session_paging_are_used() {
+    let feature = |id: &str, on: bool| {
+        json!({
+            "id": id, "name": id, "description": "", "epic": "4rtofl/Gasho.Epic#322", "status": "trial",
+            "default": false, "requires": {"web":"1.60.0", "daemon":"1.60.0"}, "on": on, "chosen": true,
+            "enabled": false, "missing": [{"part":"web", "need":"1.60.0", "reason":"version"}]
+        })
+    };
+    let judge = |paging: bool, tags: bool, channel: &str| {
+        let mut machines = Machines::default();
+        let beta = json!({
+            "channel": channel,
+            "features": [feature(SESSION_PAGING, paging), feature(SKILL_TAGS, tags)],
+            "concluded": []
+        });
+        machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+        machines.skill_tags_enabled()
+    };
+    assert!(BETA_FEATURES.contains(&SKILL_TAGS));
+    assert!(!Machines::default().skill_tags_enabled());
+    assert!(judge(true, true, "beta"));
+    assert!(!judge(true, false, "beta"));
+    assert!(!judge(false, true, "beta"));
+    assert!(!judge(false, false, "beta"));
+    assert!(!judge(true, true, "stable"));
+}
+
+#[test]
 fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
     assert_eq!(
         sent(&ClientToHub::SessionInput {
@@ -1202,7 +1230,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["session-accounts","codex-account-servers","session-paging"]})
+            "beta":["session-accounts","codex-account-servers","session-paging","skill-tags"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
