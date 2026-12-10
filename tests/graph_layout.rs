@@ -1,6 +1,6 @@
 use gasho_gpui::file_text::{
-    EditableText, base_name, decode_base64, format_bytes, is_markdown, join_path, line_count, new_file_name_problem,
-    parent_path, path_steps,
+    EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
+    new_file_name_problem, parent_path, path_steps,
 };
 use gasho_gpui::graph_layout::{LANE_COLORS, LaneEdge, layout_graph};
 use gasho_gpui::state::GitCommit;
@@ -189,6 +189,8 @@ fn text_counts_lines_and_preserves_dominant_line_endings_and_bom() {
     assert_eq!(tie.encode(&tie.value), "a\nb\n");
     assert!(is_markdown("README.MDX"));
     assert!(!is_markdown("README.md.bak"));
+    assert!(is_svg("logo.SVG"));
+    assert!(!is_svg("logo.svg.png"));
     assert_eq!(format_bytes(0), "0 B");
     assert_eq!(format_bytes(1025), "1.1 KB");
     assert_eq!(format_bytes(1_048_577), "1.1 MB");

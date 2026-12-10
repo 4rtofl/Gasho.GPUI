@@ -89,7 +89,13 @@ pub struct List<'a> {
     pub selection: &'a HashSet<String>,
 }
 
-pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render(
+    live: &Live,
+    state: &SidebarState,
+    list: List,
+    accounts_open: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let collapsed = state.collapsed;
     let width = if collapsed { COLLAPSED } else { state.width };
     let header = div()
@@ -297,6 +303,19 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
         .border_t_1()
         .border_color(rgb(SIDEBAR_BORDER))
         .p_2()
+        .child(
+            nav_row("sidebar-accounts", accounts_open, collapsed)
+                .child(slot(
+                    div()
+                        .relative()
+                        .child(icon("circle-user-round", 18., rgb(ROW_TEXT)))
+                        .when(super::accounts::needs_login(&live.machines.list), |b| {
+                            b.child(div().absolute().top(px(-2.)).right(px(-2.)).child(dot(AMBER)))
+                        }),
+                ))
+                .when(!collapsed, |b| b.child("アカウント"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_accounts(cx))),
+        )
         .child(
             nav_row("fold", false, collapsed)
                 .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
