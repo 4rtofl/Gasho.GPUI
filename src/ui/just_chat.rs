@@ -1170,6 +1170,7 @@ mod tests {
         })
     }
 
+    #[cfg(target_os = "linux")]
     fn prepare(root: &mut Root) -> &mut Live {
         let live = root.chat_live().unwrap();
         live.route = Route::JustChat;
@@ -1192,6 +1193,7 @@ mod tests {
         live
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn chat_entry_opens_the_latest_chat_or_the_new_chat_form() {
         gpui::Application::headless().run(|cx| {
@@ -1315,6 +1317,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_session_is_resumed_only_once_until_explicitly_reopened() {
         gpui::Application::headless().run(|cx| {

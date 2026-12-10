@@ -109,9 +109,9 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        trust: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trust: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

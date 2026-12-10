@@ -114,6 +114,15 @@ pub enum Route {
     Settings,
 }
 
+impl Route {
+    fn session_key(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Session { machine, session_id } => Some((machine, session_id)),
+            _ => None,
+        }
+    }
+}
+
 /// How the sidebar is drawn, kept while the app runs.
 pub struct SidebarState {
     /// Folded to its icons.
@@ -759,6 +768,25 @@ impl Detail {
 }
 
 impl Live {
+    fn unread_for_open_session(&self) -> Vec<String> {
+        let Some((machine, session_id)) = self.route.session_key() else {
+            return vec![];
+        };
+        // A conversation keeps its notifications across /clear, which gives it a new session ID.
+        let previous_ids = self
+            .machines
+            .session(machine, session_id)
+            .map_or(&[][..], |(_, session)| session.previous_session_ids.as_slice());
+        self.machines
+            .notifications
+            .iter()
+            .filter(|n| {
+                !n.read && n.machine == machine && (n.session_id == session_id || previous_ids.contains(&n.session_id))
+            })
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
     #[cfg(feature = "just-chat")]
     fn has_chat(&self) -> bool {
         matches!(self.link, Link::Online)
@@ -1165,6 +1193,7 @@ pub struct Root {
     settings: settings::Settings,
     chat_text_size: u16,
     notify: config::Notify,
+    window_active: bool,
 }
 
 impl Root {
@@ -1202,6 +1231,10 @@ impl Root {
             })
             .detach();
         }
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.window_activation_changed(window.is_window_active(), cx);
+        })
+        .detach();
         window.focus(&inputs[CODE].read(cx).focus_handle(cx));
         let mut root = Self {
             agent: hub::agent(),
@@ -1247,6 +1280,7 @@ impl Root {
             settings: settings::Settings::default(),
             chat_text_size,
             notify,
+            window_active: window.is_window_active(),
         };
         root.restore_sidebar(kept);
         root.connect(cx);
@@ -1498,6 +1532,7 @@ impl Root {
             return;
         };
         let mut restore = false;
+        let mut sync_notification_reads = false;
         let open_key = live
             .detail
             .as_ref()
@@ -1549,6 +1584,11 @@ impl Root {
                     message,
                     HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
                 );
+                sync_notification_reads = machines_changed
+                    || matches!(
+                        message,
+                        HubToClient::MachineSessions { .. } | HubToClient::Notification { .. }
+                    );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
                 let device_count = live.machines.list.len();
@@ -1557,8 +1597,8 @@ impl Root {
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
                 {
-                    let viewing = matches!(&live.route, Route::Session { machine, session_id }
-                        if *machine == notification.machine && *session_id == notification.session_id);
+                    let viewing = live.route.session_key()
+                        == Some((notification.machine.as_str(), notification.session_id.as_str()));
                     if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
                         notify::show(notification.title.clone());
                     }
@@ -1732,6 +1772,9 @@ impl Root {
         {
             live.route = Route::Home;
             self.close_panel(cx);
+        }
+        if sync_notification_reads && !restore {
+            self.mark_open_session_read(cx);
         }
         cx.notify();
     }
@@ -1969,6 +2012,7 @@ impl Root {
             live.launcher = None;
             live.route = route;
             self.reload(cx);
+            self.mark_open_session_read(cx);
             cx.notify();
             return;
         }
@@ -2015,6 +2059,7 @@ impl Root {
         if ordinary && (self.select_open() || remembered) {
             self.keep_sidebar();
         }
+        self.mark_open_session_read(cx);
         cx.notify();
     }
 
@@ -3201,6 +3246,23 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
 
 /// The notifications of the home screen.
 impl Root {
+    fn window_activation_changed(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.window_active = active;
+        self.mark_open_session_read(cx);
+    }
+
+    fn mark_open_session_read(&mut self, cx: &mut Context<Self>) {
+        if self.window_active
+            && let Screen::Connected(live) = &self.screen
+            && matches!(live.link, Link::Online)
+        {
+            let ids = live.unread_for_open_session();
+            if !ids.is_empty() {
+                self.mark_read(ids, cx);
+            }
+        }
+    }
+
     /// Marks notifications read, on every client: gasho-hub tells them all.
     fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
@@ -5180,6 +5242,7 @@ mod tests {
             settings: settings::Settings::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
+            window_active: false,
         }
     }
 
@@ -5287,6 +5350,131 @@ mod tests {
                 }
             });
             server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn reads_only_the_open_session_notifications_while_the_window_is_active() {
+        use serde_json::json;
+        use std::sync::mpsc;
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s2", cx));
+            root.update(cx, |root, cx| {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (requests, received) = mpsc::channel();
+                let server = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut socket = tungstenite::accept(stream).unwrap();
+                    while let Ok(tungstenite::Message::Text(text)) = socket.read() {
+                        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if matches!(message["type"].as_str(), Some("notification.read" | "latest.check")) {
+                            requests.send(message).unwrap();
+                        }
+                    }
+                });
+                let (events, connection) = mpsc::channel();
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options {
+                        poll: Duration::from_millis(10),
+                        ..ws::Options::default()
+                    },
+                    move |event| {
+                        let _ = events.send(event);
+                    },
+                )
+                .unwrap();
+                loop {
+                    match connection.recv_timeout(Duration::from_secs(5)).unwrap() {
+                        ws::Event::Connected => break,
+                        ws::Event::Connecting => continue,
+                        other => panic!("unexpected ws event: {other:?}"),
+                    }
+                }
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let event = |msg| ws::Event::Message(serde_json::from_value(msg).unwrap());
+                let notice = |id, machine, session_id| json!({"id": id, "machine": machine, "sessionId": session_id});
+                let incoming = |id| event(json!({"type": "notification", "notification": notice(id, "m1", "s1")}));
+                let ack = |ids| event(json!({"type": "notification.read", "ids": ids}));
+                let next_request = || received.recv_timeout(Duration::from_secs(5)).unwrap();
+
+                root.go(Route::Home, cx);
+                root.window_activation_changed(true, cx);
+                root.ws_event(
+                    event(json!({
+                        "type": "snapshot",
+                        "machines": [
+                            {"id": "m1", "name": "box", "connected": true, "sessions": [
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "previousSessionIds": ["old-s1"]}
+                            ]},
+                            {"id": "m2", "name": "box2", "connected": true, "sessions": [
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle"}
+                            ]}
+                        ],
+                        "notifications": [
+                            notice("open", "m1", "s1"), notice("before-clear", "m1", "old-s1"),
+                            notice("other-session", "m1", "s2"), notice("other-machine", "m2", "s1")
+                        ]
+                    })),
+                    cx,
+                );
+                root.go(
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    next_request(),
+                    json!({"type": "notification.read", "ids": ["open", "before-clear"]})
+                );
+                root.ws_event(ack(json!(["open", "before-clear"])), cx);
+
+                root.ws_event(incoming("new"), cx);
+                assert_eq!(next_request(), json!({"type": "notification.read", "ids": ["new"]}));
+                root.ws_event(ack(json!(["new"])), cx);
+
+                root.window_activation_changed(false, cx);
+                root.ws_event(incoming("background"), cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                // A request queued after the notification proves no read was sent while in the background.
+                live.send(&ClientToHub::LatestCheck).unwrap();
+                assert_eq!(next_request(), json!({"type": "latest.check"}));
+                root.window_activation_changed(true, cx);
+                assert_eq!(
+                    next_request(),
+                    json!({"type": "notification.read", "ids": ["background"]})
+                );
+                root.ws_event(ack(json!(["background"])), cx);
+
+                root.go(Route::Home, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let unread: Vec<_> = live
+                    .machines
+                    .listed_notifications()
+                    .filter(|n| !n.read)
+                    .map(|n| n.id.as_str())
+                    .collect();
+                assert_eq!(unread, ["other-session", "other-machine"]);
+                assert_eq!(live.machines.unread(), 2);
+
+                let (client, _) = live.ws.take().unwrap();
+                client.join();
+                server.join().unwrap();
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
