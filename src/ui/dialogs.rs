@@ -6,15 +6,18 @@
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::outside;
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, SessionStatus, WorktreeChanges, display_name};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionStatus, WorktreeChanges, display_name,
+};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred, div,
-    prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
 use super::devices::{self, DeviceDialog};
@@ -24,7 +27,7 @@ use super::session_tabs::session_dot;
 use super::theme::*;
 use super::{
     CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root,
-    Route, Screen, WORKTREE_NAME, failed, with_warning,
+    Route, Screen, ScrollFocus, WORKTREE_NAME, failed, with_warning,
 };
 
 mod bulk_remove;
@@ -322,6 +325,178 @@ impl Dialog {
     }
 }
 
+/// A control of the registering or the clone dialog that Tab reaches besides its fields, as the buttons of gasho-web's
+/// dialogs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Control {
+    /// The ✕ at the top.
+    Close,
+    /// 「解除」 of a registered repository: the working server and the repository's folder.
+    Unregister(String, String),
+    /// A repository offered to register: the working server and its folder.
+    Offer(String, String),
+    /// 「一覧に無いフォルダーを登録する…」 of a working server.
+    Target(String),
+    /// 「登録する」.
+    Register,
+    /// A working server to clone on.
+    Machine(String),
+    /// A folder offered to clone into.
+    Folder(String),
+    /// 「やめる」, or 「閉じる」 once the clone is left unfinished.
+    Cancel,
+    /// 「clone する」.
+    CloneRun,
+}
+
+/// A place Tab goes to in a dialog: a field, by its index, or a control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    Field(usize),
+    Control(Control),
+}
+
+/// The focus of the controls of the registering and the clone dialog, and what scrolls to show the one Tab goes to.
+pub struct DialogFocus {
+    pub(super) controls: HashMap<Control, ScrollFocus>,
+    /// The list of the repositories offered to register, by working server.
+    lists: HashMap<String, ScrollHandle>,
+    /// The dialog's panel.
+    panel: ScrollHandle,
+}
+
+impl Default for DialogFocus {
+    fn default() -> Self {
+        Self {
+            controls: HashMap::new(),
+            lists: HashMap::new(),
+            panel: ScrollHandle::new(),
+        }
+    }
+}
+
+impl DialogFocus {
+    fn get(&self, control: &Control) -> Option<&ScrollFocus> {
+        self.controls.get(control)
+    }
+}
+
+/// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
+/// from none, the first one (Shift+Tab: the last). `None` when none can be used.
+pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Option<usize> {
+    let len = usable.len();
+    let mut i = at.unwrap_or(if back { 0 } else { len.checked_sub(1)? });
+    for _ in 0..len {
+        i = if back { (i + len - 1) % len } else { (i + 1) % len };
+        if usable[i] {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The repositories of the folders Claude Code trusts on `m` that are offered to register: those not registered yet.
+fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
+    m.folder_repos
+        .iter()
+        .flatten()
+        .filter(|r| !m.repos.iter().any(|taken| taken.path == r.path))
+        .collect()
+}
+
+/// Whether 「登録する」 registers the folder typed in.
+fn repos_ready(d: &Repos, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let field = inputs[REPO_PATH].read(cx);
+    d.busy.is_none() && !field.text().trim().is_empty() && !field.is_composing()
+}
+
+/// The working servers that can clone, and whether the dialog shows them to pick one.
+fn clone_machines<'a>(live: &'a Live, d: &CloneRepo) -> (Vec<&'a MachineInfo>, bool) {
+    let candidates: Vec<&MachineInfo> = live.machines.list.iter().filter(|m| can_clone(m)).collect();
+    let available = d.selected_machine(live).is_some_and(can_clone);
+    let shown = candidates.len() > 1 || (!available && !candidates.is_empty());
+    (candidates, shown)
+}
+
+/// Whether 「clone する」 clones.
+fn clone_ready(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let typed = |i: usize| !inputs[i].read(cx).text().trim().is_empty();
+    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
+        .iter()
+        .any(|&i| inputs[i].read(cx).is_composing());
+    d.running.is_none()
+        && d.selected_machine(live).is_some_and(can_clone)
+        && typed(CLONE_REPO)
+        && typed(FOLDER)
+        && !composing
+}
+
+impl Dialog {
+    /// What Tab goes through in the registering or the clone dialog, in the order they show, each with whether it can
+    /// be used now: one that cannot is passed over, as a disabled button of gasho-web is. `None` for the other dialogs.
+    pub(super) fn stops(&self, live: &Live, inputs: &[Entity<TextInput>], cx: &App) -> Option<Vec<(Stop, bool)>> {
+        let control = |c: Control, usable: bool| (Stop::Control(c), usable);
+        let mut stops = vec![];
+        match self {
+            Self::Repos(d) => {
+                let busy = d.busy.is_some();
+                stops.push(control(Control::Close, !busy));
+                for m in &live.machines.list {
+                    stops.extend(
+                        m.repos
+                            .iter()
+                            .map(|r| control(Control::Unregister(m.id.clone(), r.path.clone()), m.connected && !busy)),
+                    );
+                    if !m.connected {
+                        continue;
+                    }
+                    stops.extend(
+                        offered_repos(m)
+                            .into_iter()
+                            .map(|r| control(Control::Offer(m.id.clone(), r.path.clone()), !busy)),
+                    );
+                    if m.id == d.target {
+                        stops.push((Stop::Field(REPO_PATH), true));
+                        stops.push(control(Control::Register, repos_ready(d, inputs, cx)));
+                    } else {
+                        stops.push(control(Control::Target(m.id.clone()), true));
+                    }
+                }
+            }
+            Self::Clone(d) if d.unfinished.is_some() => {
+                stops.push(control(Control::Close, true));
+                stops.push(control(Control::Cancel, true));
+            }
+            Self::Clone(d) => {
+                let busy = d.running.is_some();
+                stops.push(control(Control::Close, !busy));
+                let (candidates, shown) = clone_machines(live, d);
+                if shown {
+                    stops.extend(
+                        candidates
+                            .iter()
+                            .map(|m| control(Control::Machine(m.id.clone()), !busy)),
+                    );
+                }
+                if let Some(machine) = d.selected_machine(live) {
+                    stops.push((Stop::Field(CLONE_REPO), true));
+                    stops.push((Stop::Field(FOLDER), true));
+                    stops.extend(
+                        folder_choices(&machine.folders, &[], true)
+                            .into_iter()
+                            .map(|f| control(Control::Folder(f), !busy)),
+                    );
+                    stops.push((Stop::Field(CLONE_AS), true));
+                    stops.push(control(Control::Cancel, !busy));
+                    stops.push(control(Control::CloneRun, clone_ready(live, d, inputs, cx)));
+                }
+            }
+            _ => return None,
+        }
+        Some(stops)
+    }
+}
+
 /// What a right click opened a menu on.
 pub enum Menu {
     /// A worktree of the sidebar, by its key.
@@ -368,8 +543,14 @@ pub fn notice_box(color: u32) -> gpui::Div {
 }
 
 /// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
-/// which [`Root::close_modal`] tells).
-pub fn modal(id: &'static str, width: f32, panel: impl IntoElement, cx: &Context<Root>) -> AnyElement {
+/// which [`Root::close_modal`] tells). `scroll` follows the scrolling of its panel.
+pub fn modal(
+    id: &'static str,
+    width: f32,
+    panel: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+    cx: &Context<Root>,
+) -> AnyElement {
     deferred(
         div()
             .id(SharedString::from(format!("{id}-overlay")))
@@ -392,6 +573,7 @@ pub fn modal(id: &'static str, width: f32, panel: impl IntoElement, cx: &Context
                     .max_w_full()
                     .max_h_full()
                     .overflow_y_scroll()
+                    .when_some(scroll, |b, scroll| b.track_scroll(scroll))
                     .p_5()
                     .rounded(px(RADIUS_2XL))
                     .border_1()
@@ -408,7 +590,46 @@ pub fn modal(id: &'static str, width: f32, panel: impl IntoElement, cx: &Context
     .into_any_element()
 }
 
-fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, cx: &Context<Root>) -> impl IntoElement {
+/// The sky the border of the control with the focus shows, as the question cards' controls show it.
+const FOCUS_RING: u32 = 0x38bdf8;
+
+/// `el`, pressed by a click and, with the focus, by Enter or Space, as a button of gasho-web is; with `focus`, Tab
+/// reaches it, and its border shows the focus. Nothing presses it while it cannot be used.
+fn pressable(
+    el: gpui::Stateful<gpui::Div>,
+    focus: Option<&ScrollFocus>,
+    enabled: bool,
+    cx: &Context<Root>,
+    press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let press = Rc::new(press);
+    let by_key = press.clone();
+    el.when_some(focus, |b, focus| {
+        b.track_focus(&focus.handle)
+            .track_scroll(&focus.layout)
+            .focus(|b| b.border_color(rgb(FOCUS_RING)))
+    })
+    .when(enabled, |b| {
+        b.on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                {
+                    by_key(this, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    })
+}
+
+fn title(
+    text: &'static str,
+    description: impl Into<SharedString>,
+    busy: bool,
+    focus: Option<&ScrollFocus>,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     div()
         .flex()
         .items_start()
@@ -424,20 +645,24 @@ fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, c
                 .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(text))
                 .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description.into())),
         )
-        .child(
+        .child(pressable(
             div()
                 .id("dialog-close")
                 .flex_none()
-                .p_1()
                 .rounded(px(RADIUS_SM))
-                .when(busy, |b| b.opacity(0.4))
-                .when(!busy, |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                // The border its focus shows takes a pixel of the padding: it stays the same size.
+                .map(|b| match focus {
+                    Some(_) => b.p(px(3.)).border_1().border_color(gpui::transparent_black()),
+                    None => b.p_1(),
                 })
+                .when(busy, |b| b.opacity(0.4))
+                .when(!busy, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_HOVER))))
                 .child(icon("x", 16., rgb(MUTED_FG))),
-        )
+            focus,
+            !busy,
+            cx,
+            |this, _, cx| this.close_modal(cx),
+        ))
 }
 
 pub(super) fn secondary(
@@ -490,25 +715,43 @@ pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement
     error.map(|e| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
 }
 
-pub fn render(live: &Live, dialog: &Dialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
+pub fn render(
+    live: &Live,
+    dialog: &Dialog,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let panel = Some(&focus.panel);
     match dialog {
-        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, inputs, cx), cx),
-        Dialog::Clone(d) => modal("clone", 512., render_clone(live, d, inputs, cx), cx),
-        Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), cx),
-        Dialog::WorktreeNames(d) => modal("worktree-names", 512., render_worktree_names(live, d, inputs, cx), cx),
-        Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), cx),
-        Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, cx), cx),
-        Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), cx),
-        Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), cx),
-        Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), cx),
+        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, inputs, focus, cx), panel, cx),
+        Dialog::Clone(d) => modal("clone", 512., render_clone(live, d, inputs, focus, cx), panel, cx),
+        Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), None, cx),
+        Dialog::WorktreeNames(d) => modal(
+            "worktree-names",
+            512.,
+            render_worktree_names(live, d, inputs, cx),
+            None,
+            cx,
+        ),
+        Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), None, cx),
+        Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, cx), None, cx),
+        Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), None, cx),
+        Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
+        Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), None, cx),
     }
 }
 
-fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+fn render_repos(
+    live: &Live,
+    d: &Repos,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let busy = d.busy.is_some();
     let machines = &live.machines.list;
-    let typed = inputs[REPO_PATH].read(cx).text().trim().to_owned();
-    let composing = inputs[REPO_PATH].read(cx).is_composing();
+    let ready = repos_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -517,6 +760,7 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
             "リポジトリの登録",
             "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
             busy,
+            focus.get(&Control::Close),
             cx,
         ))
         .when(machines.is_empty(), |b| {
@@ -589,7 +833,7 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                                             b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
                                         }),
                                 )
-                                .child(
+                                .child(pressable(
                                     secondary(
                                         SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
                                         if d.busy.as_ref().is_some_and(|request| {
@@ -604,24 +848,19 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                                         enabled,
                                     )
                                     .h(px(32.))
-                                    .px_3()
-                                    .when(enabled, |b| {
-                                        b.on_click(cx.listener(move |this, _, _, cx| this.unregister_repo(&machine, &path, cx)))
-                                    }),
-                                )
+                                    .px_3(),
+                                    focus.get(&Control::Unregister(m.id.clone(), r.path.clone())),
+                                    enabled,
+                                    cx,
+                                    move |this, _, cx| this.unregister_repo(&machine, &path, cx),
+                                ))
                         })),
                 )
             };
             if !m.connected {
                 return section;
             }
-            let taken: Vec<&str> = m.repos.iter().map(|r| r.path.as_str()).collect();
-            let offered: Vec<&gasho_gpui::state::FolderRepo> = m
-                .folder_repos
-                .iter()
-                .flatten()
-                .filter(|r| !taken.contains(&r.path.as_str()))
-                .collect();
+            let offered = offered_repos(m);
             let candidates = match &m.folder_repos {
                 None => div()
                     .text_xs()
@@ -642,9 +881,10 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                     .border_color(border())
                     .max_h(px(208.))
                     .overflow_y_scroll()
+                    .when_some(focus.lists.get(&m.id), |b, list| b.track_scroll(list))
                     .children(offered.into_iter().enumerate().map(|(i, r)| {
                         let (machine, path) = (m.id.clone(), r.path.clone());
-                        div()
+                        let row = div()
                             .id(SharedString::from(format!("offer-{}-{}", m.id, r.path)))
                             .flex()
                             .flex_none()
@@ -653,13 +893,17 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                             .px_3()
                             .py_2()
                             .when(i > 0, |b| b.border_t_1().border_color(border()))
-                            .when(!busy, |b| {
-                                b.cursor_pointer()
-                                    .hover(|b| b.bg(rgb(SURFACE_RAISED)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.register_repo(&machine, &path, false, cx)
-                                    }))
-                            })
+                            .when(!busy, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))));
+                        // A row of the list has no border of its own to show the focus: its ground does, a step
+                        // brighter than under the pointer.
+                        pressable(
+                            row,
+                            focus.get(&Control::Offer(m.id.clone(), r.path.clone())),
+                            !busy,
+                            cx,
+                            move |this, _, cx| this.register_repo(&machine, &path, false, cx),
+                        )
+                        .focus(|b| b.bg(rgb(SURFACE_HOVER)))
                             .child(icon("plus", 14., rgb(MUTED_FG)))
                             .child(
                                 div()
@@ -685,7 +929,6 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                     .into_any_element(),
             };
             let id = m.id.clone();
-            let ready = !busy && !typed.is_empty() && !composing;
             section
                 .child(div().text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
                 .child(candidates)
@@ -696,27 +939,38 @@ fn render_repos(live: &Live, d: &Repos, inputs: &[Entity<TextInput>], cx: &Conte
                                 .flex()
                                 .gap_2()
                                 .child(div().flex_1().min_w_0().child(inputs[REPO_PATH].clone()))
-                                .child(
+                                .child(pressable(
                                     primary("register-typed", "登録する", ready)
                                         .gap(px(6.))
                                         .flex_row_reverse()
-                                        .child(icon("plus", 16., rgb(PRIMARY_FG)))
-                                        .when(ready, |b| {
-                                            b.on_click(cx.listener(|this, _, _, cx| this.register_typed(cx)))
-                                        }),
-                                ),
+                                        .px(px(13.))
+                                        .border_1()
+                                        .border_color(gpui::transparent_black())
+                                        .child(icon("plus", 16., rgb(PRIMARY_FG))),
+                                    focus.get(&Control::Register),
+                                    ready,
+                                    cx,
+                                    |this, _, cx| this.register_typed(cx),
+                                )),
                         )
                         .into_any_element()
                 } else {
-                    div()
-                        .id(SharedString::from(format!("repos-target-{}", m.id)))
-                        .text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
-                        .child("一覧に無いフォルダーを登録する…")
-                        .on_click(cx.listener(move |this, _, window, cx| this.repos_target(&id, window, cx)))
-                        .into_any_element()
+                    // A line of text, with no border: its text shows the focus, underlined.
+                    pressable(
+                        div()
+                            .id(SharedString::from(format!("repos-target-{}", m.id)))
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .cursor_pointer()
+                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .child("一覧に無いフォルダーを登録する…"),
+                        focus.get(&Control::Target(m.id.clone())),
+                        true,
+                        cx,
+                        move |this, window, cx| this.repos_target(&id, window, cx),
+                    )
+                    .focus(|b| b.text_color(rgb(FOREGROUND)).underline())
+                    .into_any_element()
                 })
         }))
         .children(error_text(d.error.clone()))
@@ -739,12 +993,19 @@ impl CloneRepo {
     }
 }
 
-fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+fn render_clone(
+    live: &Live,
+    d: &CloneRepo,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let busy = d.running.is_some();
     let header = title(
         "リポジトリを clone",
         "working server の GitHub CLI で gh repo clone し、サイドバーの一覧に出るように登録します。",
         busy,
+        focus.get(&Control::Close),
         cx,
     );
     let panel = div().flex().flex_col().gap_4().child(header);
@@ -770,36 +1031,43 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                     })
                     .child(div().text_xs().child(reason.clone())),
             )
-            .child(div().flex().justify_end().child(
-                secondary("clone-close", "閉じる", true).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
-            ));
+            .child(div().flex().justify_end().child(pressable(
+                secondary("clone-close", "閉じる", true),
+                focus.get(&Control::Cancel),
+                true,
+                cx,
+                |this, _, cx| this.close_modal(cx),
+            )));
     }
-    let candidates: Vec<&MachineInfo> = live.machines.list.iter().filter(|m| can_clone(m)).collect();
+    let (candidates, shown) = clone_machines(live, d);
     let machine = d.selected_machine(live);
     let available = machine.is_some_and(can_clone);
-    let panel = panel.when(candidates.len() > 1 || (!available && !candidates.is_empty()), |b| {
+    let panel = panel.when(shown, |b| {
         b.child(
             field_label("working server").child(div().flex().flex_wrap().gap_2().children(
                 candidates.iter().enumerate().map(|(i, m)| {
                     let on = m.id == d.machine;
                     let id = m.id.clone();
-                    div()
-                        .id(("clone-machine", i))
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .rounded(px(RADIUS_LG))
-                        .border_1()
-                        .border_color(if on { border_hover() } else { border() })
-                        .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
-                        .when(!busy, |b| {
-                            b.cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| this.clone_machine(&id, cx)))
-                        })
-                        .child(dot(EMERALD))
-                        .child(m.name.clone())
+                    pressable(
+                        div()
+                            .id(("clone-machine", i))
+                            .h(px(32.))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .rounded(px(RADIUS_LG))
+                            .border_1()
+                            .border_color(if on { border_hover() } else { border() })
+                            .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                            .when(!busy, |b| b.cursor_pointer())
+                            .child(dot(EMERALD))
+                            .child(m.name.clone()),
+                        focus.get(&Control::Machine(m.id.clone())),
+                        !busy,
+                        cx,
+                        move |this, _, cx| this.clone_machine(&id, cx),
+                    )
                 }),
             )),
         )
@@ -814,12 +1082,9 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
     let parent = inputs[FOLDER].read(cx).text().trim().to_owned();
     let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
     let name = inputs[CLONE_AS].read(cx).text().trim().to_owned();
-    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
-        .iter()
-        .any(|&i| inputs[i].read(cx).is_composing());
     let folders = folder_choices(&machine.folders, &[], true);
     let target = clone_path(&parent, &repo, &name);
-    let ready = !busy && available && !repo.is_empty() && !parent.is_empty() && !composing;
+    let ready = clone_ready(live, d, inputs, cx);
     panel
         .when(!available && !busy, |b| {
             b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
@@ -834,23 +1099,25 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                 .child(div().flex().flex_wrap().gap_2().children(folders.iter().enumerate().map(|(i, f)| {
                     let on = *f == parent;
                     let picked = f.clone();
-                    div()
-                        .id(("clone-folder", i))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(RADIUS_MD))
-                        .border_1()
-                        .border_color(if on { border_hover() } else { border() })
-                        .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
-                        .font_family(MONO)
-                        .text_xs()
-                        .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
-                        .when(!busy, |b| {
-                            b.cursor_pointer()
-                                .hover(|b| b.text_color(rgb(FOREGROUND)))
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
-                        })
-                        .child(clip(f, 80))
+                    pressable(
+                        div()
+                            .id(("clone-folder", i))
+                            .px_2()
+                            .py_1()
+                            .rounded(px(RADIUS_MD))
+                            .border_1()
+                            .border_color(if on { border_hover() } else { border() })
+                            .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
+                            .font_family(MONO)
+                            .text_xs()
+                            .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                            .when(!busy, |b| b.cursor_pointer().hover(|b| b.text_color(rgb(FOREGROUND))))
+                            .child(clip(f, 80)),
+                        focus.get(&Control::Folder(f.clone())),
+                        !busy,
+                        cx,
+                        move |this, _, cx| this.pick_folder(&picked, cx),
+                    )
                 }))),
         )
         .child(field_label(format!(
@@ -886,11 +1153,14 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("clone-cancel", "やめる", !busy)
-                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
-                )
-                .child(
+                .child(pressable(
+                    secondary("clone-cancel", "やめる", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable(
                     primary(
                         "clone-run",
                         match d.running.as_ref().map(|(s, _)| *s) {
@@ -900,8 +1170,14 @@ fn render_clone(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &C
                         },
                         ready,
                     )
-                    .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.clone_repo(cx)))),
-                ),
+                    .px(px(13.))
+                    .border_1()
+                    .border_color(gpui::transparent_black()),
+                    focus.get(&Control::CloneRun),
+                    ready,
+                    cx,
+                    |this, _, cx| this.clone_repo(cx),
+                )),
         )
 }
 
@@ -1564,6 +1840,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        self.dialog_opener = None;
         live.launcher = None;
         live.dialog = Some(dialog);
         if let Some(detail) = &mut live.detail {
@@ -1574,6 +1851,118 @@ impl Root {
         self.palette = None;
         self.sidebar.filter_open = false;
         cx.notify();
+    }
+
+    /// Whether the registering or the clone dialog is open.
+    fn focus_dialog_open(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Repos(_) | Dialog::Clone(_))))
+    }
+
+    /// What had the focus as the registering or the clone dialog opens, given back when it closes: what had it before,
+    /// while one of them is open already (and gives way to the other).
+    fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        if self.focus_dialog_open() {
+            self.dialog_opener.take()
+        } else {
+            window.focused(cx)
+        }
+    }
+
+    /// What had the focus when the registering or the clone dialog, or the command palette, opened, once it has closed:
+    /// the focus goes back to it, as gasho-web gives it back (`lib/focus-back.ts`, `components/ui/command-palette.tsx`).
+    /// The dialog's first, when the palette had opened over it and both have closed.
+    pub(super) fn closed_opener(&mut self) -> Option<FocusHandle> {
+        let dialog = if self.focus_dialog_open() {
+            None
+        } else {
+            self.dialog_opener.take()
+        };
+        let palette = if self.palette.is_some() {
+            None
+        } else {
+            self.palette_opener.take()
+        };
+        dialog.or(palette)
+    }
+
+    /// What Tab goes through in the registering or the clone dialog open, as [`Dialog::stops`].
+    pub(super) fn dialog_stops(&self, cx: &App) -> Option<Vec<(Stop, bool)>> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        live.dialog.as_ref()?.stops(live, &self.inputs, cx)
+    }
+
+    /// Gives each control of the registering or the clone dialog open its focus, keeping the focus of those it shows
+    /// still, and each list of the repositories offered its scrolling.
+    pub(super) fn sync_dialog_focus(&mut self, cx: &mut Context<Self>) {
+        let Some(stops) = self.dialog_stops(cx) else {
+            if !self.dialog_focus.controls.is_empty() {
+                self.dialog_focus = DialogFocus::default();
+            }
+            return;
+        };
+        let controls: Vec<Control> = stops
+            .into_iter()
+            .filter_map(|(stop, _)| match stop {
+                Stop::Control(control) => Some(control),
+                Stop::Field(_) => None,
+            })
+            .collect();
+        let lists: HashSet<&String> = controls
+            .iter()
+            .filter_map(|c| match c {
+                Control::Offer(machine, _) => Some(machine),
+                _ => None,
+            })
+            .collect();
+        let focus = &mut self.dialog_focus;
+        focus.lists.retain(|machine, _| lists.contains(machine));
+        for machine in lists {
+            focus.lists.entry(machine.clone()).or_default();
+        }
+        focus.controls.retain(|control, _| controls.contains(control));
+        for control in controls {
+            focus
+                .controls
+                .entry(control)
+                .or_insert_with(|| ScrollFocus::new(cx.focus_handle()));
+        }
+    }
+
+    /// Whether the focus is on a control of the registering or the clone dialog.
+    pub(super) fn dialog_control_focused(&self, window: &Window) -> bool {
+        self.dialog_focus.controls.values().any(|f| f.handle.is_focused(window))
+    }
+
+    /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
+    /// order they show, round the ends, never out of the dialog. False when neither is open (under the palette).
+    pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+        if self.palette.is_some() {
+            return false;
+        }
+        let Some(stops) = self.dialog_stops(cx) else {
+            return false;
+        };
+        let at = stops.iter().position(|(stop, _)| match stop {
+            Stop::Field(i) => self.focus(*i, cx).is_focused(window),
+            Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
+        });
+        let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
+        match next_stop(&usable, at, back).map(|next| &stops[next].0) {
+            Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx)),
+            Some(Stop::Control(c)) => {
+                if let Some(focus) = self.dialog_focus.get(c) {
+                    let list = match c {
+                        Control::Offer(machine, _) => self.dialog_focus.lists.get(machine),
+                        _ => None,
+                    };
+                    focus.focus(list, &self.dialog_focus.panel, window);
+                }
+            }
+            None => {}
+        }
+        true
     }
 
     pub(super) fn open_menu(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1613,7 +2002,11 @@ impl Root {
     }
 
     pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+            return;
+        }
+        let opener = self.dialog_opener_now(window, cx);
+        let Some(live) = self.live_mut() else {
             return;
         };
         let target = live
@@ -1632,6 +2025,7 @@ impl Root {
             }),
             cx,
         );
+        self.dialog_opener = opener;
         if self.visible_fields(cx).contains(&REPO_PATH) {
             window.focus(&self.focus(REPO_PATH, cx));
         }
@@ -1717,7 +2111,11 @@ impl Root {
     }
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+            return;
+        }
+        let opener = self.dialog_opener_now(window, cx);
+        let Some(live) = self.live_mut() else {
             return;
         };
         let machine = live.machines.list.iter().find(|m| can_clone(m));
@@ -1739,6 +2137,7 @@ impl Root {
             }),
             cx,
         );
+        self.dialog_opener = opener;
         if self.visible_fields(cx).contains(&CLONE_REPO) {
             window.focus(&self.focus(CLONE_REPO, cx));
         }
@@ -2465,5 +2864,227 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
         Route::Worktree { machine: m, path: p } => m == machine && p == path,
         Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_stop;
+
+    #[test]
+    fn tab_goes_round_the_ends_past_what_cannot_be_used() {
+        let usable = [true, false, true, true, false];
+        assert_eq!(next_stop(&usable, Some(0), false), Some(2));
+        assert_eq!(next_stop(&usable, Some(3), false), Some(0));
+        assert_eq!(next_stop(&usable, Some(0), true), Some(3));
+        assert_eq!(next_stop(&usable, Some(2), true), Some(0));
+        // From one that can no longer be used, on to the next that can.
+        assert_eq!(next_stop(&usable, Some(1), false), Some(2));
+        assert_eq!(next_stop(&usable, Some(4), true), Some(3));
+        // With the focus outside, Tab goes to the first, Shift+Tab to the last.
+        assert_eq!(next_stop(&usable, None, false), Some(0));
+        assert_eq!(next_stop(&usable, None, true), Some(3));
+        // Alone, it stays.
+        assert_eq!(next_stop(&[true], Some(0), false), Some(0));
+        assert_eq!(next_stop(&[false, false], None, false), None);
+        assert_eq!(next_stop(&[], None, true), None);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod root_tests {
+    use gasho_gpui::folders::folder_choices;
+    use gasho_gpui::state::MachineInfo;
+    use gpui::AppContext;
+    use serde_json::json;
+
+    use super::super::tests::root_for_test;
+    use super::super::{CLONE_AS, CLONE_REPO, FOLDER, REPO_PATH, Screen};
+    use super::{CloneRepo, CloneStep, Control, Dialog, Repos, Stop};
+
+    fn machine(value: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn control(c: Control, usable: bool) -> (Stop, bool) {
+        (Stop::Control(c), usable)
+    }
+
+    fn quit(cx: &mut gpui::App) {
+        cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+    }
+
+    #[test]
+    fn tab_goes_through_the_registering_dialog_in_the_order_it_shows() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![
+                    machine(json!({
+                        "id": "m1", "name": "box", "connected": true,
+                        "repos": [{"path": "/r1"}],
+                        "folderRepos": [{"path": "/r1", "worktreeCount": 1}, {"path": "/r2", "worktreeCount": 2}]
+                    })),
+                    machine(json!({"id": "m2", "name": "away", "connected": false, "repos": [{"path": "/x"}]})),
+                    machine(json!({"id": "m3", "name": "other", "connected": true, "folderRepos": []})),
+                ];
+                live.dialog = Some(Dialog::Repos(Repos {
+                    target: "m1".into(),
+                    ..Repos::default()
+                }));
+                let m = |s: &str| s.to_owned();
+                assert_eq!(
+                    root.dialog_stops(cx).unwrap(),
+                    vec![
+                        control(Control::Close, true),
+                        control(Control::Unregister(m("m1"), m("/r1")), true),
+                        control(Control::Offer(m("m1"), m("/r2")), true),
+                        (Stop::Field(REPO_PATH), true),
+                        // Nothing typed yet.
+                        control(Control::Register, false),
+                        // Offline: it can be neither taken off nor added to.
+                        control(Control::Unregister(m("m2"), m("/x")), false),
+                        control(Control::Target(m("m3")), true),
+                    ]
+                );
+                root.set_value(REPO_PATH, "/r3", cx);
+                let stops = root.dialog_stops(cx).unwrap();
+                assert_eq!(stops[4], control(Control::Register, true));
+
+                // Each control gets its focus, kept while it shows, and each list offered its scrolling.
+                root.sync_dialog_focus(cx);
+                assert_eq!(root.dialog_focus.controls.len(), 6);
+                assert_eq!(root.dialog_focus.lists.keys().collect::<Vec<_>>(), [&m("m1")]);
+                let close = root.dialog_focus.controls[&Control::Close].handle.clone();
+                root.sync_dialog_focus(cx);
+                assert_eq!(root.dialog_focus.controls[&Control::Close].handle, close);
+
+                // Closed, they go.
+                root.close_modal(cx);
+                root.sync_dialog_focus(cx);
+                assert!(root.dialog_focus.controls.is_empty());
+                assert!(root.dialog_stops(cx).is_none());
+            });
+            quit(cx);
+        });
+    }
+
+    #[test]
+    fn tab_goes_through_the_clone_dialog_and_passes_over_what_waits() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let folders = vec!["/home/me/repos/a".to_owned()];
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = ["m1", "m2"]
+                    .map(|id| {
+                        machine(json!({
+                            "id": id, "name": id, "connected": true, "daemonVersion": "0.10.0", "folders": folders
+                        }))
+                    })
+                    .into();
+                live.dialog = Some(Dialog::Clone(CloneRepo {
+                    machine: "m1".into(),
+                    running: None,
+                    cloned: None,
+                    error: None,
+                    unfinished: None,
+                }));
+                let chips = folder_choices(&folders, &[], true);
+                assert!(!chips.is_empty());
+                let stops = |usable: bool, ready: bool| {
+                    let mut stops = vec![
+                        control(Control::Close, usable),
+                        control(Control::Machine("m1".into()), usable),
+                        control(Control::Machine("m2".into()), usable),
+                        (Stop::Field(CLONE_REPO), true),
+                        (Stop::Field(FOLDER), true),
+                    ];
+                    stops.extend(chips.iter().map(|f| control(Control::Folder(f.clone()), usable)));
+                    stops.extend([
+                        (Stop::Field(CLONE_AS), true),
+                        control(Control::Cancel, usable),
+                        control(Control::CloneRun, ready),
+                    ]);
+                    stops
+                };
+                assert_eq!(root.dialog_stops(cx).unwrap(), stops(true, false));
+                root.set_value(CLONE_REPO, "owner/name", cx);
+                root.set_value(FOLDER, "/home/me/repos", cx);
+                assert_eq!(root.dialog_stops(cx).unwrap(), stops(true, true));
+
+                // While it clones, only its fields are reached.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let Some(Dialog::Clone(d)) = &mut live.dialog else {
+                    panic!("expected the clone dialog");
+                };
+                d.running = Some((CloneStep::Clone, "r1".into()));
+                assert_eq!(root.dialog_stops(cx).unwrap(), stops(false, false));
+
+                // Left unfinished, the ✕ and 「閉じる」.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let Some(Dialog::Clone(d)) = &mut live.dialog else {
+                    panic!("expected the clone dialog");
+                };
+                d.running = None;
+                d.unfinished = Some(("clone できたか分かりません".into(), String::new(), "".into()));
+                assert_eq!(
+                    root.dialog_stops(cx).unwrap(),
+                    vec![control(Control::Close, true), control(Control::Cancel, true)]
+                );
+            });
+            quit(cx);
+        });
+    }
+
+    #[test]
+    fn the_focus_goes_back_to_the_opener_once_the_dialog_or_the_palette_closes() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let (opener, in_dialog) = (cx.focus_handle(), cx.focus_handle());
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.dialog = Some(Dialog::Repos(Repos::default()));
+                root.dialog_opener = Some(opener.clone());
+                assert_eq!(root.closed_opener(), None);
+
+                // Esc, ✕ and 「やめる」 close it; the opener is given back once.
+                root.close_modal(cx);
+                assert_eq!(root.closed_opener(), Some(opener.clone()));
+                assert_eq!(root.closed_opener(), None);
+
+                // The palette gives back what had the focus before it.
+                root.palette = Some(0);
+                root.palette_opener = Some(opener.clone());
+                assert_eq!(root.closed_opener(), None);
+                root.close_palette(cx);
+                assert_eq!(root.closed_opener(), Some(opener.clone()));
+
+                // The palette opened over the dialog, and both closed: the dialog's opener.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.dialog = Some(Dialog::Repos(Repos::default()));
+                root.dialog_opener = Some(opener.clone());
+                root.palette = Some(0);
+                root.palette_opener = Some(in_dialog);
+                root.close_palette(cx);
+                root.close_modal(cx);
+                assert_eq!(root.closed_opener(), Some(opener));
+                assert_eq!(root.closed_opener(), None);
+            });
+            quit(cx);
+        });
     }
 }
