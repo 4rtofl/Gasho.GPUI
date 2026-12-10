@@ -58,7 +58,8 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
+    SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching,
+    agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -1312,6 +1313,8 @@ const NAMES_REPLACE: usize = 16;
 const DEVICE_NAME: usize = 17;
 /// What narrows the list of the turns, on the pages of the Beta feature session-paging.
 const PAGE_QUERY: usize = 18;
+/// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
+const SETTINGS_QUERY: usize = 19;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1329,8 +1332,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`] and [`PAGE_QUERY`].
-    inputs: [Entity<TextInput>; 19],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`] and [`SETTINGS_QUERY`].
+    inputs: [Entity<TextInput>; 20],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1441,6 +1444,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
+            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).bare()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2081,6 +2085,9 @@ impl Root {
                         (false, false) => &[],
                     };
                 }
+                if matches!(live.route, Route::Settings) && live.machines.beta_enabled(SETTINGS_SIDEBAR) {
+                    return self.settings_fields(live);
+                }
                 if matches!(live.route, Route::Settings) && headings(live).is_some() {
                     return if self.settings.renaming.is_some() {
                         &[HEADING_TITLE, HEADING_NEW]
@@ -2201,7 +2208,7 @@ impl Root {
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
+            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
@@ -2243,6 +2250,7 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
+                SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.save_heading_title(cx),
                 RENAME => self.save_rename(cx),
@@ -3531,15 +3539,7 @@ impl Render for Root {
             (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, main_width, cx),
-            (Route::Settings, _, _) => settings::render(
-                live,
-                self.chat_text_size,
-                &self.notify,
-                &self.settings,
-                &self.inputs,
-                cx,
-            )
-            .into_any_element(),
+            (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, cx).into_any_element()
             }
@@ -3608,12 +3608,22 @@ impl Render for Root {
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         let page = if !self.sidebar.narrow {
-            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
-                .child(main)
+            let settings = settings::sidebar(&self.settings_page(live), self.sidebar.collapsed, cx);
+            page.child(sidebar::render(
+                live,
+                &self.sidebar,
+                list,
+                None,
+                self.accounts.open,
+                settings,
+                cx,
+            ))
+            .child(main)
         } else if self.sidebar.drawer {
             let width = sidebar::drawer_width(window_width);
             page.child(main).child(sidebar::render_drawer(
-                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, None, cx)
+                    .into_any_element(),
                 cx,
             ))
         } else {
@@ -3908,6 +3918,18 @@ impl Root {
         }
     }
 
+    /// What the settings screen is drawn from.
+    fn settings_page<'a>(&'a self, live: &'a Live) -> settings::Page<'a> {
+        settings::Page {
+            live,
+            size: self.chat_text_size,
+            notify: &self.notify,
+            settings: &self.settings,
+            inputs: &self.inputs,
+            narrow: self.sidebar.narrow,
+        }
+    }
+
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.home_launch_busy() {
             return;
@@ -3946,6 +3968,12 @@ impl Root {
         if route == Route::JustChat {
             live.chat.enter();
         }
+        // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
+        // there before is let go.
+        let entering_settings = route == Route::Settings && live.route != Route::Settings;
+        if route == Route::Settings {
+            self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+        }
         if live.route != route {
             live.worktree_history = History::default();
             live.route = route;
@@ -3958,6 +3986,9 @@ impl Root {
         }
         if plugins {
             self.request_catalog(false, cx);
+        }
+        if entering_settings {
+            self.set_value(SETTINGS_QUERY, "", cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -5987,6 +6018,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
