@@ -110,6 +110,10 @@ pub enum ClientToHub {
         name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         trust: Option<bool>,
+        /// Starts it as such a session; an ordinary one when absent. Only on a working server whose
+        /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        profile: Option<SessionProfile>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -279,6 +283,21 @@ pub enum ClientToHub {
     PluginCatalogGet {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         refresh: bool,
+    },
+    /// Calls a method of a plugin's daemon part on a working server, answered with `plugin.response`. `summary` is what
+    /// the operations log records for a `write` method.
+    #[serde(rename = "plugin.request", rename_all = "camelCase")]
+    PluginRequest {
+        request_id: String,
+        plugin: String,
+        machine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        method: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        params: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
     },
     /// The plugin commands are answered with `plugin.result`.
     #[serde(rename = "plugin.enable", rename_all = "camelCase")]
@@ -518,6 +537,15 @@ pub enum HubToClient {
     /// The answer to the plugin commands.
     #[serde(rename = "plugin.result", rename_all = "camelCase")]
     PluginResult { request_id: String, result: CommandResult },
+    /// The answer to `plugin.request`: the method's `result`, or why it failed (`error`).
+    #[serde(rename = "plugin.response", rename_all = "camelCase")]
+    PluginResponse {
+        request_id: String,
+        #[serde(default)]
+        result: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     #[serde(other)]
     Unrecognized,
 }
@@ -578,6 +606,9 @@ pub struct MachineInfo {
     /// there, only Claude Code runs.
     #[serde(default, deserialize_with = "null_as_default")]
     pub agents: HashMap<String, AgentInfo>,
+    /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub profiles: Vec<SessionProfile>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
@@ -1198,6 +1229,9 @@ pub struct SessionInfo {
     /// The ids it had before /clear, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub previous_session_ids: Vec<String>,
+    /// The profile it was started with (`session.launch`'s `profile`); absent for an ordinary session.
+    #[serde(default)]
+    pub profile: Option<SessionProfile>,
 }
 
 impl SessionInfo {
@@ -1210,6 +1244,19 @@ impl SessionInfo {
 /// The agent a session or a past conversation names: none is Claude Code.
 pub fn agent_of(agent: Option<&str>) -> &str {
     agent.filter(|a| !a.is_empty()).unwrap_or(CLAUDE)
+}
+
+/// What a session is started as (`session.launch`'s `profile`). A profile this app does not know is read as `Unknown`,
+/// so that a newer gasho-daemon's session or machine is not dropped with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionProfile {
+    /// A chat that belongs to no folder: its agent can search the web and fetch from it, but neither read nor write
+    /// files nor run commands (Just Chat, 4rtofl/Gasho.Epic#176).
+    Chat,
+    /// Read only; never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A permission Claude Code asks for before using a tool.
@@ -1636,6 +1683,7 @@ impl Machines {
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
+            | HubToClient::PluginResponse { .. }
             | HubToClient::Unrecognized => {}
         }
     }

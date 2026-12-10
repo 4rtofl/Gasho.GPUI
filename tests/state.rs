@@ -1,8 +1,9 @@
 use gasho_gpui::state::{
     AskedOption, AskedQuestion, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
-    QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, TokenDay, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay,
+    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker,
+    display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1023,6 +1024,105 @@ fn reads_what_a_machine_can_launch_and_resume() {
 }
 
 #[test]
+fn reads_the_profile_of_a_session_and_the_profiles_of_a_machine() {
+    let machine: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"profiles":["chat"],"sessions":[
+        {"sessionId":"s1","cwd":"/chats/a","profile":"chat"},{"sessionId":"s2","cwd":"/a"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(machine.profiles, vec![SessionProfile::Chat]);
+    assert_eq!(machine.sessions[0].profile, Some(SessionProfile::Chat));
+    assert_eq!(machine.sessions[1].profile, None);
+}
+
+#[test]
+fn a_profile_it_does_not_know_does_not_drop_the_machine_or_its_sessions() {
+    let machine: MachineInfo = serde_json::from_str(
+        r#"{"id":"m1","name":"desk","connected":true,"profiles":["chat","review"],"sessions":[
+        {"sessionId":"s1","cwd":"/a","profile":"review"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(machine.profiles, vec![SessionProfile::Chat, SessionProfile::Unknown]);
+    assert_eq!(machine.sessions[0].profile, Some(SessionProfile::Unknown));
+}
+
+#[test]
+fn a_machine_without_profiles_starts_none() {
+    for json in [
+        r#"{"id":"m1","name":"desk","connected":true}"#,
+        r#"{"id":"m1","name":"desk","connected":true,"profiles":null}"#,
+    ] {
+        let machine: MachineInfo = serde_json::from_str(json).unwrap();
+        assert!(machine.profiles.is_empty());
+    }
+}
+
+#[test]
+fn a_launch_carries_its_profile_only_when_it_has_one() {
+    let launch = |profile| ClientToHub::SessionLaunch {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        cwd: "/chats/a".into(),
+        name: None,
+        trust: Some(true),
+        profile,
+    };
+    assert_eq!(
+        sent(&launch(Some(SessionProfile::Chat))),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/chats/a","trust":true,"profile":"chat"})
+    );
+    assert_eq!(
+        sent(&launch(None)),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/chats/a","trust":true})
+    );
+}
+
+#[test]
+fn writes_a_plugin_request_and_reads_its_response() {
+    assert_eq!(
+        sent(&ClientToHub::PluginRequest {
+            request_id: "r1".into(),
+            plugin: "just-chat".into(),
+            machine: "m1".into(),
+            session_id: None,
+            method: "list".into(),
+            params: None,
+            summary: None,
+        }),
+        json!({"type":"plugin.request","requestId":"r1","plugin":"just-chat","machine":"m1","method":"list"})
+    );
+    assert_eq!(
+        sent(&ClientToHub::PluginRequest {
+            request_id: "r2".into(),
+            plugin: "just-chat".into(),
+            machine: "m1".into(),
+            session_id: Some("s1".into()),
+            method: "rename".into(),
+            params: Some(json!({"id":"c1","title":"旅行"})),
+            summary: Some("チャットの名前を変える".into()),
+        }),
+        json!({"type":"plugin.request","requestId":"r2","plugin":"just-chat","machine":"m1","sessionId":"s1",
+            "method":"rename","params":{"id":"c1","title":"旅行"},"summary":"チャットの名前を変える"})
+    );
+    assert_eq!(
+        read(r#"{"type":"plugin.response","requestId":"r1","result":{"chats":[]}}"#),
+        HubToClient::PluginResponse {
+            request_id: "r1".into(),
+            result: Some(json!({"chats":[]})),
+            error: None,
+        }
+    );
+    assert_eq!(
+        read(r#"{"type":"plugin.response","requestId":"r2","error":"no such chat"}"#),
+        HubToClient::PluginResponse {
+            request_id: "r2".into(),
+            result: None,
+            error: Some("no such chat".into()),
+        }
+    );
+}
+
+#[test]
 fn reads_questions_plans_and_answers_as_a_message() {
     let request: PermissionRequestInfo = serde_json::from_str(
         r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","answerAsMessage":true,"questions":[
@@ -1145,6 +1245,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         cwd: "/a".into(),
         name: name.map(Into::into),
         trust,
+        profile: None,
     };
     assert_eq!(
         sent(&launch(None, None)),

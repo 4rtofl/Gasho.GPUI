@@ -139,7 +139,9 @@ fn compares_versions_as_gasho_hub_does() {
 fn the_plugin_api_must_have_the_same_major_and_a_minor_up_to_ours() {
     assert!(api_supported("1.0"));
     assert!(api_supported("1.21"));
-    assert!(!api_supported("1.22"));
+    assert!(api_supported("1.24"));
+    assert!(api_supported("1.28"));
+    assert!(!api_supported("1.29"));
     assert!(!api_supported("2.0"));
     assert!(!api_supported("1"));
     assert!(!api_supported("x.y"));
