@@ -49,7 +49,7 @@ use gasho_gpui::transcript_group;
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseMoveEvent, ScrollHandle,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
@@ -119,6 +119,50 @@ pub struct SidebarState {
     folded: HashSet<String>,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
+}
+
+impl SidebarState {
+    /// The sidebar as it was left: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is brought within
+    /// them.
+    fn restore(kept: &config::Sidebar) -> Self {
+        Self {
+            collapsed: kept.collapsed,
+            width: kept.width.map_or(sidebar::WIDTH, |w| {
+                f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
+            }),
+            resizing: false,
+            filter_open: false,
+            repos: kept.repos.iter().cloned().collect(),
+            folded: kept.folded.iter().cloned().collect(),
+            order: kept.order.clone(),
+        }
+    }
+}
+
+/// What Ctrl+Alt+↑/↓ (⌘⌥ on macOS) does, Shift with them or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorktreeKey {
+    /// Opens the worktree over (-1) or under (1) the open one.
+    Move(isize),
+    /// Moves the open worktree one place up (-1) or down (1).
+    Shift(isize),
+}
+
+fn worktree_key(keystroke: &Keystroke) -> Option<WorktreeKey> {
+    let m = keystroke.modifiers;
+    let step = match keystroke.key.as_str() {
+        "up" => -1,
+        "down" => 1,
+        _ => return None,
+    };
+    if !(m.secondary() && m.alt) {
+        return None;
+    }
+    Some(if m.shift {
+        WorktreeKey::Shift(step)
+    } else {
+        WorktreeKey::Move(step)
+    })
 }
 
 /// What a row of the command palette does.
@@ -1056,24 +1100,14 @@ impl Root {
             screen: Screen::Connecting,
             inputs,
             focus: cx.focus_handle(),
-            sidebar: SidebarState {
-                collapsed: kept.collapsed,
-                width: kept.width.map_or(sidebar::WIDTH, |w| {
-                    f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
-                }),
-                resizing: false,
-                filter_open: false,
-                repos: kept.repos.into_iter().collect(),
-                folded: kept.folded.into_iter().collect(),
-                order: kept.order,
-            },
+            sidebar: SidebarState::restore(&kept),
             palette: None,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
             show_server: false,
-            last_opened: kept.last_opened.into_iter().collect(),
-            selected: kept.selected,
+            last_opened: HashMap::new(),
+            selected: None,
             restoring: false,
             message: None,
             task: None,
@@ -1103,8 +1137,17 @@ impl Root {
             chat_text_size,
             notify,
         };
+        root.restore_sidebar(kept);
         root.connect(cx);
         root
+    }
+
+    /// Takes back how the sidebar was left (`gpui.json`'s `sidebar`): its own state, and the sessions and the worktree
+    /// open last.
+    fn restore_sidebar(&mut self, kept: config::Sidebar) {
+        self.sidebar = SidebarState::restore(&kept);
+        self.last_opened = kept.last_opened.into_iter().collect();
+        self.selected = kept.selected;
     }
 
     fn value(&self, index: usize, cx: &App) -> String {
@@ -3270,6 +3313,7 @@ impl Root {
         let m = keystroke.modifiers;
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
+        let worktree = worktree_key(keystroke);
         let viewing =
             self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewer.is_some());
         match keystroke.key.as_str() {
@@ -3283,8 +3327,11 @@ impl Root {
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
-            "up" | "down" if m.secondary() && m.alt && m.shift => self.shift_worktree(if up { -1 } else { 1 }, cx),
-            "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
+            "up" | "down" if worktree.is_some() => match worktree {
+                Some(WorktreeKey::Shift(step)) => self.shift_worktree(step, cx),
+                Some(WorktreeKey::Move(step)) => self.move_worktree(step, cx),
+                None => {}
+            },
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
