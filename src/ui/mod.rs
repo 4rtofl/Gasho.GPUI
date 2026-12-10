@@ -171,12 +171,18 @@ fn worktree_key(keystroke: &Keystroke) -> Option<WorktreeKey> {
     })
 }
 
+fn remove_session_key(keystroke: &Keystroke) -> bool {
+    let m = keystroke.modifiers;
+    keystroke.key == "w" && m.secondary() && m.alt && m.number_of_modifiers() == 2
+}
+
 /// What a row of the command palette does.
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
     Sidebar,
     Next,
     Previous,
+    RemoveSession,
     Launch,
     Repos,
     CloneRepo,
@@ -195,6 +201,7 @@ pub struct PaletteEntry {
     dot: Option<u32>,
     /// The keys of its shortcut.
     keys: Option<SharedString>,
+    unavailable: Option<String>,
 }
 
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
@@ -697,6 +704,13 @@ impl Live {
             .session(&detail.transcript.machine, &detail.transcript.session_id)
     }
 
+    fn remove_unavailable(&self) -> Option<String> {
+        match self.open_session() {
+            Some((machine, session)) if session.managed => dialogs::session_actions_unavailable(machine),
+            _ => Some("セッションを開いているときに使えます。".into()),
+        }
+    }
+
     fn panel_machine_connected(&self) -> bool {
         let Route::Session { machine, .. } = &self.route else {
             return false;
@@ -1033,6 +1047,7 @@ pub struct Root {
     /// Connected and waiting for the first snapshot, to open [`Self::selected`] again with it.
     restoring: bool,
     message: Option<SharedString>,
+    notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
@@ -1129,6 +1144,7 @@ impl Root {
             selected: None,
             restoring: false,
             message: None,
+            notice: None,
             task: None,
             next_request: 0,
             next_media: 0,
@@ -1322,6 +1338,7 @@ impl Root {
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
+                this.notice = None;
                 this.drafts.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
@@ -1588,6 +1605,7 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.settings.connection_lost();
                 self.palette = None;
+                self.notice = None;
                 self.drafts.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
@@ -2916,6 +2934,7 @@ impl Render for Root {
             .flex()
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
+            .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
             .child(
                 div()
                     .relative()
@@ -3421,6 +3440,12 @@ impl Root {
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
+            "w" if remove_session_key(keystroke)
+                && !self.modal_open()
+                && self.detail_ref().is_none_or(|d| d.viewer.is_none()) =>
+            {
+                self.ask_remove_open(cx)
+            }
             "up" | "down" if worktree.is_some() => match worktree {
                 Some(WorktreeKey::Shift(step)) => self.shift_worktree(step, cx),
                 Some(WorktreeKey::Move(step)) => self.move_worktree(step, cx),
@@ -3499,8 +3524,8 @@ impl Root {
         }
     }
 
-    /// What the rows the palette shows now do, in their order.
-    fn palette_rows(&self, cx: &App) -> Vec<Command> {
+    /// The commands and whether they can run, in the palette's current order.
+    fn palette_rows(&self, cx: &App) -> Vec<(Command, bool)> {
         let Screen::Connected(live) = &self.screen else {
             return vec![];
         };
@@ -3508,7 +3533,10 @@ impl Root {
         let items = self.palette_entries(live, &entries, &rows);
         let query = self.inputs[PALETTE].read(cx).text();
         let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), query);
-        found.into_iter().map(|i| items[i].command.clone()).collect()
+        found
+            .into_iter()
+            .map(|i| (items[i].command.clone(), items[i].unavailable.is_none()))
+            .collect()
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -3527,12 +3555,16 @@ impl Root {
         if rows.is_empty() {
             return;
         }
-        let command = rows.swap_remove(row.min(rows.len() - 1));
+        let (command, available) = rows.swap_remove(row.min(rows.len() - 1));
+        if !available {
+            return;
+        }
         self.palette = None;
         match command {
             Command::Sidebar => self.toggle_sidebar(cx),
             Command::Next => self.move_worktree(1, cx),
             Command::Previous => self.move_worktree(-1, cx),
+            Command::RemoveSession => self.ask_remove_open(cx),
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
@@ -3556,12 +3588,13 @@ impl Root {
                 icon,
                 dot: None,
                 keys: None,
+                unavailable: None,
             };
-        let move_keys = |arrow: &str| {
+        let alt_keys = |key: &str| {
             SharedString::from(if cfg!(target_os = "macos") {
-                format!("⌥⌘{arrow}")
+                format!("⌥⌘{key}")
             } else {
-                format!("Ctrl+Alt+{arrow}")
+                format!("Ctrl+Alt+{key}")
             })
         };
         let sidebar = if self.sidebar.collapsed {
@@ -3576,7 +3609,7 @@ impl Root {
                 ..entry("操作", sidebar, String::new(), "panel-left", Command::Sidebar)
             },
             PaletteEntry {
-                keys: Some(move_keys("↓")),
+                keys: Some(alt_keys("↓")),
                 ..entry(
                     "操作",
                     "1 つ下の worktree へ移る",
@@ -3586,13 +3619,24 @@ impl Root {
                 )
             },
             PaletteEntry {
-                keys: Some(move_keys("↑")),
+                keys: Some(alt_keys("↑")),
                 ..entry(
                     "操作",
                     "1 つ上の worktree へ移る",
                     String::new(),
                     "arrow-up",
                     Command::Previous,
+                )
+            },
+            PaletteEntry {
+                keys: Some(alt_keys("W")),
+                unavailable: live.remove_unavailable(),
+                ..entry(
+                    "操作",
+                    "開いているセッションを削除…",
+                    String::new(),
+                    "trash-2",
+                    Command::RemoveSession,
                 )
             },
             entry("操作", "新しいセッション…", String::new(), "plus", Command::Launch),
@@ -4013,6 +4057,22 @@ impl Root {
         if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
             detail.renaming = Some(request_id);
         }
+    }
+
+    fn ask_remove_open(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        self.palette = None;
+        if let Some(reason) = live.remove_unavailable() {
+            self.notice = Some(reason.into());
+            cx.notify();
+            return;
+        }
+        self.menu = None;
+        self.popover = None;
+        self.header_open = true;
+        self.ask_remove(cx);
     }
 
     fn ask_remove(&mut self, cx: &mut Context<Self>) {
@@ -4805,6 +4865,7 @@ mod tests {
             selected: None,
             restoring: false,
             message: None,
+            notice: None,
             task: None,
             next_request: 0,
             next_media: 0,
@@ -4919,6 +4980,111 @@ mod tests {
                 }
             });
             server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn remove_shortcut_requires_alt_and_the_platform_modifier() {
+        for (key, matches) in [
+            ("ctrl-alt-w", true),
+            ("ctrl-w", false),
+            ("cmd-alt-w", false),
+            ("ctrl-alt-shift-w", false),
+            ("ctrl-cmd-alt-w", false),
+            ("ctrl-alt-q", false),
+        ] {
+            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
+        }
+    }
+
+    #[test]
+    fn remove_command_opens_the_existing_confirmation_and_cancel_keeps_the_session() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected a connected screen");
+                };
+                live.machines.list.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1",
+                        "name": "box",
+                        "connected": true,
+                        "daemonVersion": "0.9.0",
+                        "sessions": [{
+                            "sessionId": "s1",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 100.0
+                        }]
+                    }))
+                    .unwrap(),
+                );
+                root.inputs[PALETTE].update(cx, |i, cx| i.set_text("削除", cx));
+
+                for (managed, connected, version, reason) in [
+                    (false, true, "0.9.0", Some("セッションを開いているときに使えます。")),
+                    (true, false, "0.9.0", Some("box はオフラインです。")),
+                    (
+                        true,
+                        true,
+                        "0.8.0",
+                        Some("box の gasho-daemon を 0.9.0 以上に更新すると使えます。"),
+                    ),
+                    (true, true, "0.9.0", None),
+                ] {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        unreachable!();
+                    };
+                    let machine = &mut live.machines.list[0];
+                    machine.sessions[0].managed = managed;
+                    machine.connected = connected;
+                    machine.daemon_version = Some(version.into());
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let palette = root.palette_entries(live, &[], &[]);
+                    let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
+                    assert_eq!(remove.keys.as_ref().map(|keys| keys.as_ref()), Some("Ctrl+Alt+W"));
+                    assert_eq!(remove.unavailable.as_deref(), reason);
+                    assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, reason.is_none())]);
+
+                    root.notice = None;
+                    root.header_open = false;
+                    root.ask_remove_open(cx);
+                    assert_eq!(root.notice.as_ref().map(|notice| notice.as_ref()), reason);
+                    assert_eq!(root.header_open, reason.is_none());
+                    assert_eq!(root.detail_ref().unwrap().confirm_remove, reason.is_none());
+                    assert_eq!(root.next_request, 0);
+                }
+
+                root.cancel_remove(cx);
+                let detail = root.detail_ref().unwrap();
+                assert!(detail.transcript.is_for("m1", "s1"));
+                assert!(!detail.confirm_remove);
+                root.remove(cx);
+                assert_eq!(root.next_request, 0);
+
+                root.ask_remove_open(cx);
+                root.remove(cx);
+                assert_eq!(root.next_request, 1);
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.route = Route::Home;
+                live.detail = None;
+                assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, false)]);
+                root.ask_remove_open(cx);
+                assert_eq!(
+                    root.notice.as_ref().map(|notice| notice.as_ref()),
+                    Some("セッションを開いているときに使えます。")
+                );
+                assert!(root.detail_ref().is_none());
+                assert_eq!(root.next_request, 1);
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
