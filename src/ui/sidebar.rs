@@ -87,29 +87,30 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
             })
             .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
     };
-    let pages = div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .px_2()
-        .pt_2()
-        .child(page(
-            "home",
-            "ホーム",
-            "home",
-            Route::Home,
-            (unread > 0).then(|| unread.to_string()),
-        ))
-        .when(live.has_chat(), |b| {
-            b.child(
-                nav_row("nav-chat", false, collapsed)
-                    .child(slot(icon("message-circle", 18., rgb(ROW_TEXT))))
-                    .when(!collapsed, |b| {
-                        b.child(div().flex_1().min_w_0().truncate().child("Chat"))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
-            )
-        })
+    let pages = div().flex().flex_col().gap(px(2.)).px_2().pt_2().child(page(
+        "home",
+        "ホーム",
+        "home",
+        Route::Home,
+        (unread > 0).then(|| unread.to_string()),
+    ));
+    #[cfg(feature = "just-chat")]
+    let pages = pages.when(live.has_chat(), |b| {
+        let active = route_page(&live.route) == Some("chat");
+        b.child(
+            nav_row("nav-chat", active, collapsed)
+                .child(slot(icon(
+                    "message-circle",
+                    18.,
+                    rgb(if active { FOREGROUND } else { ROW_TEXT }),
+                )))
+                .when(!collapsed, |b| {
+                    b.child(div().flex_1().min_w_0().truncate().child("Chat"))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
+        )
+    });
+    let pages = pages
         .child(page("devices", "端末", "key-round", Route::Devices, None))
         .child(page(
             "plugins",
@@ -273,7 +274,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,
         #[cfg(feature = "just-chat")]
-        Route::JustChat => None,
+        Route::JustChat => Some("chat"),
     }
 }
 
