@@ -1,11 +1,15 @@
-//! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token.
+//! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token, and how the
+//! sidebar was left.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::worktree::grouping::Grouping;
 
 /// Names the file in place of the one under the platform's configuration folder.
 pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
@@ -24,6 +28,67 @@ pub struct Config {
     pub device: Option<Device>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_text_size: Option<u16>,
+    /// Absent until the settings screen saves a choice: desktop notifications are off, as Web Push is until it is turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<Notify>,
+    /// Kept through a logout, as the URL and the text size are: they are this machine's, not the device's.
+    #[serde(default, skip_serializing_if = "Sidebar::is_default")]
+    pub sidebar: Sidebar,
+}
+
+/// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notify {
+    pub enabled: bool,
+    /// `GashoNotification::kind`s: "done", "permission", "idle", "error".
+    pub kinds: Vec<String>,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kinds: crate::notify::DEFAULT_KINDS
+                .iter()
+                .map(|&kind| kind.to_owned())
+                .collect(),
+        }
+    }
+}
+
+/// How the sidebar was left, read back when the app opens. A file without it (or without some of it) opens as the app
+/// does when new.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sidebar {
+    /// Folded to its icons.
+    pub collapsed: bool,
+    /// Its width in px when dragged off its own; `None` for its own.
+    pub width: Option<u16>,
+    /// The repositories the list is narrowed to.
+    pub repos: Vec<String>,
+    /// The worktrees' keys in the order they were dragged into.
+    pub order: Vec<String>,
+    /// The worktrees whose nested worktrees are folded, by key.
+    pub folded: Vec<String>,
+    #[serde(skip_serializing_if = "Grouping::is_default")]
+    pub grouping: Grouping,
+    /// Category IDs are scoped to the grouping that produced them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// The session each worktree had open last, by the worktree's key.
+    pub last_opened: BTreeMap<String, String>,
+    /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when
+    /// another screen (the home) was. Kept through a logout, as `last_opened` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
+}
+
+impl Sidebar {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What `POST /api/pair` gave this device: sent back as the `gasho_device` cookie.

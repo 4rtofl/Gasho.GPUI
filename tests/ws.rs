@@ -44,6 +44,7 @@ fn options() -> Options {
 struct Conn {
     socket: WebSocket<TcpStream>,
     path: String,
+    query: Option<String>,
     headers: Vec<(String, String)>,
     /// When the handshake ended.
     at: Instant,
@@ -89,9 +90,11 @@ fn hub() -> (String, Receiver<Conn>) {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
             let mut path = String::new();
+            let mut query = None;
             let mut headers = vec![];
             let socket = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
                 path = request.uri().path().to_owned();
+                query = request.uri().query().map(str::to_owned);
                 headers = request
                     .headers()
                     .iter()
@@ -106,6 +109,7 @@ fn hub() -> (String, Receiver<Conn>) {
                 .send(Conn {
                     socket,
                     path,
+                    query,
                     headers,
                     at,
                 })
@@ -160,6 +164,8 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
     assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connecting);
     let mut conn = accept(&conns);
     assert_eq!(conn.path, "/ws/client");
+    // Only the latest operations: the instructions are counted from the times gasho-hub sends.
+    assert_eq!(conn.query.as_deref(), Some("operations=latest"));
     assert_eq!(conn.header("cookie"), Some("gasho_device=dev1.tok1"));
     assert_eq!(conn.header("origin"), None);
     assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
@@ -269,7 +275,7 @@ fn stops_at_401_from_the_handshake() {
     let started = Instant::now();
     client.join();
     assert!(started.elapsed() < Duration::from_secs(1));
-    assert_eq!(hub.routes(), vec!["GET /ws/client"]);
+    assert_eq!(hub.routes(), vec!["GET /ws/client?operations=latest"]);
 }
 
 #[test]
@@ -574,7 +580,11 @@ fn sends_the_session_commands_and_reads_their_results() {
             machine: "m1".into(),
             cwd: "/a".into(),
             name: Some("web".into()),
+            agent: None,
             trust: None,
+            model: None,
+            effort: None,
+            profile: None,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),
@@ -636,6 +646,13 @@ fn sends_the_session_commands_and_reads_their_results() {
             mode: None,
             message: Some("plan again".into()),
         },
+        Launch {
+            machine: "m1".into(),
+            cwd: "/a".into(),
+            name: None,
+            agent: Some("codex".into()),
+        }
+        .message("r10", false),
     ];
     for command in &commands {
         client.send(command).unwrap();
@@ -653,6 +670,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             "decision":"allow","mode":"auto"}),
         json!({"type":"permission.answer","requestId":"r9","machine":"m1","sessionId":"s1","permissionId":"p3",
             "decision":"deny","message":"plan again"}),
+        json!({"type":"session.launch","requestId":"r10","machine":"m1","cwd":"/a","agent":"codex"}),
     ];
     for want in expected {
         assert_eq!(json_of(&conn.text()), want);
@@ -677,6 +695,7 @@ fn sends_the_session_commands_and_reads_their_results() {
         history.history,
         Some(vec![PastConversation {
             session_id: "c1".into(),
+            agent: None,
             title: Some("Fix login".into()),
             cwd: "/a".into(),
             last_activity_at: 1_700_000_000_000.0,
@@ -706,6 +725,7 @@ fn a_launch_is_sent_again_with_trust_only_once_agreed() {
         machine: "m1".into(),
         cwd: "/new".into(),
         name: None,
+        agent: None,
     };
     let mut flow = LaunchFlow::default();
     send_launch(&client, &mut flow, launch, "r1", false);
@@ -746,6 +766,7 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
         machine: "m1".into(),
         cwd: "/new".into(),
         name: Some("x".into()),
+        agent: None,
     };
     send_launch(&client, &mut flow, launch, "r1", false);
     conn.text();
@@ -992,6 +1013,50 @@ fn exchanges_release_checks_updates_and_launch_defaults() {
     let (id, result) = result_of(&events);
     assert_eq!(id, "daemon");
     assert!(result.ok);
+    client.join();
+}
+
+#[test]
+fn exchanges_the_plugin_commands_and_what_they_change() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    for (command, expected) in [
+        (
+            ClientToHub::PluginCatalogGet { refresh: true },
+            json!({"type":"plugin.catalog.get","refresh":true}),
+        ),
+        (
+            ClientToHub::PluginInstall {
+                request_id: "install".into(),
+                plugin: "github".into(),
+            },
+            json!({"type":"plugin.install","requestId":"install","plugin":"github"}),
+        ),
+        (
+            ClientToHub::PluginEnable {
+                request_id: "enable".into(),
+                plugin: "github".into(),
+                enabled: false,
+            },
+            json!({"type":"plugin.enable","requestId":"enable","plugin":"github","enabled":false}),
+        ),
+    ] {
+        client.send(&command).unwrap();
+        assert_eq!(json_of(&conn.text()), expected);
+    }
+    conn.send(r#"{"type":"plugin.catalog","catalog":{"repo":"r","checkedAt":1,"plugins":[]}}"#);
+    conn.send(r#"{"type":"plugins","plugins":[{"id":"github","manifest":{"name":"GitHub"},"enabled":false}]}"#);
+    conn.send(r#"{"type":"plugin.result","requestId":"install","result":{"ok":false,"error":"取れません"}}"#);
+
+    assert!(matches!(message(&events), HubToClient::PluginCatalog { catalog } if catalog.repo == "r"));
+    assert!(matches!(message(&events), HubToClient::Plugins { plugins }
+        if plugins.len() == 1 && !plugins[0].enabled));
+    assert!(
+        matches!(message(&events), HubToClient::PluginResult { request_id, result }
+        if request_id == "install" && !result.ok && result.error.as_deref() == Some("取れません"))
+    );
     client.join();
 }
 

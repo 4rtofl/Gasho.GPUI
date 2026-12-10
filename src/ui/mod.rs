@@ -2,6 +2,7 @@
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod auth;
+mod builtin_plugins;
 mod composer;
 mod detail;
 mod devices;
@@ -13,42 +14,52 @@ mod graph_panel;
 mod home;
 pub mod icons;
 mod input;
+#[cfg(feature = "just-chat")]
+mod just_chat;
 mod launcher;
 mod pages;
 mod palette;
+mod plugins;
 mod session_tabs;
 mod settings;
 mod sidebar;
 mod theme;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
+use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_agent};
 use gasho_gpui::model;
+use gasho_gpui::notify;
+use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::pending;
+use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, display_name,
+    CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines,
+    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus,
+    SkillInfo, Transcript, TranscriptBlock, Watching, display_name,
 };
 use gasho_gpui::transcript_group;
+use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseMoveEvent, ScrollHandle,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use input::{InputEvent, Nav, TextInput};
+use composer::{PermissionCard, permission_card};
+use input::{HistoryNav, InputEvent, Nav, TextInput};
 use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -95,7 +106,19 @@ pub enum Route {
         path: String,
     },
     Devices,
+    Plugins,
+    #[cfg(feature = "just-chat")]
+    JustChat,
     Settings,
+}
+
+impl Route {
+    fn session_key(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Session { machine, session_id } => Some((machine, session_id)),
+            _ => None,
+        }
+    }
 }
 
 /// How the sidebar is drawn, kept while the app runs.
@@ -111,6 +134,61 @@ pub struct SidebarState {
     repos: HashSet<String>,
     /// The worktrees whose nested worktrees are folded, by key.
     folded: HashSet<String>,
+    /// The keys of the worktrees in the order they were dragged into; empty until one is.
+    order: Vec<String>,
+    grouping: Grouping,
+    folded_groups: BTreeMap<Grouping, Vec<String>>,
+}
+
+impl SidebarState {
+    /// The sidebar as it was left: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is brought within
+    /// them.
+    fn restore(kept: &config::Sidebar) -> Self {
+        Self {
+            collapsed: kept.collapsed,
+            width: kept.width.map_or(sidebar::WIDTH, |w| {
+                f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
+            }),
+            resizing: false,
+            filter_open: false,
+            repos: kept.repos.iter().cloned().collect(),
+            folded: kept.folded.iter().cloned().collect(),
+            order: kept.order.clone(),
+            grouping: kept.grouping,
+            folded_groups: kept.folded_groups.clone(),
+        }
+    }
+}
+
+/// What Ctrl+Alt+↑/↓ (⌘⌥ on macOS) does, Shift with them or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorktreeKey {
+    /// Opens the worktree over (-1) or under (1) the open one.
+    Move(isize),
+    /// Moves the open worktree one place up (-1) or down (1).
+    Shift(isize),
+}
+
+fn worktree_key(keystroke: &Keystroke) -> Option<WorktreeKey> {
+    let m = keystroke.modifiers;
+    let step = match keystroke.key.as_str() {
+        "up" => -1,
+        "down" => 1,
+        _ => return None,
+    };
+    if !(m.secondary() && m.alt) {
+        return None;
+    }
+    Some(if m.shift {
+        WorktreeKey::Shift(step)
+    } else {
+        WorktreeKey::Move(step)
+    })
+}
+
+fn remove_session_key(keystroke: &Keystroke) -> bool {
+    let m = keystroke.modifiers;
+    keystroke.key == "w" && m.secondary() && m.alt && m.number_of_modifiers() == 2
 }
 
 /// What a row of the command palette does.
@@ -119,6 +197,7 @@ enum Command {
     Sidebar,
     Next,
     Previous,
+    RemoveSession,
     Launch,
     Repos,
     CloneRepo,
@@ -137,6 +216,7 @@ pub struct PaletteEntry {
     dot: Option<u32>,
     /// The keys of its shortcut.
     keys: Option<SharedString>,
+    unavailable: Option<String>,
 }
 
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
@@ -145,6 +225,8 @@ struct Live {
     link: Link,
     machines: Machines,
     route: Route,
+    #[cfg(feature = "just-chat")]
+    chat: just_chat::ChatPage,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
     ws: Option<(ws::Client, Task<()>)>,
@@ -160,6 +242,10 @@ struct Live {
     tab_launch: Option<(String, String, String)>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
+    /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
+    hidden: HiddenTranscripts,
+    /// Which conversation gasho-hub was told is open.
+    watching: Watching,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -174,6 +260,7 @@ enum Tool {
 /// The dialog that starts a session on a machine, or opens one of its past conversations again.
 struct Launcher {
     machine: String,
+    agent: Option<&'static str>,
     flow: LaunchFlow,
     /// Whether `session.history` also reads the folders inside the one given.
     subfolders: bool,
@@ -200,6 +287,7 @@ impl Launcher {
     fn new(machine: &str) -> Self {
         Self {
             machine: machine.into(),
+            agent: None,
             flow: LaunchFlow::Idle,
             subfolders: true,
             reading: None,
@@ -213,6 +301,17 @@ impl Launcher {
             made: vec![],
             made_notice: None,
         }
+    }
+
+    fn effective_agent<'a>(&self, machine: &MachineInfo, live: &'a Live) -> &'a str {
+        launch_agent(
+            machine,
+            self.agent,
+            live.machines
+                .server
+                .as_ref()
+                .and_then(|server| server.default_agent.as_deref()),
+        )
     }
 
     /// Whether a launch, a resume or a tool waits for its answer: the dialog stays open to show it.
@@ -279,6 +378,55 @@ struct PermissionForm {
     permission_id: String,
     draft: QuestionDraft,
     fields: Vec<Entity<TextInput>>,
+    question: Option<QuestionControls>,
+}
+
+impl PermissionForm {
+    fn question_ready(&self, detail: &Detail, cx: &App) -> bool {
+        self.draft.is_complete()
+            && !detail.answering.iter().any(|(id, _)| *id == self.permission_id)
+            && !self.fields.iter().any(|field| field.read(cx).is_composing())
+    }
+}
+
+struct QuestionControls {
+    options: Vec<Vec<QuestionFocus>>,
+    text: Vec<QuestionFocus>,
+    answer: QuestionFocus,
+    scroll: ScrollHandle,
+}
+
+struct QuestionFocus {
+    handle: FocusHandle,
+    layout: ScrollHandle,
+}
+
+impl QuestionFocus {
+    fn new(handle: FocusHandle) -> Self {
+        Self {
+            handle,
+            layout: ScrollHandle::new(),
+        }
+    }
+
+    fn focus(&self, inner: Option<&ScrollHandle>, outer: &ScrollHandle, window: &mut Window) {
+        let mut bounds = self.layout.bounds();
+        // Reveal the control in the question list first, then in the list of cards.
+        for scroll in inner.into_iter().chain([outer]) {
+            let viewport = scroll.bounds();
+            let mut offset = scroll.offset();
+            let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
+                viewport.top() - bounds.top()
+            } else {
+                (viewport.bottom() - bounds.bottom()).min(px(0.))
+            };
+            let y = (offset.y + delta).clamp(-scroll.max_offset().height, px(0.));
+            bounds.origin.y += y - offset.y;
+            offset.y = y;
+            scroll.set_offset(offset);
+        }
+        window.focus(&self.handle);
+    }
 }
 
 /// The paths of the images a SendUserFile call sent to be shown, not offered as files.
@@ -311,6 +459,7 @@ pub enum Popover {
     History,
     Model,
     Effort,
+    SentPrompts,
     /// The usage details, over the footer.
     Usage,
 }
@@ -403,6 +552,7 @@ struct Sending {
     text: String,
     attachment_ids: Vec<u64>,
     picks: Picks,
+    browse_gen: u64,
 }
 
 /// Unsent composer text and attachments preserved while switching away from a session.
@@ -410,6 +560,17 @@ struct Draft {
     text: String,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
+}
+
+/// Data rendered in the banner above session/worktree tabs for outside-started sessions.
+#[derive(Clone)]
+pub struct OutsideBanner {
+    pub machine_id: String,
+    pub worktree_path: String,
+    pub worktree_key: String,
+    pub outside_ids: Vec<String>,
+    pub usable: bool,
+    pub notice: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,6 +602,7 @@ struct Detail {
     answering: Vec<(String, String)>,
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
     forms: Vec<PermissionForm>,
+    permission_scroll: ScrollHandle,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
     /// Whether the name is being edited, in the header.
@@ -457,6 +619,7 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    sent_prompts_scroll: ScrollHandle,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: HashSet<String>,
@@ -473,6 +636,11 @@ struct Detail {
     slash_scroll: ScrollHandle,
     /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
     slash_closed: Option<String>,
+    /// The row of the ":" list Enter picks.
+    emoji_active: usize,
+    emoji_scroll: ScrollHandle,
+    /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
+    emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
     /// The `requestId` of the `session.fork` not answered yet.
     forking: Option<String>,
@@ -515,6 +683,7 @@ impl Detail {
             saving_file: None,
             answering: vec![],
             forms: vec![],
+            permission_scroll: ScrollHandle::new(),
             interrupting: None,
             editing_name: false,
             renaming: None,
@@ -524,6 +693,7 @@ impl Detail {
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
+            sent_prompts_scroll: ScrollHandle::new(),
             toggled: HashSet::new(),
             media: HashMap::new(),
             picks: Picks::default(),
@@ -533,6 +703,9 @@ impl Detail {
             slash_active: 0,
             slash_scroll: ScrollHandle::new(),
             slash_closed: None,
+            emoji_active: 0,
+            emoji_scroll: ScrollHandle::new(),
+            emoji_closed: None,
             viewer: None,
             forking: None,
             stopping: None,
@@ -599,6 +772,25 @@ impl Detail {
 }
 
 impl Live {
+    fn unread_for_open_session(&self) -> Vec<String> {
+        let Some((machine, session_id)) = self.route.session_key() else {
+            return vec![];
+        };
+        // A conversation keeps its notifications across /clear, which gives it a new session ID.
+        let previous_ids = self
+            .machines
+            .session(machine, session_id)
+            .map_or(&[][..], |(_, session)| session.previous_session_ids.as_slice());
+        self.machines
+            .notifications
+            .iter()
+            .filter(|n| {
+                !n.read && n.machine == machine && (n.session_id == session_id || previous_ids.contains(&n.session_id))
+            })
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
     fn modal_busy(&self) -> bool {
         self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
     }
@@ -608,6 +800,13 @@ impl Live {
         let detail = self.detail.as_ref()?;
         self.machines
             .session(&detail.transcript.machine, &detail.transcript.session_id)
+    }
+
+    fn remove_unavailable(&self) -> Option<String> {
+        match self.open_session() {
+            Some((machine, session)) if session.managed => dialogs::session_actions_unavailable(machine),
+            _ => Some("セッションを開いているときに使えます。".into()),
+        }
     }
 
     fn panel_machine_connected(&self) -> bool {
@@ -674,6 +873,30 @@ impl Live {
         }
     }
 
+    /// Tells gasho-hub which conversation is open, when it was not told that yet: it sends the appends of that one only.
+    fn sync_watch(&mut self) {
+        let shown = self
+            .detail
+            .as_ref()
+            .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        if let Some(message) = self.watching.tell(shown)
+            && self.send(&message).is_err()
+        {
+            self.watching.forget();
+        }
+    }
+
+    /// Keeps the open session's transcript for a minute, as the session is left.
+    fn hide_detail(&mut self) -> bool {
+        match self.detail.take() {
+            Some(detail) => {
+                self.hidden.hide(detail.transcript, Instant::now());
+                true
+            }
+            None => false,
+        }
+    }
+
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
@@ -684,13 +907,15 @@ impl Live {
     /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
     /// the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
-        let Some((machine, _)) = self.open_session() else {
+        let Some((machine, session)) = self.open_session() else {
             return;
         };
+        // The skills and the plan usage are Claude Code's: a session of another agent shows neither.
+        let agent = session.agent();
         let (id, skills, usage) = (
             machine.id.clone(),
-            machine.connected && machine.can_list_skills,
-            machine.connected && machine.can_read_usage,
+            machine.connected && machine.can_list_skills && machine.can_do(agent, "skills"),
+            machine.connected && machine.can_read_usage && agent == CLAUDE,
         );
         if usage {
             self.send(&ClientToHub::UsageGet {
@@ -915,7 +1140,12 @@ pub struct Root {
     show_server: bool,
     /// The session each worktree had open last, by its key.
     last_opened: HashMap<String, String>,
+    /// The key of the worktree whose page or session was open last: opened again when the app starts.
+    selected: Option<String>,
+    /// Connected and waiting for the first snapshot, to open [`Self::selected`] again with it.
+    restoring: bool,
     message: Option<SharedString>,
+    notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
@@ -933,12 +1163,22 @@ pub struct Root {
     dismissed: Option<(Popover, Instant)>,
     /// The "/" query the list's row was picked in: another one starts from the first row.
     slash_query: Option<String>,
+    /// The ":" and name typed before the cursor of the message box, found as its text changed (see `sync_emoji`).
+    emoji_typed: Option<emoji::Query>,
+    /// The message box's text, and whether the IME was converting in it, when the ":" list last looked.
+    emoji_seen: (String, bool),
     /// What was written (and attached) in the message box of each session (machine, session) left with it.
     drafts: HashMap<(String, String), Draft>,
     /// In-flight `session.input` requests keyed by `(machine, session_id)`, surviving tab switches.
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
+    /// Sent prompt history per session (machine, session), recalled with ↑/↓.
+    prompt_histories: HashMap<(String, String), PromptHistory>,
+    /// Outside-started sessions dismissed from the banner per worktree key.
+    outside_dismissed: OutsideDismissed,
+    /// Post-`session.end` banner notices per worktree key.
+    outside_notices: HashMap<String, SharedString>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
@@ -947,8 +1187,11 @@ pub struct Root {
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
+    plugins: plugins::Plugins,
     settings: settings::Settings,
     chat_text_size: u16,
+    notify: config::Notify,
+    window_active: bool,
 }
 
 impl Root {
@@ -960,7 +1203,11 @@ impl Root {
             .and_then(|c| c.chat_text_size)
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
-        let server = saved.map_or_else(|| DEFAULT_SERVER.into(), |c| c.server);
+        let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let (server, kept) = saved.map_or_else(
+            || (DEFAULT_SERVER.into(), config::Sidebar::default()),
+            |c| (c.server, c.sidebar),
+        );
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
@@ -982,6 +1229,10 @@ impl Root {
             })
             .detach();
         }
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.window_activation_changed(window.is_window_active(), cx);
+        })
+        .detach();
         window.focus(&inputs[CODE].read(cx).focus_handle(cx));
         let mut root = Self {
             agent: hub::agent(),
@@ -990,21 +1241,17 @@ impl Root {
             screen: Screen::Connecting,
             inputs,
             focus: cx.focus_handle(),
-            sidebar: SidebarState {
-                collapsed: false,
-                width: sidebar::WIDTH,
-                resizing: false,
-                filter_open: false,
-                repos: HashSet::new(),
-                folded: HashSet::new(),
-            },
+            sidebar: SidebarState::restore(&kept),
             palette: None,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
             show_server: false,
             last_opened: HashMap::new(),
+            selected: None,
+            restoring: false,
             message: None,
+            notice: None,
             task: None,
             next_request: 0,
             next_media: 0,
@@ -1014,9 +1261,14 @@ impl Root {
             popover: None,
             dismissed: None,
             slash_query: None,
+            emoji_typed: None,
+            emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
@@ -1024,11 +1276,23 @@ impl Root {
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
+            plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
             chat_text_size,
+            notify,
+            window_active: window.is_window_active(),
         };
+        root.restore_sidebar(kept);
         root.connect(cx);
         root
+    }
+
+    /// Takes back how the sidebar was left (`gpui.json`'s `sidebar`): its own state, and the sessions and the worktree
+    /// open last.
+    fn restore_sidebar(&mut self, kept: config::Sidebar) {
+        self.sidebar = SidebarState::restore(&kept);
+        self.last_opened = kept.last_opened.into_iter().collect();
+        self.selected = kept.selected;
     }
 
     fn value(&self, index: usize, cx: &App) -> String {
@@ -1184,12 +1448,17 @@ impl Root {
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
+                this.notice = None;
                 this.drafts.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
+                this.prompt_histories.clear();
+                this.outside_dismissed.clear();
+                this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
+                this.plugins_reset(cx);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1202,6 +1471,7 @@ impl Root {
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
+        self.plugins_reset(cx);
         self.settings = settings::Settings::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
@@ -1209,6 +1479,8 @@ impl Root {
             link: Link::Stopped,
             machines: Machines::default(),
             route: Route::Home,
+            #[cfg(feature = "just-chat")]
+            chat: just_chat::ChatPage::default(),
             ws: None,
             detail: None,
             worktree_history: History::default(),
@@ -1216,7 +1488,10 @@ impl Root {
             removing: None,
             tab_launch: None,
             dialog: None,
+            hidden: HiddenTranscripts::default(),
+            watching: Watching::default(),
         }));
+        self.restoring = true;
         self.open_ws(cx);
     }
 
@@ -1256,6 +1531,8 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let mut restore = false;
+        let mut sync_notification_reads = false;
         let open_key = live
             .detail
             .as_ref()
@@ -1266,6 +1543,17 @@ impl Root {
                 live.link = Link::Online;
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
+                // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
+                live.send(&ClientToHub::Features {
+                    features: FEATURES.to_vec(),
+                })
+                .ok();
+                // As gasho-web: connecting again with the plugins screen open reads a catalog older than 10 minutes.
+                if live.route == Route::Plugins {
+                    live.send(&ClientToHub::PluginCatalogGet { refresh: false }).ok();
+                }
+                live.watching.forget();
+                live.sync_watch();
                 self.clear_inflight_inputs();
             }
             ws::Event::Reconnecting { error } => {
@@ -1275,7 +1563,10 @@ impl Root {
                 self.clear_inflight_inputs();
                 self.panel_connection_lost(cx);
                 self.devices.connection_lost();
+                self.plugins.connection_lost();
                 self.settings.connection_lost();
+                #[cfg(feature = "just-chat")]
+                self.chat_disconnected(cx);
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -1286,14 +1577,36 @@ impl Root {
                     return;
                 }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
+                #[cfg(feature = "just-chat")]
+                let chat_answer = live.chat.hub_message(&message, snapshot);
+                restore = snapshot && std::mem::take(&mut self.restoring);
                 let machines_changed = matches!(
                     message,
                     HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
                 );
+                sync_notification_reads = machines_changed
+                    || matches!(
+                        message,
+                        HubToClient::MachineSessions { .. } | HubToClient::Notification { .. }
+                    );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
                 let device_count = live.machines.list.len();
+                // A notification gasho-hub sends again is not news.
+                if let HubToClient::Notification { notification } = &message
+                    && !live.machines.notifications.iter().any(|n| n.id == notification.id)
+                    && live.machines.notification_is_listed(notification)
+                {
+                    let viewing = live.route.session_key()
+                        == Some((notification.machine.as_str(), notification.session_id.as_str()));
+                    if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
+                        notify::show(notification.title.clone());
+                    }
+                }
                 live.machines.apply(&message);
+                for machine in live.machines.take_stale() {
+                    live.send(&ClientToHub::MachineGet { machine }).ok();
+                }
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
@@ -1302,7 +1615,8 @@ impl Root {
                 }
                 let answered = match &message {
                     HubToClient::CommandResult { request_id, result, .. }
-                    | HubToClient::ServerResult { request_id, result } => Some((request_id.clone(), result.clone())),
+                    | HubToClient::ServerResult { request_id, result }
+                    | HubToClient::PluginResult { request_id, result } => Some((request_id.clone(), result.clone())),
                     _ => None,
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
@@ -1341,11 +1655,13 @@ impl Root {
                 let resent = live.resent_images(&message);
                 let transcript_changed = live.message_for_detail(message);
                 live.follow_open_session();
+                live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
                     self.sending_inputs.remove(&key);
+                    self.prompt_histories.remove(&key);
                 }
                 if transcript_changed {
                     self.settle_open_pending();
@@ -1395,9 +1711,17 @@ impl Root {
                     self.dialog_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
-                    self.settings.result(&request_id, &result);
+                    self.plugins_result(&request_id, &result, cx);
+                    self.settings_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
+                    #[cfg(feature = "just-chat")]
+                    self.chat_command_result(&request_id, &result, cx);
                 }
+                #[cfg(feature = "just-chat")]
+                if let Some((id, result)) = chat_answer {
+                    self.chat_plugin_result(&id, result, cx);
+                }
+                self.update_all_step(cx);
                 if reload_devices {
                     self.devices_reload(cx);
                 }
@@ -1409,14 +1733,24 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.settings.connection_lost();
                 self.palette = None;
+                self.notice = None;
                 self.drafts.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
+                self.prompt_histories.clear();
+                self.outside_dismissed.clear();
+                self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
+                self.plugins_reset(cx);
                 self.screen = Screen::Pair;
             }
+        }
+        #[cfg(feature = "just-chat")]
+        self.chat_sync(cx);
+        if restore {
+            self.restore_selected(cx);
         }
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
@@ -1439,6 +1773,9 @@ impl Root {
             live.route = Route::Home;
             self.close_panel(cx);
         }
+        if sync_notification_reads && !restore {
+            self.mark_open_session_read(cx);
+        }
         cx.notify();
     }
 
@@ -1456,6 +1793,17 @@ impl Root {
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
+                #[cfg(feature = "just-chat")]
+                if live.route == Route::JustChat {
+                    let input = live.chat.conversation_visible(live)
+                        && live.detail.as_ref().is_some_and(|d| d.viewer.is_none());
+                    return match (live.chat.editing, input) {
+                        (true, true) => &[RENAME, INPUT],
+                        (true, false) => &[RENAME],
+                        (false, true) => &[INPUT],
+                        (false, false) => &[],
+                    };
+                }
                 match &live.detail {
                     Some(detail) if detail.viewer.is_some() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
@@ -1472,7 +1820,7 @@ impl Root {
         }
     }
 
-    /// The fields of the open session's permission forms, which Tab does not reach.
+    /// The text fields of the open session's permission forms, including plan feedback.
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let detail = match &self.screen {
             Screen::Connected(live) if self.palette.is_none() && !self.modal_open() => {
@@ -1485,6 +1833,71 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
+    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = (&QuestionFocus, Option<&ScrollHandle>)> {
+        let session = match &self.screen {
+            Screen::Connected(live)
+                if self.palette.is_none() && !self.modal_open() && matches!(live.route, Route::Session { .. }) =>
+            {
+                live.detail
+                    .as_ref()
+                    .filter(|d| d.viewer.is_none())
+                    .zip(live.open_session().map(|(_, session)| session))
+            }
+            _ => None,
+        };
+        session.into_iter().flat_map(|(detail, session)| {
+            session
+                .permission_requests
+                .iter()
+                .filter_map(|request| {
+                    let form = detail.forms.iter().find(|form| form.permission_id == request.id)?;
+                    let controls = form.question.as_ref()?;
+                    let ready = form.question_ready(detail, cx);
+                    let fields = controls.options.iter().zip(&controls.text).flat_map(|(options, text)| {
+                        options
+                            .iter()
+                            .chain([text])
+                            .map(|focus| (focus, Some(&controls.scroll)))
+                    });
+                    Some(fields.chain(ready.then_some((&controls.answer, None))))
+                })
+                .flatten()
+        })
+    }
+
+    fn tab_questions(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+        let mut questions = self.question_focus_order(cx).peekable();
+        if questions.peek().is_none() {
+            return false;
+        }
+        let visible = self.visible_fields(cx);
+        let fields = visible.iter().map(|&i| (self.focus(i, cx), None));
+        let at_prompt = visible.iter().position(|&i| i == INPUT).unwrap_or(visible.len());
+        let targets: Vec<_> = fields
+            .clone()
+            .take(at_prompt)
+            .chain(questions.map(|(focus, scroll)| (focus.handle.clone(), Some((focus, scroll)))))
+            .chain(fields.skip(at_prompt))
+            .collect();
+        let at = targets.iter().position(|(handle, _)| handle.is_focused(window));
+        let next = match (at, back) {
+            (Some(at), false) => (at + 1) % targets.len(),
+            (Some(at), true) => (at + targets.len() - 1) % targets.len(),
+            (None, true) if self.focus.is_focused(window) => targets.len() - 1,
+            (None, false) if self.focus.is_focused(window) => 0,
+            _ => return false,
+        };
+        let (handle, question) = &targets[next];
+        if let Some((focus, scroll)) = question
+            && let Some(detail) = self.detail_ref()
+        {
+            focus.focus(*scroll, &detail.permission_scroll, window);
+        } else {
+            window.focus(handle);
+        }
+        true
+    }
+
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         let visible = self.visible_fields(cx);
         let Some(at) = visible.iter().position(|&i| i == index) else {
@@ -1492,10 +1905,18 @@ impl Root {
         };
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
+            InputEvent::Nav(nav) if self.emoji_matches().is_some() => self.emoji_nav(*nav, cx),
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
+            InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
+            InputEvent::History(_) => {}
+            InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
+                if self.tab_questions(*back, window, cx) {
+                    return;
+                }
                 let next = if *back {
                     (at + visible.len() - 1) % visible.len()
                 } else {
@@ -1522,6 +1943,8 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                #[cfg(feature = "just-chat")]
+                RENAME if self.chat_open() => self.chat_save_name(cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -1562,10 +1985,24 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        self.show_session(
+            machine,
+            session_id,
+            Route::Session {
+                machine: machine.to_owned(),
+                session_id: session_id.to_owned(),
+            },
+            cx,
+        );
+    }
+
+    fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        let ordinary = matches!(route, Route::Session { .. });
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
+            self.devices.leave();
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -1574,26 +2011,33 @@ impl Root {
         };
         if same {
             live.launcher = None;
-            live.route = Route::Session {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-            };
+            live.route = route;
             self.reload(cx);
+            self.mark_open_session_read(cx);
             cx.notify();
             return;
         }
         let awaiting = live.machines.session(machine, session_id).is_none();
-        if let Some((_, session)) = live.machines.session(machine, session_id) {
+        let mut remembered = false;
+        if ordinary && let Some((_, session)) = live.machines.session(machine, session_id) {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-            self.last_opened
+            let before = self
+                .last_opened
                 .insert(worktree::key(machine, path), session_id.to_owned());
+            remembered = before.as_deref() != Some(session_id);
         }
-        live.route = Route::Session {
-            machine: machine.to_owned(),
-            session_id: session_id.to_owned(),
-        };
+        live.route = route;
         live.launcher = None;
-        live.detail = Some(Detail::new(machine, session_id, awaiting));
+        let hid = live.hide_detail();
+        let mut opened = Detail::new(machine, session_id, awaiting);
+        if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
+            opened.transcript = kept;
+        }
+        live.detail = Some(opened);
+        live.sync_watch();
+        if hid {
+            Self::forget_hidden_later(cx);
+        }
         if !awaiting {
             live.load(Loading::Last);
             live.read_extras(USAGE_MAX_AGE_MS);
@@ -1609,8 +2053,14 @@ impl Root {
             detail.attachment_thumbs = draft_thumbs;
         }
         self.set_value(INPUT, &draft_text, cx);
-        self.set_value(RENAME, "", cx);
+        if ordinary {
+            self.set_value(RENAME, "", cx);
+        }
         self.sync_forms(cx);
+        if ordinary && (self.select_open() || remembered) {
+            self.keep_sidebar();
+        }
+        self.mark_open_session_read(cx);
         cx.notify();
     }
 
@@ -1802,6 +2252,9 @@ impl Root {
         if !session.managed || !machine.connected {
             return;
         }
+        if session.profile == Some(gasho_gpui::state::SessionProfile::Chat) && transcript_group::is_shell_input(&text) {
+            return;
+        }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
             if let Some(detail) = &mut live.detail {
                 detail.notice = None;
@@ -1872,6 +2325,7 @@ impl Root {
             while_working: false,
             sent_at: None,
         });
+        let browse_gen = self.prompt_histories.get(&key).map_or(0, PromptHistory::browse_gen);
         self.sending_inputs.insert(
             key,
             Sending {
@@ -1879,6 +2333,7 @@ impl Root {
                 text,
                 attachment_ids,
                 picks: sent_picks,
+                browse_gen,
             },
         );
         cx.notify();
@@ -1964,6 +2419,14 @@ impl Root {
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
+            if !sending.text.is_empty() {
+                let history = self.prompt_histories.entry(key.clone()).or_default();
+                if history.browse_gen() == sending.browse_gen {
+                    history.on_edit();
+                }
+                history.push(&sending.text);
+            }
+            let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
             if let Some(list) = self.pending_inputs.get_mut(&key)
                 && let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id)
@@ -1990,7 +2453,7 @@ impl Root {
                         detail.picks = Picks::default();
                     }
                 }
-                if !sending.text.is_empty() && !self.inputs[INPUT].read(cx).is_composing() {
+                if !sending.text.is_empty() && !browsing_history && !self.inputs[INPUT].read(cx).is_composing() {
                     self.inputs[INPUT].update(cx, |input, cx| {
                         if input.text().trim() == sending.text {
                             input.set_text("", cx);
@@ -2003,7 +2466,7 @@ impl Root {
                 for id in &sending.attachment_ids {
                     draft.thumbs.remove(id);
                 }
-                if !sending.text.is_empty() && draft.text.trim() == sending.text {
+                if !sending.text.is_empty() && !browsing_history && draft.text.trim() == sending.text {
                     draft.text.clear();
                 }
                 if draft.text.trim().is_empty() && draft.attachments.is_empty() {
@@ -2026,6 +2489,22 @@ impl Root {
                 self.message = Some(failed("送信できませんでした", result));
             }
         }
+    }
+
+    /// Forgets the transcripts kept for a session no longer open once [`KEEP_HIDDEN`] has passed.
+    fn forget_hidden_later(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(KEEP_HIDDEN + Duration::from_millis(50))
+                .await;
+            this.update(cx, |this, _| {
+                if let Screen::Connected(live) = &mut this.screen {
+                    live.hidden.expire(Instant::now());
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -2090,6 +2569,15 @@ impl Root {
         }
     }
 
+    /// Whether the message box holds a shell command ("!") that the open session's agent runs.
+    fn shell_input_open(&self, cx: &gpui::App) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        live.open_session().is_some_and(|(m, s)| s.allows_shell(m))
+            && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
+    }
+
     /// Whether the currently open session accepts file attachments.
     fn can_attach_open(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
@@ -2117,7 +2605,7 @@ impl Root {
         else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2193,7 +2681,7 @@ impl Root {
         }) else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2243,7 +2731,7 @@ impl Root {
         }) else {
             return;
         };
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         if shell {
             if let Some(detail) = self.detail_mut() {
                 detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
@@ -2338,7 +2826,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let can_attach = self.can_attach_open();
-        let shell = transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = self.shell_input_open(cx);
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -2507,6 +2995,14 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
+        if !live.open_session().is_some_and(|(_, session)| {
+            session
+                .permission_requests
+                .iter()
+                .any(|request| request.id == permission_id && request.unanswerable_reason().is_none())
+        }) {
+            return;
+        }
         if detail.answering.iter().any(|(p, _)| p == permission_id) {
             return;
         }
@@ -2561,6 +3057,9 @@ impl Render for Root {
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
+            && !self
+                .question_focus_order(cx)
+                .any(|(focus, _)| focus.handle.is_focused(window))
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
@@ -2617,22 +3116,33 @@ impl Render for Root {
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
-        let (entries, rows) = self.sidebar_list(live);
+        let all = worktree::worktrees(&live.machines.list);
+        let repos = worktree::repo_choices(&all);
+        let entries = self.sidebar_entries(all);
         let open = open_worktree_key(live, &entries);
-        let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
+        let open = open.as_deref();
+        let (rows, groups) = self.sidebar_rows(live, &entries, open);
         let main_width = self.main_width(window);
         let main = match (&live.route, &live.detail) {
             (Route::Session { .. }, Some(detail)) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let sending = self.sending_inputs.contains_key(&key);
+                let outside_banner = live.open_session().and_then(|(m, s)| {
+                    let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
+                    self.outside_banner_for(live, &m.id, folder)
+                });
                 let view = detail::View {
                     header_open: self.header_open,
                     popover: self.popover,
                     slash: self.slash_matches(cx),
+                    emoji: self
+                        .emoji_matches()
+                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len())),
                     chat_text_size: self.chat_text_size,
                     pending,
                     sending,
+                    outside_banner,
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
@@ -2641,10 +3151,16 @@ impl Render for Root {
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
                 let entry = all.iter().find(|e| e.key == key);
-                pages::render_worktree(live, entry, self.popover, cx).into_any_element()
+                let outside_banner = self.outside_banner_for(live, machine, path);
+                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
-            (Route::Settings, _) => settings::render(live, self.chat_text_size, &self.settings, cx).into_any_element(),
+            (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
+            #[cfg(feature = "just-chat")]
+            (Route::JustChat, _) => just_chat::render(self, live, main_width, cx),
+            (Route::Settings, _) => {
+                settings::render(live, self.chat_text_size, &self.notify, &self.settings, cx).into_any_element()
+            }
             (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
         };
         let dock = self.docked_panel(main_width, cx);
@@ -2655,6 +3171,7 @@ impl Render for Root {
             .flex()
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
+            .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
             .child(
                 div()
                     .relative()
@@ -2666,6 +3183,7 @@ impl Render for Root {
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
+            let (entries, rows) = self.sidebar_list(live);
             let items = self.palette_entries(live, &entries, &rows);
             let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
             let active = active.min(found.len().saturating_sub(1));
@@ -2682,7 +3200,8 @@ impl Render for Root {
         let list = sidebar::List {
             entries: &entries,
             rows: &rows,
-            open: open.as_deref(),
+            groups: &groups,
+            open,
             repos: &repos,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
@@ -2708,20 +3227,46 @@ impl Render for Root {
 
 /// The key of the worktree whose page or session is open, when the sidebar lists it.
 fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
+    route_worktree_key(live)
+        .flatten()
+        .filter(|key| entries.iter().any(|e| e.key == *key))
+}
+
+/// The key of the worktree whose page or session the route opens: `Some(None)` for a screen of no worktree, `None`
+/// for a session not known yet.
+fn route_worktree_key(live: &Live) -> Option<Option<String>> {
     match &live.route {
-        Route::Worktree { machine, path } => Some(worktree::key(machine, path)),
+        Route::Worktree { machine, path } => Some(Some(worktree::key(machine, path))),
         Route::Session { machine, session_id } => {
             let (_, session) = live.machines.session(machine, session_id)?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-            Some(worktree::key(machine, path))
+            Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Settings => None,
+        Route::Home | Route::Devices | Route::Plugins | Route::Settings => Some(None),
+        #[cfg(feature = "just-chat")]
+        Route::JustChat => Some(None),
     }
-    .filter(|key| entries.iter().any(|e| e.key == *key))
 }
 
 /// The notifications of the home screen.
 impl Root {
+    fn window_activation_changed(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.window_active = active;
+        self.mark_open_session_read(cx);
+    }
+
+    fn mark_open_session_read(&mut self, cx: &mut Context<Self>) {
+        if self.window_active
+            && let Screen::Connected(live) = &self.screen
+            && matches!(live.link, Link::Online)
+        {
+            let ids = live.unread_for_open_session();
+            if !ids.is_empty() {
+                self.mark_read(ids, cx);
+            }
+        }
+    }
+
     /// Marks notifications read, on every client: gasho-hub tells them all.
     fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
@@ -2741,12 +3286,117 @@ impl Root {
 
 /// The sidebar, the shortcuts and the command palette.
 impl Root {
-    /// The worktrees of the sidebar, narrowed to the repositories picked, and their rows as they show.
+    /// The ungrouped rows used by the command palette and by reordering.
     fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
-        let entries = worktree::narrow(worktree::worktrees(&live.machines.list), &self.sidebar.repos);
+        let entries = worktree::narrow(self.arranged(live), &self.sidebar.repos);
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    fn sidebar_entries(&self, entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+        let entries = if self.sidebar.grouping == Grouping::Flat {
+            worktree::arrange(entries, &self.sidebar.order)
+        } else {
+            entries
+        };
+        worktree::narrow(entries, &self.sidebar.repos)
+    }
+
+    fn sidebar_rows(&self, live: &Live, entries: &[WorktreeEntry], open: Option<&str>) -> (Vec<Row>, Vec<Group>) {
+        let grouping = self.sidebar.grouping;
+        if grouping == Grouping::Flat {
+            return (worktree::rows(entries, &self.sidebar.folded, open), Vec::new());
+        }
+        let groups = grouping::groups(
+            grouping,
+            entries,
+            live.machines.list.len() > 1,
+            self.sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
+            &self.sidebar.folded,
+            open,
+        );
+        (Vec::new(), groups)
+    }
+
+    /// The worktrees of all working servers, in the order dragged into where there is one.
+    fn arranged(&self, live: &Live) -> Vec<WorktreeEntry> {
+        worktree::arrange(worktree::worktrees(&live.machines.list), &self.sidebar.order)
+    }
+
+    /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
+    fn move_worktree_to(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        if self.sidebar.grouping != Grouping::Flat {
+            return;
+        }
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let all = self.arranged(live);
+        let shown = worktree::narrow(all.clone(), &self.sidebar.repos);
+        let all: Vec<String> = all.into_iter().map(|e| e.key).collect();
+        let Some(order) = worktree::move_among(&all, &worktree::siblings(&shown, from), from, to) else {
+            return;
+        };
+        self.sidebar.order = worktree::remember_order(order, &self.sidebar.order);
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    /// Moves the open worktree one place up (-1) or down (1) among its siblings, as the sidebar shows them.
+    fn shift_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.sidebar.grouping != Grouping::Flat {
+            return;
+        }
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (entries, _) = self.sidebar_list(live);
+        let Some(open) = open_worktree_key(live, &entries) else {
+            return;
+        };
+        let siblings = worktree::siblings(&entries, &open);
+        let at = siblings.iter().position(|k| *k == open);
+        if let Some(to) = at
+            .and_then(|at| at.checked_add_signed(step))
+            .and_then(|i| siblings.get(i))
+        {
+            self.move_worktree_to(&open, &to.clone(), cx);
+        }
+    }
+
+    /// Keeps how the sidebar was left, so that the app opens it the same next time.
+    fn keep_sidebar(&mut self) {
+        let sorted = |set: &HashSet<String>| {
+            let mut keys: Vec<String> = set.iter().cloned().collect();
+            keys.sort();
+            keys
+        };
+        let sidebar = config::Sidebar {
+            collapsed: self.sidebar.collapsed,
+            width: (self.sidebar.width != sidebar::WIDTH).then_some(self.sidebar.width.round() as u16),
+            repos: sorted(&self.sidebar.repos),
+            order: self.sidebar.order.clone(),
+            folded: sorted(&self.sidebar.folded),
+            grouping: self.sidebar.grouping,
+            folded_groups: self.sidebar.folded_groups.clone(),
+            last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            selected: self.selected.clone(),
+        };
+        let save = || -> Result<(), String> {
+            let path = self.path.as_ref().map_err(Clone::clone)?;
+            let mut saved = config::load(path)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            if saved.sidebar == sidebar {
+                return Ok(());
+            }
+            saved.sidebar = sidebar;
+            config::save(path, &saved).map_err(|e| e.to_string())
+        };
+        if let Err(e) = save() {
+            self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+        }
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -2761,17 +3411,70 @@ impl Root {
             return;
         };
         live.launcher = None;
-        live.detail = None;
+        let hid = live.hide_detail();
+        live.sync_watch();
+        if hid {
+            Self::forget_hidden_later(cx);
+        }
+        if route != Route::Devices {
+            self.devices.leave();
+        }
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
         if live.route != route {
+            #[cfg(feature = "just-chat")]
+            if route == Route::JustChat {
+                live.chat.enter();
+            }
             live.worktree_history = History::default();
             live.route = route;
             self.popover = None;
             self.dismissed = None;
         }
-        if matches!(live.route, Route::Devices) {
+        let (devices, plugins) = (live.route == Route::Devices, live.route == Route::Plugins);
+        if devices {
             self.devices_reload(cx);
         }
+        if plugins {
+            self.request_catalog(false, cx);
+        }
+        if self.select_open() {
+            self.keep_sidebar();
+        }
+        #[cfg(feature = "just-chat")]
+        self.chat_sync(cx);
         cx.notify();
+    }
+
+    /// Takes the worktree the route opens as the one to open again when the app starts. Returns whether it changed.
+    fn select_open(&mut self) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        // A session not known yet leaves the one before: its worktree is not known either.
+        let Some(key) = route_worktree_key(live) else {
+            return false;
+        };
+        let changed = self.selected != key;
+        self.selected = key;
+        changed
+    }
+
+    /// Opens again the worktree open when the app was left, with the session it had open: the home stays when it is
+    /// gone, its working server is not connected, or something else was opened meanwhile.
+    fn restore_selected(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if live.route != Route::Home || live.launcher.is_some() {
+            return;
+        }
+        let entries = worktree::worktrees(&live.machines.list);
+        let Some(key) = worktree::to_restore(&entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+            return;
+        };
+        self.open_worktree(&key, cx);
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -2802,9 +3505,15 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (entries, rows) = self.sidebar_list(live);
-        let keys: Vec<&str> = rows.iter().map(|r| entries[r.index].key.as_str()).collect();
-        let at = open_worktree_key(live, &entries).and_then(|o| keys.iter().position(|k| *k == o));
+        let entries = self.sidebar_entries(worktree::worktrees(&live.machines.list));
+        let open = open_worktree_key(live, &entries);
+        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
+        let keys: Vec<&str> = rows
+            .iter()
+            .chain(groups.iter().flat_map(|group| &group.rows))
+            .map(|r| entries[r.index].key.as_str())
+            .collect();
+        let at = open.and_then(|o| keys.iter().position(|k| *k == o));
         let next = match at {
             Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
             None if step > 0 => keys.first(),
@@ -2818,11 +3527,34 @@ impl Root {
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.collapsed = !self.sidebar.collapsed;
         self.sidebar.filter_open = false;
+        self.keep_sidebar();
         cx.notify();
     }
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = !self.sidebar.filter_open;
+        cx.notify();
+    }
+
+    fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
+        self.sidebar.grouping = grouping;
+        self.sidebar.filter_open = false;
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    fn toggle_fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let grouping = self.sidebar.grouping;
+        let folded = self.sidebar.folded_groups.entry(grouping).or_default();
+        if let Some(i) = folded.iter().position(|key| key == id) {
+            folded.remove(i);
+            if folded.is_empty() {
+                self.sidebar.folded_groups.remove(&grouping);
+            }
+        } else {
+            folded.push(id.to_owned());
+        }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -2836,6 +3568,7 @@ impl Root {
                 }
             }
         }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -2843,6 +3576,7 @@ impl Root {
         if !self.sidebar.folded.remove(key) {
             self.sidebar.folded.insert(key.to_owned());
         }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -2851,6 +3585,7 @@ impl Root {
         if clicks >= 2 {
             self.sidebar.width = sidebar::WIDTH;
             self.sidebar.resizing = false;
+            self.keep_sidebar();
         } else {
             self.sidebar.resizing = true;
         }
@@ -2875,6 +3610,7 @@ impl Root {
 
     fn stop_resize(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.sidebar.resizing) {
+            self.keep_sidebar();
             cx.notify();
         }
     }
@@ -2924,6 +3660,12 @@ impl Root {
                     .into_iter()
                     .flatten(),
             )
+            .chain(
+                (unobscured && self.plugins_open())
+                    .then(|| self.plugins.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2946,9 +3688,11 @@ impl Root {
         let m = keystroke.modifiers;
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
+        let worktree = worktree_key(keystroke);
         let viewing =
             self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewer.is_some());
         match keystroke.key.as_str() {
+            "tab" if self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "escape" if self.modal_open() => self.close_modal(cx),
@@ -2957,9 +3701,21 @@ impl Root {
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
+            #[cfg(feature = "just-chat")]
+            "escape" if self.chat_cancel_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
-            "up" | "down" if m.secondary() && m.alt => self.move_worktree(if up { -1 } else { 1 }, cx),
+            "w" if remove_session_key(keystroke)
+                && !self.modal_open()
+                && self.detail_ref().is_none_or(|d| d.viewer.is_none()) =>
+            {
+                self.ask_remove_open(cx)
+            }
+            "up" | "down" if worktree.is_some() => match worktree {
+                Some(WorktreeKey::Shift(step)) => self.shift_worktree(step, cx),
+                Some(WorktreeKey::Move(step)) => self.move_worktree(step, cx),
+                None => {}
+            },
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
@@ -3033,8 +3789,8 @@ impl Root {
         }
     }
 
-    /// What the rows the palette shows now do, in their order.
-    fn palette_rows(&self, cx: &App) -> Vec<Command> {
+    /// The commands and whether they can run, in the palette's current order.
+    fn palette_rows(&self, cx: &App) -> Vec<(Command, bool)> {
         let Screen::Connected(live) = &self.screen else {
             return vec![];
         };
@@ -3042,7 +3798,10 @@ impl Root {
         let items = self.palette_entries(live, &entries, &rows);
         let query = self.inputs[PALETTE].read(cx).text();
         let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), query);
-        found.into_iter().map(|i| items[i].command.clone()).collect()
+        found
+            .into_iter()
+            .map(|i| (items[i].command.clone(), items[i].unavailable.is_none()))
+            .collect()
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -3061,12 +3820,16 @@ impl Root {
         if rows.is_empty() {
             return;
         }
-        let command = rows.swap_remove(row.min(rows.len() - 1));
+        let (command, available) = rows.swap_remove(row.min(rows.len() - 1));
+        if !available {
+            return;
+        }
         self.palette = None;
         match command {
             Command::Sidebar => self.toggle_sidebar(cx),
             Command::Next => self.move_worktree(1, cx),
             Command::Previous => self.move_worktree(-1, cx),
+            Command::RemoveSession => self.ask_remove_open(cx),
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
@@ -3090,12 +3853,13 @@ impl Root {
                 icon,
                 dot: None,
                 keys: None,
+                unavailable: None,
             };
-        let move_keys = |arrow: &str| {
+        let alt_keys = |key: &str| {
             SharedString::from(if cfg!(target_os = "macos") {
-                format!("⌥⌘{arrow}")
+                format!("⌥⌘{key}")
             } else {
-                format!("Ctrl+Alt+{arrow}")
+                format!("Ctrl+Alt+{key}")
             })
         };
         let sidebar = if self.sidebar.collapsed {
@@ -3110,7 +3874,7 @@ impl Root {
                 ..entry("操作", sidebar, String::new(), "panel-left", Command::Sidebar)
             },
             PaletteEntry {
-                keys: Some(move_keys("↓")),
+                keys: Some(alt_keys("↓")),
                 ..entry(
                     "操作",
                     "1 つ下の worktree へ移る",
@@ -3120,13 +3884,24 @@ impl Root {
                 )
             },
             PaletteEntry {
-                keys: Some(move_keys("↑")),
+                keys: Some(alt_keys("↑")),
                 ..entry(
                     "操作",
                     "1 つ上の worktree へ移る",
                     String::new(),
                     "arrow-up",
                     Command::Previous,
+                )
+            },
+            PaletteEntry {
+                keys: Some(alt_keys("W")),
+                unavailable: live.remove_unavailable(),
+                ..entry(
+                    "操作",
+                    "開いているセッションを削除…",
+                    String::new(),
+                    "trash-2",
+                    Command::RemoveSession,
                 )
             },
             entry("操作", "新しいセッション…", String::new(), "plus", Command::Launch),
@@ -3155,12 +3930,30 @@ impl Root {
             ),
             entry(
                 "ページ",
+                "プラグイン",
+                String::new(),
+                "puzzle",
+                Command::Go(Route::Plugins),
+            ),
+            entry(
+                "ページ",
                 "設定",
                 String::new(),
                 "settings",
                 Command::Go(Route::Settings),
             ),
         ];
+        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
+            plugin.installed(&live.machines.plugins).map(|_| {
+                entry(
+                    "ページ",
+                    plugin.title(),
+                    String::new(),
+                    "puzzle",
+                    Command::Go(plugin.route()),
+                )
+            })
+        }));
         for row in rows {
             let w = &entries[row.index];
             let description = [
@@ -3184,7 +3977,7 @@ impl Root {
             });
         }
         for machine in &live.machines.list {
-            for s in &machine.sessions {
+            for s in machine.sessions.iter().filter(|s| s.is_listed()) {
                 let description = [Some(s.cwd.clone()), several.then(|| machine.name.clone())]
                     .into_iter()
                     .flatten()
@@ -3246,8 +4039,13 @@ impl Root {
 
     /// Picks another machine in the open launcher.
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_some_and(|l| !l.busy() && l.machine != machine) {
-            self.open_launcher(machine, "", cx);
+        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let agent = launcher.agent;
+        self.open_launcher(machine, "", cx);
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.agent = agent;
         }
     }
 
@@ -3310,12 +4108,20 @@ impl Root {
     }
 
     fn launch(&mut self, cx: &mut Context<Self>) {
-        if self
-            .launcher_mut()
-            .is_none_or(|l| l.flow != LaunchFlow::Idle || l.busy())
-        {
+        let Screen::Connected(live) = &self.screen else {
             return;
-        }
+        };
+        let Some(launcher) = live
+            .launcher
+            .as_ref()
+            .filter(|l| l.flow == LaunchFlow::Idle && !l.busy())
+        else {
+            return;
+        };
+        let Some(machine) = launcher::selected_machine(live, launcher) else {
+            return;
+        };
+        let agent = Some(launcher.effective_agent(machine, live).to_owned());
         let Some(cwd) = self.launch_folder(cx) else {
             return;
         };
@@ -3328,6 +4134,7 @@ impl Root {
                     machine: launcher.machine.clone(),
                     cwd,
                     name,
+                    agent,
                 };
                 let message = made.message(request_id, false);
                 launch = Some(made);
@@ -3528,6 +4335,22 @@ impl Root {
         }
     }
 
+    fn ask_remove_open(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        self.palette = None;
+        if let Some(reason) = live.remove_unavailable() {
+            self.notice = Some(reason.into());
+            cx.notify();
+            return;
+        }
+        self.menu = None;
+        self.popover = None;
+        self.header_open = true;
+        self.ask_remove(cx);
+    }
+
     fn ask_remove(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.confirm_remove = true;
@@ -3581,7 +4404,12 @@ impl Root {
             Some((_, session)) => session
                 .permission_requests
                 .iter()
-                .filter(|r| r.questions.as_ref().is_some_and(|q| !q.is_empty()) || r.plan.is_some())
+                .filter(|r| {
+                    matches!(
+                        permission_card(r),
+                        PermissionCard::Questions(_) | PermissionCard::Plan(_)
+                    )
+                })
                 .cloned()
                 .collect(),
             None => vec![],
@@ -3596,16 +4424,49 @@ impl Root {
             if detail.forms.iter().any(|f| f.permission_id == request.id) {
                 continue;
             }
-            let form = match &request.questions {
-                Some(questions) if !questions.is_empty() => PermissionForm {
-                    permission_id: request.id.clone(),
-                    draft: QuestionDraft::new(questions),
-                    fields: questions
+            let form = match permission_card(&request) {
+                PermissionCard::Questions(questions) => {
+                    let fields: Vec<_> = questions
                         .iter()
-                        .map(|_| cx.new(|cx| TextInput::new(false, "", "その他（自分の言葉で答える）", cx)))
-                        .collect(),
-                },
-                _ => PermissionForm {
+                        .map(|_| {
+                            let field =
+                                cx.new(|cx| TextInput::new(true, "", "その他（自分の言葉で答える）", cx).question());
+                            let permission = request.id.clone();
+                            cx.subscribe(&field, move |this, _, event, cx| {
+                                if matches!(event, InputEvent::Submit) {
+                                    this.answer_questions(&permission, cx);
+                                }
+                            })
+                            .detach();
+                            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+                            field
+                        })
+                        .collect();
+                    let question = QuestionControls {
+                        options: questions
+                            .iter()
+                            .map(|q| {
+                                q.options
+                                    .iter()
+                                    .map(|_| QuestionFocus::new(cx.focus_handle()))
+                                    .collect()
+                            })
+                            .collect(),
+                        text: fields
+                            .iter()
+                            .map(|field| QuestionFocus::new(field.read(cx).focus_handle(cx)))
+                            .collect(),
+                        answer: QuestionFocus::new(cx.focus_handle()),
+                        scroll: ScrollHandle::new(),
+                    };
+                    PermissionForm {
+                        permission_id: request.id.clone(),
+                        draft: QuestionDraft::new(questions),
+                        fields,
+                        question: Some(question),
+                    }
+                }
+                PermissionCard::Plan(_) => PermissionForm {
                     permission_id: request.id.clone(),
                     draft: QuestionDraft::default(),
                     fields: vec![cx.new(|cx| {
@@ -3616,7 +4477,9 @@ impl Root {
                             cx,
                         )
                     })],
+                    question: None,
                 },
+                PermissionCard::Terminal(_) | PermissionCard::Permission => continue,
             };
             detail.forms.push(form);
         }
@@ -3648,6 +4511,42 @@ impl Root {
             form.draft.toggle(question, option);
         }
         cx.notify();
+    }
+
+    fn question_option_key(
+        &mut self,
+        permission_id: &str,
+        (question, option, multi): (usize, usize, bool),
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(detail) = self.detail_ref() else {
+            return;
+        };
+        let Some(form) = self.form(permission_id) else {
+            return;
+        };
+        let Some(controls) = &form.question else {
+            return;
+        };
+        let options = &controls.options[question];
+        let selected = match event.keystroke.key.as_str() {
+            "space" if !event.is_held => option,
+            "left" | "up" if !multi => (option + options.len() - 1) % options.len(),
+            "right" | "down" if !multi => (option + 1) % options.len(),
+            _ => return,
+        };
+        if selected != option {
+            options[selected].focus(Some(&controls.scroll), &detail.permission_scroll, window);
+        }
+        if multi || !form.draft.is_picked(question, selected) {
+            self.toggle_option(permission_id, question, selected, cx);
+        }
+        cx.stop_propagation();
     }
 
     fn answer_questions(&mut self, permission_id: &str, cx: &mut Context<Self>) {
@@ -3729,7 +4628,7 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort => {}
+                Popover::Model | Popover::Effort | Popover::SentPrompts => {}
             }
         }
         cx.notify();
@@ -3865,6 +4764,7 @@ impl Root {
             machine: machine.clone(),
             cwd: cwd.clone(),
             name: None,
+            agent: None,
         }
         .message(&request_id, false);
         match live.send(&message) {
@@ -4059,7 +4959,8 @@ impl Root {
         (!found.is_empty()).then_some(found)
     }
 
-    /// Keeps the "/" list's row on the first one when the query changes, and gives it the keys while it has rows.
+    /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
+    /// while it has rows.
     fn sync_slash(&mut self, cx: &mut Context<Self>) {
         let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
         if query != self.slash_query {
@@ -4069,8 +4970,102 @@ impl Root {
                 detail.slash_scroll.scroll_to_item(0);
             }
         }
-        let listing = self.slash_matches(cx).is_some_and(|m| !m.is_empty());
+        self.sync_emoji(cx);
+        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
         self.inputs[INPUT].update(cx, |input, _| input.set_intercept(listing));
+    }
+
+    /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
+    /// it, or Esc closed it.
+    fn emoji_matches(&self) -> Option<Vec<emoji::Match>> {
+        let detail = self.detail_ref()?;
+        let typed = self.emoji_typed.as_ref()?;
+        if detail.emoji_closed.as_ref() == Some(typed) {
+            return None;
+        }
+        let found = emoji::matches(&typed.name);
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
+    /// the text finds one: a cursor moved into a name, or back to one closed by Esc, would make the next Enter put an
+    /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
+    /// until it is written), and read again once it has.
+    fn sync_emoji(&mut self, cx: &mut Context<Self>) {
+        let input = self.inputs[INPUT].read(cx);
+        let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
+        let found = (!composing && at.is_empty())
+            .then(|| emoji::query(&text[..at.start]))
+            .flatten();
+        let changed = text != self.emoji_seen.0 || self.emoji_seen.1 && !composing;
+        let typed = match found {
+            Some(found) if self.emoji_typed.as_ref() == Some(&found) => Some(found),
+            found if changed => found,
+            _ => None,
+        };
+        if changed {
+            self.emoji_seen = (text.to_owned(), composing);
+        }
+        if typed != self.emoji_typed {
+            if let Some(detail) = self.detail_mut() {
+                detail.emoji_active = 0;
+                detail.emoji_scroll.scroll_to_item(0);
+                if typed.is_none() {
+                    detail.emoji_closed = None;
+                }
+            }
+            self.emoji_typed = typed;
+        }
+    }
+
+    fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
+        let Some(found) = self.emoji_matches() else {
+            return;
+        };
+        let typed = self.emoji_typed.clone();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let len = found.len();
+        match nav {
+            Nav::Up | Nav::Down => {
+                let step = if nav == Nav::Up { len - 1 } else { 1 };
+                detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
+                detail.emoji_scroll.scroll_to_item(detail.emoji_active);
+            }
+            Nav::Pick => {
+                let at = detail.emoji_active.min(len - 1);
+                self.pick_emoji(found[at].emoji, cx);
+                return;
+            }
+            Nav::Close => detail.emoji_closed = typed,
+        }
+        cx.notify();
+    }
+
+    /// Puts `emoji` in place of the ":" and name before the message box's cursor.
+    fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        let input = self.inputs[INPUT].read(cx);
+        let at = input.selected_range();
+        let Some((text, cursor)) = at
+            .is_empty()
+            .then(|| emoji::complete(input.text(), at.start, emoji))
+            .flatten()
+        else {
+            return;
+        };
+        self.history_edited();
+        self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+        cx.notify();
+    }
+
+    fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.emoji_active != row
+        {
+            detail.emoji_active = row;
+            cx.notify();
+        }
     }
 
     fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
@@ -4102,7 +5097,71 @@ impl Root {
     }
 
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
+        self.history_edited();
         self.set_value(INPUT, &slash::complete(skill), cx);
+        cx.notify();
+    }
+
+    fn history_edited(&mut self) {
+        if let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            && let Some(history) = self.prompt_histories.get_mut(&key)
+        {
+            history.on_edit();
+        }
+    }
+
+    fn recall_history(&mut self, nav: HistoryNav, cx: &mut Context<Self>) {
+        let Some(key) = self
+            .detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+        else {
+            return;
+        };
+        let current = self.inputs[INPUT].read(cx).text().to_owned();
+        let Some(history) = self.prompt_histories.get_mut(&key) else {
+            return;
+        };
+        let next = match nav {
+            HistoryNav::Up => history.recall_up(&current).map(|s| (s.to_owned(), 0usize)),
+            HistoryNav::Down => history.recall_down().map(|s| (s.to_owned(), s.len())),
+        };
+        if let Some((text, cursor)) = next {
+            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+            cx.notify();
+        }
+    }
+
+    fn outside_banner_for(&self, live: &Live, machine_id: &str, worktree_path: &str) -> Option<OutsideBanner> {
+        let worktree_key = worktree::key(machine_id, worktree_path);
+        let notice = self.outside_notices.get(&worktree_key).cloned();
+        let machine = live.machines.list.iter().find(|m| m.id == machine_id)?;
+        let outside_ids: Vec<String> = outside::outside_sessions(machine, worktree_path)
+            .into_iter()
+            .map(|s| s.session_id.clone())
+            .collect();
+        let visible = self.outside_dismissed.is_visible(&worktree_key, &outside_ids);
+        if !visible && notice.is_none() {
+            return None;
+        }
+        Some(OutsideBanner {
+            machine_id: machine_id.to_owned(),
+            worktree_path: worktree_path.to_owned(),
+            worktree_key,
+            outside_ids,
+            usable: machine.connected && machine.can_end,
+            notice,
+        })
+    }
+
+    fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        cx.notify();
+    }
+
+    fn clear_outside_notice(&mut self, worktree_key: &str, cx: &mut Context<Self>) {
+        self.outside_notices.remove(worktree_key);
         cx.notify();
     }
 
@@ -4168,4 +5227,1059 @@ fn default_download_dir() -> PathBuf {
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
+        let inputs = [
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+        ];
+        let connected = Connected {
+            server: "http://127.0.0.1:0".into(),
+            device: config::Device {
+                device_id: "dev".into(),
+                token: "tok".into(),
+                name: "test".into(),
+            },
+            me: hub::Me {
+                id: "dev".into(),
+                name: "test".into(),
+            },
+        };
+        let live = Live {
+            connected,
+            link: Link::Online,
+            machines: Machines::default(),
+            route: Route::Session {
+                machine: open_machine.into(),
+                session_id: open_session.into(),
+            },
+            #[cfg(feature = "just-chat")]
+            chat: just_chat::ChatPage::default(),
+            ws: None,
+            detail: Some(Detail::new(open_machine, open_session, false)),
+            worktree_history: History::default(),
+            launcher: None,
+            removing: None,
+            tab_launch: None,
+            dialog: None,
+            hidden: HiddenTranscripts::default(),
+            watching: Watching::default(),
+        };
+        Root {
+            agent: hub::agent(),
+            download_agent: hub::download_agent(),
+            path: Err("test".into()),
+            screen: Screen::Connected(Box::new(live)),
+            inputs,
+            focus: cx.focus_handle(),
+            sidebar: SidebarState {
+                collapsed: false,
+                width: sidebar::WIDTH,
+                resizing: false,
+                filter_open: false,
+                repos: HashSet::new(),
+                folded: HashSet::new(),
+                order: vec![],
+                grouping: Grouping::default(),
+                folded_groups: Default::default(),
+            },
+            palette: None,
+            palette_query: String::new(),
+            palette_scroll: ScrollHandle::new(),
+            palette_follow: false,
+            show_server: false,
+            last_opened: HashMap::new(),
+            selected: None,
+            restoring: false,
+            message: None,
+            notice: None,
+            task: None,
+            next_request: 0,
+            next_media: 0,
+            next_file_op: 0,
+            images: vec![],
+            header_open: true,
+            popover: None,
+            dismissed: None,
+            slash_query: None,
+            emoji_typed: None,
+            emoji_seen: (String::new(), false),
+            drafts: HashMap::new(),
+            sending_inputs: HashMap::new(),
+            pending_inputs: HashMap::new(),
+            prompt_histories: HashMap::new(),
+            outside_dismissed: OutsideDismissed::default(),
+            outside_notices: HashMap::new(),
+            menu: None,
+            panel: SidePanel::None,
+            panel_width: dock_panel::DEFAULT_WIDTH,
+            panel_drag: None,
+            graph: graph_panel::GraphPanel::default(),
+            files: files_panel::Files::default(),
+            devices: devices::Devices::new(cx),
+            plugins: plugins::Plugins::new(cx),
+            settings: settings::Settings::default(),
+            chat_text_size: config::CHAT_TEXT_DEFAULT,
+            notify: config::Notify::default(),
+            window_active: false,
+        }
+    }
+
+    #[test]
+    fn only_the_answerable_question_opens_a_form_and_sends_a_reply() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                sent_tx.send(wire).unwrap();
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let question =
+                    json!({"question": "どの方式にしますか？", "options": [{"label": "A 案"}, {"label": "B 案"}]});
+                let machine: MachineInfo = serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true,
+                    "sessions": [{
+                        "sessionId": "s1", "cwd": "/repo", "status": "waiting", "permissionRequests": [
+                            {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [question],
+                             "unanswerable": "expired", "answerAsMessage": true},
+                            {"id": "p2", "toolName": "AskUserQuestion", "input": "", "unanswerable": "undelivered",
+                             "summary": "どの方式にしますか？"},
+                            {"id": "p3", "toolName": "AskUserQuestion", "input": "{}", "questions": [question]}
+                        ]
+                    }]
+                }))
+                .unwrap();
+                let requests = &machine.sessions[0].permission_requests;
+                assert!(matches!(
+                    permission_card(&requests[0]),
+                    PermissionCard::Terminal("expired")
+                ));
+                assert!(matches!(
+                    permission_card(&requests[1]),
+                    PermissionCard::Terminal("undelivered")
+                ));
+                assert!(matches!(permission_card(&requests[2]), PermissionCard::Questions(_)));
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.list = vec![machine];
+                root.sync_forms(cx);
+
+                assert!(root.form("p1").is_none());
+                assert!(root.form("p2").is_none());
+                let controls = root.form("p3").unwrap().question.as_ref().unwrap();
+                let focus_order = || {
+                    root.question_focus_order(cx)
+                        .map(|(focus, _)| &focus.handle)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    focus_order(),
+                    [
+                        &controls.options[0][0].handle,
+                        &controls.options[0][1].handle,
+                        &controls.text[0].handle
+                    ],
+                );
+                root.answer("p1", PermissionDecision::Deny, cx);
+                root.answer("p2", PermissionDecision::Allow, cx);
+                root.toggle_option("p3", 0, 1, cx);
+                let controls = root.form("p3").unwrap().question.as_ref().unwrap();
+                assert_eq!(
+                    root.question_focus_order(cx).last().map(|(focus, _)| &focus.handle),
+                    Some(&controls.answer.handle)
+                );
+                root.answer_questions("p3", cx);
+
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["type"], "permission.answer");
+                assert_eq!(wire["sessionId"], "s1");
+                assert_eq!(wire["permissionId"], "p3");
+                assert_eq!(wire["decision"], "allow");
+                assert_eq!(wire["answers"], json!([{"picked": [1]}]));
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// Writes `text` into the message box with the cursor at `cursor`, as typed, and lets the lists look at it.
+    fn type_into_prompt(root: &mut Root, text: &str, cursor: usize, cx: &mut Context<Root>) {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text_at(text, cursor, cx));
+        root.sync_slash(cx);
+    }
+
+    fn prompt_text(root: &Root, cx: &App) -> String {
+        root.inputs[INPUT].read(cx).text().to_owned()
+    }
+
+    fn emoji_names(root: &Root) -> Option<Vec<&'static str>> {
+        root.emoji_matches().map(|found| found.iter().map(|m| m.name).collect())
+    }
+
+    #[test]
+    fn the_colon_list_shows_picks_and_closes_in_prose_and_in_a_shell_command() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                for before in ["見て ", "!echo "] {
+                    // Shown for the name typed, the first row picked.
+                    let text = format!("{before}:sm");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(
+                        emoji_names(root).unwrap()[..3],
+                        ["smile", "smirk", "smiley"],
+                        "{before}"
+                    );
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, 0);
+
+                    // ↑↓ move the row, round the ends; Enter or Tab puts its emoji in place of ":sm".
+                    root.emoji_nav(Nav::Down, cx);
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
+                    root.emoji_nav(Nav::Up, cx);
+                    root.emoji_nav(Nav::Up, cx);
+                    let last = root.emoji_matches().unwrap().len() - 1;
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, last);
+                    root.emoji_nav(Nav::Down, cx);
+                    root.emoji_nav(Nav::Down, cx);
+                    root.emoji_nav(Nav::Pick, cx);
+                    root.sync_slash(cx);
+                    assert_eq!(prompt_text(root, cx), format!("{before}😏"));
+                    assert_eq!(
+                        root.inputs[INPUT].read(cx).selected_range(),
+                        text.len() - 3 + 4..text.len() - 3 + 4
+                    );
+                    assert_eq!(emoji_names(root), None);
+
+                    // Esc closes it and leaves the text as it is, until another name is typed.
+                    let text = format!("{before}:tad");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+                    root.emoji_nav(Nav::Close, cx);
+                    root.sync_slash(cx);
+                    assert_eq!(emoji_names(root), None);
+                    assert_eq!(prompt_text(root, cx), text);
+                    let text = format!("{before}:tada");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+
+                    // A row clicked is put in, the pointer moving the row to it first.
+                    root.hover_emoji(0, cx);
+                    root.pick_emoji("🎉", cx);
+                    root.sync_slash(cx);
+                    assert_eq!(prompt_text(root, cx), format!("{before}🎉"));
+                    assert_eq!(emoji_names(root), None);
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_colon_list_opens_only_as_a_name_is_typed_and_leaves_the_slash_list_alone() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                // The cursor moved into a name already written does not open it: Enter there breaks the line.
+                let text = "見て :tada と送る";
+                type_into_prompt(root, text, text.len(), cx);
+                assert_eq!(emoji_names(root), None);
+                type_into_prompt(root, text, "見て :tada".len(), cx);
+                assert_eq!(emoji_names(root), None);
+
+                // A time, a URL and a "/" command are not names.
+                for text in ["12:30", "https://example", "/sm", "/review"] {
+                    type_into_prompt(root, text, text.len(), cx);
+                    assert_eq!(emoji_names(root), None, "{text}");
+                }
+                assert_eq!(root.slash_query.as_deref(), Some("review"));
+
+                // A name no emoji has shows nothing, and Enter is the box's own.
+                type_into_prompt(root, ":zzzzz", 6, cx);
+                assert_eq!(emoji_names(root), None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn reads_only_the_open_session_notifications_while_the_window_is_active() {
+        use serde_json::json;
+        use std::sync::mpsc;
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s2", cx));
+            root.update(cx, |root, cx| {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (requests, received) = mpsc::channel();
+                let server = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut socket = tungstenite::accept(stream).unwrap();
+                    while let Ok(tungstenite::Message::Text(text)) = socket.read() {
+                        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if matches!(message["type"].as_str(), Some("notification.read" | "latest.check")) {
+                            requests.send(message).unwrap();
+                        }
+                    }
+                });
+                let (events, connection) = mpsc::channel();
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options {
+                        poll: Duration::from_millis(10),
+                        ..ws::Options::default()
+                    },
+                    move |event| {
+                        let _ = events.send(event);
+                    },
+                )
+                .unwrap();
+                loop {
+                    match connection.recv_timeout(Duration::from_secs(5)).unwrap() {
+                        ws::Event::Connected => break,
+                        ws::Event::Connecting => continue,
+                        other => panic!("unexpected ws event: {other:?}"),
+                    }
+                }
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let event = |msg| ws::Event::Message(serde_json::from_value(msg).unwrap());
+                let notice = |id, machine, session_id| json!({"id": id, "machine": machine, "sessionId": session_id});
+                let incoming = |id| event(json!({"type": "notification", "notification": notice(id, "m1", "s1")}));
+                let ack = |ids| event(json!({"type": "notification.read", "ids": ids}));
+                let next_request = || received.recv_timeout(Duration::from_secs(5)).unwrap();
+
+                root.go(Route::Home, cx);
+                root.window_activation_changed(true, cx);
+                root.ws_event(
+                    event(json!({
+                        "type": "snapshot",
+                        "machines": [
+                            {"id": "m1", "name": "box", "connected": true, "sessions": [
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "previousSessionIds": ["old-s1"]}
+                            ]},
+                            {"id": "m2", "name": "box2", "connected": true, "sessions": [
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle"}
+                            ]}
+                        ],
+                        "notifications": [
+                            notice("open", "m1", "s1"), notice("before-clear", "m1", "old-s1"),
+                            notice("other-session", "m1", "s2"), notice("other-machine", "m2", "s1")
+                        ]
+                    })),
+                    cx,
+                );
+                root.go(
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    next_request(),
+                    json!({"type": "notification.read", "ids": ["open", "before-clear"]})
+                );
+                root.ws_event(ack(json!(["open", "before-clear"])), cx);
+
+                root.ws_event(incoming("new"), cx);
+                assert_eq!(next_request(), json!({"type": "notification.read", "ids": ["new"]}));
+                root.ws_event(ack(json!(["new"])), cx);
+
+                root.window_activation_changed(false, cx);
+                root.ws_event(incoming("background"), cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                // A request queued after the notification proves no read was sent while in the background.
+                live.send(&ClientToHub::LatestCheck).unwrap();
+                assert_eq!(next_request(), json!({"type": "latest.check"}));
+                root.window_activation_changed(true, cx);
+                assert_eq!(
+                    next_request(),
+                    json!({"type": "notification.read", "ids": ["background"]})
+                );
+                root.ws_event(ack(json!(["background"])), cx);
+
+                root.go(Route::Home, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let unread: Vec<_> = live
+                    .machines
+                    .listed_notifications()
+                    .filter(|n| !n.read)
+                    .map(|n| n.id.as_str())
+                    .collect();
+                assert_eq!(unread, ["other-session", "other-machine"]);
+                assert_eq!(live.machines.unread(), 2);
+
+                let (client, _) = live.ws.take().unwrap();
+                client.join();
+                server.join().unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn remove_shortcut_requires_alt_and_the_platform_modifier() {
+        for (key, matches) in [
+            ("ctrl-alt-w", true),
+            ("ctrl-w", false),
+            ("cmd-alt-w", false),
+            ("ctrl-alt-shift-w", false),
+            ("ctrl-cmd-alt-w", false),
+            ("ctrl-alt-q", false),
+        ] {
+            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
+        }
+    }
+
+    #[test]
+    fn remove_command_opens_the_existing_confirmation_and_cancel_keeps_the_session() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected a connected screen");
+                };
+                live.machines.list.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1",
+                        "name": "box",
+                        "connected": true,
+                        "daemonVersion": "0.9.0",
+                        "sessions": [{
+                            "sessionId": "s1",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 100.0
+                        }]
+                    }))
+                    .unwrap(),
+                );
+                root.inputs[PALETTE].update(cx, |i, cx| i.set_text("削除", cx));
+
+                for (managed, connected, version, reason) in [
+                    (false, true, "0.9.0", Some("セッションを開いているときに使えます。")),
+                    (true, false, "0.9.0", Some("box はオフラインです。")),
+                    (
+                        true,
+                        true,
+                        "0.8.0",
+                        Some("box の gasho-daemon を 0.9.0 以上に更新すると使えます。"),
+                    ),
+                    (true, true, "0.9.0", None),
+                ] {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        unreachable!();
+                    };
+                    let machine = &mut live.machines.list[0];
+                    machine.sessions[0].managed = managed;
+                    machine.connected = connected;
+                    machine.daemon_version = Some(version.into());
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let palette = root.palette_entries(live, &[], &[]);
+                    let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
+                    assert_eq!(remove.keys.as_ref().map(|keys| keys.as_ref()), Some("Ctrl+Alt+W"));
+                    assert_eq!(remove.unavailable.as_deref(), reason);
+                    assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, reason.is_none())]);
+
+                    root.notice = None;
+                    root.header_open = false;
+                    root.ask_remove_open(cx);
+                    assert_eq!(root.notice.as_ref().map(|notice| notice.as_ref()), reason);
+                    assert_eq!(root.header_open, reason.is_none());
+                    assert_eq!(root.detail_ref().unwrap().confirm_remove, reason.is_none());
+                    assert_eq!(root.next_request, 0);
+                }
+
+                root.cancel_remove(cx);
+                let detail = root.detail_ref().unwrap();
+                assert!(detail.transcript.is_for("m1", "s1"));
+                assert!(!detail.confirm_remove);
+                root.remove(cx);
+                assert_eq!(root.next_request, 0);
+
+                root.ask_remove_open(cx);
+                root.remove(cx);
+                assert_eq!(root.next_request, 1);
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.route = Route::Home;
+                live.detail = None;
+                assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, false)]);
+                root.ask_remove_open(cx);
+                assert_eq!(
+                    root.notice.as_ref().map(|notice| notice.as_ref()),
+                    Some("セッションを開いているときに使えます。")
+                );
+                assert!(root.detail_ref().is_none());
+                assert_eq!(root.next_request, 1);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn handle_input_result_records_history_for_origin_session_after_tab_switch_and_preserves_browse() {
+        gpui::Application::headless().run(|cx| {
+            // Session A ("m1", "s1") sent "hello from A", then user switched to Session B ("m1", "s2")
+            // before CommandResult arrived.
+            let root = cx.new(|cx| root_for_test("m1", "s2", cx));
+            let key_a = ("m1".to_owned(), "s1".to_owned());
+            let key_b = ("m1".to_owned(), "s2".to_owned());
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("typing in B", cx));
+                root.drafts.insert(
+                    key_a.clone(),
+                    Draft {
+                        text: "hello from A".into(),
+                        attachments: AttachmentQueue::default(),
+                        thumbs: HashMap::new(),
+                    },
+                );
+                root.sending_inputs.insert(
+                    key_a.clone(),
+                    Sending {
+                        request_id: "req-a".into(),
+                        text: "hello from A".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: 0,
+                    },
+                );
+                let ok: CommandResult = serde_json::from_value(serde_json::json!({ "ok": true })).unwrap();
+                root.handle_input_result("req-a", &ok, cx);
+
+                // History is recorded on origin session A, not open session B; B's live input is untouched.
+                assert_eq!(
+                    root.prompt_histories.get(&key_a).map(PromptHistory::entries),
+                    Some(&["hello from A".to_owned()][..])
+                );
+                assert!(!root.prompt_histories.contains_key(&key_b));
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
+                assert!(!root.drafts.contains_key(&key_a));
+
+                // While open on B, send starts at browse_gen 0, then user starts browsing prior history in B before
+                // the response arrives (browse_gen becomes 1 != 0).
+                let hb = root.prompt_histories.entry(key_b.clone()).or_default();
+                hb.push("older in B");
+                let sent_gen = hb.browse_gen();
+                assert_eq!(hb.recall_up("new draft B"), Some("older in B"));
+                root.inputs[INPUT].update(cx, |i, cx| i.set_text("older in B", cx));
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-b".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: sent_gen,
+                    },
+                );
+                root.handle_input_result("req-b", &ok, cx);
+
+                // Active browsing and unsent draft are preserved, and live input is not wiped while browsing.
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "older in B");
+                assert_eq!(hb.recall_down(), Some("new draft B"));
+
+                // Sending a recalled entry that fails must keep browsing state so ↓ still restores the unsent draft.
+                assert_eq!(hb.recall_up("unsent before fail"), Some("older in B"));
+                let fail_gen = hb.browse_gen();
+                root.sending_inputs.insert(
+                    key_b.clone(),
+                    Sending {
+                        request_id: "req-fail".into(),
+                        text: "older in B".into(),
+                        attachment_ids: vec![],
+                        picks: Picks::default(),
+                        browse_gen: fail_gen,
+                    },
+                );
+                let err: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": false, "error": "boom" })).unwrap();
+                root.handle_input_result("req-fail", &err, cx);
+                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
+                assert!(hb.is_browsing());
+                assert_eq!(hb.recall_down(), Some("unsent before fail"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn end_outside_routes_to_remaining_session_or_empty_worktree_and_batches_over_100() {
+        let mut all_ids: Vec<String> = (0..105).map(|i| format!("ext-{i}")).collect();
+        let batch1 = dialogs::take_end_batch(&mut all_ids);
+        let batch2 = dialogs::take_end_batch(&mut all_ids);
+        assert_eq!(batch1.len(), 100);
+        assert_eq!(batch2.len(), 5);
+        assert!(all_ids.is_empty());
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "ext-b", cx));
+            root.update(cx, |root, cx| {
+                let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-a",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 200.0
+                        },
+                        {
+                            "sessionId": "ext-b",
+                            "cwd": "/repo",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1234,
+                            "lastActivityAt": 100.0
+                        },
+                        {
+                            "sessionId": "ext-only",
+                            "cwd": "/repo2",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 5678,
+                            "lastActivityAt": 100.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                let key_repo = worktree::key("m1", "/repo");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine];
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo".into(),
+                        worktree_key: key_repo.clone(),
+                        sessions: vec![],
+                        busy: Some("req-1".into()),
+                        pending: vec![],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-b"] })).unwrap();
+                root.dialog_result("req-1", &res, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-a".into(),
+                    }
+                );
+                assert!(root.outside_notices.contains_key(&key_repo));
+
+                // When no sessions remain in the worktree (even across >100 batched ends), route to Route::Worktree
+                // and report the combined count from all batches.
+                let key_repo2 = worktree::key("m1", "/repo2");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-only".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo2".into(),
+                        worktree_key: key_repo2.clone(),
+                        sessions: vec![],
+                        busy: Some("req-2".into()),
+                        pending: vec![],
+                        ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                let res2: CommandResult =
+                    serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-only"] })).unwrap();
+                root.dialog_result("req-2", &res2, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    live.route,
+                    Route::Worktree {
+                        machine: "m1".into(),
+                        path: "/repo2".into(),
+                    }
+                );
+                assert_eq!(
+                    root.outside_notices.get(&key_repo2).map(|s| s.as_ref()),
+                    Some(outside::end_notice(101, None).as_str())
+                );
+
+                // Follow-up batch failure: viewing an ended session from batch 1 must navigate away immediately (not
+                // stay stranded on the ended session), and retrying the remaining batch must preserve prior ended count
+                // and warnings in the final notice.
+                let key_repo3 = worktree::key("m1", "/repo3");
+                let machine3: MachineInfo = serde_json::from_value(serde_json::json!({
+                    "id": "m1",
+                    "name": "box",
+                    "connected": true,
+                    "canEnd": true,
+                    "sessions": [
+                        {
+                            "sessionId": "managed-keep",
+                            "cwd": "/repo3",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 50.0
+                        },
+                        {
+                            "sessionId": "ext-1",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1001,
+                            "lastActivityAt": 300.0
+                        },
+                        {
+                            "sessionId": "ext-2",
+                            "cwd": "/repo3",
+                            "managed": false,
+                            "status": "idle",
+                            "pid": 1002,
+                            "lastActivityAt": 200.0
+                        }
+                    ]
+                }))
+                .unwrap();
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![machine3];
+                    live.route = Route::Session {
+                        machine: "m1".into(),
+                        session_id: "ext-1".into(),
+                    };
+                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                        machine: "m1".into(),
+                        machine_name: "box".into(),
+                        worktree_path: "/repo3".into(),
+                        worktree_key: key_repo3.clone(),
+                        sessions: vec![
+                            dialogs::OutsideRow {
+                                session_id: "ext-1".into(),
+                                pid: Some(1001),
+                                name: "ext-1".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                            dialogs::OutsideRow {
+                                session_id: "ext-2".into(),
+                                pid: Some(1002),
+                                name: "ext-2".into(),
+                                dot: 0,
+                                time: None,
+                                working: false,
+                            },
+                        ],
+                        busy: Some("req-b1".into()),
+                        pending: vec!["ext-2".into()],
+                        ended_so_far: vec![],
+                        warnings: vec![],
+                        error: None,
+                    }));
+                }
+                // Batch 1 ends ext-1 (with warning), then batch 2 send fails (ws is None in test).
+                let res_b1: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-1"],
+                    "warning": "warn-1"
+                }))
+                .unwrap();
+                root.dialog_result("req-b1", &res_b1, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                // Immediately switched off ended ext-1 to non-pending managed-keep despite batch 2 error.
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "managed-keep".into(),
+                    }
+                );
+                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                    panic!("dialog must stay open showing batch-2 send error");
+                };
+                assert!(d.error.is_some());
+                assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                assert_eq!(d.sessions.len(), 1);
+                assert_eq!(d.sessions[0].session_id, "ext-2");
+
+                // Attach a live loopback WebSocket so retrying via confirm_end_outside exercises the real Ok(request_id)
+                // send branch and preserves prior ended_so_far and warnings.
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let (sent_tx, sent_rx) = std::sync::mpsc::channel::<String>();
+                let server = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut sock = tungstenite::accept(stream).unwrap();
+                    if let Ok(tungstenite::Message::Text(text)) = sock.read() {
+                        let _ = sent_tx.send(text.to_string());
+                    }
+                    let _ = sock.close(None);
+                });
+                let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+                let ws_client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &config::Device {
+                        device_id: "dev".into(),
+                        token: "tok".into(),
+                        name: "test".into(),
+                    },
+                    ws::Options {
+                        poll: std::time::Duration::from_millis(10),
+                        ..ws::Options::default()
+                    },
+                    move |ev| {
+                        let _ = ev_tx.send(ev);
+                    },
+                )
+                .unwrap();
+                loop {
+                    match ev_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+                        ws::Event::Connected => break,
+                        ws::Event::Connecting => continue,
+                        other => panic!("unexpected ws event before connected: {other:?}"),
+                    }
+                }
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.ws = Some((ws_client, cx.spawn(async |_, _| {})));
+                }
+
+                root.confirm_end_outside(cx);
+                let retry_req_id = {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                        panic!("dialog must remain open while retry request is in flight");
+                    };
+                    assert!(d.error.is_none());
+                    assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
+                    assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
+                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                };
+                let wire: serde_json::Value =
+                    serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();
+                assert_eq!(wire["type"], "session.end");
+                assert_eq!(wire["requestId"], retry_req_id);
+                assert_eq!(wire["sessionIds"], serde_json::json!(["ext-2"]));
+
+                // Completing the retry request reports combined count (2) and combined warnings.
+                let res_b2: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true,
+                    "ended": ["ext-2"],
+                    "warning": "warn-2"
+                }))
+                .unwrap();
+                root.dialog_result(&retry_req_id, &res_b2, cx);
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.stop();
+                }
+                server.join().unwrap();
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(live.dialog.is_none());
+                assert_eq!(
+                    root.outside_notices.get(&key_repo3).map(|s| s.as_ref()),
+                    Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// The home of a root just connected, waiting for its first snapshot, that had `selected` open last.
+    fn restoring_root(selected: Option<String>, cx: &mut Context<Root>) -> Root {
+        let mut root = root_for_test("m1", "s0", cx);
+        if let Screen::Connected(live) = &mut root.screen {
+            live.route = Route::Home;
+            live.detail = None;
+        }
+        root.selected = selected;
+        root.restoring = true;
+        root
+    }
+
+    /// A snapshot of the working server m1, with the sessions s1 and s2 (used last) in the folder /repo.
+    fn snapshot_of_m1(connected: bool) -> ws::Event {
+        ws::Event::Message(
+            serde_json::from_value(serde_json::json!({
+                "type": "snapshot",
+                "machines": [{
+                    "id": "m1",
+                    "name": "box",
+                    "connected": connected,
+                    "sessions": [
+                        {"sessionId": "s1", "cwd": "/repo", "status": "idle", "lastActivityAt": 100.0},
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "lastActivityAt": 200.0}
+                    ]
+                }]
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn route_of(root: &Root) -> Route {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        live.route.clone()
+    }
+
+    #[test]
+    fn the_first_snapshot_opens_again_the_worktree_and_the_session_open_last() {
+        gpui::Application::headless().run(|cx| {
+            let key = worktree::key("m1", "/repo");
+            let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
+            root.update(cx, |root, cx| {
+                root.last_opened.insert(key.clone(), "s1".into());
+                root.ws_event(snapshot_of_m1(true), cx);
+                let s1 = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                };
+                assert_eq!(route_of(root), s1);
+                assert_eq!(root.selected.as_deref(), Some(key.as_str()));
+                assert!(!root.restoring);
+
+                // The home taken since is what is opened again next; a snapshot of a later connection opens nothing.
+                root.go(Route::Home, cx);
+                assert_eq!(root.selected, None);
+                root.ws_event(snapshot_of_m1(true), cx);
+                assert_eq!(route_of(root), Route::Home);
+
+                // Opening a session selects its worktree.
+                root.open_session("m1", "s2", cx);
+                assert_eq!(root.selected.as_deref(), Some(key.as_str()));
+                assert_eq!(root.last_opened.get(&key).map(String::as_str), Some("s2"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_session_used_last_opens_when_the_one_open_last_is_gone() {
+        gpui::Application::headless().run(|cx| {
+            let key = worktree::key("m1", "/repo");
+            let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
+            root.update(cx, |root, cx| {
+                root.last_opened.insert(key.clone(), "gone".into());
+                root.ws_event(snapshot_of_m1(true), cx);
+                let s2 = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s2".into(),
+                };
+                assert_eq!(route_of(root), s2);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_home_opens_when_nothing_is_selected_or_the_worktree_cannot_be_opened() {
+        gpui::Application::headless().run(|cx| {
+            let cases = [
+                // A gpui.json from before: nothing selected.
+                (None, true),
+                // The worktree is gone, or its working server's registration with it.
+                (Some(worktree::key("m1", "/gone")), true),
+                (Some(worktree::key("m9", "/repo")), true),
+                // Its working server is not connected.
+                (Some(worktree::key("m1", "/repo")), false),
+            ];
+            for (selected, connected) in cases {
+                let root = cx.new(|cx| restoring_root(selected.clone(), cx));
+                root.update(cx, |root, cx| {
+                    root.ws_event(snapshot_of_m1(connected), cx);
+                    assert_eq!(route_of(root), Route::Home, "{selected:?} {connected}");
+                    assert!(!root.restoring);
+                    // Kept for the next start, when it may be there again.
+                    assert_eq!(root.selected, selected);
+                });
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 }

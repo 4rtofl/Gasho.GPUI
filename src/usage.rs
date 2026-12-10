@@ -1,7 +1,10 @@
 //! The numbers the session screen's footer and its usage details show, as gasho-web's `lib/plan-usage.ts` and
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
-use crate::state::{MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow};
+use crate::state::{
+    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
+    SessionInfo,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -74,6 +77,8 @@ pub enum LimitKind {
     SevenDay,
     SevenDaySonnet,
     Model,
+    /// A window of the plan Codex uses that is not 5 hours: named by its length.
+    Window,
 }
 
 /// A limit of the Claude.ai plan, as the footer and the details show it.
@@ -147,6 +152,75 @@ pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Op
     Some(rows)
 }
 
+/// The limits the session's footer shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's
+/// for Codex). A session never shows another agent's.
+pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Option<&PlanUsage>) -> Vec<LimitRow> {
+    match session.agent() {
+        CLAUDE => limit_rows(read, latest_reported(machine)).unwrap_or_default(),
+        CODEX => codex_limit_rows(session.codex_limits.as_ref()),
+        _ => vec![],
+    }
+}
+
+/// A window's length in the footer's words: "5時間", "週", "30日".
+pub fn span_name(minutes: f64) -> String {
+    let minutes = minutes.round() as u64;
+    match minutes {
+        10_080 => "週".into(),
+        m if m > 0 && m % 1440 == 0 => format!("{}日", m / 1440),
+        m if m > 0 && m % 60 == 0 => format!("{}時間", m / 60),
+        m => format!("{m}分"),
+    }
+}
+
+/// The limits of the plan Codex uses (`SessionInfo::codex_limits`), named by the length of their windows: the plans
+/// differ in them (the free plan has a single one of 30 days, the paid ones of 5 hours and a week).
+pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
+    let Some(limits) = limits else {
+        return vec![];
+    };
+    [&limits.primary, &limits.secondary]
+        .into_iter()
+        .flatten()
+        .map(|w| {
+            let span = w.minutes.map(span_name);
+            LimitRow {
+                kind: if w.minutes == Some(300.) {
+                    LimitKind::FiveHour
+                } else {
+                    LimitKind::Window
+                },
+                label: span
+                    .as_ref()
+                    .map_or_else(|| "使用量の上限".into(), |s| format!("{s}の上限")),
+                short: span.unwrap_or_else(|| "上限".into()),
+                percent: w.percent,
+                resets_at: w.resets_at,
+            }
+        })
+        .collect()
+}
+
+/// Codex's plan as ChatGPT names it ("Plus"); Codex's own word for a plan not known here, none for "unknown".
+pub fn codex_plan_name(plan: Option<&str>) -> Option<String> {
+    let plan = plan.filter(|p| !p.is_empty() && *p != "unknown")?;
+    Some(
+        match plan {
+            "free" => "Free",
+            "go" => "Go",
+            "plus" => "Plus",
+            "pro" => "Pro",
+            "prolite" => "Pro Lite",
+            "team" => "Team",
+            "business" => "Business",
+            "enterprise" => "Enterprise",
+            "edu" => "Edu",
+            other => other,
+        }
+        .into(),
+    )
+}
+
 /// The limits the footer shows: all but Sonnet's week, and none whose window has been reset since.
 pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<&LimitRow> {
     rows.iter()
@@ -173,6 +247,34 @@ pub fn relative_time(at: f64, now: f64) -> String {
         60..1440 => format!("{} 時間前", minutes / 60),
         _ => format!("{} 日前", minutes / 1440),
     }
+}
+
+/// How long ago `since` was, for something still going on ("40 秒", "12 分", "1 時間 5 分", "2 日").
+pub fn elapsed_time(since: f64, now: f64) -> String {
+    let seconds = ((now - since) / 1000.).max(0.).floor() as u64;
+    if seconds < 60 {
+        return format!("{seconds} 秒");
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes} 分");
+    }
+    let hours = minutes / 60;
+    match (hours, minutes % 60) {
+        (24.., _) => format!("{} 日", hours / 24),
+        (_, 0) => format!("{hours} 時間"),
+        (_, m) => format!("{hours} 時間 {m} 分"),
+    }
+}
+
+/// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.
+pub fn db_write_warning(failure: &DbWriteFailure, now: f64) -> String {
+    format!(
+        "データベース（hub.db）に書き込めていません（{}前から。最後の失敗は{}）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。{}",
+        elapsed_time(failure.since, now),
+        relative_time(failure.at, now),
+        failure.error
+    )
 }
 
 /// How long until a limit is reset ("2 時間 13 分後にリセット"), or that it has been.

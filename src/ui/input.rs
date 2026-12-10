@@ -20,10 +20,20 @@ pub enum InputEvent {
     Submit,
     /// Tab, or Shift+Tab with `back`.
     Tab { back: bool },
-    /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
+    /// A key the screen takes while it shows a list over the field (the "/" and ":" lists of the message box).
     Nav(Nav),
+    /// ↑/↓ history recall requested from the first/last line of the prompt box.
+    History(HistoryNav),
+    /// User directly edited the text (typing, paste, backspace/delete, newline): exits history browsing.
+    Edited,
     /// Images pasted from the clipboard into the prompt box.
     PasteImages(Vec<Image>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryNav {
+    Up,
+    Down,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +51,12 @@ pub struct TextInput {
     placeholder: SharedString,
     /// The text as last painted, to find a place in it by the mouse or for the IME.
     layout: Option<Layout>,
+    /// Font and bounds from the most recent paint, used to re-shape on demand if a key/IME/pointer event arrives
+    /// after text changed and invalidated `layout` before the next paint.
+    last_paint: Option<PaintMetrics>,
+    /// Visual row chosen by vertical movement or pointer click, breaking ties at soft-wrap boundaries where the end of
+    /// one wrapped row and the start of the next share the same UTF-8 byte offset.
+    visual_line: Option<usize>,
     /// Whether the mouse, pressed in the field, is selecting.
     selecting: bool,
     /// The scrolling of a multiline field taller than it may grow.
@@ -57,13 +73,148 @@ pub struct TextInput {
     editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    // The question card owns the Tab order because it also contains buttons and choices.
+    question: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
 }
 
+/// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
+/// headless tests (where GPUI cannot open a platform window without a display server).
+enum LayoutLine {
+    Painted(Box<WrappedLine>),
+    #[cfg(all(test, target_os = "linux"))]
+    TestWrapped {
+        len: usize,
+        /// `(byte_offset, unwrapped_x)` for each character start, plus `(len, total_width)`.
+        stops: Vec<(usize, Pixels)>,
+        /// Byte offsets where soft wraps occur (matching `WrappedLineLayout::wrap_boundaries`).
+        boundaries: Vec<usize>,
+    },
+}
+
+impl LayoutLine {
+    fn len(&self) -> usize {
+        match self {
+            Self::Painted(line) => line.len(),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { len, .. } => *len,
+        }
+    }
+
+    fn row_count(&self) -> usize {
+        match self {
+            Self::Painted(line) => line.wrap_boundaries().len() + 1,
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { boundaries, .. } => boundaries.len() + 1,
+        }
+    }
+
+    fn wrap_boundary_offset(&self, boundary_ix: usize) -> Option<usize> {
+        match self {
+            Self::Painted(line) => {
+                let boundary = line.wrap_boundaries().get(boundary_ix)?;
+                let run = line.runs().get(boundary.run_ix)?;
+                let glyph = run.glyphs.get(boundary.glyph_ix)?;
+                Some(glyph.index)
+            }
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { boundaries, .. } => boundaries.get(boundary_ix).copied(),
+        }
+    }
+
+    fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+        match self {
+            Self::Painted(line) => line.position_for_index(index, line_height),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { len, stops, boundaries } => {
+                let x_for = |idx: usize| {
+                    stops
+                        .iter()
+                        .find_map(|&(b, x)| (b == idx).then_some(x))
+                        .unwrap_or_else(|| stops.last().map_or(px(0.), |&(_, x)| x))
+                };
+                let mut line_start_ix = 0;
+                for (ix, line_end_ix) in boundaries.iter().copied().chain([*len]).enumerate() {
+                    let line_y = line_height * ix as f32;
+                    if index < line_start_ix {
+                        break;
+                    } else if index > line_end_ix {
+                        line_start_ix = line_end_ix;
+                        continue;
+                    } else {
+                        return Some(point(x_for(index) - x_for(line_start_ix), line_y));
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    fn closest_index_for_position(&self, position: Point<Pixels>, line_height: Pixels) -> Result<usize, usize> {
+        match self {
+            Self::Painted(line) => line.closest_index_for_position(position, line_height),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { len, stops, boundaries } => {
+                let x_for = |idx: usize| {
+                    stops
+                        .iter()
+                        .find_map(|&(b, x)| (b == idx).then_some(x))
+                        .unwrap_or_else(|| stops.last().map_or(px(0.), |&(_, x)| x))
+                };
+                let wrapped_line_ix = (position.y / line_height) as usize;
+                let line_start_ix = if wrapped_line_ix > 0 {
+                    let Some(&b) = boundaries.get(wrapped_line_ix - 1) else {
+                        return Err(0);
+                    };
+                    b
+                } else {
+                    0
+                };
+                let line_end_ix = boundaries.get(wrapped_line_ix).copied().unwrap_or(*len);
+                let start_x = x_for(line_start_ix);
+                let end_x = x_for(line_end_ix);
+                let unwrapped_x = position.x + start_x;
+                if unwrapped_x < start_x {
+                    return Err(line_start_ix);
+                }
+                if unwrapped_x >= end_x {
+                    return Err(line_end_ix);
+                }
+                let mut prev_idx = line_start_ix;
+                let mut prev_x = start_x;
+                for &(idx, x) in stops {
+                    if idx < line_start_ix || idx > line_end_ix {
+                        continue;
+                    }
+                    if x >= unwrapped_x {
+                        return Ok(if x - unwrapped_x < unwrapped_x - prev_x {
+                            idx
+                        } else {
+                            prev_idx
+                        });
+                    }
+                    prev_idx = idx;
+                    prev_x = x;
+                }
+                Ok(line_end_ix)
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PaintMetrics {
+    origin: Point<Pixels>,
+    width: Pixels,
+    font_size: Pixels,
+    line_height: Pixels,
+    font: gpui::Font,
+}
+
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
 struct Layout {
-    lines: Vec<WrappedLine>,
+    lines: Vec<LayoutLine>,
     origin: Point<Pixels>,
     line_height: Pixels,
     /// Whether the placeholder was painted in place of the empty text.
@@ -71,40 +222,79 @@ struct Layout {
 }
 
 impl Layout {
-    fn height(&self, line: &WrappedLine) -> Pixels {
-        self.line_height * (line.wrap_boundaries().len() + 1) as f32
+    fn height(&self, line: &LayoutLine) -> Pixels {
+        self.line_height * line.row_count() as f32
+    }
+
+    fn total_visual_lines(&self) -> usize {
+        if self.placeholder || self.lines.is_empty() {
+            return 1;
+        }
+        self.lines.iter().map(LayoutLine::row_count).sum::<usize>().max(1)
+    }
+
+    fn wrap_boundary_offset(line: &LayoutLine, boundary_ix: usize) -> Option<usize> {
+        line.wrap_boundary_offset(boundary_ix)
+    }
+
+    fn is_on_first_visual_line(&self, offset: usize, preferred_row: Option<usize>) -> bool {
+        self.placeholder || self.position_with_row(offset, preferred_row).1 == 0
+    }
+
+    fn is_on_last_visual_line(&self, offset: usize, preferred_row: Option<usize>) -> bool {
+        self.placeholder || self.position_with_row(offset, preferred_row).1 + 1 >= self.total_visual_lines()
+    }
+
+    /// Where the UTF-8 offset is from the origin, and which visual row (`0..total_visual_lines`) it lies on.
+    /// `preferred_row` breaks soft-wrap boundary ties where the end of row `r` and start of row `r + 1` share an offset.
+    fn position_with_row(&self, offset: usize, preferred_row: Option<usize>) -> (Point<Pixels>, usize) {
+        if self.placeholder {
+            return (point(px(0.), px(0.)), 0);
+        }
+        let mut start = 0;
+        let mut base_row = 0;
+        let mut y = px(0.);
+        for line in &self.lines {
+            let rows = line.row_count();
+            let end = start + line.len();
+            if offset <= end {
+                let local = offset - start;
+                if let Some(pref) = preferred_row
+                    && pref >= base_row
+                    && pref < base_row + rows
+                {
+                    let sub = pref - base_row;
+                    if sub > 0 && Self::wrap_boundary_offset(line, sub - 1) == Some(local) {
+                        return (point(px(0.), y + self.line_height * sub as f32), pref);
+                    }
+                }
+                let at = line.position_for_index(local, self.line_height).unwrap_or_default();
+                let sub = ((at.y / self.line_height).floor().max(0.) as usize).min(rows - 1);
+                return (point(at.x, y + at.y), base_row + sub);
+            }
+            start = end + 1;
+            base_row += rows;
+            y += self.height(line);
+        }
+        (point(px(0.), y), base_row.saturating_sub(1))
     }
 
     /// Where the UTF-8 offset is, from the origin.
     fn position(&self, offset: usize) -> Point<Pixels> {
-        if self.placeholder {
-            return point(px(0.), px(0.));
-        }
-        let mut start = 0;
-        let mut y = px(0.);
-        for line in &self.lines {
-            let end = start + line.len();
-            if offset <= end {
-                let at = line
-                    .position_for_index(offset - start, self.line_height)
-                    .unwrap_or_default();
-                return point(at.x, y + at.y);
-            }
-            start = end + 1;
-            y += self.height(line);
-        }
-        point(px(0.), y)
+        self.position_with_row(offset, None).0
     }
 
-    /// The UTF-8 offset closest to a point from the origin.
-    fn offset(&self, at: Point<Pixels>) -> usize {
-        if self.placeholder {
-            return 0;
+    /// The UTF-8 offset and visual row closest to a point from the origin.
+    fn offset_and_row(&self, at: Point<Pixels>) -> (usize, usize) {
+        if self.placeholder || self.lines.is_empty() {
+            return (0, 0);
         }
         let mut start = 0;
+        let mut base_row = 0;
         let mut y = px(0.);
         let last = self.lines.len().saturating_sub(1);
         for (i, line) in self.lines.iter().enumerate() {
+            let rows = line.row_count();
             let height = self.height(line);
             if at.y < y + height || i == last {
                 let mut local = point(at.x, at.y - y);
@@ -114,15 +304,29 @@ impl Layout {
                 if local.y >= height {
                     local.y = height - px(1.);
                 }
+                let sub = ((local.y / self.line_height).floor().max(0.) as usize).min(rows - 1);
                 let index = line
                     .closest_index_for_position(local, self.line_height)
                     .unwrap_or_else(|index| index);
-                return start + index;
+                return (start + index, base_row + sub);
             }
             start += line.len() + 1;
+            base_row += rows;
             y += height;
         }
-        0
+        (0, 0)
+    }
+
+    fn offset_on_visual_row(&self, x: Pixels, target_row: usize) -> (usize, usize) {
+        let clamped = target_row.min(self.total_visual_lines().saturating_sub(1));
+        let y = self.line_height * clamped as f32 + self.line_height * 0.5;
+        self.offset_and_row(point(x, y))
+    }
+
+    /// The UTF-8 offset closest to a point from the origin.
+    #[allow(dead_code)]
+    fn offset(&self, at: Point<Pixels>) -> usize {
+        self.offset_and_row(at).0
     }
 }
 
@@ -144,6 +348,8 @@ impl TextInput {
             buffer,
             placeholder: placeholder.into(),
             layout: None,
+            last_paint: None,
+            visual_line: None,
             selecting: false,
             scroll: ScrollHandle::new(),
             follow_cursor: false,
@@ -152,6 +358,7 @@ impl TextInput {
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
+            question: false,
             intercept: false,
         }
     }
@@ -160,6 +367,12 @@ impl TextInput {
     pub fn prompt(mut self) -> Self {
         self.prompt = true;
         self.send_with_modifier = true;
+        self
+    }
+
+    pub fn question(mut self) -> Self {
+        self.send_with_modifier = true;
+        self.question = true;
         self
     }
 
@@ -174,6 +387,8 @@ impl TextInput {
 
     pub fn set_editor_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
         self.editor_wrap = Some(wrap);
+        self.layout = None;
+        self.visual_line = None;
         if wrap {
             self.scroll.set_offset(point(px(0.), self.scroll.offset().y));
         }
@@ -201,6 +416,11 @@ impl TextInput {
         self.buffer.text()
     }
 
+    /// The selection, as byte offsets in [`Self::text`]: empty at the cursor when nothing is selected.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.buffer.selected_range()
+    }
+
     /// Whether the IME is converting text not committed yet: none of it is to be sent.
     pub fn is_composing(&self) -> bool {
         self.buffer.is_composing()
@@ -208,10 +428,80 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.set_text(text);
+        self.layout = None;
+        self.visual_line = None;
         self.changed(cx);
     }
 
+    pub fn set_text_at(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        self.buffer.set_text_at(text, cursor);
+        self.layout = None;
+        self.visual_line = None;
+        self.changed(cx);
+    }
+
+    fn shape_window_lines(
+        window: &mut Window,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[TextRun],
+        wrap_width: Option<Pixels>,
+    ) -> Vec<LayoutLine> {
+        window
+            .text_system()
+            .shape_text(text, font_size, runs, wrap_width, None)
+            .map(|lines| lines.into_iter().map(|l| LayoutLine::Painted(Box::new(l))).collect())
+            .unwrap_or_default()
+    }
+
+    fn ensure_layout_with(
+        &mut self,
+        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+    ) {
+        if self.layout.is_some() {
+            return;
+        }
+        let Some(metrics) = self.last_paint.clone() else {
+            return;
+        };
+        let wrap = self.editor_wrap != Some(false);
+        if wrap && metrics.width <= px(0.) {
+            return;
+        }
+        let (text, runs, placeholder) = self.runs_with_font(metrics.font);
+        let lines = shape(text, metrics.font_size, &runs, wrap.then_some(metrics.width));
+        self.layout = Some(Layout {
+            lines,
+            origin: metrics.origin,
+            line_height: metrics.line_height,
+            placeholder,
+        });
+    }
+
+    fn ensure_layout(&mut self, window: &mut Window) {
+        self.ensure_layout_with(|text, font_size, runs, wrap_width| {
+            Self::shape_window_lines(window, text, font_size, runs, wrap_width)
+        });
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_down_with(event, cx, |text, font_size, runs, wrap_width| {
+            Self::shape_window_lines(window, text, font_size, runs, wrap_width)
+        });
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.key_down_with(event, cx, |_, _, _, _| Vec::new());
+    }
+
+    fn key_down_with(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+    ) {
+        self.ensure_layout_with(shape);
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
@@ -223,9 +513,16 @@ impl TextInput {
         })
         .modified();
         let editor = self.editor_wrap.is_some();
-        let buffer = &mut self.buffer;
+        let at_first_line = self.layout.as_ref().map_or_else(
+            || self.buffer.is_on_first_line(),
+            |l| l.is_on_first_visual_line(self.buffer.cursor(), self.visual_line),
+        );
+        let at_last_line = self.layout.as_ref().map_or_else(
+            || self.buffer.is_on_last_line(),
+            |l| l.is_on_last_visual_line(self.buffer.cursor(), self.visual_line),
+        );
         let nav = match keystroke.key.as_str() {
-            _ if !self.intercept || buffer.is_composing() => None,
+            _ if !self.intercept || self.buffer.is_composing() => None,
             "up" if plain => Some(Nav::Up),
             "down" if plain => Some(Nav::Down),
             "tab" | "enter" if plain => Some(Nav::Pick),
@@ -237,42 +534,105 @@ impl TextInput {
             cx.stop_propagation();
             return;
         }
+        let cursor_before = self.buffer.cursor();
+        let selection_before = self.buffer.selected_range();
+        let mut edited = false;
+        let mut keep_visual_line = false;
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
-            "enter" if buffer.is_composing() => {}
-            "enter" if editor && !secondary => buffer.insert("\n"),
-            "enter" if shift && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" if self.buffer.is_composing() => {}
+            // Holding the key that confirmed a conversion must not submit the answer.
+            "enter" if self.question && secondary && event.is_held => {}
+            "enter" if editor && !secondary => {
+                let before = self.buffer.text().to_owned();
+                self.buffer.insert("\n");
+                edited = self.buffer.text() != before;
+            }
+            "enter" if shift && self.buffer.is_multiline() => {
+                let before = self.buffer.text().to_owned();
+                self.buffer.insert("\n");
+                edited = self.buffer.text() != before;
+            }
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
-            "enter" if self.send_with_modifier && buffer.is_multiline() => buffer.insert("\n"),
+            "enter" if self.send_with_modifier && self.buffer.is_multiline() => {
+                let before = self.buffer.text().to_owned();
+                self.buffer.insert("\n");
+                edited = self.buffer.text() != before;
+            }
             "enter" => cx.emit(InputEvent::Submit),
-            "tab" if editor && plain => buffer.insert("\t"),
+            "tab" if editor && plain => {
+                let before = self.buffer.text().to_owned();
+                self.buffer.insert("\t");
+                edited = self.buffer.text() != before;
+            }
+            "tab" if self.question => return,
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
                 cx.stop_propagation();
                 return;
             }
-            "left" => buffer.move_left(shift),
-            "right" => buffer.move_right(shift),
-            "up" | "down" if editor && plain_or_shift => {
+            "left" => self.buffer.move_left(shift),
+            "right" => self.buffer.move_right(shift),
+            "up" | "down" if self.buffer.is_composing() => return,
+            "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_first_line => {
+                cx.emit(InputEvent::History(HistoryNav::Up));
+                cx.stop_propagation();
+                return;
+            }
+            "down" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_last_line => {
+                cx.emit(InputEvent::History(HistoryNav::Down));
+                cx.stop_propagation();
+                return;
+            }
+            "up" | "down" if (editor || self.prompt || self.question) && plain_or_shift => {
                 if let Some(layout) = &self.layout {
-                    let mut at = layout.position(buffer.cursor());
-                    at.y += layout.line_height * if keystroke.key == "up" { -1. } else { 1. };
-                    buffer.move_to(layout.offset(at), shift);
+                    let (at, row) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
+                    let total = layout.total_visual_lines();
+                    let target_row = if keystroke.key == "up" {
+                        row.saturating_sub(1)
+                    } else {
+                        (row + 1).min(total.saturating_sub(1))
+                    };
+                    let (offset, landed_row) = layout.offset_on_visual_row(at.x, target_row);
+                    self.buffer.move_to(offset, shift);
+                    self.visual_line = Some(landed_row);
+                    keep_visual_line = true;
+                } else if keystroke.key == "up" {
+                    let before = &self.buffer.text()[..self.buffer.cursor()];
+                    if let Some(nl) = before.rfind('\n') {
+                        self.buffer.move_to(nl, shift);
+                    }
+                } else {
+                    let cur = self.buffer.cursor();
+                    let after = &self.buffer.text()[cur..];
+                    if let Some(rel) = after.find('\n') {
+                        self.buffer.move_to(cur + rel + 1, shift);
+                    }
                 }
             }
-            "home" => buffer.move_home(shift),
-            "end" => buffer.move_end(shift),
-            "backspace" => buffer.backspace(),
-            "delete" => buffer.delete(),
-            "a" if secondary => buffer.select_all(),
+            "home" => self.buffer.move_home(shift),
+            "end" => self.buffer.move_end(shift),
+            "backspace" => {
+                let will_change = !self.buffer.selected_range().is_empty() || self.buffer.cursor() > 0;
+                self.buffer.backspace();
+                edited = will_change;
+            }
+            "delete" => {
+                let will_change =
+                    !self.buffer.selected_range().is_empty() || self.buffer.cursor() < self.buffer.text().len();
+                self.buffer.delete();
+                edited = will_change;
+            }
+            "a" if secondary => self.buffer.select_all(),
             "c" if secondary => {
-                if let Some(text) = buffer.selected_text() {
+                if let Some(text) = self.buffer.selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
             }
             "x" if secondary => {
-                if let Some(text) = buffer.cut() {
+                if let Some(text) = self.buffer.cut() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    edited = true;
                 }
             }
             "v" if secondary => {
@@ -293,12 +653,23 @@ impl TextInput {
                         }
                     }
                     if let Some(text) = item.text() {
+                        let before = self.buffer.text().to_owned();
                         self.buffer.paste(&text);
+                        edited = self.buffer.text() != before;
                     }
                 }
             }
             // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.
             _ => return,
+        }
+        if !keep_visual_line
+            && (edited || self.buffer.cursor() != cursor_before || self.buffer.selected_range() != selection_before)
+        {
+            self.visual_line = None;
+        }
+        if edited {
+            self.layout = None;
+            cx.emit(InputEvent::Edited);
         }
         cx.stop_propagation();
         self.changed(cx);
@@ -342,6 +713,7 @@ impl TextInput {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
+        self.ensure_layout(window);
         self.selecting = true;
         self.mouse_to(event.position, event.modifiers.shift, cx);
     }
@@ -350,16 +722,18 @@ impl TextInput {
         self.selecting = false;
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.selecting {
+            self.ensure_layout(window);
             self.mouse_to(event.position, true, cx);
         }
     }
 
     fn mouse_to(&mut self, position: Point<Pixels>, extend: bool, cx: &mut Context<Self>) {
         if let Some(layout) = &self.layout {
-            let offset = layout.offset(position - layout.origin);
+            let (offset, row) = layout.offset_and_row(position - layout.origin);
             self.buffer.move_to(offset, extend);
+            self.visual_line = Some(row);
             self.changed(cx);
         }
     }
@@ -367,10 +741,13 @@ impl TextInput {
     /// The text to paint, and how each part of it looks: the selection on the accent's ground, the IME's text being
     /// composed underlined.
     fn runs(&self, window: &Window) -> (SharedString, Vec<TextRun>, bool) {
-        let style = window.text_style();
+        self.runs_with_font(window.text_style().font())
+    }
+
+    fn runs_with_font(&self, font: gpui::Font) -> (SharedString, Vec<TextRun>, bool) {
         let run = |len: usize, color: u32| TextRun {
             len,
-            font: style.font(),
+            font: font.clone(),
             color: rgb(color).into(),
             background_color: None,
             underline: None,
@@ -408,6 +785,53 @@ impl TextInput {
             .collect();
         (text.to_owned().into(), runs, false)
     }
+    fn apply_replace_text(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
+        let before = self.buffer.text().to_owned();
+        self.buffer.replace_text_in_range(range_utf16, text);
+        if self.buffer.text() != before {
+            self.layout = None;
+            self.visual_line = None;
+            cx.emit(InputEvent::Edited);
+        }
+        self.changed(cx);
+    }
+
+    fn apply_replace_and_mark_text(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.buffer.text().to_owned();
+        self.buffer
+            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
+        if self.buffer.text() != before {
+            self.layout = None;
+            self.visual_line = None;
+            cx.emit(InputEvent::Edited);
+        }
+        self.changed(cx);
+    }
+    fn bounds_for_utf16_range(&self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let range = self.buffer.range_from_utf16(&range_utf16);
+        let preferred = (range.is_empty() && range.start == self.buffer.cursor())
+            .then_some(self.visual_line)
+            .flatten();
+        let start = layout.position_with_row(range.start, preferred).0;
+        let end = if range.is_empty() {
+            start
+        } else {
+            layout.position(range.end)
+        };
+        let width = if end.y == start.y && end.x > start.x {
+            end.x - start.x
+        } else {
+            px(2.)
+        };
+        Some(Bounds::new(layout.origin + start, size(width, layout.line_height)))
+    }
 }
 
 impl EntityInputHandler for TextInput {
@@ -443,6 +867,7 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.unmark_text();
+        self.visual_line = None;
         self.changed(cx);
     }
 
@@ -453,8 +878,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.buffer.replace_text_in_range(range_utf16, text);
-        self.changed(cx);
+        self.apply_replace_text(range_utf16, text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -465,36 +889,27 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.buffer
-            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
-        self.changed(cx);
+        self.apply_replace_and_mark_text(range_utf16, new_text, new_selected_range_utf16, cx);
     }
 
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
         _element_bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let layout = self.layout.as_ref()?;
-        let range = self.buffer.range_from_utf16(&range_utf16);
-        let start = layout.position(range.start);
-        let end = layout.position(range.end);
-        let width = if end.y == start.y && end.x > start.x {
-            end.x - start.x
-        } else {
-            px(2.)
-        };
-        Some(Bounds::new(layout.origin + start, size(width, layout.line_height)))
+        self.ensure_layout(window);
+        self.bounds_for_utf16_range(range_utf16)
     }
 
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
+        self.ensure_layout(window);
         let layout = self.layout.as_ref()?;
         let offset = layout.offset(point - layout.origin);
         Some(self.buffer.offset_to_utf16(offset))
@@ -510,7 +925,7 @@ impl Render for TextInput {
             .key_context("TextInput")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -645,13 +1060,17 @@ impl Element for TextElement {
             .map(|lines| lines.into_vec())
             .unwrap_or_default();
         let layout = Layout {
-            lines: lines.clone(),
+            lines: lines
+                .iter()
+                .cloned()
+                .map(|l| LayoutLine::Painted(Box::new(l)))
+                .collect(),
             origin: bounds.origin,
             line_height,
             placeholder,
         };
         let cursor = input.buffer.selected_range().is_empty().then(|| {
-            let at = layout.position(input.buffer.cursor());
+            let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
             fill(
                 Bounds::new(bounds.origin + at, size(px(1.5), line_height)),
                 rgb(FOREGROUND),
@@ -688,17 +1107,29 @@ impl Element for TextElement {
         }
         let placeholder = self.input.read(cx).buffer.text().is_empty();
         let layout = Layout {
-            lines: std::mem::take(&mut prepaint.lines),
+            lines: std::mem::take(&mut prepaint.lines)
+                .into_iter()
+                .map(|l| LayoutLine::Painted(Box::new(l)))
+                .collect(),
             origin: bounds.origin,
             line_height,
             placeholder,
         };
+        let style = window.text_style();
+        let metrics = PaintMetrics {
+            origin: bounds.origin,
+            width: bounds.size.width,
+            font_size: style.font_size.to_pixels(window.rem_size()),
+            line_height,
+            font: style.font(),
+        };
         self.input.update(cx, |input, _| {
             if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
-                let at = bounds.origin + layout.position(input.buffer.cursor());
+                let at = bounds.origin + layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
                 input.scroll_to(at, line_height, window);
             }
             input.layout = Some(layout);
+            input.last_paint = Some(metrics);
         });
     }
 }
@@ -743,6 +1174,392 @@ mod tests {
             }
             editor.key_down(&key("shift-down"), cx);
             assert!(editor.follow_cursor);
+        });
+    }
+
+    #[test]
+    fn question_submit_waits_for_a_fresh_shortcut_after_ime_commit() {
+        Application::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "", cx).question());
+            let submits = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = submits.clone();
+            let _subscription = cx.subscribe(&field, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::Submit) {
+                    count.set(count.get() + 1);
+                }
+            });
+            field.update(cx, |field, cx| {
+                field.apply_replace_and_mark_text(None, "にほん", None, cx);
+                field.key_down(&key("enter"), cx);
+                field.key_down(&key("ctrl-enter"), cx);
+                field.apply_replace_text(None, "日本", cx);
+                field.key_down(
+                    &KeyDownEvent {
+                        is_held: true,
+                        ..key("ctrl-enter")
+                    },
+                    cx,
+                );
+                assert_eq!(field.text(), "日本");
+                field.key_down(&key("enter"), cx);
+                assert_eq!(field.text(), "日本\n");
+            });
+            assert_eq!(submits.get(), 0);
+            field.update(cx, |field, cx| field.key_down(&key("ctrl-enter"), cx));
+            assert_eq!(submits.get(), 1);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    fn with_prompt(
+        text: &str,
+        test: impl FnOnce(Entity<TextInput>, &mut App, std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>) + 'static,
+    ) {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<&'static str>::new()));
+        let text = text.to_owned();
+        Application::headless().run(move |cx| {
+            let prompt = cx.new(|cx| TextInput::new(true, &text, "", cx).prompt());
+            let log = events.clone();
+            cx.subscribe(&prompt, move |_, event: &InputEvent, _| {
+                let tag = match event {
+                    InputEvent::History(HistoryNav::Up) => "history-up",
+                    InputEvent::History(HistoryNav::Down) => "history-down",
+                    InputEvent::Nav(Nav::Up) => "nav-up",
+                    InputEvent::Nav(Nav::Down) => "nav-down",
+                    InputEvent::Edited => "edited",
+                    _ => "other",
+                };
+                log.borrow_mut().push(tag);
+            })
+            .detach();
+            test(prompt, cx, events);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn prompt_arrows_recall_history_only_on_boundary_lines() {
+        with_prompt("line1\nline2\nline3", |prompt, cx, events| {
+            // Cursor starts at end (last line): Down recalls history, Up moves up within text.
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(
+                events.borrow().is_empty(),
+                "middle line up must move cursor, not recall"
+            );
+
+            // One more Up reaches first line; next Up triggers history recall.
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert_eq!(*events.borrow(), vec!["history-up"]);
+        });
+    }
+
+    #[test]
+    fn slash_menu_and_ime_take_precedence_over_history_recall() {
+        with_prompt("hello", |prompt, cx, events| {
+            // Slash menu open (`intercept = true`): ↑/↓ go to Nav instead of History.
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(true);
+                p.key_down(&key("up"), cx);
+                p.key_down(&key("down"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["nav-up", "nav-down"]);
+
+            // While IME is composing, ↑/↓ emit neither Nav nor History.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(false);
+                p.buffer.replace_and_mark_text_in_range(None, "にほん", None);
+                assert!(p.is_composing());
+                p.key_down(&key("up"), cx);
+                p.key_down(&key("down"), cx);
+            });
+            assert!(events.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn unchanged_backspace_and_delete_do_not_emit_edited() {
+        with_prompt("recalled", |prompt, cx, events| {
+            // Caret at start (as after ↑ history recall on 1-line text): Backspace is a no-op -> no Edited event.
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("recalled", 0, cx);
+                p.key_down(&key("backspace"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "no-op Backspace must not clear history mode"
+            );
+            assert_eq!(prompt.read(cx).text(), "recalled");
+
+            // Caret at end: Delete is a no-op -> no Edited event.
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("recalled", "recalled".len(), cx);
+                p.key_down(&key("delete"), cx);
+            });
+            assert!(events.borrow().is_empty(), "no-op Delete must not clear history mode");
+
+            // Actual deletion emits Edited.
+            prompt.update(cx, |p, cx| p.key_down(&key("backspace"), cx));
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "recalle");
+
+            // Pasting identical text over the full selection does NOT emit Edited.
+            events.borrow_mut().clear();
+            cx.write_to_clipboard(ClipboardItem::new_string("recalle".into()));
+            prompt.update(cx, |p, cx| {
+                p.key_down(&key("ctrl-a"), cx);
+                p.key_down(&key("ctrl-v"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "pasting identical text over selection must not emit Edited"
+            );
+
+            // IME marked replacement and commit with identical text do NOT emit Edited.
+            let full_utf16 = 0.."recalle".encode_utf16().count();
+            prompt.update(cx, |p, cx| {
+                p.apply_replace_and_mark_text(Some(full_utf16.clone()), "recalle", None, cx);
+                p.apply_replace_text(Some(full_utf16), "recalle", cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "IME replace/mark with identical text must not emit Edited"
+            );
+
+            // IME commit changing text DOES emit Edited.
+            let full_utf16 = 0.."recalle".encode_utf16().count();
+            prompt.update(cx, |p, cx| {
+                p.apply_replace_text(Some(full_utf16), "changed", cx);
+            });
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "changed");
+
+            // Selecting a single newline and pressing Enter keeps text identical -> no Edited event.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("a\nb", 1, cx);
+                p.key_down(&key("shift-right"), cx);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(prompt.read(cx).text(), "a\nb");
+            assert!(
+                events.borrow().is_empty(),
+                "replacing selected newline with Enter must not emit Edited"
+            );
+        });
+    }
+
+    #[test]
+    fn wrapped_japanese_arrows_track_visual_lines_at_line_start_and_end() {
+        let text = "日本語の長い入力文が入力欄の横幅で三行以上に折り返される動作を確かめるテストです";
+        with_prompt(text, |prompt, cx, events| {
+            let line_height = px(20.);
+            let glyph_w = px(15.);
+            let mut stops = Vec::new();
+            let mut x = px(0.);
+            let mut boundaries = Vec::new();
+            for (char_ix, (byte_idx, _)) in text.char_indices().enumerate() {
+                stops.push((byte_idx, x));
+                if char_ix > 0 && char_ix % 8 == 0 {
+                    boundaries.push(byte_idx);
+                }
+                x += glyph_w;
+            }
+            stops.push((text.len(), x));
+            let wrapped = LayoutLine::TestWrapped {
+                len: text.len(),
+                stops,
+                boundaries,
+            };
+            let total_rows = wrapped.row_count();
+            assert!(total_rows >= 3, "expected >= 3 wrapped visual rows, got {total_rows}");
+            // Sanity-check: GPUI's raw `position_for_index` maps wrap boundary 0 to row 0's end (the bug we guard).
+            let b0 = Layout::wrap_boundary_offset(&wrapped, 0).unwrap();
+            let raw_b0 = wrapped.position_for_index(b0, line_height).unwrap();
+            assert_eq!(raw_b0.y, px(0.));
+
+            prompt.update(cx, |p, cx| {
+                p.set_text_at(text, 0, cx);
+                p.layout = Some(Layout {
+                    lines: vec![wrapped],
+                    origin: point(px(0.), px(0.)),
+                    line_height,
+                    placeholder: false,
+                });
+            });
+
+            // Start of row 0 -> Down -> start of row 1 (not stuck on row 0!).
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1, "Down from row 0 start must land on visual row 1");
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+                assert!(!layout.is_on_first_visual_line(p.buffer.cursor(), p.visual_line));
+                // IME bounds for empty caret range at wrap boundary must match painted caret row (row 1, not row 0).
+                let caret_utf16 = p.buffer.offset_to_utf16(p.buffer.cursor());
+                let ime = p.bounds_for_utf16_range(caret_utf16..caret_utf16).unwrap();
+                assert_eq!(ime.origin.x, px(0.));
+                assert_eq!(ime.origin.y, line_height);
+            });
+
+            // Non-moving key (Ctrl+C without selection) at row 1 start must preserve visual_line = Some(1)
+            // so caret does not snap back to row 0 end and next Up still moves to row 0 (not history).
+            prompt.update(cx, |p, cx| p.key_down(&key("ctrl-c"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1, "Ctrl+C without selection must keep visual row 1");
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+                assert!(!layout.is_on_first_visual_line(p.buffer.cursor(), p.visual_line));
+            });
+
+            // Row 1 start -> Down -> start of row 2.
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 2, "Down from row 1 start must land on visual row 2");
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height * 2.);
+            });
+
+            // Row 2 start -> Up -> start of row 1 (must NOT jump to row 0!).
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1, "Up from row 2 start must land on visual row 1");
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+            });
+
+            // Row 1 start -> Up -> row 0 start -> Up triggers history-up.
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert!(events.borrow().is_empty());
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (_, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 0);
+            });
+            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            assert_eq!(*events.borrow(), vec!["history-up"]);
+
+            // Line-end movement: position at end of row 0 (wrap boundary 0 with trailing affinity, row 0).
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, _| {
+                let b0 = Layout::wrap_boundary_offset(&p.layout.as_ref().unwrap().lines[0], 0).unwrap();
+                p.buffer.move_to(b0, false);
+                p.visual_line = Some(0);
+            });
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().unwrap();
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 0);
+                assert!(pos.x > px(0.), "end of row 0 must have x > 0");
+            });
+
+            // Down from end of row 0 -> lands on row 1 (end of row 1), then continue down to last row -> history-down.
+            for expected_row in 1..total_rows {
+                prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+                assert!(
+                    events.borrow().is_empty(),
+                    "row {expected_row} must not trigger history"
+                );
+                prompt.read_with(cx, |p, _| {
+                    let layout = p.layout.as_ref().unwrap();
+                    let (_, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                    assert_eq!(row, expected_row);
+                });
+            }
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+
+            // Replacing empty placeholder text via set_text_at (as ↑ history recall does) must invalidate the stale
+            // placeholder layout immediately so pressing ↓ before the next repaint moves to line 2 instead of exiting.
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.layout = Some(Layout {
+                    lines: vec![],
+                    origin: point(px(0.), px(0.)),
+                    line_height,
+                    placeholder: true,
+                });
+                p.set_text_at("line1\nline2", 0, cx);
+                assert!(p.layout.is_none());
+                p.key_down(&key("down"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "Down before repaint after recalling multiline history must move to line 2, not recall history"
+            );
+            assert_eq!(prompt.read(cx).buffer.cursor(), "line1\n".len());
+
+            // Recalling a long single-paragraph Japanese prompt (no '\n', soft-wrapped across visual rows) via
+            // set_text_at invalidates `layout`; pressing ↓ before repaint runs `ensure_layout_with` using cached
+            // `last_paint` metrics so it moves to visual row 1 instead of exiting history via the '\n'-only fallback.
+            events.borrow_mut().clear();
+            let shape_for_width = move |s: SharedString,
+                                        _font_size: Pixels,
+                                        _runs: &[TextRun],
+                                        wrap_width: Option<Pixels>|
+                  -> Vec<LayoutLine> {
+                let max_width = wrap_width.expect("wrapped prompt must pass cached width to shaper");
+                let mut stops = Vec::new();
+                let mut boundaries = Vec::new();
+                let mut x = px(0.);
+                let mut row_x = px(0.);
+                for (byte_idx, _) in s.char_indices() {
+                    stops.push((byte_idx, x));
+                    if row_x > px(0.) && row_x + glyph_w > max_width {
+                        boundaries.push(byte_idx);
+                        row_x = px(0.);
+                    }
+                    x += glyph_w;
+                    row_x += glyph_w;
+                }
+                stops.push((s.len(), x));
+                vec![LayoutLine::TestWrapped {
+                    len: s.len(),
+                    stops,
+                    boundaries,
+                }]
+            };
+            prompt.update(cx, |p, cx| {
+                p.last_paint = Some(PaintMetrics {
+                    origin: point(px(0.), px(0.)),
+                    width: glyph_w * 8.,
+                    font_size: px(15.),
+                    line_height,
+                    font: gpui::font("monospace"),
+                });
+                p.set_text_at(text, 0, cx);
+                assert!(p.layout.is_none());
+                p.key_down_with(&key("down"), cx, shape_for_width);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "Down before repaint after recalling soft-wrapped history must move to visual row 1, not exit history"
+            );
+            prompt.read_with(cx, |p, _| {
+                let layout = p.layout.as_ref().expect("key_down_with must rebuild layout on demand");
+                let (pos, row) = layout.position_with_row(p.buffer.cursor(), p.visual_line);
+                assert_eq!(row, 1);
+                assert_eq!(pos.x, px(0.));
+                assert_eq!(pos.y, line_height);
+            });
         });
     }
 }

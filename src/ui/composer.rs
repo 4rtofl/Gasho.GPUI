@@ -1,26 +1,27 @@
 //! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
-//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
-//! effort pickers, and the line of hints under it.
+//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
+//! model and effort pickers, and the line of hints under it.
 
 use gasho_gpui::attachment;
+use gasho_gpui::emoji;
 use gasho_gpui::model;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo, PlanMode,
-    SessionInfo, SessionStatus, SkillInfo,
+    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontWeight, ObjectFit, SharedString, deferred, div, img, prelude::*,
-    px, rgb, rgba,
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText,
+    UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::detail::{COLUMN, View, render_markdown};
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
-use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, Root, over_limit};
+use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, QuestionControls, Root, over_limit};
 
 const AMBER_300: u32 = 0xfcd34d;
 const AMBER_400: u32 = 0xfbbf24;
@@ -70,18 +71,23 @@ pub fn render(
                         .id("permissions")
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&detail.permission_scroll)
                         .mb_2()
                         .flex()
                         .flex_col()
                         .gap_2()
                         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
                             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
-                            match (form, &request.questions, &request.plan) {
-                                (Some(form), Some(questions), _) if !questions.is_empty() => {
-                                    render_questions(i, request, questions, form, detail, cx).into_any_element()
+                            match (permission_card(request), form) {
+                                (PermissionCard::Terminal(reason), _) => {
+                                    render_terminal_answer(i, request, reason, session).into_any_element()
                                 }
-                                (Some(form), _, Some(plan)) => {
-                                    render_plan(i, request, plan, form, detail, cx).into_any_element()
+                                (PermissionCard::Questions(questions), Some(form)) => {
+                                    render_questions(i, request, questions, form, detail, session.agent(), cx)
+                                        .into_any_element()
+                                }
+                                (PermissionCard::Plan(plan), Some(form)) => {
+                                    render_plan(i, request, plan, form, detail, session.agent(), cx).into_any_element()
                                 }
                                 _ => render_permission(i, request, detail, cx).into_any_element(),
                             }
@@ -94,7 +100,7 @@ pub fn render(
             )
             .children(render_hibernation(machine, session, detail, cx))
             .child(render_prompt(machine, session, detail, input.clone(), view, cx))
-            .child(render_hints(session, detail, input, cx))
+            .child(render_hints(machine, session, detail, input, cx))
             .into_any_element(),
     };
     div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
@@ -206,7 +212,7 @@ fn card(edge_color: u32) -> gpui::Div {
         .text_sm()
 }
 
-fn card_title(name: &'static str, color: u32, text: u32, title: &'static str) -> impl IntoElement {
+fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -216,11 +222,133 @@ fn card_title(name: &'static str, color: u32, text: u32, title: &'static str) ->
         .text_xs()
         .text_color(rgb(text))
         .child(icon(name, 16., rgb(color)))
-        .child(title)
+        .child(title.into())
 }
 
 fn answering(detail: &Detail, request: &PermissionRequestInfo) -> bool {
     detail.answering.iter().any(|(p, _)| *p == request.id)
+}
+
+pub(super) enum PermissionCard<'a> {
+    Terminal(&'a str),
+    Questions(&'a [AskedQuestion]),
+    Plan(&'a str),
+    Permission,
+}
+
+pub(super) fn permission_card(request: &PermissionRequestInfo) -> PermissionCard<'_> {
+    if let Some(reason) = request.unanswerable_reason() {
+        PermissionCard::Terminal(reason)
+    } else if let Some(questions) = request.questions.as_deref().filter(|questions| !questions.is_empty()) {
+        PermissionCard::Questions(questions)
+    } else if let Some(plan) = request.plan.as_deref() {
+        PermissionCard::Plan(plan)
+    } else {
+        PermissionCard::Permission
+    }
+}
+
+fn render_terminal_answer(
+    index: usize,
+    request: &PermissionRequestInfo,
+    reason: &str,
+    session: &SessionInfo,
+) -> impl IntoElement + use<> {
+    let reason = match reason {
+        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
+        "undelivered" => "この質問は Gasho に届かなかったため、Gasho からは答えられません。端末で答えてください。",
+        _ => "この質問は Gasho から答えられなくなりました。端末で答えてください。",
+    };
+    let terminal = session.terminal.as_deref().filter(|name| !name.is_empty());
+    let (command, instructions) = match terminal {
+        Some(name) => (
+            format!("gasho-daemon attach {name}"),
+            "working server で次のコマンドを実行すると、このセッションの端末が開きます（Ctrl+] で抜けます）。",
+        ),
+        None => (
+            "gasho-daemon attach".into(),
+            "working server で次のコマンドを実行すると、セッションの端末の一覧が出ます。",
+        ),
+    };
+    let questions = request.questions.as_deref().unwrap_or_default();
+    card(AMBER)
+        .child(card_title(
+            "message-circle-question",
+            AMBER_400,
+            AMBER_300,
+            format!("{} からの質問（端末で答える）", agent_speaker(session.agent())),
+        ))
+        .child(div().px_3().pt_1().text_xs().child(reason))
+        .when(!questions.is_empty(), |b| {
+            b.child(
+                div()
+                    .id(("terminal-questions", index))
+                    .mx_3()
+                    .mt_2()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgba(0x00000033))
+                    .px_3()
+                    .py_2()
+                    .children(questions.iter().map(|question| {
+                        div()
+                            .when_some(question.header.clone(), |b, header| {
+                                b.child(div().text_xs().text_color(rgb(SKY_300)).child(header))
+                            })
+                            .child(div().font_weight(FontWeight::MEDIUM).child(question.question.clone()))
+                            .children(question.options.iter().map(|option| {
+                                div()
+                                    .pl_2()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(format!("• {}", option.label))
+                            }))
+                    })),
+            )
+        })
+        .when_some(request.summary.as_ref().filter(|_| questions.is_empty()), |b, summary| {
+            b.child(div().px_3().pt_2().font_weight(FontWeight::MEDIUM).child(summary.clone()))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py(px(10.))
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(instructions)
+                .child(command_line(("copy-attach", index), command))
+                .when(terminal.is_none(), |b| {
+                    b.child(format!(
+                        "一覧からこのセッションのフォルダー（{}）の名前を選び、gasho-daemon attach <名前> で開いてください（Ctrl+] で抜けます）。",
+                        session.cwd
+                    ))
+                })
+                .when_some(session.bridge_session_id.as_ref().filter(|id| !id.is_empty()), |b, id| {
+                    let url = format!("https://claude.ai/code/{id}");
+                    b.child(
+                        div()
+                            .id(("open-official-app", index))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .text_color(rgb(FOREGROUND))
+                            .hover(|b| b.underline())
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .child(icon("external-link", 14., rgb(FOREGROUND)))
+                            .child("公式アプリで開く"),
+                    )
+                }),
+        )
 }
 
 fn render_permission(
@@ -230,8 +358,8 @@ fn render_permission(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
-    // "allow" would leave the questions unanswered, and there are none to answer them with.
-    let unanswerable = request.questions.is_some();
+    // An older daemon can show these tools without the data needed to answer them.
+    let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
     let answer = |id: &'static str, label: String, decision: PermissionDecision, look: Look| {
         let permission = request.id.clone();
         card_button((id, index), label, look, idle).when(idle, |b| {
@@ -330,14 +458,14 @@ fn render_permission(
                     )
                 }),
         )
-        .when(unanswerable, |b| {
+        .when(needs_response, |b| {
             b.child(
                 div()
                     .px_3()
                     .pt_2()
                     .text_xs()
                     .text_color(rgb(MUTED_FG))
-                    .child("答えられる質問がありません"),
+                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
             )
         })
         .child(
@@ -349,10 +477,10 @@ fn render_permission(
                 .px_3()
                 .pt_2()
                 .pb(px(10.))
-                .when(!unanswerable, |b| {
+                .when(!needs_response, |b| {
                     b.child(answer("allow", "許可".into(), PermissionDecision::Allow, Look::Primary))
                 })
-                .when_some(request.always.as_ref().filter(|_| !unanswerable), |b, always| {
+                .when_some(request.always.as_ref().filter(|_| !needs_response), |b, always| {
                     b.child(answer(
                         "always",
                         format!("今後も許可（{}）", clip(always, 60)),
@@ -362,7 +490,7 @@ fn render_permission(
                 })
                 .child(answer(
                     "deny",
-                    if unanswerable {
+                    if request.tool_name == "AskUserQuestion" {
                         "答えずに止める"
                     } else {
                         "拒否"
@@ -400,11 +528,14 @@ fn render_questions(
     questions: &[AskedQuestion],
     form: &PermissionForm,
     detail: &Detail,
+    agent: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
-    let ready = idle && !composing && form.draft.is_complete();
+    let ready = form.question_ready(detail, cx);
+    let controls = form.question.as_ref().expect("question controls");
+    let speaker = agent_speaker(agent).to_owned();
     let can_deny = idle && !composing;
     let (send_id, deny_id) = (request.id.clone(), request.id.clone());
     card(SKY)
@@ -412,7 +543,7 @@ fn render_questions(
             "message-circle-question",
             SKY_400,
             SKY_300,
-            "Claude からの質問",
+            format!("{speaker} からの質問"),
         ))
         .when(request.answer_as_message, |b| {
             b.child(
@@ -429,6 +560,7 @@ fn render_questions(
                 .id(("questions", index))
                 .max_h(px(360.))
                 .overflow_y_scroll()
+                .track_scroll(&controls.scroll)
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -438,7 +570,7 @@ fn render_questions(
                     questions
                         .iter()
                         .enumerate()
-                        .map(|(q, question)| render_question(index, q, question, &request.id, form, cx)),
+                        .map(|(q, question)| render_question(index, q, question, &request.id, form, controls, cx)),
                 ),
         )
         .child(
@@ -451,9 +583,25 @@ fn render_questions(
                 .pt_3()
                 .pb(px(10.))
                 .child(
-                    card_button(("answer-questions", index), "回答する", Look::Primary, ready).when(ready, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
-                    }),
+                    card_button(("answer-questions", index), "回答する", Look::Primary, ready)
+                        .track_scroll(&controls.answer.layout)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .when(ready, |b| {
+                            let keyboard_id = send_id.clone();
+                            b.track_focus(&controls.answer.handle)
+                                .focus(|b| b.border_color(rgb(SKY_400)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
+                                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    if !event.is_held
+                                        && !event.keystroke.modifiers.modified()
+                                        && matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                    {
+                                        this.answer_questions(&keyboard_id, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                        }),
                 )
                 .child(
                     card_button(("deny-questions", index), "答えずに止める", Look::Quiet, can_deny).when(
@@ -474,6 +622,7 @@ fn render_question(
     question: &AskedQuestion,
     permission_id: &str,
     form: &PermissionForm,
+    controls: &QuestionControls,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let multi = question.multi_select;
@@ -538,11 +687,23 @@ fn render_question(
                 .children(question.options.iter().enumerate().map(|(o, option)| {
                     let picked = form.draft.is_picked(q, o);
                     let permission = permission_id.to_owned();
+                    let keyboard_id = permission.clone();
                     picked_box(picked)
                         .id(SharedString::from(format!("option-{index}-{q}-{o}")))
                         .py_2()
                         .cursor_pointer()
                         .when(!picked, |b| b.hover(|b| b.border_color(border_hover())))
+                        .when_some(
+                            controls.options.get(q).and_then(|options| options.get(o)),
+                            |b, focus| {
+                                b.track_focus(&focus.handle)
+                                    .track_scroll(&focus.layout)
+                                    .focus(|b| b.border_color(rgb(SKY_400)))
+                                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                                        this.question_option_key(&keyboard_id, (q, o, multi), event, window, cx);
+                                    }))
+                            },
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, o, cx)))
                         .child(div().flex_none().mt(px(2.)).child(choice_mark(multi, picked)))
                         .child(
@@ -577,6 +738,8 @@ fn render_question(
                 .when_some(field, |b, field| {
                     b.child(
                         picked_box(written)
+                            .id(("question-text", q))
+                            .track_scroll(&controls.text[q].layout)
                             .items_center()
                             .py(px(6.))
                             .child(choice_mark(multi, written))
@@ -593,8 +756,10 @@ fn render_plan(
     plan: &str,
     form: &PermissionForm,
     detail: &Detail,
+    agent: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let speaker = agent_speaker(agent).to_owned();
     let idle = !answering(detail, request);
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
@@ -618,7 +783,7 @@ fn render_plan(
                 .pt_1()
                 .text_xs()
                 .text_color(rgb(MUTED_FG))
-                .child("Claude が計画を立てました。この計画で進めますか？"),
+                .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
             div()
@@ -908,7 +1073,7 @@ fn render_hibernation(
     }
     let failed = session.hibernation.as_deref() == Some("hibernated") && session.resume_error.is_some();
     let text = match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => "Claude Code を再開しています。".to_owned(),
+        (Some("resuming"), _) => format!("{} を再開しています。", agent_name(session.agent())),
         (Some("hibernated"), Some(error)) => format!("再開できませんでした：{error}"),
         _ => return None,
     };
@@ -969,7 +1134,8 @@ fn render_prompt(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
-    let shell = is_shell_input(&text);
+    let agent = session.agent();
+    let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
     let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
@@ -980,10 +1146,12 @@ fn render_prompt(
         && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
+        && (session.profile != Some(SessionProfile::Chat) || !is_shell_input(&text))
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
-    let claude = matches!(session.agent.as_deref(), None | Some("claude"));
+    // The pickers list Claude Code's models and effort levels: another agent that can switch them has lists of its own.
+    let claude = agent == CLAUDE;
     let picks = &detail.picks;
     let model_name = picks
         .model
@@ -991,6 +1159,8 @@ fn render_prompt(
         .and_then(|id| machine.models.iter().find(|m| m.id == *id))
         .map(model_label)
         .or_else(|| session.model.clone());
+    let offers_model = claude && machine.can_do(agent, "model");
+    let offers_effort = claude && machine.can_do(agent, "effort");
     let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
     let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
     let effort_name = effort_now
@@ -1034,6 +1204,7 @@ fn render_prompt(
             .bg(rgb(AMBER_400))
     };
     let slash = view.slash.clone();
+    let emoji = view.emoji.clone();
     div()
         .relative()
         .flex()
@@ -1049,6 +1220,9 @@ fn render_prompt(
         .shadow_lg()
         .when(!managed, |b| b.opacity(0.6))
         .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
+        .when_some(emoji, |b, (found, typed)| {
+            b.child(render_emoji(found, typed, detail, cx))
+        })
         .when(!detail.attachments.is_empty(), |b| {
             b.child(render_attachments(detail, cx))
         })
@@ -1119,7 +1293,7 @@ fn render_prompt(
                                     )),
                             )
                         })
-                        .when(claude, |b| {
+                        .when(offers_model, |b| {
                             b.child(
                                 div()
                                     .relative()
@@ -1145,7 +1319,9 @@ fn render_prompt(
                                         b.child(render_models(machine, session, detail, cx))
                                     }),
                             )
-                            .child(
+                        })
+                        .when(offers_effort, |b| {
+                            b.child(
                                 div()
                                     .relative()
                                     .child(
@@ -1165,14 +1341,17 @@ fn render_prompt(
                                     }),
                             )
                         })
-                        .when(managed && !session.background.is_empty(), |b| {
-                            b.child(
-                                tool("toggle-background", true)
-                                    .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
-                                    .child(format!("{}", session.background.len()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
-                            )
-                        }),
+                        .when(
+                            managed && machine.can_do(agent, "background") && !session.background.is_empty(),
+                            |b| {
+                                b.child(
+                                    tool("toggle-background", true)
+                                        .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                        .child(format!("{}", session.background.len()))
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                                )
+                            },
+                        ),
                 )
                 .child(
                     div()
@@ -1265,6 +1444,85 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
         div()
             .id("slash-list")
             .track_scroll(&detail.slash_scroll)
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .right_0()
+            .mb_2()
+            .max_h(px(256.))
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(16.))
+            .bg(rgb(CARD))
+            .border_1()
+            .border_color(border())
+            .shadow_lg()
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(rows),
+    )
+    .with_priority(1)
+}
+
+/// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
+/// closes. Each by the name it was found by, with the part typed underlined, as gasho-web's `prompt-input.tsx` lists them.
+fn render_emoji(
+    found: Vec<emoji::Match>,
+    typed: usize,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let active = detail.emoji_active.min(found.len().saturating_sub(1));
+    let rows = found.into_iter().enumerate().map(|(i, m)| {
+        let typed_at = 1 + m.at..1 + m.at + typed;
+        let underline = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgb(0xa3a3a3).into()),
+                wavy: false,
+            }),
+            ..HighlightStyle::default()
+        };
+        div()
+            .id(("emoji", i))
+            .min_h(px(38.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py(px(6.))
+            .rounded(px(12.))
+            .cursor_pointer()
+            .when(i == active, |b| b.bg(rgba(0xffffff12)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(m.emoji, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(18.))
+                    .line_height(px(18.))
+                    .child(m.emoji),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xf5f5f5))
+                    .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
+            )
+    });
+    deferred(
+        div()
+            .id("emoji-list")
+            .track_scroll(&detail.emoji_scroll)
             .absolute()
             .bottom_full()
             .left_0()
@@ -1386,7 +1644,7 @@ fn render_efforts(
     let current = detail.picks.effort.clone().or_else(|| session.effort.clone());
     let ultracode = detail.picks.ultracode.unwrap_or(session.ultracode);
     let now = session.ultracode;
-    let can_ultracode = switches(machine, "ultracode");
+    let can_ultracode = switches(machine, "ultracode") && machine.can_do(session.agent(), "ultracode");
     deferred(
         picker("effort-picker", cx)
             .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {
@@ -1411,6 +1669,7 @@ fn render_efforts(
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
 fn render_hints(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
@@ -1418,7 +1677,7 @@ fn render_hints(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text();
     let count = text.chars().count();
-    let shell = is_shell_input(text);
+    let shell = session.allows_shell(machine) && is_shell_input(text);
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
@@ -1436,7 +1695,14 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if let Some(error) = detail.error.clone() {
+    let left = if session.profile == Some(SessionProfile::Chat) && is_shell_input(text) {
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_color(rgb(RED_400))
+            .child("チャットではシェルを使えません。")
+            .into_any_element()
+    } else if let Some(error) = detail.error.clone() {
         div()
             .flex_1()
             .min_w_0()

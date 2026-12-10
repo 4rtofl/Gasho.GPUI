@@ -1,13 +1,17 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gasho_gpui::{
+    bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
-    state::{ClientToHub, CommandResult, LatestVersions, UpdateInfo},
-    usage::{now_ms, relative_time},
+    state::{ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
+    usage::{db_write_warning, now_ms, relative_time},
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, ElementId, Entity, Focusable, FontWeight, PromptButton, PromptLevel,
-    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, PromptButton, PromptLevel, SharedString,
+    Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::{
@@ -16,7 +20,7 @@ use super::{
     input::{InputEvent, TextInput},
     theme::{
         AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
-        SUBTLE_FG, border, border_hover, button, danger_button, edge, soft,
+        SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft,
     },
 };
 
@@ -74,6 +78,8 @@ pub(super) struct Devices {
     reverse: bool,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
+    /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
+    all: Option<UpdateAll>,
 }
 
 impl Devices {
@@ -93,11 +99,24 @@ impl Devices {
             reverse: false,
             pending: HashMap::new(),
             started: HashMap::new(),
+            all: None,
         }
     }
 
     pub(super) fn connection_lost(&mut self) {
         self.pending.clear();
+        self.all = None;
+    }
+
+    /// Leaving the screen: the one being updated goes on, the rest are not started.
+    pub(super) fn leave(&mut self) {
+        if let Some(all) = &mut self.all {
+            all.cancel();
+        }
+    }
+
+    fn updating_all(&self) -> bool {
+        self.all.as_ref().is_some_and(|all| !all.is_finished())
     }
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
@@ -269,14 +288,24 @@ impl Root {
         let (title, detail, label) = match &action {
             Confirm::Revoke { name, .. } => (
                 format!("「{name}」の登録を取り消しますか？"),
-                "取り消すと、もう一度登録するまで使えません。",
+                "取り消すと、もう一度登録するまで使えません。".to_owned(),
                 "取り消す",
             ),
             Confirm::Logout => (
                 "この端末からログアウトしますか？".into(),
-                "この端末の登録を取り消し、登録コードの入力に戻ります。",
+                "この端末の登録を取り消し、登録コードの入力に戻ります。".to_owned(),
                 "ログアウト",
             ),
+            Confirm::UpdateAll(targets) => {
+                let Screen::Connected(live) = &self.screen else {
+                    return;
+                };
+                (
+                    format!("{} 件を更新しますか？", targets.len()),
+                    bulk_update::describe(&live.machines, targets),
+                    "更新する",
+                )
+            }
             Confirm::Update(target) => (
                 format!(
                     "{} を {} に{}ますか？",
@@ -285,9 +314,10 @@ impl Root {
                     if target.back { "戻し" } else { "更新し" }
                 ),
                 if target.machine.is_some() {
-                    "動かし直すあいだ、この working server の様子が届きません。セッションは動き続けます。"
+                    "動かし直すあいだ、この working server の様子が届きません。セッションは動き続けます。".to_owned()
                 } else {
                     "起動し直すあいだ、Gasho との接続が切れます。セッションは working server で動き続けます。"
+                        .to_owned()
                 },
                 if target.back { "戻す" } else { "更新する" },
             ),
@@ -295,7 +325,7 @@ impl Root {
         let answer = window.prompt(
             PromptLevel::Warning,
             &title,
-            Some(detail),
+            Some(&detail),
             &[
                 PromptButton::Ok(label.into()),
                 PromptButton::Cancel("キャンセル".into()),
@@ -312,6 +342,7 @@ impl Root {
                         Confirm::Revoke { id, .. } => this.device_request(DeviceRequest::Revoke(id), cx),
                         Confirm::Logout => this.logout(cx),
                         Confirm::Update(target) => this.start_device_update(target, cx),
+                        Confirm::UpdateAll(targets) => this.start_update_all(targets, cx),
                     }
                 })
                 .ok();
@@ -333,15 +364,30 @@ impl Root {
     }
 
     fn start_device_update(&mut self, target: UpdateTarget, cx: &mut Context<Self>) {
-        if self.devices.update_pending(target.machine.as_deref()) {
+        if self.devices.update_pending(target.machine.as_deref()) || self.devices.updating_all() {
             return;
+        }
+        if !matches!(&self.screen, Screen::Connected(live) if matches!(live.link, Link::Online)) {
+            return;
+        }
+        if let Some(all) = &mut self.devices.all {
+            all.failures.remove(&target.machine);
+        }
+        self.devices.error = self.send_update(target).err();
+        cx.notify();
+    }
+
+    /// Sends the command that updates `target`, and waits for its answer (`devices_result`).
+    fn send_update(&mut self, target: UpdateTarget) -> Result<String, String> {
+        if self.devices.update_pending(target.machine.as_deref()) {
+            return Err("更新を始めています".into());
         }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return;
+            return Err("gasho-hub に接続していません".into());
         };
         if !matches!(live.link, Link::Online) {
-            return;
+            return Err("gasho-hub に接続していません".into());
         }
         let message = match &target.machine {
             Some(machine) => ClientToHub::DaemonUpdate {
@@ -354,12 +400,58 @@ impl Root {
                 version: target.version.clone(),
             },
         };
-        match live.send(&message) {
-            Ok(()) => {
-                self.devices.error = None;
-                self.devices.pending.insert(request_id, (target, now_ms()));
+        live.send(&message).map_err(|error| error.to_string())?;
+        self.devices.pending.insert(request_id.clone(), (target, now_ms()));
+        Ok(request_id)
+    }
+
+    fn start_update_all(&mut self, targets: Vec<UpdateTarget>, cx: &mut Context<Self>) {
+        if targets.is_empty() || self.devices.updating_all() {
+            return;
+        }
+        self.devices.error = None;
+        self.devices.all = Some(UpdateAll::new(targets));
+        self.update_all_step(cx);
+    }
+
+    /// Goes on with 「すべて更新」: looks at the update being waited for, and starts the next once it is done.
+    pub(super) fn update_all_step(&mut self, cx: &mut Context<Self>) {
+        if !self.devices.updating_all() {
+            return;
+        }
+        loop {
+            let Screen::Connected(live) = &self.screen else {
+                return;
+            };
+            let Some(all) = &mut self.devices.all else {
+                return;
+            };
+            let now = Instant::now();
+            all.observe(&live.machines, now);
+            let Some(target) = all.begin_next(&live.machines, now) else {
+                break;
+            };
+            let daemon = target.machine.is_some();
+            let sent = self.send_update(target);
+            let Some(all) = &mut self.devices.all else {
+                return;
+            };
+            match sent {
+                Ok(request_id) => {
+                    all.sent(request_id);
+                    if daemon {
+                        // Looked at again when the wait is over, though no message comes.
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(bulk_update::WAIT + Duration::from_secs(1))
+                                .await;
+                            this.update(cx, |this, cx| this.update_all_step(cx)).ok();
+                        })
+                        .detach();
+                    }
+                }
+                Err(error) => all.send_failed(&error),
             }
-            Err(error) => self.devices.error = Some(error.to_string()),
         }
         cx.notify();
     }
@@ -368,11 +460,17 @@ impl Root {
         let Some((target, _)) = self.devices.pending.remove(request_id) else {
             return;
         };
+        let in_all = self
+            .devices
+            .all
+            .as_mut()
+            .is_some_and(|all| all.answered(request_id, result.ok, result.error.as_deref()));
         if result.ok {
             self.devices.started.insert(target.machine, target.version);
-        } else {
+        } else if !in_all {
             self.devices.error = Some(super::failed("更新を始められませんでした", result).to_string());
         }
+        self.update_all_step(cx);
         cx.notify();
     }
 }
@@ -381,14 +479,7 @@ enum Confirm {
     Revoke { id: String, name: String },
     Logout,
     Update(UpdateTarget),
-}
-
-#[derive(Clone)]
-struct UpdateTarget {
-    machine: Option<String>,
-    name: String,
-    version: String,
-    back: bool,
+    UpdateAll(Vec<UpdateTarget>),
 }
 
 pub(super) fn render(
@@ -464,11 +555,11 @@ pub(super) fn render(
         )
 }
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center()
 }
 
-fn card() -> Div {
+pub(super) fn card() -> Div {
     div()
         .flex()
         .flex_col()
@@ -489,7 +580,7 @@ fn title(name: &'static str, label: &'static str) -> Div {
         .child(div().flex_1().min_w_0().child(label))
 }
 
-fn note(text: impl Into<SharedString>) -> Div {
+pub(super) fn note(text: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
         .line_height(px(16.))
@@ -497,7 +588,7 @@ fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn small_button(
+pub(super) fn small_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     glyph: Option<&'static str>,
@@ -596,30 +687,6 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
         })
 }
 
-fn command_line(id: impl Into<ElementId>, command: String) -> Stateful<Div> {
-    row()
-        .id(id)
-        .gap_2()
-        .w_full()
-        .px_2()
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(border())
-        .cursor_pointer()
-        .hover(|b| b.border_color(border_hover()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_family(MONO)
-                .text_size(px(11.))
-                .child(command.clone()),
-        )
-        .child(icon("copy", 14., rgb(MUTED_FG)))
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
-}
-
 fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {
     let latest = live.machines.latest.as_ref();
     let online = matches!(live.link, Link::Online);
@@ -634,7 +701,16 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
         published: latest.and_then(|v| v.hub.as_deref()),
         online,
         last_seen: None,
+        db_write_failed: server.and_then(|s| s.db_write_failed.as_ref()),
     };
+    let targets = bulk_update::targets(&live.machines);
+    let all = devices.all.as_ref().and_then(|all| all.progress());
+    let all_label = match all {
+        Some((index, total, name)) => format!("更新しています（{index}/{total}）：{name}"),
+        None => format!("すべて更新（{}）", targets.len()),
+    };
+    let all_shown = all.is_some() || !targets.is_empty();
+    let all_enabled = online && all.is_none() && !devices.updating_all();
     card()
         .child(
             row()
@@ -655,20 +731,36 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                         }),
                 )
                 .child(
-                    small_button(
-                        "devices-latest",
-                        if checking {
-                            "調べています…"
-                        } else {
-                            "今すぐ調べる"
-                        },
-                        Some("refresh-cw"),
-                        false,
-                        checkable,
-                    )
-                    .when(checkable, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
-                    }),
+                    row()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_2()
+                        .when(all_shown, |b| {
+                            b.child(button("devices-update-all", all_label, all_enabled).text_xs().when(
+                                all_enabled,
+                                |b| {
+                                    b.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.confirm_device_action(Confirm::UpdateAll(targets.clone()), window, cx)
+                                    }))
+                                },
+                            ))
+                        })
+                        .child(
+                            small_button(
+                                "devices-latest",
+                                if checking {
+                                    "調べています…"
+                                } else {
+                                    "今すぐ調べる"
+                                },
+                                Some("refresh-cw"),
+                                false,
+                                checkable,
+                            )
+                            .when(checkable, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
+                            }),
+                        ),
                 ),
         )
         .child(update_row(0, hub, devices, now, cx))
@@ -683,6 +775,7 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                     published: latest.and_then(|v| v.daemon.as_deref()),
                     online: online && m.connected,
                     last_seen: m.last_seen,
+                    db_write_failed: None,
                 },
                 devices,
                 now,
@@ -726,19 +819,8 @@ struct UpdateRow<'a> {
     published: Option<&'a str>,
     online: bool,
     last_seen: Option<f64>,
-}
-
-fn version_key(version: &str) -> [u64; 3] {
-    let mut parts = version.trim_start_matches('v').split('.');
-    std::array::from_fn(|_| {
-        parts
-            .next()
-            .and_then(|part| {
-                let end = part.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(part.len());
-                part[..end].parse::<u64>().ok()
-            })
-            .unwrap_or_default()
-    })
+    /// gasho-hub's writes to its database fail (its row only).
+    db_write_failed: Option<&'a DbWriteFailure>,
 }
 
 fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {
@@ -758,6 +840,13 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
         .and_then(|u| u.previous.as_deref())
         .filter(|v| can_start && Some(*v) != newer);
     let pending = devices.update_pending(item.machine);
+    // 「すべて更新」 is going: its own turn for each, so none by hand.
+    let busy = pending || devices.updating_all();
+    let all_failure = devices
+        .all
+        .as_ref()
+        .and_then(|all| all.failures.get(&item.machine.map(str::to_owned)));
+    let db_failed = item.db_write_failed.filter(|_| item.online);
     let id = item.machine.map(str::to_owned);
     let updated = !trial
         && item.online
@@ -872,6 +961,12 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
                         .text_color(rgb(AMBER)),
                     )
                 })
+                .when_some(all_failure, |b, why| {
+                    b.child(note(why.clone()).mt_1().text_color(rgb(DESTRUCTIVE)))
+                })
+                .when_some(db_failed, |b, f| {
+                    b.child(note(db_write_warning(f, now)).mt_1().text_color(rgb(DESTRUCTIVE)))
+                })
                 .when_some(failed, |b, f| {
                     b.child(
                         note(format!(
@@ -887,7 +982,7 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
         )
         .children(previous.map(|v| {
             let target = item.target(v, true);
-            small_button(("update-back", i), format!("{v} に戻す"), None, false, !pending).when(!pending, |b| {
+            small_button(("update-back", i), format!("{v} に戻す"), None, false, !busy).when(!busy, |b| {
                 b.on_click(cx.listener(move |this, _, window, cx| {
                     this.confirm_device_action(Confirm::Update(target.clone()), window, cx)
                 }))
@@ -895,9 +990,9 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
         }))
         .children(newer.filter(|_| can_start).map(|v| {
             let target = item.target(v, false);
-            button(("update-start", i), format!("{v} に更新"), !pending)
+            button(("update-start", i), format!("{v} に更新"), !busy)
                 .text_xs()
-                .when(!pending, |b| {
+                .when(!busy, |b| {
                     b.on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_device_action(Confirm::Update(target.clone()), window, cx)
                     }))

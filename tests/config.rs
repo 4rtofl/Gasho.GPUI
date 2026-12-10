@@ -3,7 +3,7 @@ mod common;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use gasho_gpui::config::{self, Config, Device, PATH_VAR, resolve_path};
+use gasho_gpui::config::{self, Config, Device, PATH_VAR, Sidebar, resolve_path};
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -12,6 +12,8 @@ fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> 
 fn paired() -> Config {
     Config {
         chat_text_size: None,
+        sidebar: Default::default(),
+        notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
             device_id: "dev1".into(),
@@ -155,8 +157,146 @@ fn saves_chat_text_size_and_reads_old_configs() {
 
     let sized = Config {
         chat_text_size: Some(18),
+        sidebar: Default::default(),
+        notify: None,
         ..old
     };
     config::save(&path, &sized).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(sized));
+}
+
+fn arranged() -> Sidebar {
+    Sidebar {
+        collapsed: true,
+        width: Some(300),
+        repos: vec!["Gasho.GPUI".into()],
+        order: vec!["m\u{1f}/b".into(), "m\u{1f}/a".into()],
+        folded: vec!["m\u{1f}/a".into()],
+        last_opened: [("m\u{1f}/a".to_owned(), "s1".to_owned())].into(),
+        selected: Some("m\u{1f}/a".into()),
+        ..Sidebar::default()
+    }
+}
+
+#[test]
+fn saves_the_sidebar_and_reads_it_again() {
+    let dir = common::temp_dir("sidebar");
+    let path = dir.join("gpui.json");
+    let config = Config {
+        sidebar: arranged(),
+        ..paired()
+    };
+    config::save(&path, &config).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(config));
+
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["sidebar"],
+        serde_json::json!({
+            "collapsed": true,
+            "width": 300,
+            "repos": ["Gasho.GPUI"],
+            "order": ["m\u{1f}/b", "m\u{1f}/a"],
+            "folded": ["m\u{1f}/a"],
+            "lastOpened": {"m\u{1f}/a": "s1"},
+            "selected": "m\u{1f}/a",
+        })
+    );
+}
+
+#[test]
+fn no_worktree_selected_is_not_written_and_a_sidebar_without_it_selects_none() {
+    let dir = common::temp_dir("sidebar-selected");
+    let path = dir.join("gpui.json");
+    let config = Config {
+        sidebar: Sidebar {
+            selected: None,
+            ..arranged()
+        },
+        ..paired()
+    };
+    config::save(&path, &config).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(json["sidebar"].get("selected").is_none());
+    assert_eq!(config::load(&path).unwrap(), Some(config));
+
+    // A gpui.json from before keeps its last_opened and selects nothing.
+    std::fs::write(
+        &path,
+        r#"{"server":"http://127.0.0.1:7742","sidebar":{"lastOpened":{"m\u001f/a":"s1"}}}"#,
+    )
+    .unwrap();
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert_eq!(loaded.sidebar.selected, None);
+    assert_eq!(
+        loaded.sidebar.last_opened.get("m\u{1f}/a").map(String::as_str),
+        Some("s1")
+    );
+}
+
+#[test]
+fn a_config_without_the_sidebar_opens_with_its_defaults_and_the_rest_as_it_was() {
+    let dir = common::temp_dir("sidebar-old");
+    let path = dir.join("gpui.json");
+    std::fs::write(
+        &path,
+        r#"{"server":"http://127.0.0.1:7742","deviceId":"dev1","token":"tok1","name":"desk","chatTextSize":18}"#,
+    )
+    .unwrap();
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert_eq!(loaded.sidebar, Sidebar::default());
+    assert_eq!(loaded.server, "http://127.0.0.1:7742");
+    assert_eq!(loaded.device, paired().device);
+    assert_eq!(loaded.chat_text_size, Some(18));
+
+    // Nor is it written out while it is the default.
+    config::save(&path, &loaded).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(json.get("sidebar").is_none());
+}
+
+#[test]
+fn a_sidebar_with_only_some_of_its_parts_takes_the_defaults_for_the_rest() {
+    let dir = common::temp_dir("sidebar-partial");
+    let path = dir.join("gpui.json");
+    std::fs::write(
+        &path,
+        r#"{"server":"http://127.0.0.1:7742","sidebar":{"collapsed":true,"order":["k"]}}"#,
+    )
+    .unwrap();
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert_eq!(
+        loaded.sidebar,
+        Sidebar {
+            collapsed: true,
+            order: vec!["k".into()],
+            ..Sidebar::default()
+        }
+    );
+    assert_eq!(loaded.device, None);
+}
+
+#[test]
+fn saves_notify_and_reads_old_configs() {
+    let dir = common::temp_dir("notify");
+    let path = dir.join("gpui.json");
+    let old = paired();
+    config::save(&path, &old).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("notify").is_none());
+
+    let notified = Config {
+        notify: Some(config::Notify {
+            enabled: true,
+            kinds: vec!["permission".into(), "idle".into()],
+        }),
+        ..old
+    };
+    config::save(&path, &notified).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["notify"],
+        serde_json::json!({"enabled": true, "kinds": ["permission", "idle"]})
+    );
+    assert_eq!(config::load(&path).unwrap(), Some(notified));
 }

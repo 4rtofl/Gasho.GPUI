@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::state::{MachineInfo, SessionInfo, SessionStatus};
 
+pub mod grouping;
+
 /// A worktree's state in the sidebar: that of its most pressing session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeStatus {
@@ -113,6 +115,13 @@ impl WorktreeEntry {
     }
 }
 
+/// The worktree to open again when the app starts: the one `selected` names, while it is still listed and its working
+/// server is connected. `None` sends the app to the home, as when nothing was selected.
+pub fn to_restore<'a>(entries: &'a [WorktreeEntry], selected: Option<&str>) -> Option<&'a WorktreeEntry> {
+    let selected = selected?;
+    entries.iter().find(|e| e.key == selected && e.connected)
+}
+
 /// A worktree's key: its working server's id and its folder.
 pub fn key(machine: &str, path: &str) -> String {
     format!("{machine}\u{1f}{path}")
@@ -185,7 +194,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
     let mut list: Vec<WorktreeEntry> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for machine in machines {
-        for s in &machine.sessions {
+        for s in machine.sessions.iter().filter(|s| s.is_listed()) {
             let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
             let k = key(&machine.id, path);
             let session = WorktreeSession {
@@ -274,6 +283,75 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
     list
 }
 
+/// How many keys of the order dragged into are kept at most: those of worktrees that are gone go first.
+pub const MAX_SAVED_ORDER: usize = 200;
+
+/// `entries` in the order `saved` holds (the keys of the worktrees as they were dragged into). A worktree it does not
+/// have (one that got its first session since) comes first, in the order given; a key of one that is gone is left out.
+pub fn arrange(entries: Vec<WorktreeEntry>, saved: &[String]) -> Vec<WorktreeEntry> {
+    if saved.is_empty() {
+        return entries;
+    }
+    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
+    let (mut placed, mut fresh): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| at.contains_key(e.key.as_str()));
+    placed.sort_by_key(|e| at[e.key.as_str()]);
+    fresh.extend(placed);
+    fresh
+}
+
+/// The keys of the worktrees at the same level as `key` (under the same parent, or all at the top), in the order given.
+pub fn siblings(entries: &[WorktreeEntry], key: &str) -> Vec<String> {
+    let parents = parents(entries);
+    let parent = parents.get(key);
+    entries
+        .iter()
+        .filter(|e| parents.get(&e.key) == parent)
+        .map(|e| e.key.clone())
+        .collect()
+}
+
+/// `all` (the keys of every worktree, in order) once `from` took the place of `to` among `siblings`: the others stay
+/// where they were, those of another level and of another parent too. `None` when either is not among them, or both
+/// are one.
+pub fn move_among(all: &[String], siblings: &[String], from: &str, to: &str) -> Option<Vec<String>> {
+    let (from, to) = (
+        siblings.iter().position(|k| k == from)?,
+        siblings.iter().position(|k| k == to)?,
+    );
+    if from == to {
+        return None;
+    }
+    let mut moved = siblings.to_vec();
+    let key = moved.remove(from);
+    moved.insert(to, key);
+    let mut next = moved.into_iter();
+    Some(
+        all.iter()
+            .map(|k| {
+                if siblings.contains(k) {
+                    next.next().unwrap_or_else(|| k.clone())
+                } else {
+                    k.clone()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// What to save after the worktrees were put in `order`: that order, then the saved keys not in it, at most
+/// [`MAX_SAVED_ORDER`] in all. Every one of `order` is kept: one left out would come first next time ([`arrange`]).
+pub fn remember_order(order: Vec<String>, saved: &[String]) -> Vec<String> {
+    let room = MAX_SAVED_ORDER.saturating_sub(order.len());
+    let shown: HashSet<&str> = order.iter().map(String::as_str).collect();
+    let rest: Vec<String> = saved
+        .iter()
+        .filter(|k| !shown.contains(k.as_str()))
+        .take(room)
+        .cloned()
+        .collect();
+    order.into_iter().chain(rest).collect()
+}
+
 /// The repositories of these worktrees, by name, for narrowing the list to.
 pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<String> {
     let mut names: Vec<String> = entries.iter().filter_map(|e| e.repo.clone()).collect();
@@ -347,6 +425,8 @@ pub fn parents(entries: &[WorktreeEntry]) -> HashMap<String, String> {
 pub struct Row {
     /// Into the entries given.
     pub index: usize,
+    /// The row's entry it is nested under, if any (into the entries given).
+    pub under: Option<usize>,
     /// How far it is nested.
     pub depth: usize,
     /// It has worktrees nested under it, which a mark at its left folds.
@@ -359,13 +439,26 @@ pub struct Row {
 /// The rows of `entries` (in the order given) nested under those they were started from. A folded parent still shows
 /// the way to `open`; one whose parent is not among them stays at the top.
 pub fn rows(entries: &[WorktreeEntry], folded: &HashSet<String>, open: Option<&str>) -> Vec<Row> {
+    rows_in_order(entries, 0..entries.len(), folded, open)
+}
+
+fn rows_in_order(
+    entries: &[WorktreeEntry],
+    order: impl IntoIterator<Item = usize>,
+    folded: &HashSet<String>,
+    open: Option<&str>,
+) -> Vec<Row> {
     let parents = parents(entries);
     let index: HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.key.as_str(), i)).collect();
     let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut roots = Vec::new();
-    for (i, e) in entries.iter().enumerate() {
-        match parents.get(&e.key).and_then(|p| index.get(p.as_str())) {
-            Some(&p) => children.entry(p).or_default().push(i),
+    let mut under: HashMap<usize, usize> = HashMap::new();
+    for i in order {
+        match parents.get(&entries[i].key).and_then(|p| index.get(p.as_str())) {
+            Some(&p) => {
+                children.entry(p).or_default().push(i);
+                under.insert(i, p);
+            }
             None => roots.push(i),
         }
     }
@@ -373,6 +466,9 @@ pub fn rows(entries: &[WorktreeEntry], folded: &HashSet<String>, open: Option<&s
     let mut out = Vec::new();
     for root in roots {
         push_rows(entries, &children, folded, open, root, 0, &mut out);
+    }
+    for row in &mut out {
+        row.under = under.get(&row.index).copied();
     }
     out
 }
@@ -414,6 +510,7 @@ fn push_rows(
         .any(|d| entries[d].waits());
     out.push(Row {
         index: at,
+        under: None,
         depth,
         parent: !under.is_empty(),
         folded: is_folded,

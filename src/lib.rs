@@ -2,8 +2,10 @@
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
 pub mod attachment;
+pub mod bulk_update;
 pub mod config;
 pub mod dashboard;
+pub mod emoji;
 pub mod file_text;
 pub mod folders;
 pub mod graph_layout;
@@ -11,8 +13,13 @@ pub mod hub;
 pub mod launch;
 pub mod markdown;
 pub mod model;
+pub mod notify;
+pub mod outside;
 pub mod palette;
 pub mod pending;
+pub mod plugin;
+pub mod plugin_call;
+pub mod prompt_history;
 pub mod question;
 pub mod session;
 pub mod slash;

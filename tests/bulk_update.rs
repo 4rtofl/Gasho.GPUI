@@ -1,0 +1,353 @@
+use std::time::{Duration, Instant};
+
+use gasho_gpui::bulk_update::{Outcome, UpdateAll, WAIT, daemon_update_to, describe, targets, update_outcome};
+use gasho_gpui::state::{
+    LatestVersions, MachineInfo, Machines, PermissionRequestInfo, ServerInfo, SessionInfo, UpdateFailure, UpdateInfo,
+    UpdateProgress, UpdateRollback,
+};
+
+fn updatable() -> Option<UpdateInfo> {
+    Some(UpdateInfo {
+        can_update: true,
+        ..UpdateInfo::default()
+    })
+}
+
+fn machine(id: &str, version: &str) -> MachineInfo {
+    MachineInfo {
+        id: id.into(),
+        name: format!("{id}-name"),
+        connected: true,
+        daemon_version: Some(version.into()),
+        update: updatable(),
+        ..MachineInfo::default()
+    }
+}
+
+fn latest(daemon: &str, hub: &str) -> LatestVersions {
+    LatestVersions {
+        daemon: Some(daemon.into()),
+        hub: Some(hub.into()),
+        ..LatestVersions::default()
+    }
+}
+
+fn hub(version: &str) -> ServerInfo {
+    ServerInfo {
+        version: version.into(),
+        update: updatable(),
+        ..ServerInfo::default()
+    }
+}
+
+fn machines(list: Vec<MachineInfo>, server: Option<ServerInfo>, latest: Option<LatestVersions>) -> Machines {
+    let mut machines = Machines::default();
+    machines.list = list;
+    machines.server = server;
+    machines.latest = latest;
+    machines
+}
+
+#[test]
+fn a_daemon_is_offered_the_latest_when_it_can_update_and_is_older() {
+    let latest = latest("1.5.0", "1.4.0");
+    let can = |m: &MachineInfo| daemon_update_to(m, Some(&latest));
+    assert_eq!(can(&machine("m1", "1.4.9")).as_deref(), Some("1.5.0"));
+    assert_eq!(can(&machine("m1", "1.5.0")), None);
+    assert_eq!(can(&machine("m1", "1.10.0")), None);
+    let mut unknown = machine("m1", "1.0.0");
+    unknown.daemon_version = None;
+    assert_eq!(can(&unknown).as_deref(), Some("1.5.0"));
+    let mut offline = machine("m1", "1.0.0");
+    offline.connected = false;
+    assert_eq!(can(&offline), None);
+    let mut cannot = machine("m1", "1.0.0");
+    cannot.update = None;
+    assert_eq!(can(&cannot), None);
+    // A TypeScript gasho-daemon is installed again, not updated.
+    assert_eq!(can(&machine("m1", "0.12.0")), None);
+    let step = |step: &str| UpdateProgress {
+        version: "1.5.0".into(),
+        step: step.into(),
+        at: 0.,
+    };
+    let mut busy = machine("m1", "1.0.0");
+    busy.update.as_mut().unwrap().progress = Some(step("install"));
+    assert_eq!(can(&busy), None);
+    busy.update.as_mut().unwrap().progress = Some(step("trial"));
+    assert_eq!(can(&busy).as_deref(), Some("1.5.0"));
+}
+
+#[test]
+fn the_run_updates_the_daemons_that_can_and_then_the_hub() {
+    let mut rolled_back = machine("m3", "1.0.0");
+    rolled_back.update.as_mut().unwrap().rolled_back = Some(UpdateRollback {
+        from: "1.5.0".into(),
+        to: "1.0.0".into(),
+        error: None,
+        at: 1.,
+    });
+    let all = machines(
+        vec![
+            machine("m1", "1.0.0"),
+            machine("m2", "1.5.0"),
+            rolled_back,
+            machine("m4", "1.2.0"),
+        ],
+        Some(hub("1.3.0")),
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let list = targets(&all);
+    let found: Vec<(Option<&str>, &str)> = list
+        .iter()
+        .map(|t| (t.machine.as_deref(), t.version.as_str()))
+        .collect();
+    assert_eq!(found, [(Some("m1"), "1.5.0"), (Some("m4"), "1.5.0"), (None, "1.4.0")]);
+    // Nothing published, nothing to do.
+    assert!(targets(&machines(vec![machine("m1", "1.0.0")], Some(hub("1.3.0")), None)).is_empty());
+    // A hub that cannot update from Gasho is not in it.
+    let mut stuck = hub("1.3.0");
+    stuck.update = Some(UpdateInfo::default());
+    let only_daemon = targets(&machines(
+        vec![machine("m1", "1.0.0")],
+        Some(stuck),
+        Some(latest("1.5.0", "1.4.0")),
+    ));
+    assert_eq!(only_daemon.len(), 1);
+}
+
+fn request(id: &str) -> PermissionRequestInfo {
+    serde_json::from_value(serde_json::json!({"id": id, "toolName": "Bash", "input": "{}"})).unwrap()
+}
+
+#[test]
+fn the_dialog_names_each_update_and_what_waits_on_it() {
+    let mut busy = machine("m1", "1.0.0");
+    busy.sessions = vec![SessionInfo {
+        session_id: "s1".into(),
+        pending_inputs: 2,
+        permission_requests: vec![
+            request("p1"),
+            // Read again from the session's screen after the restart.
+            request("question:q1"),
+        ],
+        ..SessionInfo::default()
+    }];
+    let all = machines(vec![busy], Some(hub("1.3.0")), Some(latest("1.5.0", "1.4.0")));
+    let text = describe(&all, &targets(&all));
+    assert!(text.contains("「m1-name」の gasho-daemon：1.0.0 → 1.5.0"), "{text}");
+    assert!(text.contains("入力が 2 件"), "{text}");
+    assert!(text.contains("権限の確認を待っているものが 1 件"), "{text}");
+    assert!(
+        text.contains("Gasho サーバー：1.3.0 → 1.4.0（最後に更新します）"),
+        "{text}"
+    );
+}
+
+fn at(base: Instant, seconds: u64) -> Instant {
+    base + Duration::from_secs(seconds)
+}
+
+/// The list with `id`'s machine changed.
+fn with_machine(all: &Machines, id: &str, change: impl FnOnce(&mut MachineInfo)) -> Machines {
+    let mut next = all.clone();
+    change(next.list.iter_mut().find(|m| m.id == id).unwrap());
+    next
+}
+
+#[test]
+fn updates_one_after_another_waiting_for_each_and_the_hub_last() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0")],
+        Some(hub("1.3.0")),
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    let first = run.begin_next(&start, t0).unwrap();
+    assert_eq!(
+        (first.machine.as_deref(), first.version.as_str()),
+        (Some("m1"), "1.5.0")
+    );
+    // Only one at a time.
+    assert!(run.begin_next(&start, t0).is_none());
+    assert_eq!(run.progress(), Some((1, 3, "「m1-name」の gasho-daemon")));
+    run.sent("r1".into());
+    assert!(!run.answered("other", true, None));
+    assert!(run.answered("r1", true, None));
+    // Not seen to start, not on the new version: still running.
+    run.observe(&start, at(t0, 5));
+    assert!(run.begin_next(&start, at(t0, 5)).is_none());
+
+    // It is on the new version.
+    let done = with_machine(&start, "m1", |m| m.daemon_version = Some("1.5.0".into()));
+    run.observe(&done, at(t0, 20));
+    let second = run.begin_next(&done, at(t0, 20)).unwrap();
+    assert_eq!(second.machine.as_deref(), Some("m2"));
+    assert_eq!(run.progress().map(|p| p.0), Some(2));
+    run.sent("r2".into());
+    run.answered("r2", true, None);
+    // m2's progress was seen and it is over: done, though the version is not what was asked.
+    let working = with_machine(&done, "m2", |m| {
+        m.update.as_mut().unwrap().progress = Some(UpdateProgress {
+            version: "1.5.0".into(),
+            step: "restart".into(),
+            at: 1.,
+        })
+    });
+    run.observe(&working, at(t0, 30));
+    assert!(run.begin_next(&working, at(t0, 30)).is_none());
+    let over = with_machine(&working, "m2", |m| m.update.as_mut().unwrap().progress = None);
+    run.observe(&over, at(t0, 40));
+
+    // Last, the hub: nothing is waited for once it is answered.
+    let hub_target = run.begin_next(&over, at(t0, 40)).unwrap();
+    assert_eq!((hub_target.machine, hub_target.version.as_str()), (None, "1.4.0"));
+    run.sent("r3".into());
+    assert!(!run.is_finished());
+    run.answered("r3", true, None);
+    assert!(run.is_finished());
+    assert!(run.failures.is_empty());
+    assert!(run.begin_next(&over, at(t0, 41)).is_none());
+}
+
+#[test]
+fn a_failure_does_not_stop_the_rest() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0"), machine("m3", "1.0.0")],
+        None,
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    // The command is refused.
+    run.begin_next(&start, t0).unwrap();
+    run.sent("r1".into());
+    run.answered("r1", false, Some("busy"));
+    assert_eq!(
+        run.failures[&Some("m1".to_owned())],
+        "1.5.0 への更新を始められませんでした。busy"
+    );
+    // The command cannot be sent.
+    run.begin_next(&start, t0).unwrap();
+    run.send_failed("gasho-hub に接続していません");
+    assert!(run.failures[&Some("m2".to_owned())].contains("接続していません"));
+    // It started and failed without changing anything: the row says why, and the run goes on.
+    let target = run.begin_next(&start, t0).unwrap();
+    assert_eq!(target.machine.as_deref(), Some("m3"));
+    run.sent("r3".into());
+    run.answered("r3", true, None);
+    let failed = with_machine(&start, "m3", |m| {
+        m.update.as_mut().unwrap().failed = Some(UpdateFailure {
+            version: "1.5.0".into(),
+            error: "no".into(),
+            at: 9.,
+        })
+    });
+    run.observe(&failed, at(t0, 3));
+    assert!(run.is_finished());
+    assert_eq!(run.failures.len(), 2);
+}
+
+#[test]
+fn goes_on_after_ten_minutes_and_skips_what_changed_meanwhile() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0"), machine("m3", "1.0.0")],
+        None,
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    run.begin_next(&start, t0).unwrap();
+    run.sent("r1".into());
+    run.answered("r1", true, None);
+    run.observe(&start, t0 + WAIT - Duration::from_secs(1));
+    assert!(run.begin_next(&start, t0 + WAIT).is_none());
+    run.observe(&start, t0 + WAIT);
+    assert!(run.failures[&Some("m1".to_owned())].contains("10 分たっても"));
+
+    // m2 was updated by its own row, and m3 was removed, while it waited.
+    let mut now = start.clone();
+    now.list.retain(|m| m.id != "m3");
+    now.list.iter_mut().find(|m| m.id == "m2").unwrap().daemon_version = Some("1.5.0".into());
+    assert!(run.begin_next(&now, t0 + WAIT).is_none());
+    assert!(run.is_finished());
+}
+
+#[test]
+fn leaving_the_screen_leaves_the_rest() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0")],
+        None,
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    run.begin_next(&start, t0).unwrap();
+    run.cancel();
+    assert!(run.is_finished());
+    assert!(run.begin_next(&start, t0).is_none());
+}
+
+#[test]
+fn tells_how_an_update_stands() {
+    let latest_m = |f: &dyn Fn(&mut MachineInfo)| {
+        let mut m = machine("m1", "1.0.0");
+        f(&mut m);
+        m
+    };
+    assert_eq!(update_outcome(None, "1.5.0", None, false), Outcome::Gone);
+    assert_eq!(
+        update_outcome(Some(&latest_m(&|_| {})), "1.5.0", None, false),
+        Outcome::Running
+    );
+    assert_eq!(
+        update_outcome(Some(&latest_m(&|_| {})), "1.5.0", None, true),
+        Outcome::Done
+    );
+    assert_eq!(
+        update_outcome(
+            Some(&latest_m(&|m| m.daemon_version = Some("1.5.0".into()))),
+            "1.5.0",
+            None,
+            false
+        ),
+        Outcome::Done
+    );
+    let offline = latest_m(&|m| m.connected = false);
+    assert_eq!(update_outcome(Some(&offline), "1.5.0", None, true), Outcome::Running);
+    let failed = |at: f64| {
+        latest_m(&move |m| {
+            m.update.as_mut().unwrap().failed = Some(UpdateFailure {
+                version: "1.5.0".into(),
+                error: String::new(),
+                at,
+            })
+        })
+    };
+    // A failure shown before the update began is not this one's.
+    assert_eq!(
+        update_outcome(Some(&failed(7.)), "1.5.0", Some(7.), false),
+        Outcome::Running
+    );
+    assert_eq!(
+        update_outcome(Some(&failed(8.)), "1.5.0", Some(7.), false),
+        Outcome::Failed
+    );
+    assert_eq!(update_outcome(Some(&failed(8.)), "1.5.0", None, false), Outcome::Failed);
+    // Restarting is not over; the trial is.
+    let step = |step: &str| {
+        latest_m(&|m| {
+            m.update.as_mut().unwrap().progress = Some(UpdateProgress {
+                version: "1.5.0".into(),
+                step: step.into(),
+                at: 0.,
+            })
+        })
+    };
+    assert_eq!(
+        update_outcome(Some(&step("restart")), "1.5.0", None, true),
+        Outcome::Running
+    );
+    assert_eq!(update_outcome(Some(&step("trial")), "1.5.0", None, true), Outcome::Done);
+}

@@ -3,13 +3,27 @@
 //! transcript the screen shows from it.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::plugin::{PluginCatalog, PluginInfo};
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type")]
 pub enum ClientToHub {
+    /// What this app takes beyond what every client does, said when it connects. An older gasho-hub ignores it.
+    #[serde(rename = "features")]
+    Features { features: Vec<&'static str> },
+    /// Sends the working server again with `machine`, after a `machine.sessions` that could not be applied.
+    #[serde(rename = "machine.get")]
+    MachineGet { machine: String },
+    /// The conversations shown now, in place of those said before: gasho-hub sends the `transcript.append` of these
+    /// only (gasho-hub 1.12.0 and later; an older one ignores it and sends all).
+    #[serde(rename = "transcript.watch")]
+    TranscriptWatch { sessions: Vec<WatchedSession> },
     #[serde(rename = "transcript.get", rename_all = "camelCase")]
     TranscriptGet {
         machine: String,
@@ -95,7 +109,17 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         trust: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// Starts it as such a session; an ordinary one when absent. Only on a working server whose
+        /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        profile: Option<SessionProfile>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -259,7 +283,81 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
+    AgentDefaultSet {
+        request_id: String,
+        agent: String,
+        field: AgentDefaultField,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
+    /// Reads the catalog of plugins again if it is older than 10 minutes, or at once with `refresh`: answered with
+    /// `plugin.catalog`, to every screen.
+    #[serde(rename = "plugin.catalog.get")]
+    PluginCatalogGet {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
+    /// Calls a method of a plugin's daemon part on a working server, answered with `plugin.response`. `summary` is what
+    /// the operations log records for a `write` method.
+    #[serde(rename = "plugin.request", rename_all = "camelCase")]
+    PluginRequest {
+        request_id: String,
+        plugin: String,
+        machine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        method: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        params: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
+    /// The plugin commands are answered with `plugin.result`.
+    #[serde(rename = "plugin.enable", rename_all = "camelCase")]
+    PluginEnable {
+        request_id: String,
+        plugin: String,
+        enabled: bool,
+    },
+    /// A plugin's setting that gasho-hub keeps (its scope is "server"); `value` is absent to go back to the default.
+    #[serde(rename = "plugin.setting", rename_all = "camelCase")]
+    PluginSetting {
+        request_id: String,
+        plugin: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+    },
+    /// Stores a value shared by the clients of an installed plugin.
+    #[serde(rename = "plugin.shared", rename_all = "camelCase")]
+    PluginShared {
+        request_id: String,
+        plugin: String,
+        key: String,
+        value: Value,
+    },
+    /// Adds a plugin of the catalog and enables it.
+    #[serde(rename = "plugin.install", rename_all = "camelCase")]
+    PluginInstall { request_id: String, plugin: String },
+    /// Replaces an installed plugin with the catalog's newer version.
+    #[serde(rename = "plugin.update", rename_all = "camelCase")]
+    PluginUpdate { request_id: String, plugin: String },
+    /// Removes a plugin's files (only the link, for one being developed) and the settings gasho-hub keeps for it.
+    #[serde(rename = "plugin.remove", rename_all = "camelCase")]
+    PluginRemove { request_id: String, plugin: String },
 }
+
+/// A conversation named in `transcript.watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedSession {
+    pub machine: String,
+    pub session_id: String,
+}
+
+/// The `features` this app says: only the sessions that changed, rather than the whole machine.
+pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -342,13 +440,34 @@ pub enum HubToClient {
         /// By machine id.
         #[serde(default, deserialize_with = "null_as_default")]
         usage: HashMap<String, MachineUsage>,
+        /// The times of the instructions sent from Gasho in the last 48 hours, oldest first, to a screen that asked
+        /// for the latest operations only (absent from an older gasho-hub, whose `operations` hold them).
+        #[serde(default, rename = "sentAt")]
+        sent_at: Option<Vec<f64>>,
         #[serde(default)]
         server: Option<Box<ServerInfo>>,
         #[serde(default)]
         latest: Option<Box<LatestVersions>>,
+        /// The installed plugins (absent from a gasho-hub without plugins).
+        #[serde(default, deserialize_with = "null_as_default")]
+        plugins: Vec<PluginInfo>,
+        /// The catalog of plugins that can be added, as last read.
+        #[serde(default)]
+        catalog: Option<Box<PluginCatalog>>,
     },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
+    /// What changed in a working server's sessions, instead of `machine`: `ids` is every session's id in the list's
+    /// order (those not in it are gone), `sessions` those added or changed. `seq` is the machine's `sessions_seq` after it.
+    #[serde(rename = "machine.sessions")]
+    MachineSessions {
+        machine: String,
+        seq: u64,
+        #[serde(default, deserialize_with = "null_as_default")]
+        ids: Vec<String>,
+        #[serde(default, deserialize_with = "null_as_default")]
+        sessions: Vec<SessionInfo>,
+    },
     #[serde(rename = "machine.removed")]
     MachineRemoved { id: String },
     /// A working server's memory; absent once it is no longer known.
@@ -428,6 +547,27 @@ pub enum HubToClient {
     /// The answer to the commands gasho-hub carries out itself.
     #[serde(rename = "server.result", rename_all = "camelCase")]
     ServerResult { request_id: String, result: CommandResult },
+    /// The installed plugins, whenever one of them changes (files, state, settings, its daemon parts).
+    #[serde(rename = "plugins")]
+    Plugins {
+        #[serde(default, deserialize_with = "null_as_default")]
+        plugins: Vec<PluginInfo>,
+    },
+    /// The catalog of plugins, whenever it was read again or is being read.
+    #[serde(rename = "plugin.catalog")]
+    PluginCatalog { catalog: PluginCatalog },
+    /// The answer to the plugin commands.
+    #[serde(rename = "plugin.result", rename_all = "camelCase")]
+    PluginResult { request_id: String, result: CommandResult },
+    /// The answer to `plugin.request`: the method's `result`, or why it failed (`error`).
+    #[serde(rename = "plugin.response", rename_all = "camelCase")]
+    PluginResponse {
+        request_id: String,
+        #[serde(default)]
+        result: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     #[serde(other)]
     Unrecognized,
 }
@@ -441,6 +581,10 @@ pub struct MachineInfo {
     pub connected: bool,
     #[serde(default)]
     pub sessions: Vec<SessionInfo>,
+    /// Counts the lists of `sessions` gasho-hub took: one more with each `machine.sessions`. Absent from an older
+    /// gasho-hub, which sends none.
+    #[serde(default)]
+    pub sessions_seq: Option<u64>,
     /// Whether sessions can be started on it (`session.launch`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch: bool,
@@ -480,9 +624,86 @@ pub struct MachineInfo {
     pub can_list_skills: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_usage: bool,
+    /// The agents found on it, by name ("claude", "codex"). Absent from a gasho-daemon that does not look for them:
+    /// there, only Claude Code runs.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub agents: HashMap<String, AgentInfo>,
+    /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub profiles: Vec<SessionProfile>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+}
+
+/// An agent installed on a working server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    /// "available", "loginRequired" or "unknown".
+    #[serde(default)]
+    pub status: String,
+    /// gasho-daemon starts sessions of this agent. Absent from one that only reports the agent.
+    #[serde(default)]
+    pub can_launch: bool,
+    /// What its sessions can do ("model", "effort", "ultracode", "files", "fork", "background", "skills", "shell").
+    /// Absent from a gasho-daemon that does not tell.
+    #[serde(default)]
+    pub operations: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<AgentModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentModel {
+    pub id: String,
+    pub name: String,
+    pub efforts: Vec<String>,
+}
+
+/// Claude Code's name for the agent of a session that names none.
+pub const CLAUDE: &str = "claude";
+pub const CODEX: &str = "codex";
+pub const ANTIGRAVITY: &str = "antigravity";
+
+/// What the agent is called as the one who works and answers in a session ("Claude からの質問").
+pub fn agent_speaker(agent: &str) -> &str {
+    match agent {
+        CLAUDE => "Claude",
+        other => agent_name(other),
+    }
+}
+
+/// What the screen calls an agent.
+pub fn agent_name(agent: &str) -> &str {
+    match agent {
+        CLAUDE => "Claude Code",
+        CODEX => "Codex",
+        ANTIGRAVITY => "Antigravity",
+        other => other,
+    }
+}
+
+impl MachineInfo {
+    /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
+    /// Code always is.
+    pub fn offers(&self, agent: &str) -> bool {
+        agent == CLAUDE || self.agents.get(agent).is_some_and(|a| a.can_launch)
+    }
+
+    /// Whether the agent is offered here and logged in.
+    pub fn usable(&self, agent: &str) -> bool {
+        self.offers(agent) && (agent == CLAUDE || self.agents.get(agent).is_some_and(|a| a.status == "available"))
+    }
+
+    /// Whether a session of `agent` can do `operation`. A gasho-daemon that does not list what its agents can do
+    /// runs only Claude Code, which can do all of it.
+    pub fn can_do(&self, agent: &str, operation: &str) -> bool {
+        match self.agents.get(agent).and_then(|a| a.operations.as_ref()) {
+            Some(operations) => operations.iter().any(|o| o == operation),
+            None => agent == CLAUDE,
+        }
+    }
 }
 
 /// A repository registered with a working server.
@@ -708,6 +929,31 @@ pub struct UsageWindow {
     pub resets_at: f64,
 }
 
+/// A usage limit of the plan Codex uses.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CodexLimitWindow {
+    /// 0-100.
+    pub percent: f64,
+    /// The window's length in minutes (300: 5 hours, 10080: a week), when Codex tells it.
+    pub minutes: Option<f64>,
+    /// ms since the epoch, when Codex tells it.
+    pub resets_at: Option<f64>,
+}
+
+/// The usage limits of the ChatGPT plan Codex uses. The windows depend on the plan: the free plan has a single one of
+/// 30 days.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CodexLimits {
+    pub primary: Option<CodexLimitWindow>,
+    pub secondary: Option<CodexLimitWindow>,
+    /// The plan as Codex names it ("free", "plus", "pro", …).
+    pub plan: Option<String>,
+    /// ms since the epoch, the working server's clock.
+    pub at: f64,
+}
+
 /// Work Claude Code runs in the background for a session.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -857,6 +1103,40 @@ pub struct ServerInfo {
     pub default_effort: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
+    /// Absent from a gasho-hub that does not store these defaults.
+    #[serde(default)]
+    pub agent_defaults: Option<HashMap<String, AgentDefault>>,
+    /// Its writes to its database (hub.db) fail. Absent while they work, and from an older gasho-hub.
+    #[serde(default)]
+    pub db_write_failed: Option<DbWriteFailure>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentDefault {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentDefaultField {
+    Model,
+    Effort,
+}
+
+/// How the writes of gasho-hub to its database fail.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbWriteFailure {
+    /// When they began to fail (ms since the epoch).
+    #[serde(default)]
+    pub since: f64,
+    /// When one last failed (ms since the epoch).
+    #[serde(default)]
+    pub at: f64,
+    /// The database's error.
+    #[serde(default)]
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -921,7 +1201,14 @@ pub struct SessionInfo {
     /// Absent means Claude Code.
     #[serde(default)]
     pub agent: Option<String>,
+    /// OS process id of an outside-started session when gasho-daemon knows it (`can_end` target).
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub cwd: String,
+    #[serde(default)]
+    pub terminal: Option<String>,
+    #[serde(default)]
+    pub bridge_session_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
     /// Generated by Claude Code (`ai-title` in the transcript).
@@ -977,6 +1264,9 @@ pub struct SessionInfo {
     pub context: Option<ContextWindow>,
     #[serde(default)]
     pub limits: Option<PlanLimits>,
+    /// Sessions of Codex: the usage limits of the ChatGPT plan Codex uses, as its app-server last told them.
+    #[serde(default)]
+    pub codex_limits: Option<CodexLimits>,
     /// Work run in the background for it, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub background: Vec<BackgroundTask>,
@@ -992,6 +1282,44 @@ pub struct SessionInfo {
     /// The ids it had before /clear, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub previous_session_ids: Vec<String>,
+    /// The profile it was started with (`session.launch`'s `profile`); absent for an ordinary session.
+    #[serde(default)]
+    pub profile: Option<SessionProfile>,
+}
+
+impl SessionInfo {
+    /// Whether the lists and notifications show it. A session with a profile (a chat) has a screen of its own, and
+    /// shows in none of them.
+    pub fn is_listed(&self) -> bool {
+        self.profile.is_none()
+    }
+
+    pub fn allows_shell(&self, machine: &MachineInfo) -> bool {
+        self.profile != Some(SessionProfile::Chat) && machine.can_do(self.agent(), "shell")
+    }
+
+    /// The agent that runs the session: one that names none is Claude Code.
+    pub fn agent(&self) -> &str {
+        agent_of(self.agent.as_deref())
+    }
+}
+
+/// The agent a session or a past conversation names: none is Claude Code.
+pub fn agent_of(agent: Option<&str>) -> &str {
+    agent.filter(|a| !a.is_empty()).unwrap_or(CLAUDE)
+}
+
+/// What a session is started as (`session.launch`'s `profile`). A profile this app does not know is read as `Unknown`,
+/// so that a newer gasho-daemon's session or machine is not dropped with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionProfile {
+    /// A chat that belongs to no folder: its agent can search the web and fetch from it, but neither read nor write
+    /// files nor run commands (Just Chat, 4rtofl/Gasho.Epic#176).
+    Chat,
+    /// Read only; never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A permission Claude Code asks for before using a tool.
@@ -1018,6 +1346,14 @@ pub struct PermissionRequestInfo {
     /// A question gasho-daemon holds no hook for: answering it sends the answers as the next message.
     #[serde(default, deserialize_with = "null_as_default")]
     pub answer_as_message: bool,
+    #[serde(default)]
+    pub unanswerable: Option<String>,
+}
+
+impl PermissionRequestInfo {
+    pub fn unanswerable_reason(&self) -> Option<&str> {
+        self.unanswerable.as_deref().filter(|reason| !reason.is_empty())
+    }
 }
 
 /// One question of an AskUserQuestion.
@@ -1054,7 +1390,7 @@ where
 }
 
 /// `null` read as the type's default, as an absent field is.
-fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -1226,6 +1562,9 @@ pub struct SkillInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PastConversation {
     pub session_id: String,
+    /// Whose conversation it is. Absent from a gasho-daemon that lists only Claude Code's: it is Claude Code's.
+    #[serde(default)]
+    pub agent: Option<String>,
     /// Its name, or the title Claude Code gave it, or the start of its first message.
     #[serde(default)]
     pub title: Option<String>,
@@ -1260,16 +1599,33 @@ pub struct Machines {
     pub usage: HashMap<String, MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
-    /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`].
+    /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`]. Only
+    /// the latest few from a gasho-hub that tells [`Self::sent`].
     pub operations: Vec<MachineHookEvent>,
+    /// The times of the instructions sent from Gasho (`Gasho:session.input`), oldest first, at most
+    /// [`MAX_OPERATIONS`]: as gasho-hub told them (`sentAt`) and since. Absent from an older gasho-hub, whose
+    /// `operations` hold them.
+    pub sent: Option<Vec<f64>>,
+    /// The working servers to send `machine.get` for: a `machine.sessions` could not be applied to them. Taken by
+    /// [`Machines::take_stale`].
+    stale: Vec<String>,
+    /// The working servers asked for again, until `machine` or a snapshot brings them: asked once.
+    asked_again: HashSet<String>,
     /// The tokens per day by machine id, once `token.days` has come.
     pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
     /// Whether a working server has told its days.
     pub token_days_reported: bool,
+    /// The plugins installed on gasho-hub.
+    pub plugins: Vec<PluginInfo>,
+    /// The catalog of plugins, as gasho-hub last read it.
+    pub catalog: Option<PluginCatalog>,
 }
 
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
+
+/// The event gasho-hub records for an instruction sent from Gasho.
+pub const SENT_EVENT: &str = "Gasho:session.input";
 
 fn is_operation(event: &MachineHookEvent) -> bool {
     event.event.starts_with("Gasho:")
@@ -1287,6 +1643,9 @@ impl Machines {
                 usage,
                 server,
                 latest,
+                sent_at,
+                plugins,
+                catalog,
                 ..
             } => {
                 self.list.clear();
@@ -1299,6 +1658,8 @@ impl Machines {
                 self.usage = usage.clone();
                 self.server = server.as_deref().cloned();
                 self.latest = latest.as_deref().cloned();
+                self.plugins = plugins.clone();
+                self.catalog = catalog.as_deref().cloned();
                 // An older gasho-hub tells its operations among the events.
                 let operations = if operations.is_empty() {
                     events.iter().filter(|e| is_operation(e)).cloned().collect()
@@ -1307,8 +1668,20 @@ impl Machines {
                 };
                 self.operations = operations;
                 self.trim_operations();
+                self.sent = sent_at.clone();
+                self.trim_sent();
+                self.asked_again.clear();
             }
-            HubToClient::Machine { machine } => self.upsert(machine),
+            HubToClient::Machine { machine } => {
+                self.asked_again.remove(&machine.id);
+                self.upsert(machine);
+            }
+            HubToClient::MachineSessions {
+                machine,
+                seq,
+                ids,
+                sessions,
+            } => self.apply_sessions(machine, *seq, ids, sessions),
             HubToClient::MachineRemoved { id } => {
                 self.list.retain(|m| m.id != *id);
                 self.memory.remove(id);
@@ -1340,10 +1713,18 @@ impl Machines {
             }
             HubToClient::Server { server } => self.server = Some(server.clone()),
             HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
+            HubToClient::Plugins { plugins } => self.plugins = plugins.clone(),
+            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog.clone()),
             HubToClient::Event { event } => {
                 if is_operation(event) {
                     self.operations.push(event.clone());
                     self.trim_operations();
+                    if event.event == SENT_EVENT
+                        && let Some(sent) = &mut self.sent
+                    {
+                        sent.push(event.at);
+                        self.trim_sent();
+                    }
                 }
             }
             HubToClient::TokenDays { days, reported } => {
@@ -1372,7 +1753,51 @@ impl Machines {
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
+            | HubToClient::PluginResult { .. }
+            | HubToClient::PluginResponse { .. }
             | HubToClient::Unrecognized => {}
+        }
+    }
+
+    /// The working servers a `machine.get` is to ask for, once each until its answer comes.
+    pub fn take_stale(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.stale)
+    }
+
+    /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
+    /// did not change stay as they were. Otherwise the whole machine is asked for again.
+    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: &[SessionInfo]) {
+        let known = self.list.iter_mut().find(|m| m.id == machine);
+        // Already in it: a machine asked for again came first.
+        if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
+            return;
+        }
+        let rebuilt = known.and_then(|m| {
+            let next = m.sessions_seq.is_some_and(|s| s + 1 == seq);
+            let list = next.then(|| {
+                ids.iter()
+                    .map(|id| {
+                        sessions
+                            .iter()
+                            .chain(&m.sessions)
+                            .find(|s| s.session_id == *id)
+                            .cloned()
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })??;
+            m.sessions = list;
+            m.sessions_seq = Some(seq);
+            Some(())
+        });
+        if rebuilt.is_none() && self.asked_again.insert(machine.to_owned()) {
+            self.stale.push(machine.to_owned());
+        }
+    }
+
+    fn trim_sent(&mut self) {
+        if let Some(sent) = &mut self.sent {
+            let over = sent.len().saturating_sub(MAX_OPERATIONS);
+            sent.drain(..over);
         }
     }
 
@@ -1381,9 +1806,37 @@ impl Machines {
         self.operations.drain(..over);
     }
 
+    /// Whether the sessions say which agent runs them: once an agent besides Claude Code can be used somewhere.
+    pub fn shows_agents(&self) -> bool {
+        self.list.iter().any(|m| m.usable(CODEX))
+    }
+
+    /// The notifications to show: those of a session with a profile (a chat) are left out. One of a session this app
+    /// does not know (it ended) is kept.
+    pub fn listed_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+        self.notifications.iter().filter(|n| self.notification_is_listed(n))
+    }
+
+    /// Whether `notification` is shown: not of a session with a profile.
+    pub fn notification_is_listed(&self, notification: &GashoNotification) -> bool {
+        self.session(&notification.machine, &notification.session_id)
+            .is_none_or(|(_, s)| s.is_listed())
+    }
+
     /// The notifications not read yet.
     pub fn unread(&self) -> usize {
-        self.notifications.iter().filter(|n| !n.read).count()
+        self.listed_notifications().filter(|n| !n.read).count()
+    }
+
+    /// How many sessions with a profile (chats) of the connected working servers wait for an answer: what no list or
+    /// notification tells.
+    pub fn waiting_profile_sessions(&self) -> usize {
+        self.list
+            .iter()
+            .filter(|m| m.connected)
+            .flat_map(|m| &m.sessions)
+            .filter(|s| !s.is_listed() && (s.status == SessionStatus::Waiting || !s.permission_requests.is_empty()))
+            .count()
     }
 
     pub fn session(&self, machine: &str, session_id: &str) -> Option<(&MachineInfo, &SessionInfo)> {
@@ -1481,10 +1934,21 @@ impl Transcript {
             // Appended before the first page came: newer than it, unless it has them too.
             if !self.loaded {
                 last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
+                self.start = start;
+            } else {
+                // The older pages read stay above the latest one read again, when they reach it.
+                let above = start.saturating_sub(self.start) as usize;
+                if self.start < start && above <= self.entries.len() {
+                    let mut kept: Vec<TranscriptEntry> =
+                        self.entries.drain(..above).filter(|e| unseen(&mut seen, e)).collect();
+                    kept.append(&mut last);
+                    last = kept;
+                } else {
+                    self.start = start;
+                }
             }
             self.entries = last;
-            self.start = start;
-            self.total = total.max(start + self.entries.len() as u64);
+            self.total = total.max(self.start + self.entries.len() as u64);
         }
         self.loaded = true;
         true
@@ -1516,4 +1980,81 @@ fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
 /// those is an entry of its own.
 fn unseen(seen: &mut HashSet<String>, entry: &TranscriptEntry) -> bool {
     entry.uuid.is_empty() || seen.insert(entry.uuid.clone())
+}
+
+/// How long a conversation no longer shown is kept, in case it is shown again, as gasho-web keeps it.
+pub const KEEP_HIDDEN: Duration = Duration::from_secs(60);
+
+/// The transcripts of the conversations no longer shown, each kept for [`KEEP_HIDDEN`]: one shown again within it
+/// comes back with the pages read before (the latest page is read again, as what was added meanwhile was not sent).
+#[derive(Debug, Default)]
+pub struct HiddenTranscripts {
+    kept: Vec<(Transcript, Instant)>,
+}
+
+impl HiddenTranscripts {
+    /// Keeps `transcript` from `now`, in place of one of the same session. One no page has come for holds nothing.
+    pub fn hide(&mut self, transcript: Transcript, now: Instant) {
+        self.kept
+            .retain(|(t, _)| !t.is_for(&transcript.machine, &transcript.session_id));
+        if transcript.loaded {
+            self.kept.push((transcript, now));
+        }
+    }
+
+    /// Takes the session's transcript back, when it is still kept.
+    pub fn show(&mut self, machine: &str, session_id: &str, now: Instant) -> Option<Transcript> {
+        self.expire(now);
+        let at = self.kept.iter().position(|(t, _)| t.is_for(machine, session_id))?;
+        Some(self.kept.remove(at).0)
+    }
+
+    /// Forgets those kept for [`KEEP_HIDDEN`]. `true` when any was.
+    pub fn expire(&mut self, now: Instant) -> bool {
+        let before = self.kept.len();
+        self.kept
+            .retain(|(_, at)| now.saturating_duration_since(*at) < KEEP_HIDDEN);
+        self.kept.len() != before
+    }
+
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+}
+
+/// Which conversation gasho-hub was last told is shown (`transcript.watch`), so that it is told again only when that
+/// changes, and again on each connection.
+#[derive(Debug, Default)]
+pub struct Watching {
+    /// `None` until told on this connection.
+    told: Option<Option<(String, String)>>,
+}
+
+impl Watching {
+    /// A new connection: gasho-hub knows nothing of what was told before.
+    pub fn forget(&mut self) {
+        self.told = None;
+    }
+
+    /// The message that tells gasho-hub the conversation `shown` (none: no conversation is shown), unless it was told
+    /// that already.
+    pub fn tell(&mut self, shown: Option<(&str, &str)>) -> Option<ClientToHub> {
+        let shown = shown.map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()));
+        if self.told.as_ref() == Some(&shown) {
+            return None;
+        }
+        let sessions = shown
+            .iter()
+            .map(|(machine, session_id)| WatchedSession {
+                machine: machine.clone(),
+                session_id: session_id.clone(),
+            })
+            .collect();
+        self.told = Some(shown);
+        Some(ClientToHub::TranscriptWatch { sessions })
+    }
 }
