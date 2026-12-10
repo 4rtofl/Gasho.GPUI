@@ -1,7 +1,9 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
+use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
 use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
@@ -373,26 +375,9 @@ fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<Se
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
                 })
-                .flat_map(|line| {
-                    let line = line.trim();
-                    if let Some(path) = line.strip_prefix('@')
-                        && !path.contains(char::is_whitespace)
-                        && (path.contains("/gasho/attachments/") || path.contains("/.gasho/attachments/"))
-                    {
-                        let file = file_name(path);
-                        if let Some((stamp, rest)) = file.split_once('-')
-                            && stamp.len() == 15
-                            && stamp.as_bytes()[8] == b'T'
-                            && stamp[..8].bytes().chain(stamp[9..].bytes()).all(|b| b.is_ascii_digit())
-                            && let Some((sequence, name)) = rest.split_once('-')
-                            && !sequence.is_empty()
-                            && sequence.bytes().all(|b| b.is_ascii_digit())
-                        {
-                            return name.split_whitespace();
-                        }
-                        return file.split_whitespace();
-                    }
-                    line.split_whitespace()
+                .flat_map(|line| match sent_attachment(line) {
+                    Some(file) => file.name.split_whitespace(),
+                    None => line.split_whitespace(),
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -759,6 +744,10 @@ fn render_message(
             .gap_2()
             .children(shown.clone().filter_map(move |(b, block)| {
                 match block {
+                    // The files sent from Gasho are in the user's text, which no one else's has.
+                    TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
+                        Some(user_text(&format!("{key}-{b}"), text, detail, scale, cx))
+                    }
                     TranscriptBlock::Text { text } => Some(
                         markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
                             .into_any_element(),
@@ -842,6 +831,58 @@ fn render_message(
             .children(interrupted)
             .into_any_element(),
     }
+}
+
+/// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
+/// `UserText`.
+fn user_text(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(message_parts(text).into_iter().enumerate().map(|(i, part)| {
+            // The first part keeps the key the whole text had, and the code blocks in it what was copied.
+            let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
+            match part {
+                MessagePart::Text(typed) => {
+                    markdown_body(&key, markdown::parse(&typed), detail, scale, cx).into_any_element()
+                }
+                MessagePart::Files(files) => div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(files.into_iter().enumerate().map(|(j, file)| {
+                        attachment_chip(&format!("attachment-{key}-{j}"), file.path, file.name, scale, cx)
+                    }))
+                    .into_any_element(),
+            }
+        }))
+        .into_any_element()
+}
+
+/// A file the user sent, by its name. An image opens over the whole window, to be zoomed; the other files do nothing.
+fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let image = is_attached_image(name);
+    let (path, name) = (path.to_owned(), name.to_owned());
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .bg(rgba(0xffffff0f))
+        .text_size(chat_px(12., scale))
+        .child(icon("paperclip", 14., rgb(FOREGROUND)))
+        .child(div().min_w_0().truncate().child(name.clone()))
+        .when(image, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_attached_image(path.clone(), name.clone(), cx)))
+        })
 }
 
 /// An input sent and not in the transcript yet.

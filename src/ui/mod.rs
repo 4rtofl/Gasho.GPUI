@@ -1,6 +1,7 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod attached_image;
 mod auth;
 #[cfg(feature = "just-chat")]
 mod builtin_plugins;
@@ -674,6 +675,8 @@ struct Detail {
     /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
     emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
+    /// An image the user sent, open over the whole window.
+    attached: Option<attached_image::AttachedViewer>,
     /// The `requestId` of the `session.fork` not answered yet.
     forking: Option<String>,
     /// The `requestId` of the `session.stopTask` not answered yet, with the task (none: all of them).
@@ -741,6 +744,7 @@ impl Detail {
             emoji_scroll: ScrollHandle::new(),
             emoji_closed: None,
             viewer: None,
+            attached: None,
             forking: None,
             stopping: None,
             background_open: true,
@@ -748,6 +752,11 @@ impl Detail {
             copied: None,
             open_next: None,
         }
+    }
+
+    /// Whether an image is open over the whole window.
+    fn viewing(&self) -> bool {
+        self.viewer.is_some() || self.attached.is_some()
     }
 
     /// Whether the transcript is scrolled near its end, so that it follows what comes.
@@ -1881,8 +1890,8 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
-                    let input = live.chat.conversation_visible(live)
-                        && live.detail.as_ref().is_some_and(|d| d.viewer.is_none());
+                    let input =
+                        live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
                     return match (live.chat.editing, input) {
                         (true, true) => &[RENAME, INPUT],
                         (true, false) => &[RENAME],
@@ -1898,7 +1907,7 @@ impl Root {
                     };
                 }
                 match &live.detail {
-                    Some(detail) if detail.viewer.is_some() => &[],
+                    Some(detail) if detail.viewing() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
                         if self.header_open && detail.editing_name {
                             &[RENAME, INPUT]
@@ -1917,7 +1926,7 @@ impl Root {
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let detail = match &self.screen {
             Screen::Connected(live) if self.palette.is_none() && !self.modal_open() => {
-                live.detail.as_ref().filter(|d| d.viewer.is_none())
+                live.detail.as_ref().filter(|d| !d.viewing())
             }
             _ => None,
         };
@@ -1933,7 +1942,7 @@ impl Root {
             {
                 live.detail
                     .as_ref()
-                    .filter(|d| d.viewer.is_none())
+                    .filter(|d| !d.viewing())
                     .zip(live.open_session().map(|(_, session)| session))
             }
             _ => None,
@@ -2276,8 +2285,9 @@ impl Root {
             _ => None,
         };
         *slot = entry;
-        // The image pushes what is below it down: the latest entries stay in view when they were.
-        if loaded.is_some() && detail.near_end() {
+        // The image pushes what is below it down: the latest entries stay in view when they were. An image the user
+        // sent is shown over the conversation, which it leaves where it was.
+        if loaded.is_some() && detail.near_end() && detail.attached.as_ref().is_none_or(|a| a.path != path) {
             detail.scroll.scroll_to_bottom();
         }
         self.images.extend(loaded);
@@ -3160,7 +3170,7 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
-        if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
+        if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
@@ -3209,6 +3219,7 @@ impl Render for Root {
                 this.resize_to(event, cx);
                 this.resize_panel(event, window, cx);
                 this.drag_panel_image(event, cx);
+                this.drag_attached_image(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -3216,6 +3227,7 @@ impl Render for Root {
                     this.stop_resize(cx);
                     this.panel_drag = None;
                     this.stop_panel_image_drag(cx);
+                    this.stop_attached_image_drag(cx);
                 }),
             )
             .relative()
@@ -3326,11 +3338,17 @@ impl Render for Root {
             selection: &self.sidebar.selection,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
-        let viewer = live.detail.as_ref().filter(|_| !self.modal_open()).and_then(|d| {
-            d.viewer
-                .as_ref()
-                .map(|v| detail::render_viewer(d, v, viewer_online, cx))
-        });
+        let viewer = live
+            .detail
+            .as_ref()
+            .filter(|_| !self.modal_open())
+            .and_then(|d| match (&d.viewer, &d.attached) {
+                (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
+                (None, Some(a)) => {
+                    Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
+                }
+                (None, None) => None,
+            });
         let modal = match (&live.dialog, &live.launcher) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
@@ -3911,8 +3929,7 @@ impl Root {
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let unobscured =
-            self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
+        let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
         self.form_fields()
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
@@ -3950,8 +3967,7 @@ impl Root {
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke);
-        let viewing =
-            self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewer.is_some());
+        let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         match keystroke.key.as_str() {
             "tab" if self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
@@ -3978,7 +3994,7 @@ impl Root {
             "k" if only_secondary => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
                 && !self.modal_open()
-                && self.detail_ref().is_none_or(|d| d.viewer.is_none()) =>
+                && self.detail_ref().is_none_or(|d| !d.viewing()) =>
             {
                 self.ask_remove_open(cx)
             }
@@ -4308,6 +4324,7 @@ impl Root {
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
             detail.viewer = None;
+            detail.attached = None;
         }
         self.menu = None;
         self.set_value(FOLDER, &folder, cx);
@@ -5208,6 +5225,7 @@ impl Root {
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.viewer = None;
+            detail.attached = None;
         }
         cx.notify();
     }
@@ -5512,6 +5530,23 @@ fn default_download_dir() -> PathBuf {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    /// A BMP of `width` × `height` grey pixels, for an image to show.
+    pub(super) fn bmp(width: u32, height: u32) -> Vec<u8> {
+        let data = (width * 3).div_ceil(4) * 4 * height;
+        let mut bytes = b"BM".to_vec();
+        bytes.extend((54 + data).to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(54u32.to_le_bytes());
+        bytes.extend(40u32.to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(height.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(24u16.to_le_bytes());
+        bytes.extend([0; 24]);
+        bytes.resize(bytes.len() + data as usize, 0x80);
+        bytes
+    }
 
     pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {
         let inputs = [

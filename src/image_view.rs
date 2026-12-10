@@ -33,6 +33,19 @@ pub const MAX_SCALE: f32 = 32.;
 /// The images gasho-daemon sends as pictures. It sends an SVG as text, which the panel shows as text.
 pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"];
 
+/// The attached images gasho-hub gives as pictures (`/media/`, by the types gasho-daemon tells): an ICO it gives as
+/// bytes to save, and an SVG as a picture.
+pub const ATTACHED_IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"];
+
+/// Whether a file the user sent as `name` opens as an image to be zoomed.
+pub fn is_attached_image(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| {
+        ATTACHED_IMAGE_EXTENSIONS
+            .iter()
+            .any(|kind| ext.eq_ignore_ascii_case(kind))
+    })
+}
+
 /// The scale at which the whole image fits in the stage. An image smaller than the stage keeps its own size.
 pub fn fit_scale(image: Size, stage: Size) -> f32 {
     1f32.min(stage.width / image.width).min(stage.height / image.height)
@@ -288,6 +301,15 @@ mod tests {
         assert!(!is_previewed_image("logo.svg"));
         assert!(!is_previewed_image("png"));
         assert!(!is_previewed_image("notes.md"));
+    }
+
+    #[test]
+    fn a_sent_image_opens_zoomed_and_an_svg_is_a_picture_but_an_ico_is_not() {
+        assert!(is_attached_image("shot.PNG"));
+        assert!(is_attached_image("logo.svg"));
+        assert!(!is_attached_image("favicon.ico"));
+        assert!(!is_attached_image("notes.txt"));
+        assert!(!is_attached_image("png"));
     }
 
     #[test]
