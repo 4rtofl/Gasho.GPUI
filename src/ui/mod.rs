@@ -1573,7 +1573,7 @@ impl Root {
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
-                    self.settings.result(&request_id, &result);
+                    self.settings_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
                 }
                 self.update_all_step(cx);

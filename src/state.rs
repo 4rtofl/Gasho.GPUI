@@ -279,6 +279,14 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
+    AgentDefaultSet {
+        request_id: String,
+        agent: String,
+        field: AgentDefaultField,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
     /// Reads the catalog of plugins again if it is older than 10 minutes, or at once with `refresh`: answered with
     /// `plugin.catalog`, to every screen.
     #[serde(rename = "plugin.catalog.get")]
@@ -630,6 +638,15 @@ pub struct AgentInfo {
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<AgentModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentModel {
+    pub id: String,
+    pub name: String,
+    pub efforts: Vec<String>,
 }
 
 /// Claude Code's name for the agent of a session that names none.
@@ -1074,9 +1091,25 @@ pub struct ServerInfo {
     pub default_effort: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
+    /// Absent from a gasho-hub that does not store these defaults.
+    #[serde(default)]
+    pub agent_defaults: Option<HashMap<String, AgentDefault>>,
     /// Its writes to its database (hub.db) fail. Absent while they work, and from an older gasho-hub.
     #[serde(default)]
     pub db_write_failed: Option<DbWriteFailure>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentDefault {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentDefaultField {
+    Model,
+    Effort,
 }
 
 /// How the writes of gasho-hub to its database fail.
