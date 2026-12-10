@@ -3159,6 +3159,7 @@ impl Render for Root {
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
+            && !self.panel_image_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -3194,12 +3195,14 @@ impl Render for Root {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_to(event, cx);
                 this.resize_panel(event, window, cx);
+                this.drag_panel_image(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.stop_resize(cx);
                     this.panel_drag = None;
+                    this.stop_panel_image_drag(cx);
                 }),
             )
             .relative()
@@ -3903,6 +3906,13 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
+            "left" | "right"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && self.panel_image_focused(window)
+                    && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
