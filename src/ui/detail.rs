@@ -1,15 +1,17 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
-use gasho_gpui::markdown::{self, Block, Inline};
+use gasho_gpui::markdown::{self, Alignment, Block, Inline};
 use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton, ObjectFit, SharedString,
-    StyledText, div, img, prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, MouseButton,
+    ObjectFit, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img, prelude::*, px,
+    relative, rgb, rgba,
 };
+use std::ops::Range;
 
 use super::icons::icon;
 use super::input::TextInput;
@@ -378,9 +380,10 @@ fn render_message(
             .gap_2()
             .children(shown.clone().filter_map(move |(b, block)| {
                 match block {
-                    TranscriptBlock::Text { text } => {
-                        Some(markdown_body(&format!("{key}-{b}"), text, detail, scale, cx).into_any_element())
-                    }
+                    TranscriptBlock::Text { text } => Some(
+                        markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
+                            .into_any_element(),
+                    ),
                     TranscriptBlock::Image => Some(
                         div()
                             .flex()
@@ -688,7 +691,13 @@ fn render_compaction(
                     .bg(fold_ground())
                     .text_size(chat_px(12., scale))
                     .text_color(rgba(0xfafafacc))
-                    .child(markdown_body(&format!("{key}-md"), summary, detail, scale, cx)),
+                    .child(markdown_body(
+                        &format!("{key}-md"),
+                        markdown::parse(summary),
+                        detail,
+                        scale,
+                        cx,
+                    )),
             )
         })
         .into_any_element()
@@ -921,12 +930,18 @@ fn fold_box(
 }
 
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, text, detail, 1., cx)
+    markdown_body(key, markdown::parse_basic(text), detail, 1., cx)
 }
 
-fn markdown_body(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn markdown_body(
+    key: &str,
+    blocks: Vec<Block>,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     div().min_w_0().flex().flex_col().gap_3().children(
-        markdown::parse(text)
+        blocks
             .iter()
             .enumerate()
             .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, scale, cx)),
@@ -938,7 +953,7 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
         Block::Paragraph(spans) => div()
             .min_w_0()
             .line_height(px(22. * scale))
-            .child(styled(spans))
+            .child(styled(key, spans))
             .into_any_element(),
         Block::Heading { level, spans } => div()
             .min_w_0()
@@ -948,7 +963,7 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
                 2 => b.text_size(px(18. * scale)),
                 _ => b.text_size(px(16. * scale)),
             })
-            .child(styled(spans))
+            .child(styled(key, spans))
             .into_any_element(),
         Block::CodeBlock { lang, code } => {
             let copied = detail.copied.as_deref() == Some(key);
@@ -1017,18 +1032,65 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
             .flex()
             .flex_col()
             .gap_1()
-            .children(items.iter().map(|item| {
+            .children(items.iter().enumerate().map(|(i, item)| {
                 let mark = match (ordered, item.number) {
                     (true, Some(n)) => format!("{n}."),
                     _ => "•".to_owned(),
+                };
+                let (marker, spans) = match item.spans.split_first() {
+                    Some((Inline::TaskMarker(true), rest)) => ("☑".to_owned(), rest),
+                    Some((Inline::TaskMarker(false), rest)) => ("☐".to_owned(), rest),
+                    _ => (mark, item.spans.as_slice()),
                 };
                 div()
                     .flex()
                     .gap_2()
                     .pl(px(16. * item.depth.min(6) as f32))
-                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(MUTED_FG)).child(mark))
-                    .child(div().flex_1().min_w_0().child(styled(&item.spans)))
+                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(MUTED_FG)).child(marker))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(styled(&format!("{key}-item-{i}"), spans)),
+                    )
             }))
+            .into_any_element(),
+        Block::Table { alignments, rows } => div()
+            .id(SharedString::from(format!("{key}-table")))
+            .min_w_0()
+            .overflow_x_scroll()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(border())
+            .child(
+                div()
+                    .min_w(px(120. * scale * alignments.len() as f32))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(13. * scale))
+                    .children(rows.iter().enumerate().map(|(row, cells)| {
+                        div()
+                            .flex()
+                            .when(row == 0, |b| {
+                                b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .when(row + 1 < rows.len(), |b| b.border_b_1().border_color(border()))
+                            .children(cells.iter().zip(alignments).enumerate().map(|(col, (spans, align))| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px_2()
+                                    .py_1()
+                                    .when(col + 1 < alignments.len(), |b| b.border_r_1().border_color(border()))
+                                    .text_align(match align {
+                                        Alignment::Left => TextAlign::Left,
+                                        Alignment::Center => TextAlign::Center,
+                                        Alignment::Right => TextAlign::Right,
+                                    })
+                                    .child(styled(&format!("{key}-cell-{row}-{col}"), spans))
+                            }))
+                    })),
+            )
             .into_any_element(),
         Block::Quote(blocks) => div()
             .min_w_0()
@@ -1049,36 +1111,92 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
     }
 }
 
-/// One run of text with its inline code and bold, so that it wraps as one.
-fn styled(spans: &[Inline]) -> StyledText {
-    let mut text = String::new();
-    let mut highlights = Vec::new();
-    for span in spans {
-        let start = text.len();
-        let style = match span {
-            Inline::Text(t) => {
-                text.push_str(t);
-                continue;
-            }
-            Inline::Code(t) => {
-                text.push_str(t);
-                HighlightStyle {
-                    color: Some(rgb(FOREGROUND).into()),
-                    background_color: Some(rgba(0xffffff14).into()),
-                    ..HighlightStyle::default()
-                }
-            }
-            Inline::Bold(t) => {
-                text.push_str(t);
-                HighlightStyle {
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..HighlightStyle::default()
-                }
-            }
-        };
-        highlights.push((start..text.len(), style));
+/// GPUI wraps the whole line and uses the same byte ranges to draw marks and hit-test links.
+fn styled(key: &str, spans: &[Inline]) -> AnyElement {
+    let mut runs = InlineRuns::default();
+    runs.append(spans, HighlightStyle::default());
+    let text = StyledText::new(runs.text).with_highlights(runs.highlights);
+    if runs.links.is_empty() {
+        return text.into_any_element();
     }
-    StyledText::new(text).with_highlights(highlights)
+    let (ranges, urls): (Vec<_>, Vec<_>) = runs.links.into_iter().unzip();
+    InteractiveText::new(SharedString::from(format!("{key}-links")), text)
+        .on_click(ranges, move |i, _, cx| cx.open_url(&urls[i]))
+        .into_any_element()
+}
+
+#[derive(Default)]
+struct InlineRuns {
+    text: String,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    links: Vec<(Range<usize>, String)>,
+}
+
+impl InlineRuns {
+    fn append(&mut self, spans: &[Inline], inherited: HighlightStyle) {
+        for span in spans {
+            let start = self.text.len();
+            let mut style = inherited;
+            let text = match span {
+                Inline::Text(text) => text,
+                Inline::Code(text) => {
+                    style.color = Some(rgb(FOREGROUND).into());
+                    style.background_color = Some(rgba(0xffffff14).into());
+                    text
+                }
+                Inline::Bold(text) => {
+                    style.font_weight = Some(FontWeight::SEMIBOLD);
+                    text
+                }
+                Inline::Strong(children) => {
+                    style.font_weight = Some(FontWeight::SEMIBOLD);
+                    self.append(children, style);
+                    continue;
+                }
+                Inline::Italic(children) => {
+                    style.font_style = Some(FontStyle::Italic);
+                    self.append(children, style);
+                    continue;
+                }
+                Inline::Strike(children) => {
+                    style.strikethrough = Some(StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    });
+                    style.color = Some(rgb(MUTED_FG).into());
+                    self.append(children, style);
+                    continue;
+                }
+                Inline::Link { label, url } => {
+                    style.underline = Some(UnderlineStyle {
+                        thickness: px(1.),
+                        ..UnderlineStyle::default()
+                    });
+                    self.append(label, style);
+                    if start < self.text.len() && conversation_url(url) {
+                        self.links.push((start..self.text.len(), url.clone()));
+                    }
+                    continue;
+                }
+                Inline::TaskMarker(_) => continue,
+            };
+            self.text.push_str(text);
+            if start < self.text.len() && style != HighlightStyle::default() {
+                self.highlights.push((start..self.text.len(), style));
+            }
+        }
+    }
+}
+
+fn conversation_url(url: &str) -> bool {
+    // Transcript text can provide a URL to the OS, but only for the protocols allowed by the Web conversation.
+    let Some((scheme, destination)) = url.split_once(':') else {
+        return false;
+    };
+    !url.contains(|c: char| c.is_control() || c.is_whitespace())
+        && (scheme.eq_ignore_ascii_case("mailto") && !destination.is_empty()
+            || (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+                && destination.strip_prefix("//").is_some_and(|host| !host.is_empty()))
 }
 
 /// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
@@ -1466,4 +1584,34 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     )
                 }),
         )
+}
+
+#[cfg(test)]
+mod markdown_tests {
+    use super::*;
+
+    #[test]
+    fn link_click_ranges_follow_utf8_labels_and_allowed_protocols() {
+        let mut runs = InlineRuns::default();
+        runs.append(
+            &markdown::inlines("前 [*参照*](https://example.com) [禁止](file:///tmp/a) https://example.org"),
+            HighlightStyle::default(),
+        );
+
+        assert_eq!(runs.text, "前 参照 禁止 https://example.org");
+        assert_eq!(
+            runs.links
+                .iter()
+                .map(|(range, url)| (&runs.text[range.clone()], url.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("参照", "https://example.com"),
+                ("https://example.org", "https://example.org")
+            ]
+        );
+        let (range, style) = &runs.highlights[0];
+        assert_eq!(&runs.text[range.clone()], "参照");
+        assert_eq!(style.font_style, Some(FontStyle::Italic));
+        assert!(style.underline.is_some());
+    }
 }

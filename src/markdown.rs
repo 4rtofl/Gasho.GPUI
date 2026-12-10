@@ -1,5 +1,6 @@
-//! The Markdown of a transcript's text, read into the few blocks and inline marks the screen draws: headings, fenced
-//! code, lists, quotes and paragraphs, with inline code and bold. What it does not know stays as written.
+//! Markdown blocks and inline styling for conversation text and file previews.
+
+use ::markdown::{Constructs, ParseOptions, mdast};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
@@ -17,9 +18,20 @@ pub enum Block {
         ordered: bool,
         items: Vec<ListItem>,
     },
+    Table {
+        alignments: Vec<Alignment>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
     /// The lines after `>`, read as blocks of their own.
     Quote(Vec<Block>),
     Paragraph(Vec<Inline>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alignment {
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,14 +48,28 @@ pub enum Inline {
     Text(String),
     Code(String),
     Bold(String),
+    Strong(Vec<Inline>),
+    Italic(Vec<Inline>),
+    Strike(Vec<Inline>),
+    Link { label: Vec<Inline>, url: String },
+    TaskMarker(bool),
 }
 
 pub fn parse(text: &str) -> Vec<Block> {
-    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-    parse_lines(&lines)
+    parse_document(text, true)
 }
 
-fn parse_lines(lines: &[&str]) -> Vec<Block> {
+pub fn parse_basic(text: &str) -> Vec<Block> {
+    parse_document(text, false)
+}
+
+fn parse_document(text: &str, gfm: bool) -> Vec<Block> {
+    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    parse_lines(&lines, gfm)
+}
+
+fn parse_lines(lines: &[&str], gfm: bool) -> Vec<Block> {
+    let parse_inline = if gfm { inlines } else { basic_inlines };
     let mut blocks = Vec::new();
     let mut at = 0;
     while at < lines.len() {
@@ -68,7 +94,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
         } else if let Some((level, rest)) = heading(line) {
             blocks.push(Block::Heading {
                 level,
-                spans: inlines(rest.trim()),
+                spans: parse_inline(rest.trim()),
             });
             at += 1;
         } else if quote(line).is_some() {
@@ -77,7 +103,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
                 inner.push(rest);
                 at += 1;
             }
-            blocks.push(Block::Quote(parse_lines(&inner)));
+            blocks.push(Block::Quote(parse_lines(&inner, gfm)));
         } else if let Some(first) = list_item(line) {
             let ordered = first.0.number.is_some();
             let mut items: Vec<(ListItem, String)> = Vec::new();
@@ -101,12 +127,15 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
                 ordered,
                 items: items
                     .into_iter()
-                    .map(|(item, text)| ListItem {
-                        spans: inlines(&text),
-                        ..item
+                    .map(|(mut item, text)| {
+                        item.spans = if gfm { task_inlines(&text) } else { basic_inlines(&text) };
+                        item
                     })
                     .collect(),
             });
+        } else if gfm && let Some((table, count)) = table(&lines[at..]) {
+            blocks.push(table);
+            at += count;
         } else {
             let mut paragraph = Vec::new();
             while at < lines.len() && !lines[at].trim().is_empty() && !starts_block(lines[at]) {
@@ -114,10 +143,96 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
                 paragraph.push(lines[at].trim_end());
                 at += 1;
             }
-            blocks.push(Block::Paragraph(inlines(&paragraph.join("\n"))));
+            blocks.push(Block::Paragraph(parse_inline(&paragraph.join("\n"))));
         }
     }
     blocks
+}
+
+fn task_inlines(text: &str) -> Vec<Inline> {
+    if let Some(rest) = text.get(3..).filter(|rest| rest.starts_with([' ', '\t', '\n'])) {
+        let checked = match &text[..3] {
+            "[x]" | "[X]" => Some(true),
+            "[ ]" | "[\t]" => Some(false),
+            _ => None,
+        };
+        if let Some(checked) = checked {
+            let mut spans = vec![Inline::TaskMarker(checked)];
+            spans.extend(inlines(rest.trim_start()));
+            return spans;
+        }
+    }
+    inlines(text)
+}
+
+fn table(lines: &[&str]) -> Option<(Block, usize)> {
+    let separator = lines.get(1)?.trim();
+    if !separator.contains(['|', ':'])
+        || !separator.contains('-')
+        || !separator
+            .bytes()
+            .all(|b| matches!(b, b'|' | b':' | b'-' | b' ' | b'\t'))
+    {
+        return None;
+    }
+    let count = 2 + lines[2..]
+        .iter()
+        .take_while(|line| !line.trim().is_empty() && !starts_block(line))
+        .count();
+    let mut source = String::new();
+    for line in &lines[..count] {
+        let line = line.trim_start();
+        // A leading pipe keeps markdown-rs from trying a list marker before the table row.
+        if !line.starts_with('|') {
+            source.push('|');
+        }
+        source.push_str(line);
+        source.push('\n');
+    }
+    let options = ParseOptions {
+        constructs: Constructs {
+            gfm_table: true,
+            ..inline_options().constructs
+        },
+        ..ParseOptions::default()
+    };
+    let mdast::Node::Root(root) = ::markdown::to_mdast(&source, &options).ok()? else {
+        return None;
+    };
+    let mdast::Node::Table(table) = root.children.into_iter().next()? else {
+        return None;
+    };
+    let count = table.position?.end.line;
+    let alignments: Vec<_> = table
+        .align
+        .into_iter()
+        .map(|align| match align {
+            mdast::AlignKind::Center => Alignment::Center,
+            mdast::AlignKind::Right => Alignment::Right,
+            _ => Alignment::Left,
+        })
+        .collect();
+    let rows = table
+        .children
+        .into_iter()
+        .filter_map(|row| match row {
+            mdast::Node::TableRow(row) => {
+                let mut cells: Vec<_> = row
+                    .children
+                    .into_iter()
+                    .take(alignments.len())
+                    .filter_map(|cell| match cell {
+                        mdast::Node::TableCell(cell) => Some(convert_inlines(cell.children, &source)),
+                        _ => None,
+                    })
+                    .collect();
+                cells.resize_with(alignments.len(), Vec::new);
+                Some(cells)
+            }
+            _ => None,
+        })
+        .collect();
+    Some((Block::Table { alignments, rows }, count))
 }
 
 /// Whether `line` starts a block other than a paragraph, which ends the paragraph or the list item before it.
@@ -190,8 +305,91 @@ fn list_item(line: &str) -> Option<(ListItem, &str)> {
     Some((item, rest.trim()))
 }
 
-/// The inline code and bold of `text`. A mark never closed is text as written.
 pub fn inlines(text: &str) -> Vec<Inline> {
+    let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(text, &inline_options()) else {
+        return basic_inlines(text);
+    };
+    let mut spans = Vec::new();
+    let mut end = 0;
+    for node in root.children {
+        if let mdast::Node::Paragraph(paragraph) = node
+            && let Some(position) = paragraph.position
+        {
+            if end < position.start.offset {
+                spans.push(Inline::Text(text[end..position.start.offset].to_owned()));
+            }
+            spans.extend(convert_inlines(paragraph.children, text));
+            end = position.end.offset;
+        }
+    }
+    // Keep the original parser's whitespace and code span behavior for existing syntax.
+    if spans
+        .iter()
+        .any(|span| !matches!(span, Inline::Text(_) | Inline::Code(_) | Inline::Bold(_)))
+    {
+        if end < text.len() {
+            spans.push(Inline::Text(text[end..].to_owned()));
+        }
+        spans
+    } else {
+        basic_inlines(text)
+    }
+}
+
+fn inline_options() -> ParseOptions {
+    ParseOptions {
+        constructs: Constructs {
+            block_quote: false,
+            code_fenced: false,
+            code_indented: false,
+            definition: false,
+            heading_atx: false,
+            heading_setext: false,
+            html_flow: false,
+            html_text: false,
+            list_item: false,
+            thematic_break: false,
+            gfm_autolink_literal: true,
+            gfm_strikethrough: true,
+            ..Constructs::default()
+        },
+        ..ParseOptions::default()
+    }
+}
+
+fn convert_inlines(nodes: Vec<mdast::Node>, source: &str) -> Vec<Inline> {
+    nodes
+        .into_iter()
+        .map(|node| match node {
+            mdast::Node::Text(text) => Inline::Text(text.value),
+            mdast::Node::InlineCode(code) => Inline::Code(code.value),
+            mdast::Node::Strong(strong) => {
+                let stars = strong
+                    .position
+                    .is_some_and(|p| source[p.start.offset..].starts_with("**"));
+                let children = convert_inlines(strong.children, source);
+                match (&children[..], stars) {
+                    ([Inline::Text(text)], true) => Inline::Bold(text.clone()),
+                    _ => Inline::Strong(children),
+                }
+            }
+            mdast::Node::Emphasis(emphasis) => Inline::Italic(convert_inlines(emphasis.children, source)),
+            mdast::Node::Delete(delete) => Inline::Strike(convert_inlines(delete.children, source)),
+            mdast::Node::Link(link) => Inline::Link {
+                label: convert_inlines(link.children, source),
+                url: link.url,
+            },
+            mdast::Node::Break(_) => Inline::Text("\n".to_owned()),
+            node => Inline::Text(
+                node.position()
+                    .map_or_else(String::new, |p| source[p.start.offset..p.end.offset].to_owned()),
+            ),
+        })
+        .collect()
+}
+
+/// The inline code and bold of `text`. A mark never closed is text as written.
+fn basic_inlines(text: &str) -> Vec<Inline> {
     let mut spans = Vec::new();
     let mut plain = String::new();
     let mut rest = text;
