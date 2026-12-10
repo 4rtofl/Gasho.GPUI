@@ -22,6 +22,7 @@ use gpui::{
 use super::{
     Detail, Link, Root, Screen, SidePanel,
     detail::render_markdown,
+    dock_panel::back_to_session,
     icons::icon,
     input::{InputEvent, TextInput},
     theme::{
@@ -730,7 +731,7 @@ impl Root {
     }
 }
 
-pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Root>) -> AnyElement {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
@@ -769,6 +770,9 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
                 .p_3()
                 .border_b_1()
                 .border_color(border())
+                .when(alone, |b| {
+                    b.child(div().flex().child(back_to_session("files-panel-back", cx)))
+                })
                 .child(
                     div()
                         .flex()
@@ -792,20 +796,22 @@ pub(super) fn render(root: &Root, detail: &Detail, cx: &Context<Root>) -> AnyEle
                                 }),
                         )
                         .child(actions)
-                        .child(
-                            div()
-                                .id("close-files-panel")
-                                .size(px(28.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(RADIUS_MD))
-                                .cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_RAISED)))
-                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
-                                .child(icon("x", 16., rgb(MUTED_FG))),
-                        ),
+                        .when(!alone, |b| {
+                            b.child(
+                                div()
+                                    .id("close-files-panel")
+                                    .size(px(28.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(RADIUS_MD))
+                                    .cursor_pointer()
+                                    .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                                    .child(icon("x", 16., rgb(MUTED_FG))),
+                            )
+                        }),
                 ),
         )
         .child(

@@ -56,7 +56,7 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
+    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
     SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
 };
@@ -1019,6 +1019,34 @@ impl Live {
         }
     }
 
+    /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
+    /// given), for the account list and the launch's account picker.
+    fn read_account_usage(&mut self, machine: Option<&str>) {
+        let messages: Vec<_> = self
+            .machines
+            .list
+            .iter()
+            .filter(|m| m.connected && m.can_read_account_usage && machine.is_none_or(|id| m.id == id))
+            .flat_map(|m| {
+                [CLAUDE, CODEX].into_iter().flat_map(move |agent| {
+                    m.agent_accounts(agent)
+                        .into_iter()
+                        .flat_map(|a| &a.accounts)
+                        .filter(|a| a.status == "available")
+                        .map(move |a| ClientToHub::UsageGet {
+                            machine: m.id.clone(),
+                            max_age_ms: USAGE_MAX_AGE_MS,
+                            agent: Some(agent),
+                            account: Some(a.id.clone()),
+                        })
+                })
+            })
+            .collect();
+        for message in &messages {
+            self.send(message).ok();
+        }
+    }
+
     /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
     /// the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
@@ -1032,10 +1060,14 @@ impl Live {
             machine.connected && machine.can_list_skills && machine.can_do(agent, "skills"),
             machine.connected && machine.can_read_usage && agent == CLAUDE,
         );
+        // The usage of the account the session runs with, where it can be read; else the default account's.
+        let account = session.account.clone().filter(|_| machine.can_read_account_usage);
         if usage {
             self.send(&ClientToHub::UsageGet {
                 machine: id.clone(),
                 max_age_ms,
+                agent: account.is_some().then_some(CLAUDE),
+                account,
             })
             .ok();
         }
@@ -2040,6 +2072,8 @@ impl Root {
                 let listing = self.turn_list_open();
                 match &live.detail {
                     Some(detail) if detail.viewing() => &[],
+                    // The conversation is hidden behind the panel that takes its place.
+                    Some(_) if self.panel_alone() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
                         match (self.header_open && detail.editing_name, listing) {
                             (true, true) => &[RENAME, PAGE_QUERY, INPUT],
@@ -3435,8 +3469,11 @@ impl Render for Root {
         let open = open.as_deref();
         let (rows, groups) = self.sidebar_rows(live, &entries, open);
         let main_width = self.main_width(window);
-        let main = match (&live.route, &live.detail) {
-            (Route::Session { .. }, Some(detail)) => {
+        // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
+        let alone = self.alone_panel(cx);
+        let main = match (&live.route, &live.detail, alone) {
+            (Route::Session { .. }, Some(_), Some(alone)) => alone,
+            (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let sending = self.sending_inputs.contains_key(&key);
@@ -3461,7 +3498,7 @@ impl Render for Root {
                 };
                 detail::render(live, detail, &self.inputs, view, cx).into_any_element()
             }
-            (Route::Worktree { machine, path }, _) => {
+            (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
                 let all = worktree::worktrees(&live.machines.list);
@@ -3469,12 +3506,12 @@ impl Render for Root {
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
-            (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
-            (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
-            (Route::Beta, _) => beta::render(live, cx).into_any_element(),
+            (Route::Devices, _, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
+            (Route::Plugins, _, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
+            (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
-            (Route::JustChat, _) => just_chat::render(self, live, main_width, cx),
-            (Route::Settings, _) => settings::render(
+            (Route::JustChat, _, _) => just_chat::render(self, live, main_width, cx),
+            (Route::Settings, _, _) => settings::render(
                 live,
                 self.chat_text_size,
                 &self.notify,
@@ -3483,7 +3520,7 @@ impl Render for Root {
                 cx,
             )
             .into_any_element(),
-            (Route::Home | Route::Session { .. }, _) => {
+            (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, cx).into_any_element()
             }
         };
@@ -4230,8 +4267,11 @@ impl Root {
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
+        // In the message box of the conversation on the screen: not behind a panel that took its place, which keeps
+        // the focus the message box had.
+        let in_prompt = self.focus(INPUT, cx).is_focused(window) && !self.panel_alone();
         match keystroke.key.as_str() {
-            "tab" if self.tab_questions(m.shift, window, cx) => {}
+            "tab" if !self.panel_alone() && self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "escape" if self.modal_open() => self.close_modal(cx),
@@ -4287,9 +4327,9 @@ impl Root {
                     && !self.modal_open()
                     && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
-            "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
+            "escape" if in_prompt && self.open_busy() => self.interrupt(cx),
             "escape" if self.sidebar.drawer => self.close_drawer(cx),
-            "escape" if self.panel != SidePanel::None && !self.focus(INPUT, cx).is_focused(window) => {
+            "escape" if self.panel != SidePanel::None && !in_prompt => {
                 if !self.cancel_panel_creation(cx) {
                     self.close_panel(cx);
                 }
@@ -4605,6 +4645,7 @@ impl Root {
             folder => folder.to_owned(),
         };
         live.launcher = Some(Launcher::new(machine, placement));
+        live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
             detail.viewer = None;
@@ -7210,6 +7251,77 @@ mod tests {
                     assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
                     assert!(root.launcher_mut().is_none());
                     assert!(!root.modal_open());
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_files_and_the_graph_take_the_conversation_s_place_while_the_window_is_narrow() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected a connected screen");
+                };
+                live.machines.list.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1",
+                        "name": "box",
+                        "connected": true,
+                        "sessions": [{
+                            "sessionId": "s1",
+                            "cwd": "/repo",
+                            "managed": true,
+                            "status": "idle",
+                            "lastActivityAt": 100.0
+                        }]
+                    }))
+                    .unwrap(),
+                );
+                let session = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                };
+                let panels: [fn() -> SidePanel; 2] = [
+                    || SidePanel::Folder { path: "/repo".into() },
+                    || SidePanel::Graph { repo: None },
+                ];
+                for panel in panels {
+                    // Wide: beside the conversation.
+                    root.sidebar.narrow = false;
+                    root.open_panel(panel(), cx);
+                    assert!(root.panel == panel());
+                    assert!(!root.panel_alone());
+                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.docked_panel(1200., cx).is_some());
+                    assert_eq!(root.visible_fields(cx), &[INPUT]);
+
+                    // Narrowed while open: in the conversation's place, which is hidden.
+                    root.sidebar.narrow = true;
+                    assert!(root.panel_alone());
+                    assert!(root.alone_panel(cx).is_some());
+                    assert!(root.docked_panel(1200., cx).is_none());
+                    assert!(root.visible_fields(cx).is_empty());
+
+                    // Closed: the same conversation again.
+                    root.close_panel(cx);
+                    assert!(root.panel == SidePanel::None);
+                    assert!(!root.panel_alone());
+                    assert!(root.alone_panel(cx).is_none());
+                    assert_eq!(route_of(root), session);
+                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert_eq!(root.visible_fields(cx), &[INPUT]);
+
+                    // Opened while narrow: in the conversation's place at once; widened, beside it.
+                    root.open_panel(panel(), cx);
+                    assert!(root.panel_alone());
+                    assert!(root.alone_panel(cx).is_some());
+                    root.sidebar.narrow = false;
+                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.docked_panel(1200., cx).is_some());
+                    root.close_panel(cx);
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();

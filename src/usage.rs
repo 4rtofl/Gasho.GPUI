@@ -2,8 +2,8 @@
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
 use crate::state::{
-    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
-    SessionInfo,
+    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
+    PlanUsageWindow, SessionInfo,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,13 +153,33 @@ pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Op
 }
 
 /// The limits the session's footer shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's
-/// for Codex). A session never shows another agent's.
+/// for Codex), with its own account. A session never shows another agent's, nor another account's.
 pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Option<&PlanUsage>) -> Vec<LimitRow> {
     match session.agent() {
-        CLAUDE => limit_rows(read, latest_reported(machine)).unwrap_or_default(),
+        CLAUDE => limit_rows(read, latest_reported(machine, session)).unwrap_or_default(),
         CODEX => codex_limit_rows(session.codex_limits.as_ref()),
         _ => vec![],
     }
+}
+
+/// The usage of an account of the agent in a line, as its row in the account list and the launch's account picker
+/// show it ("5時間 12% · 週 40%"): Claude.ai's 5-hour and weekly limits, Codex's windows. `None` when none is known.
+pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str) -> Option<String> {
+    let known = known?;
+    let rows = match agent {
+        CLAUDE => limit_rows(known.usage.as_ref(), None)?
+            .into_iter()
+            .filter(|r| matches!(r.kind, LimitKind::FiveHour | LimitKind::SevenDay))
+            .collect(),
+        CODEX => codex_limit_rows(known.codex.as_ref()),
+        _ => vec![],
+    };
+    (!rows.is_empty()).then(|| {
+        rows.iter()
+            .map(|r| format!("{} {}%", r.short, clamp_percent(r.percent)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    })
 }
 
 /// A window's length in the footer's words: "5時間", "週", "30日".
@@ -228,11 +248,14 @@ pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<&LimitRow> {
         .collect()
 }
 
-/// The latest limits any session of the machine reported.
-pub fn latest_reported(machine: &MachineInfo) -> Option<&PlanLimits> {
+/// The latest limits a session of the machine reported that runs with the same account as `session`: those are the
+/// account's.
+pub fn latest_reported<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a PlanLimits> {
+    let account = machine.account_of(session);
     machine
         .sessions
         .iter()
+        .filter(|s| s.agent() == session.agent() && machine.account_of(s) == account)
         .filter_map(|s| s.limits.as_ref())
         .max_by(|a, b| a.at.total_cmp(&b.at))
 }

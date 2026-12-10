@@ -248,9 +248,17 @@ pub enum ClientToHub {
         session_id: String,
     },
     /// Asks gasho-hub to read the plan usage of the working server again when what it knows is older than
-    /// `max_age_ms`; the answer comes as `machine.usage`.
+    /// `max_age_ms`; the answer comes as `machine.usage`. With `agent` or `account` (only where
+    /// [`MachineInfo::can_read_account_usage`]), that account's; without, the default Claude Code account's.
     #[serde(rename = "usage.get", rename_all = "camelCase")]
-    UsageGet { machine: String, max_age_ms: u64 },
+    UsageGet {
+        machine: String,
+        max_age_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
     /// Makes the folder `name` inside the folder `parent`, answered with its `path`.
     #[serde(rename = "folder.create", rename_all = "camelCase")]
     FolderCreate {
@@ -617,12 +625,17 @@ pub enum HubToClient {
         #[serde(default)]
         memory: Option<MachineMemory>,
     },
-    /// What gasho-hub knows of a working server's plan usage; absent once the server is removed.
+    /// What gasho-hub knows of a working server's plan usage; absent once the server is removed. Of the account
+    /// `agent` and `account` name; of the default Claude Code account without them.
     #[serde(rename = "machine.usage")]
     MachineUsage {
         machine: String,
         #[serde(default)]
         usage: Option<MachineUsage>,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        account: Option<String>,
     },
     #[serde(rename = "notification")]
     Notification { notification: GashoNotification },
@@ -792,6 +805,9 @@ pub struct MachineInfo {
     /// The same for Codex (Beta feature `codex-account-servers`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_pick_codex_account: bool,
+    /// Whether `usage.get` reads the usage of any account of Claude Code and Codex (Beta feature `account-usage`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_account_usage: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -1007,6 +1023,17 @@ impl MachineInfo {
             CODEX => self.can_pick_codex_account,
             _ => false,
         }
+    }
+
+    /// The id of the account the session runs with: one that names none runs with its agent's default.
+    pub fn account_of<'a>(&'a self, session: &'a SessionInfo) -> Option<&'a str> {
+        session.account.as_deref().or_else(|| {
+            self.agent_accounts(session.agent())?
+                .accounts
+                .iter()
+                .find(|a| a.is_default)
+                .map(|a| a.id.as_str())
+        })
     }
 
     /// The account the session runs with, when it is not its agent's default.
@@ -1372,6 +1399,9 @@ pub struct MachineMemory {
 pub struct MachineUsage {
     #[serde(default)]
     pub usage: Option<PlanUsage>,
+    /// Codex's limits, for a `machine.usage` of Codex.
+    #[serde(default)]
+    pub codex: Option<CodexLimits>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1383,6 +1413,9 @@ pub struct MachineUsage {
 pub struct PlanUsage {
     #[serde(default)]
     pub at: f64,
+    /// The account they were read with; absent from an older gasho-daemon, which reads the default one's.
+    #[serde(default)]
+    pub account: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub available: bool,
     #[serde(default)]
@@ -2023,8 +2056,10 @@ pub struct Machines {
     pub notifications: Vec<GashoNotification>,
     /// By machine id.
     pub memory: HashMap<String, MachineMemory>,
-    /// By machine id.
+    /// By machine id: the default Claude Code account's.
     pub usage: HashMap<String, MachineUsage>,
+    /// By machine id, agent and account (`None`: the agent's default), as `machine.usage` with them tells.
+    pub account_usage: HashMap<(String, String, Option<String>), MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
     /// The most recent hook events, oldest first, as in gasho-web.
@@ -2063,6 +2098,36 @@ fn is_operation(event: &MachineHookEvent) -> bool {
 }
 
 impl Machines {
+    /// What gasho-hub knows of the usage of an account of the agent on the machine (`None`: its default).
+    pub fn usage_of(&self, machine: &str, agent: &str, account: Option<&str>) -> Option<&MachineUsage> {
+        let key = |account: Option<&str>| (machine.to_owned(), agent.to_owned(), account.map(str::to_owned));
+        if let Some(known) = self.account_usage.get(&key(account)) {
+            return Some(known);
+        }
+        // The default account's, also as told without naming it.
+        let default = self
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| m.agent_accounts(agent))
+            .and_then(|a| a.accounts.iter().find(|a| a.is_default))
+            .map(|a| a.id.as_str());
+        if account.is_some() && account != default {
+            return None;
+        }
+        let account = account.or(default);
+        self.account_usage
+            .get(&key(None))
+            .or_else(|| (agent == CLAUDE).then(|| self.usage.get(machine)).flatten())
+            .filter(|known| {
+                known
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.account.as_deref())
+                    .is_none_or(|read| account.is_none_or(|id| id == read))
+            })
+    }
+
     pub fn beta_features(&self) -> Option<&[BetaFeature]> {
         let beta = self.beta.as_ref().filter(|beta| beta.channel == "beta")?;
         Some(&beta.features)
@@ -2117,6 +2182,7 @@ impl Machines {
                 self.notifications = notifications.clone();
                 self.memory = memory.clone();
                 self.usage = usage.clone();
+                self.account_usage.clear();
                 self.server = server.as_deref().cloned();
                 self.latest = latest.as_deref().cloned();
                 self.plugins = plugins.clone();
@@ -2149,6 +2215,7 @@ impl Machines {
                 self.list.retain(|m| m.id != *id);
                 self.memory.remove(id);
                 self.usage.remove(id);
+                self.account_usage.retain(|(machine, ..), _| machine != id);
                 if let Some(days) = &mut self.token_days {
                     days.remove(id);
                 }
@@ -2157,10 +2224,27 @@ impl Machines {
                 Some(memory) => _ = self.memory.insert(machine.clone(), memory.clone()),
                 None => _ = self.memory.remove(machine),
             },
-            HubToClient::MachineUsage { machine, usage } => match usage {
+            HubToClient::MachineUsage {
+                machine,
+                usage,
+                agent: None,
+                account: None,
+            } => match usage {
                 Some(usage) => _ = self.usage.insert(machine.clone(), usage.clone()),
                 None => _ = self.usage.remove(machine),
             },
+            HubToClient::MachineUsage {
+                machine,
+                usage,
+                agent,
+                account,
+            } => {
+                let key = (machine.clone(), agent_of(agent.as_deref()).to_owned(), account.clone());
+                match usage {
+                    Some(usage) => _ = self.account_usage.insert(key, usage.clone()),
+                    None => _ = self.account_usage.remove(&key),
+                }
+            }
             HubToClient::Notification { notification } => {
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
                     Some(known) => *known = notification.clone(),
