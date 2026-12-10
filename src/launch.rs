@@ -59,6 +59,8 @@ impl Launch {
             name: self.name.clone(),
             agent: self.agent.clone().filter(|agent| agent != CLAUDE),
             trust: trust.then_some(true),
+            model: None,
+            effort: None,
             profile: None,
         }
     }

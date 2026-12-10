@@ -112,6 +112,10 @@ pub enum ClientToHub {
         agent: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         trust: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
         /// Starts it as such a session; an ordinary one when absent. Only on a working server whose
         /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -324,6 +328,14 @@ pub enum ClientToHub {
         key: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         value: Option<Value>,
+    },
+    /// Stores a value shared by the clients of an installed plugin.
+    #[serde(rename = "plugin.shared", rename_all = "camelCase")]
+    PluginShared {
+        request_id: String,
+        plugin: String,
+        key: String,
+        value: Value,
     },
     /// Adds a plugin of the catalog and enables it.
     #[serde(rename = "plugin.install", rename_all = "camelCase")]
@@ -1293,6 +1305,10 @@ impl SessionInfo {
     /// shows in none of them.
     pub fn is_listed(&self) -> bool {
         self.profile.is_none()
+    }
+
+    pub fn allows_shell(&self, machine: &MachineInfo) -> bool {
+        self.profile != Some(SessionProfile::Chat) && machine.can_do(self.agent(), "shell")
     }
 
     /// The agent that runs the session: one that names none is Claude Code.

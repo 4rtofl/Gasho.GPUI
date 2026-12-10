@@ -1149,6 +1149,8 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         name: None,
         agent: None,
         trust: Some(true),
+        model: None,
+        effort: None,
         profile,
     };
     assert_eq!(
@@ -1330,6 +1332,8 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         name: name.map(Into::into),
         agent: None,
         trust,
+        model: None,
+        effort: None,
         profile: None,
     };
     assert_eq!(

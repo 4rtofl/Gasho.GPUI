@@ -1,19 +1,20 @@
 //! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
-//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
-//! effort pickers, and the line of hints under it.
+//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
+//! model and effort pickers, and the line of hints under it.
 
 use gasho_gpui::attachment;
+use gasho_gpui::emoji;
 use gasho_gpui::model;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionStatus, SkillInfo, agent_name, agent_speaker,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontWeight, ObjectFit, SharedString, deferred, div, img, prelude::*,
-    px, rgb, rgba,
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText,
+    UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::detail::{COLUMN, View, render_markdown};
@@ -1134,7 +1135,7 @@ fn render_prompt(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
     let agent = session.agent();
-    let shell = machine.can_do(agent, "shell") && is_shell_input(&text);
+    let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
     let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
@@ -1145,6 +1146,7 @@ fn render_prompt(
         && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
+        && (session.profile != Some(SessionProfile::Chat) || !is_shell_input(&text))
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
@@ -1202,6 +1204,7 @@ fn render_prompt(
             .bg(rgb(AMBER_400))
     };
     let slash = view.slash.clone();
+    let emoji = view.emoji.clone();
     div()
         .relative()
         .flex()
@@ -1217,6 +1220,9 @@ fn render_prompt(
         .shadow_lg()
         .when(!managed, |b| b.opacity(0.6))
         .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
+        .when_some(emoji, |b, (found, typed)| {
+            b.child(render_emoji(found, typed, detail, cx))
+        })
         .when(!detail.attachments.is_empty(), |b| {
             b.child(render_attachments(detail, cx))
         })
@@ -1459,6 +1465,85 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
     .with_priority(1)
 }
 
+/// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
+/// closes. Each by the name it was found by, with the part typed underlined, as gasho-web's `prompt-input.tsx` lists them.
+fn render_emoji(
+    found: Vec<emoji::Match>,
+    typed: usize,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let active = detail.emoji_active.min(found.len().saturating_sub(1));
+    let rows = found.into_iter().enumerate().map(|(i, m)| {
+        let typed_at = 1 + m.at..1 + m.at + typed;
+        let underline = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgb(0xa3a3a3).into()),
+                wavy: false,
+            }),
+            ..HighlightStyle::default()
+        };
+        div()
+            .id(("emoji", i))
+            .min_h(px(38.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py(px(6.))
+            .rounded(px(12.))
+            .cursor_pointer()
+            .when(i == active, |b| b.bg(rgba(0xffffff12)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(m.emoji, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(18.))
+                    .line_height(px(18.))
+                    .child(m.emoji),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xf5f5f5))
+                    .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
+            )
+    });
+    deferred(
+        div()
+            .id("emoji-list")
+            .track_scroll(&detail.emoji_scroll)
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .right_0()
+            .mb_2()
+            .max_h(px(256.))
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(16.))
+            .bg(rgb(CARD))
+            .border_1()
+            .border_color(border())
+            .shadow_lg()
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(rows),
+    )
+    .with_priority(1)
+}
+
 /// A popover over a button of the message box's toolbar.
 fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
     div()
@@ -1592,7 +1677,7 @@ fn render_hints(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text();
     let count = text.chars().count();
-    let shell = machine.can_do(session.agent(), "shell") && is_shell_input(text);
+    let shell = session.allows_shell(machine) && is_shell_input(text);
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
@@ -1610,7 +1695,14 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if let Some(error) = detail.error.clone() {
+    let left = if session.profile == Some(SessionProfile::Chat) && is_shell_input(text) {
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_color(rgb(RED_400))
+            .child("チャットではシェルを使えません。")
+            .into_any_element()
+    } else if let Some(error) = detail.error.clone() {
         div()
             .flex_1()
             .min_w_0()
