@@ -189,6 +189,15 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         task_id: Option<String>,
     },
+    /// Takes back an input waiting (one of the session's [`SessionInfo::queued_inputs`]): it is not typed into the
+    /// session. One already typed is not taken back (an error says so). The Beta feature session-paging.
+    #[serde(rename = "session.cancelInput", rename_all = "camelCase")]
+    SessionCancelInput {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        input_id: String,
+    },
     #[serde(rename = "session.rename", rename_all = "camelCase")]
     SessionRename {
         request_id: String,
@@ -785,6 +794,9 @@ pub struct MachineInfo {
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_end: bool,
+    /// Whether it takes back an input waiting (`session.cancelInput`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_cancel_input: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1314,6 +1326,24 @@ pub struct CodexLimits {
     pub at: f64,
 }
 
+/// An input sent but not typed into Claude Code yet ([`SessionInfo::queued_inputs`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingInput {
+    /// What `session.cancelInput` takes.
+    pub id: String,
+    /// What was sent, its first 500 characters.
+    #[serde(default)]
+    pub text: String,
+    /// The names of the files sent with it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<String>,
+    /// Typed once the session's work is done, as an instruction of its own. `false`: typed into the work going on
+    /// once Claude Code can take it (after a confirmation is answered), as more of that work.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub next: bool,
+}
+
 /// Work Claude Code runs in the background for a session.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1627,6 +1657,10 @@ pub struct SessionInfo {
     /// Inputs Gasho holds to type into the session once it is free.
     #[serde(default, deserialize_with = "null_as_default")]
     pub pending_inputs: u32,
+    /// The inputs waiting (those `pending_inputs` counts), oldest first: sessions started from Gasho, from a
+    /// gasho-daemon with the Beta feature session-paging enabled. `None` from one that does not list them.
+    #[serde(default)]
+    pub queued_inputs: Option<Vec<WaitingInput>>,
     /// Started from Gasho, so that it takes `session.input`.
     #[serde(default)]
     pub managed: bool,
