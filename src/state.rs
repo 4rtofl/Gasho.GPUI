@@ -364,6 +364,11 @@ pub enum ClientToHub {
     },
     #[serde(rename = "defaultAgent.set", rename_all = "camelCase")]
     DefaultAgentSet { request_id: String, agent: String },
+    /// Changes the release channel (`ServerInfo::release_channel`), for every client: answered with `server.result`,
+    /// and every client gets the server, the Beta features and the latest versions of the channel again. An older
+    /// gasho-hub does not answer it.
+    #[serde(rename = "server.channel.set", rename_all = "camelCase")]
+    ServerChannelSet { request_id: String, channel: &'static str },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
         request_id: String,
@@ -1483,6 +1488,10 @@ pub struct ServerInfo {
     /// Notifications of the other kinds are still kept and read as before. Absent from an older gasho-hub: all.
     #[serde(default)]
     pub home_notification_kinds: Option<Vec<String>>,
+    /// The release channel (4rtofl/Gasho.Epic#261), the same for every client: "beta" (the latest releases) or
+    /// "stable" (the versions 4rtofl/Gasho.Epic's stable.json names). Absent from an older gasho-hub, which is on Beta.
+    #[serde(default)]
+    pub release_channel: Option<String>,
 }
 
 /// A heading of the sidebar's worktrees, grouped by hand.
@@ -1566,12 +1575,19 @@ pub struct UpdateRollback {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestVersions {
+    /// The channel the versions are of (`ServerInfo::release_channel`). Absent from an older gasho-hub: Beta.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// On Stable, the version stable.json names, which may be older than the one running.
     #[serde(default)]
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
+    /// On Stable: the running gasho-hub is newer than Stable's (`hub`). It stays as it is until Stable catches up.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub hub_ahead: bool,
     #[serde(default)]
     pub checked_at: Option<f64>,
     #[serde(default)]
