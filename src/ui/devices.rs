@@ -10,14 +10,15 @@ use gasho_gpui::{
     usage::{db_write_warning, now_ms, relative_time},
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, PromptButton, PromptLevel, SharedString,
-    Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful, Task,
+    Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::{
-    Link, Live, Root, Route, Screen,
+    DEVICE_NAME, Link, Live, Root, Route, Screen,
+    dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
     icons::icon,
-    input::{InputEvent, TextInput},
+    input::TextInput,
     theme::{
         AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
         SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft,
@@ -35,10 +36,28 @@ enum Sort {
     Seen,
 }
 
-struct Rename {
-    id: String,
-    input: Entity<TextInput>,
-    _submit: Subscription,
+/// Renaming another device, or revoking its registration, in a dialog over the screen.
+pub struct DeviceDialog {
+    pub id: String,
+    /// Its name when the dialog opened, which the dialog says.
+    pub name: String,
+    pub kind: String,
+    /// The request was sent and its answer is still to come.
+    pub busy: bool,
+    /// Why gasho-hub did not do it: the dialog stays open to try again.
+    pub error: Option<SharedString>,
+}
+
+impl DeviceDialog {
+    fn new(device: &DeviceInfo) -> Self {
+        Self {
+            id: device.id.clone(),
+            name: device.name.clone(),
+            kind: device.kind.clone(),
+            busy: false,
+            error: None,
+        }
+    }
 }
 
 enum DeviceRequest {
@@ -62,7 +81,8 @@ impl DeviceHttp {
 enum DeviceReply {
     List(Vec<DeviceInfo>),
     Pairing(PairingCode),
-    Changed,
+    Renamed { id: String, name: String },
+    Revoked(String),
 }
 
 pub(super) struct Devices {
@@ -73,7 +93,6 @@ pub(super) struct Devices {
     http: Option<DeviceHttp>,
     reload: bool,
     clock: Option<Task<()>>,
-    rename: Option<Rename>,
     sort: Sort,
     reverse: bool,
     pending: HashMap<String, (UpdateTarget, f64)>,
@@ -94,7 +113,6 @@ impl Devices {
             http: None,
             reload: false,
             clock: None,
-            rename: None,
             sort: Sort::Created,
             reverse: false,
             pending: HashMap::new(),
@@ -120,7 +138,7 @@ impl Devices {
     }
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        std::iter::once(&self.search).chain(self.rename.as_ref().map(|rename| &rename.input))
+        std::iter::once(&self.search)
     }
 
     fn change_sort(&mut self, sort: Sort) {
@@ -182,18 +200,20 @@ impl Root {
         }
     }
 
-    fn device_request(&mut self, request: DeviceRequest, cx: &mut Context<Self>) {
+    /// Sends `request` unless another waits for its answer: whether it was sent.
+    fn device_request(&mut self, request: DeviceRequest, cx: &mut Context<Self>) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return;
+            return false;
         };
         if self.task.is_some() || self.devices.http.as_ref().is_some_and(|http| http.blocks(&request)) {
-            return;
+            return false;
         }
         // The blocking GET can still finish, but its result could be stale after this action.
         if self.devices.http.take().is_some() {
             self.devices.reload = true;
         }
         let listing = matches!(request, DeviceRequest::List);
+        let in_dialog = matches!(request, DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_));
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let agent = self.agent.clone();
@@ -203,10 +223,10 @@ impl Root {
                 DeviceRequest::List => hub::list_devices(&agent, &server, &device).map(DeviceReply::List),
                 DeviceRequest::Pairing => hub::create_pairing_code(&agent, &server, &device).map(DeviceReply::Pairing),
                 DeviceRequest::Rename { id, name } => {
-                    hub::rename_device(&agent, &server, &device, &id, &name).map(|()| DeviceReply::Changed)
+                    hub::rename_device(&agent, &server, &device, &id, &name).map(|()| DeviceReply::Renamed { id, name })
                 }
                 DeviceRequest::Revoke(id) => {
-                    hub::revoke_device(&agent, &server, &device, &id).map(|()| DeviceReply::Changed)
+                    hub::revoke_device(&agent, &server, &device, &id).map(|()| DeviceReply::Revoked(id))
                 }
             }
         });
@@ -214,83 +234,136 @@ impl Root {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.devices.http = None;
-                let reload = std::mem::take(&mut this.devices.reload) || matches!(result, Ok(DeviceReply::Changed));
-                if reload {
-                    this.devices_reload(cx);
-                }
-                match result {
-                    Ok(DeviceReply::List(rows)) => this.devices.rows = Some(rows),
-                    Ok(DeviceReply::Pairing(code)) => this.devices.code = Some(code),
-                    Ok(DeviceReply::Changed) => this.devices.rename = None,
-                    Err(error) => this.devices.error = Some(error.to_string()),
-                }
-                cx.notify();
+                this.device_answered(in_dialog, result.map_err(|error| error.to_string()), cx);
             })
             .ok();
         });
         self.devices.http = Some(DeviceHttp { listing, _task: task });
         cx.notify();
+        true
     }
 
-    fn begin_device_rename(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new(false, name, "新しい名前", cx));
-        let submit = cx.subscribe(&input, |this, _, event, cx| {
-            if matches!(event, InputEvent::Submit) {
-                this.save_device_name(cx);
+    /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog.
+    fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, String>, cx: &mut Context<Self>) {
+        let changed = matches!(result, Ok(DeviceReply::Renamed { .. } | DeviceReply::Revoked(_)));
+        if std::mem::take(&mut self.devices.reload) || changed {
+            self.devices_reload(cx);
+        }
+        match result {
+            Ok(DeviceReply::List(rows)) => self.devices.rows = Some(rows),
+            Ok(DeviceReply::Pairing(code)) => self.devices.code = Some(code),
+            Ok(DeviceReply::Renamed { id, name }) => {
+                if let Some(row) = self.devices.rows.iter_mut().flatten().find(|d| d.id == id) {
+                    row.name = name;
+                }
+                self.close_device_dialog();
             }
-        });
-        window.focus(&input.read(cx).focus_handle(cx));
-        self.devices.rename = Some(Rename {
-            id: id.to_owned(),
-            input,
-            _submit: submit,
-        });
+            Ok(DeviceReply::Revoked(id)) => {
+                if let Some(rows) = &mut self.devices.rows {
+                    rows.retain(|d| d.id != id);
+                }
+                self.close_device_dialog();
+            }
+            Err(error) => match self.device_dialog().filter(|_| in_dialog) {
+                Some(dialog) => {
+                    dialog.busy = false;
+                    dialog.error = Some(error.into());
+                }
+                None => self.devices.error = Some(error),
+            },
+        }
         cx.notify();
     }
 
-    fn save_device_name(&mut self, cx: &mut Context<Self>) {
-        let Some(rename) = &self.devices.rename else {
-            return;
-        };
-        let input = rename.input.read(cx);
-        let name = input.text().trim();
-        if !input.is_composing() && !name.is_empty() {
-            if self
-                .devices
-                .rows
-                .iter()
-                .flatten()
-                .any(|d| d.id == rename.id && d.name == name)
-            {
-                self.devices.rename = None;
-                cx.notify();
-            } else {
-                self.device_request(
-                    DeviceRequest::Rename {
-                        id: rename.id.clone(),
-                        name: name.to_owned(),
-                    },
-                    cx,
-                );
-            }
+    /// The device dialog open over the screen.
+    fn device_dialog(&mut self) -> Option<&mut DeviceDialog> {
+        match &mut self.screen {
+            Screen::Connected(live) => match &mut live.dialog {
+                Some(Dialog::DeviceRename(d) | Dialog::DeviceRevoke(d)) => Some(d),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
-    pub(super) fn cancel_device_rename(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.devices.rename.take().is_none() {
+    fn close_device_dialog(&mut self) {
+        if self.device_dialog().is_some()
+            && let Screen::Connected(live) = &mut self.screen
+        {
+            live.dialog = None;
+        }
+    }
+
+    /// Opens the dialog that renames `device`, with its name written: whether it opened.
+    fn open_device_rename(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
             return false;
         }
-        cx.notify();
+        self.set_value(DEVICE_NAME, &device.name, cx);
+        self.open_dialog(Dialog::DeviceRename(DeviceDialog::new(device)), cx);
         true
+    }
+
+    fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
+            return;
+        }
+        self.open_dialog(Dialog::DeviceRevoke(DeviceDialog::new(device)), cx);
+    }
+
+    /// Renames the device to the name written, unless it is empty or the same.
+    pub(super) fn save_device_name(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[DEVICE_NAME], cx) {
+            return;
+        }
+        let name = self.value(DEVICE_NAME, cx);
+        let Some(Dialog::DeviceRename(d)) = (match &self.screen {
+            Screen::Connected(live) => live.dialog.as_ref(),
+            _ => None,
+        }) else {
+            return;
+        };
+        if d.busy || name.is_empty() || name == d.name {
+            return;
+        }
+        let id = d.id.clone();
+        self.send_from_device_dialog(DeviceRequest::Rename { id, name }, cx);
+    }
+
+    fn revoke_device(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::DeviceRevoke(d)) = (match &self.screen {
+            Screen::Connected(live) => live.dialog.as_ref(),
+            _ => None,
+        }) else {
+            return;
+        };
+        if d.busy {
+            return;
+        }
+        let id = d.id.clone();
+        self.send_from_device_dialog(DeviceRequest::Revoke(id), cx);
+    }
+
+    fn send_from_device_dialog(&mut self, request: DeviceRequest, cx: &mut Context<Self>) {
+        if self.device_request(request, cx)
+            && let Some(d) = self.device_dialog()
+        {
+            d.busy = true;
+            d.error = None;
+        }
+        cx.notify();
+    }
+
+    /// The name is written again: what was refused for the last one no longer stands.
+    pub(super) fn device_name_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.device_dialog().filter(|d| !d.busy && d.error.is_some()) {
+            d.error = None;
+            cx.notify();
+        }
     }
 
     fn confirm_device_action(&mut self, action: Confirm, window: &mut Window, cx: &mut Context<Self>) {
         let (title, detail, label) = match &action {
-            Confirm::Revoke { name, .. } => (
-                format!("「{name}」の登録を取り消しますか？"),
-                "取り消すと、もう一度登録するまで使えません。".to_owned(),
-                "取り消す",
-            ),
             Confirm::Logout => (
                 "この端末からログアウトしますか？".into(),
                 "この端末の登録を取り消し、登録コードの入力に戻ります。".to_owned(),
@@ -339,7 +412,6 @@ impl Root {
                         return;
                     }
                     match action {
-                        Confirm::Revoke { id, .. } => this.device_request(DeviceRequest::Revoke(id), cx),
                         Confirm::Logout => this.logout(cx),
                         Confirm::Update(target) => this.start_device_update(target, cx),
                         Confirm::UpdateAll(targets) => this.start_update_all(targets, cx),
@@ -476,7 +548,6 @@ impl Root {
 }
 
 enum Confirm {
-    Revoke { id: String, name: String },
     Logout,
     Update(UpdateTarget),
     UpdateAll(Vec<UpdateTarget>),
@@ -553,6 +624,124 @@ pub(super) fn render(
                     ),
                 ),
         )
+}
+
+/// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
+pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+    let input = inputs[DEVICE_NAME].read(cx);
+    let typed = input.text().trim();
+    let ready = !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing();
+    div()
+        .flex()
+        .flex_col()
+        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
+        .child(
+            div()
+                .mt_2()
+                .text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(if d.kind == "machine" {
+                    "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
+                } else {
+                    "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
+                }),
+        )
+        .child(
+            div()
+                .mt_3()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(target_label(d)),
+        )
+        .child(
+            div()
+                .mt_4()
+                .child(field_label("名前").child(inputs[DEVICE_NAME].clone())),
+        )
+        .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("device-rename-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                    }),
+                )
+                .child(
+                    primary(
+                        "device-rename-save",
+                        if d.busy {
+                            "変更しています…"
+                        } else {
+                            "変更する"
+                        },
+                        ready,
+                    )
+                    .when(ready, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.save_device_name(cx)))
+                    }),
+                ),
+        )
+}
+
+/// Revoking another device's registration, as gasho-web's `RevokeDialog`.
+pub(super) fn render_revoke(d: &DeviceDialog, cx: &Context<Root>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(revoke_title(d)),
+        )
+        .child(
+            div()
+                .mt_2()
+                .text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child("取り消すと、もう一度登録するまで使えません。"),
+        )
+        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("device-revoke-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                    }),
+                )
+                .child(
+                    danger(
+                        "device-revoke-run",
+                        if d.busy {
+                            "取り消しています…"
+                        } else {
+                            "登録を取り消す"
+                        },
+                        !d.busy,
+                    )
+                    .when(!d.busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.revoke_device(cx)))
+                    }),
+                ),
+        )
+}
+
+/// The device a dialog is for: its kind and its name when the dialog opened.
+fn target_label(d: &DeviceDialog) -> String {
+    format!("{}「{}」", kind_label(&d.kind), d.name)
+}
+
+fn revoke_title(d: &DeviceDialog) -> String {
+    format!("{}の登録を取り消しますか？", target_label(d))
 }
 
 pub(super) fn row() -> Div {
@@ -644,7 +833,9 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
                         enabled,
                     )
                     .when(enabled, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.device_request(DeviceRequest::Pairing, cx)))
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.device_request(DeviceRequest::Pairing, cx);
+                        }))
                     }),
                 ),
         )
@@ -1186,19 +1377,17 @@ fn device_table(
                     .children(
                         rows.into_iter()
                             .enumerate()
-                            .map(|(i, device)| device_row(i, device, live, devices, enabled, narrow, now, cx)),
+                            .map(|(i, device)| device_row(i, device, live, enabled, narrow, now, cx)),
                     ),
             )
         })
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn device_row(
     i: usize,
     device: &DeviceInfo,
     live: &Live,
-    devices: &Devices,
     enabled: bool,
     narrow: bool,
     now: f64,
@@ -1208,25 +1397,19 @@ fn device_row(
     let online = machine
         && matches!(live.link, Link::Online)
         && live.machines.list.iter().any(|m| m.id == device.id && m.connected);
-    let rename = devices.rename.as_ref().filter(|r| r.id == device.id);
     let name = row()
         .flex_1()
         .min_w_0()
         .gap_2()
         .child(icon(if machine { "monitor" } else { "laptop" }, 16., rgb(SUBTLE_FG)))
-        .when_some(rename, |b, r| b.child(div().flex_1().min_w_0().child(r.input.clone())))
-        .when(rename.is_none(), |b| {
-            b.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(device.name.clone()),
-            )
-        })
-        .when(device.current && rename.is_none(), |b| {
-            b.child(badge("この端末", false))
-        });
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(device.name.clone()),
+        )
+        .when(device.current, |b| b.child(badge("この端末", false)));
     let kind = row()
         .flex_none()
         .whitespace_nowrap()
@@ -1246,49 +1429,33 @@ fn device_row(
                 time_label(at, now)
             })
     };
-    let actions = row().justify_end().gap_2().flex_none().when(!narrow, |b| b.w(px(198.)));
-    let actions = if rename.is_some() {
-        actions
-            .child(
-                small_button(("device-save-name", i), "保存", None, false, enabled).when(enabled, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.save_device_name(cx)))
-                }),
-            )
-            .child(
-                small_button(("device-cancel-name", i), "キャンセル", None, false, enabled).when(enabled, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| {
-                        this.cancel_device_rename(cx);
-                    }))
-                }),
-            )
-    } else {
-        let id = device.id.clone();
-        let name = device.name.clone();
-        let current = device.current;
-        actions
-            .child(
-                small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
-                    b.on_click(cx.listener(move |this, _, window, cx| this.begin_device_rename(&id, &name, window, cx)))
-                }),
-            )
-            .child(
-                small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
-                    let id = device.id.clone();
-                    let name = device.name.clone();
-                    b.on_click(cx.listener(move |this, _, window, cx| {
-                        let action = if current {
-                            Confirm::Logout
-                        } else {
-                            Confirm::Revoke {
-                                id: id.clone(),
-                                name: name.clone(),
-                            }
-                        };
-                        this.confirm_device_action(action, window, cx);
-                    }))
-                }),
-            )
-    };
+    let actions = row()
+        .justify_end()
+        .gap_2()
+        .flex_none()
+        .when(!narrow, |b| b.w(px(198.)))
+        .child(
+            small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
+                let device = device.clone();
+                b.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.open_device_rename(&device, cx) {
+                        window.focus(&this.focus(DEVICE_NAME, cx));
+                    }
+                }))
+            }),
+        )
+        .child(
+            small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
+                let device = device.clone();
+                b.on_click(cx.listener(move |this, _, window, cx| {
+                    if device.current {
+                        this.confirm_device_action(Confirm::Logout, window, cx);
+                    } else {
+                        this.open_device_revoke(&device, cx);
+                    }
+                }))
+            }),
+        );
     let base = div()
         .flex()
         .gap_3()
@@ -1345,5 +1512,174 @@ mod tests {
             assert!(!list.blocks(&request));
             assert!(action.blocks(&request));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod dialog_tests {
+    use super::*;
+    use crate::ui::tests::root_for_test;
+
+    fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
+        DeviceInfo {
+            id: id.into(),
+            kind: kind.into(),
+            name: name.into(),
+            created_at: 1.,
+            last_seen_at: None,
+            current,
+        }
+    }
+
+    fn dialog(root: &Root) -> Option<&Dialog> {
+        match &root.screen {
+            Screen::Connected(live) => live.dialog.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn open_rename(root: &Root) -> &DeviceDialog {
+        match dialog(root) {
+            Some(Dialog::DeviceRename(d)) => d,
+            _ => panic!("the rename dialog must be open"),
+        }
+    }
+
+    fn open_revoke(root: &Root) -> &DeviceDialog {
+        match dialog(root) {
+            Some(Dialog::DeviceRevoke(d)) => d,
+            _ => panic!("the revoke dialog must be open"),
+        }
+    }
+
+    fn names(root: &Root) -> Vec<&str> {
+        root.devices.rows.iter().flatten().map(|d| d.name.as_str()).collect()
+    }
+
+    /// The devices' screen listing this device and a working server named "build".
+    fn devices_root(cx: &mut Context<Root>) -> Root {
+        let mut root = root_for_test("m1", "s1", cx);
+        if let Screen::Connected(live) = &mut root.screen {
+            live.route = Route::Devices;
+            live.detail = None;
+        }
+        root.devices.rows = Some(vec![
+            device("dev", "この Mac", "browser", true),
+            device("dev2", "build", "machine", false),
+        ]);
+        root
+    }
+
+    /// gasho-hub's answer to the request sent, in place of the one that would come over HTTP.
+    fn answer(root: &mut Root, result: Result<DeviceReply, String>, cx: &mut Context<Root>) {
+        assert!(root.devices.http.take().is_some(), "a request must have been sent");
+        root.device_answered(true, result, cx);
+    }
+
+    #[test]
+    fn renames_another_device_in_a_dialog_that_keeps_a_refusal() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let build = device("dev2", "build", "machine", false);
+
+                // Cancelling changes nothing.
+                assert!(root.open_device_rename(&build, cx));
+                let d = open_rename(root);
+                assert_eq!(target_label(d), "working server「build」");
+                assert_eq!(root.value(DEVICE_NAME, cx), "build");
+                root.close_modal(cx);
+                assert!(dialog(root).is_none());
+                assert!(root.devices.http.is_none());
+                assert_eq!(names(root), ["この Mac", "build"]);
+
+                // The same name, or none, is not sent.
+                assert!(root.open_device_rename(&build, cx));
+                for name in ["build", "   "] {
+                    root.set_value(DEVICE_NAME, name, cx);
+                    root.save_device_name(cx);
+                    assert!(!open_rename(root).busy);
+                    assert!(root.devices.http.is_none());
+                }
+
+                // While the answer is awaited, the dialog cannot be closed.
+                root.set_value(DEVICE_NAME, " ci ", cx);
+                root.save_device_name(cx);
+                assert!(open_rename(root).busy);
+                root.close_modal(cx);
+                assert!(open_rename(root).busy);
+
+                // gasho-hub refuses: the dialog stays, saying why, and the name can be sent again.
+                let refusal = "gasho-hub が 400 を返しました: 名前が長すぎます";
+                answer(root, Err(refusal.into()), cx);
+                let d = open_rename(root);
+                assert!(!d.busy);
+                assert_eq!(d.error.as_ref().map(|e| e.as_ref()), Some(refusal));
+                assert!(root.devices.error.is_none());
+                assert_eq!(names(root), ["この Mac", "build"]);
+                root.device_name_edited(cx);
+                assert!(open_rename(root).error.is_none());
+
+                root.save_device_name(cx);
+                assert!(open_rename(root).busy);
+                answer(
+                    root,
+                    Ok(DeviceReply::Renamed {
+                        id: "dev2".into(),
+                        name: "ci".into(),
+                    }),
+                    cx,
+                );
+                assert!(dialog(root).is_none());
+                assert_eq!(names(root), ["この Mac", "ci"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn revokes_another_device_in_a_dialog_that_keeps_a_refusal() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let build = device("dev2", "build", "machine", false);
+
+                root.open_device_revoke(&build, cx);
+                assert_eq!(
+                    revoke_title(open_revoke(root)),
+                    "working server「build」の登録を取り消しますか？"
+                );
+                root.close_modal(cx);
+                assert!(dialog(root).is_none());
+                assert!(root.devices.http.is_none());
+                assert_eq!(names(root), ["この Mac", "build"]);
+
+                root.open_device_revoke(&build, cx);
+                root.revoke_device(cx);
+                assert!(open_revoke(root).busy);
+                root.close_modal(cx);
+                assert!(open_revoke(root).busy);
+
+                let refusal = "gasho-hub が 404 を返しました: 端末が見つかりません";
+                answer(root, Err(refusal.into()), cx);
+                let d = open_revoke(root);
+                assert!(!d.busy);
+                assert_eq!(d.error.as_ref().map(|e| e.as_ref()), Some(refusal));
+                assert_eq!(names(root), ["この Mac", "build"]);
+
+                root.revoke_device(cx);
+                assert!(open_revoke(root).error.is_none());
+                answer(root, Ok(DeviceReply::Revoked("dev2".into())), cx);
+                assert!(dialog(root).is_none());
+                assert_eq!(names(root), ["この Mac"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_browser_is_named_as_one() {
+        let d = DeviceDialog::new(&device("dev3", "Firefox", "browser", false));
+        assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
     }
 }

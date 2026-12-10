@@ -1203,6 +1203,8 @@ const HEADING_TITLE: usize = 14;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
 const NAMES_SEARCH: usize = 15;
 const NAMES_REPLACE: usize = 16;
+/// A registered device's new name, in its dialog on the devices' screen.
+const DEVICE_NAME: usize = 17;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1219,8 +1221,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`] and [`NAMES_REPLACE`].
-    inputs: [Entity<TextInput>; 17],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`] and [`DEVICE_NAME`].
+    inputs: [Entity<TextInput>; 18],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1323,6 +1325,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2040,6 +2043,7 @@ impl Root {
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
@@ -2074,6 +2078,7 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                DEVICE_NAME => self.save_device_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
@@ -4072,7 +4077,6 @@ impl Root {
                     && self.panel_image_focused(window)
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
-            "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
@@ -5632,6 +5636,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
