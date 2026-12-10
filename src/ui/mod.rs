@@ -2,6 +2,7 @@
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod auth;
+#[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
 mod detail;
@@ -32,6 +33,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
+#[cfg(feature = "just-chat")]
+use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
@@ -215,6 +218,8 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
+    #[cfg(feature = "just-chat")]
+    Chat,
     Go(Route),
     Worktree(String),
     Session(String, String),
@@ -825,6 +830,16 @@ impl Live {
             })
             .map(|n| n.id.clone())
             .collect()
+    }
+
+    #[cfg(feature = "just-chat")]
+    fn has_chat(&self) -> bool {
+        matches!(self.link, Link::Online)
+            && self
+                .machines
+                .list
+                .iter()
+                .any(|machine| chat_availability(&self.machines.plugins, machine).is_ok())
     }
 
     fn modal_busy(&self) -> bool {
@@ -3611,11 +3626,11 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        #[cfg(feature = "just-chat")]
+        if route == Route::JustChat {
+            live.chat.enter();
+        }
         if live.route != route {
-            #[cfg(feature = "just-chat")]
-            if route == Route::JustChat {
-                live.chat.enter();
-            }
             live.worktree_history = History::default();
             live.route = route;
             self.popover = None;
@@ -3974,6 +3989,17 @@ impl Root {
         cx.notify();
     }
 
+    #[cfg(feature = "just-chat")]
+    fn open_chat(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.screen, Screen::Connected(live) if live.has_chat())
+            && let Some(plugin) = builtin_plugins::REGISTERED
+                .iter()
+                .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+        {
+            self.go(plugin.route(), cx);
+        }
+    }
+
     fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.palette.is_some_and(|active| active != row) {
             self.palette = Some(row);
@@ -4025,6 +4051,8 @@ impl Root {
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
+            #[cfg(feature = "just-chat")]
+            Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
@@ -4135,17 +4163,10 @@ impl Root {
                 Command::Go(Route::Settings),
             ),
         ];
-        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
-            plugin.installed(&live.machines.plugins).map(|_| {
-                entry(
-                    "ページ",
-                    plugin.title(),
-                    String::new(),
-                    "puzzle",
-                    Command::Go(plugin.route()),
-                )
-            })
-        }));
+        #[cfg(feature = "just-chat")]
+        if live.has_chat() {
+            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
+        }
         for row in rows {
             let w = &entries[row.index];
             let description = [
