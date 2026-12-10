@@ -20,7 +20,7 @@ pub enum InputEvent {
     Submit,
     /// Tab, or Shift+Tab with `back`.
     Tab { back: bool },
-    /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
+    /// A key the screen takes while it shows a list over the field (the "/" and ":" lists of the message box).
     Nav(Nav),
     /// ↑/↓ history recall requested from the first/last line of the prompt box.
     History(HistoryNav),
@@ -414,6 +414,11 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         self.buffer.text()
+    }
+
+    /// The selection, as byte offsets in [`Self::text`]: empty at the cursor when nothing is selected.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.buffer.selected_range()
     }
 
     /// Whether the IME is converting text not committed yet: none of it is to be sent.

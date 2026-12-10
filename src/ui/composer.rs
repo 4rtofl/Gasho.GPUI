@@ -1,9 +1,10 @@
 //! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
-//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" list, its model and
-//! effort pickers, and the line of hints under it.
+//! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
+//! model and effort pickers, and the line of hints under it.
 
 use gasho_gpui::attachment;
+use gasho_gpui::emoji;
 use gasho_gpui::model;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
@@ -12,8 +13,8 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontWeight, ObjectFit, SharedString, deferred, div, img, prelude::*,
-    px, rgb, rgba,
+    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText,
+    UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::detail::{COLUMN, View, render_markdown};
@@ -1202,6 +1203,7 @@ fn render_prompt(
             .bg(rgb(AMBER_400))
     };
     let slash = view.slash.clone();
+    let emoji = view.emoji.clone();
     div()
         .relative()
         .flex()
@@ -1217,6 +1219,9 @@ fn render_prompt(
         .shadow_lg()
         .when(!managed, |b| b.opacity(0.6))
         .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
+        .when_some(emoji, |b, (found, typed)| {
+            b.child(render_emoji(found, typed, detail, cx))
+        })
         .when(!detail.attachments.is_empty(), |b| {
             b.child(render_attachments(detail, cx))
         })
@@ -1438,6 +1443,85 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
         div()
             .id("slash-list")
             .track_scroll(&detail.slash_scroll)
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .right_0()
+            .mb_2()
+            .max_h(px(256.))
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(16.))
+            .bg(rgb(CARD))
+            .border_1()
+            .border_color(border())
+            .shadow_lg()
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(rows),
+    )
+    .with_priority(1)
+}
+
+/// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
+/// closes. Each by the name it was found by, with the part typed underlined, as gasho-web's `prompt-input.tsx` lists them.
+fn render_emoji(
+    found: Vec<emoji::Match>,
+    typed: usize,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let active = detail.emoji_active.min(found.len().saturating_sub(1));
+    let rows = found.into_iter().enumerate().map(|(i, m)| {
+        let typed_at = 1 + m.at..1 + m.at + typed;
+        let underline = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgb(0xa3a3a3).into()),
+                wavy: false,
+            }),
+            ..HighlightStyle::default()
+        };
+        div()
+            .id(("emoji", i))
+            .min_h(px(38.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py(px(6.))
+            .rounded(px(12.))
+            .cursor_pointer()
+            .when(i == active, |b| b.bg(rgba(0xffffff12)))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(m.emoji, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(18.))
+                    .line_height(px(18.))
+                    .child(m.emoji),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xf5f5f5))
+                    .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
+            )
+    });
+    deferred(
+        div()
+            .id("emoji-list")
+            .track_scroll(&detail.emoji_scroll)
             .absolute()
             .bottom_full()
             .left_0()
