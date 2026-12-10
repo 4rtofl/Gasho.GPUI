@@ -894,3 +894,60 @@ fn a_session_with_a_profile_gets_no_worktree_row_and_leaves_the_others_as_they_a
     assert_eq!(with.len(), 1);
     assert_eq!(with[0].path, "/work");
 }
+
+#[test]
+fn shift_selects_the_rows_between_the_two_pressed_either_way() {
+    let shown = ks(&["/a", "/b", "/c", "/d"]);
+    assert_eq!(
+        worktree::range(&shown, &key("a", "/b"), &key("a", "/d")),
+        ks(&["/b", "/c", "/d"])
+    );
+    assert_eq!(
+        worktree::range(&shown, &key("a", "/c"), &key("a", "/a")),
+        ks(&["/a", "/b", "/c"])
+    );
+    assert_eq!(worktree::range(&shown, &key("a", "/b"), &key("a", "/b")), ks(&["/b"]));
+    // One that does not show selects nothing.
+    assert!(worktree::range(&shown, &key("a", "/gone"), &key("a", "/b")).is_empty());
+}
+
+#[test]
+fn replacing_in_the_names_shows_what_each_becomes() {
+    use worktree::Renamed;
+    let replace = |name: Option<&str>, label: &str, search: &str, replacement: &str| {
+        worktree::rename_by_replacing(name, label, search, replacement)
+    };
+    // In the name given, or the branch without one; every place it is in.
+    assert_eq!(
+        replace(Some("fix-a-a"), "feat/x", "a", "b"),
+        Renamed::Named("fix-b-b".into())
+    );
+    assert_eq!(
+        replace(None, "feat/96-multi", "feat/", ""),
+        Renamed::Named("96-multi".into())
+    );
+    // Not in it, or nothing to search: it stays.
+    assert_eq!(replace(Some("main"), "x", "feat/", ""), Renamed::Unchanged);
+    assert_eq!(replace(Some("main"), "x", "", "y"), Renamed::Unchanged);
+    // What is left is trimmed; only spaces left take the name away, or leave the branch as it is.
+    assert_eq!(replace(Some("wip foo"), "x", "foo", ""), Renamed::Named("wip".into()));
+    assert_eq!(replace(Some("old"), "x", "old", " "), Renamed::Cleared);
+    assert_eq!(replace(None, "feat/", "feat/", ""), Renamed::Unchanged);
+    // Too long or with a control character: not sent, with why.
+    let long = "あ".repeat(worktree::MAX_NAME);
+    assert_eq!(replace(Some("a"), "x", "a", &long), Renamed::Named(long.clone()));
+    assert_eq!(
+        replace(Some("ab"), "x", "a", &long),
+        Renamed::Refused {
+            after: format!("{long}b"),
+            error: "名前は60文字までです。".into()
+        }
+    );
+    assert_eq!(
+        replace(Some("a b"), "x", " ", "\n"),
+        Renamed::Refused {
+            after: "a\nb".into(),
+            error: "名前に改行や制御文字は使えません。".into()
+        }
+    );
+}

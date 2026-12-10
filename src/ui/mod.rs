@@ -151,6 +151,10 @@ pub struct SidebarState {
     narrow: bool,
     /// Opened over the page while the window is narrow, as gasho-web's drawer.
     drawer: bool,
+    /// The worktrees' rows selected together (pressed with Shift), by key: a menu of one of them is theirs.
+    selection: HashSet<String>,
+    /// The row a range of them starts from: the one opened last from the sidebar.
+    range_start: Option<String>,
 }
 
 /// A worktree's row dropped under another heading: `worktree.place` was sent.
@@ -180,6 +184,8 @@ impl SidebarState {
             placing: Vec::new(),
             narrow: false,
             drawer: false,
+            selection: HashSet::new(),
+            range_start: None,
         }
     }
 
@@ -1193,6 +1199,9 @@ const WORKTREE_NAME: usize = 12;
 /// The name of a heading to add, and of the heading being renamed, on the settings screen.
 const HEADING_NEW: usize = 13;
 const HEADING_TITLE: usize = 14;
+/// The text to replace in the names of the worktrees selected together, and what to replace it with.
+const NAMES_SEARCH: usize = 15;
+const NAMES_REPLACE: usize = 16;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1208,9 +1217,9 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`] and
-    /// [`HEADING_TITLE`].
-    inputs: [Entity<TextInput>; 15],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`] and [`NAMES_REPLACE`].
+    inputs: [Entity<TextInput>; 17],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1309,6 +1318,8 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2008,6 +2019,7 @@ impl Root {
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
@@ -2041,6 +2053,7 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 HEADING_NEW => self.add_heading(cx),
@@ -3329,6 +3342,7 @@ impl Render for Root {
             manual_offered: headings(live).is_some(),
             open,
             repos: &repos,
+            selection: &self.sidebar.selection,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
         let viewer = live.detail.as_ref().filter(|_| !self.modal_open()).and_then(|d| {
@@ -3719,6 +3733,9 @@ impl Root {
         let Some(entry) = entries.iter().find(|e| e.key == key) else {
             return;
         };
+        // Opened without Shift: the rows selected together are let go, and a range starts from this one.
+        self.sidebar.selection.clear();
+        self.sidebar.range_start = Some(key.to_owned());
         let route = match entry.session_to_open(self.last_opened.get(key).map(String::as_str)) {
             Some(session_id) => Route::Session {
                 machine: entry.machine_id.clone(),
@@ -3732,29 +3749,66 @@ impl Root {
         self.go(route, cx);
     }
 
+    /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.
+    fn shown_worktrees(&self, live: &Live) -> (Vec<String>, Option<String>) {
+        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let open = open_worktree_key(live, &entries);
+        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
+        let keys = rows
+            .iter()
+            .chain(groups.iter().flat_map(|group| &group.rows))
+            .map(|r| entries[r.index].key.clone())
+            .collect();
+        (keys, open)
+    }
+
     /// Opens the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the last
     /// from elsewhere. It stops at the ends.
     fn move_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
-        let open = open_worktree_key(live, &entries);
-        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
-        let keys: Vec<&str> = rows
-            .iter()
-            .chain(groups.iter().flat_map(|group| &group.rows))
-            .map(|r| entries[r.index].key.as_str())
-            .collect();
+        let (keys, open) = self.shown_worktrees(live);
         let at = open.and_then(|o| keys.iter().position(|k| *k == o));
         let next = match at {
             Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
             None if step > 0 => keys.first(),
             None => keys.last(),
         };
-        if let Some(key) = next.map(|k| k.to_string()) {
+        if let Some(key) = next.cloned() {
             self.open_worktree(&key, cx);
         }
+    }
+
+    /// A worktree's row pressed with Shift: the rows from the one opened last from the sidebar (or the open one) to it
+    /// are selected, as in Web.
+    fn select_worktrees_to(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (shown, open) = self.shown_worktrees(live);
+        let start = [self.sidebar.range_start.clone(), open]
+            .into_iter()
+            .flatten()
+            .find(|k| shown.contains(k))
+            .unwrap_or_else(|| key.to_owned());
+        self.sidebar.selection = worktree::range(&shown, &start, key).into_iter().collect();
+        self.sidebar.range_start = Some(start);
+        cx.notify();
+    }
+
+    /// The worktrees selected together, in the order the sidebar shows them.
+    fn selected_worktrees(&self, live: &Live) -> Vec<String> {
+        let (shown, _) = self.shown_worktrees(live);
+        shown
+            .into_iter()
+            .filter(|k| self.sidebar.selection.contains(k))
+            .collect()
+    }
+
+    fn clear_worktree_selection(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.selection.clear();
+        cx.notify();
     }
 
     /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
@@ -3996,6 +4050,9 @@ impl Root {
             },
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
+                self.clear_worktree_selection(cx)
+            }
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
             "escape" if self.sidebar.drawer => self.close_drawer(cx),
@@ -5535,6 +5592,8 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -5589,6 +5648,8 @@ mod tests {
                 placing: vec![],
                 narrow: false,
                 drawer: false,
+                selection: HashSet::new(),
+                range_start: None,
             },
             palette: None,
             palette_query: String::new(),
