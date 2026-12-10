@@ -1107,6 +1107,9 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             header_open: false,
             popover: root.popover,
             slash: root.slash_matches(cx),
+            emoji: root
+                .emoji_matches()
+                .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
             chat_text_size: root.chat_text_size,
             pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
             sending: root.sending_inputs.contains_key(&detail_key),

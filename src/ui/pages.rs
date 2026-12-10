@@ -169,6 +169,7 @@ mod tests {
             path: "/work/tree".into(),
             label: "tree".into(),
             name: Some("review".into()),
+            heading: None,
             repo: Some("repo".into()),
             branch: Some("topic".into()),
             git: true,

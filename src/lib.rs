@@ -7,6 +7,7 @@ pub mod bulk_update;
 pub mod chat_availability;
 pub mod config;
 pub mod dashboard;
+pub mod emoji;
 pub mod file_text;
 pub mod folders;
 pub mod graph_layout;

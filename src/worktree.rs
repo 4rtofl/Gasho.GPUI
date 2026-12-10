@@ -45,6 +45,8 @@ pub struct WorktreeEntry {
     pub label: String,
     /// The name given to it (`worktreeNames`), shown in place of `label`.
     pub name: Option<String>,
+    /// The id of the heading it was put under by hand (`worktreeHeadings`).
+    pub heading: Option<String>,
     /// The repository's name: its GitHub repository's, or its folder's.
     pub repo: Option<String>,
     pub branch: Option<String>,
@@ -227,6 +229,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                 path: path.to_owned(),
                 label: branch.clone().unwrap_or_else(|| basename(path).to_owned()),
                 name: None,
+                heading: None,
                 repo,
                 branch,
                 git: worktree.is_some(),
@@ -262,6 +265,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                     path: t.path.clone(),
                     label,
                     name: None,
+                    heading: None,
                     repo: Some(repo_name(&repo.path, repo.github.as_ref())),
                     branch: t.branch.clone(),
                     git: true,
@@ -279,6 +283,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
             .map(|n| n.trim())
             .filter(|n| !n.is_empty())
             .map(str::to_owned);
+        entry.heading = machine.and_then(|m| m.worktree_headings.get(&entry.path)).cloned();
     }
     list
 }
