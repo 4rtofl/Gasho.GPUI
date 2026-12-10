@@ -1,9 +1,9 @@
 use gasho_gpui::state::{
-    AskedOption, AskedQuestion, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
-    QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay,
-    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker,
-    display_name,
+    AgentDefaultField, AskedOption, AskedQuestion, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts,
+    HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching,
+    WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -469,8 +469,57 @@ fn writes_update_and_default_commands() {
             },
             json!({"type":"defaultModel.set","requestId":"r"}),
         ),
+        (
+            ClientToHub::AgentDefaultSet {
+                request_id: "r".into(),
+                agent: CODEX.into(),
+                field: AgentDefaultField::Model,
+                value: Some("gpt-test".into()),
+            },
+            json!({"type":"agentDefault.set","requestId":"r","agent":"codex","field":"model","value":"gpt-test"}),
+        ),
+        (
+            ClientToHub::AgentDefaultSet {
+                request_id: "r".into(),
+                agent: CODEX.into(),
+                field: AgentDefaultField::Effort,
+                value: None,
+            },
+            json!({"type":"agentDefault.set","requestId":"r","agent":"codex","field":"effort"}),
+        ),
     ] {
         assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
+fn reads_codex_defaults_from_snapshot_and_server_updates() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"server":{"version":"older"}}"#,
+    ));
+    assert!(machines.server.as_ref().unwrap().agent_defaults.is_none());
+
+    machines.apply(&read(r#"{"type":"server","server":{"agentDefaults":{}}}"#));
+    assert!(
+        machines
+            .server
+            .as_ref()
+            .unwrap()
+            .agent_defaults
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+
+    for message in [
+        r#"{"type":"snapshot","machines":[],"server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
+        r#"{"type":"server","server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
+    ] {
+        machines.apply(&read(message));
+        let saved = &machines.server.as_ref().unwrap().agent_defaults.as_ref().unwrap()[CODEX];
+        assert_eq!(saved.model.as_deref(), Some("gpt-test"));
+        assert_eq!(saved.effort.as_deref(), Some("ultra"));
     }
 }
 
