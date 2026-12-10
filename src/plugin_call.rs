@@ -1,6 +1,6 @@
 //! Calling a method of a plugin's daemon part on a working server (`plugin.request`, answered with `plugin.response`),
-//! as gasho-web's `plugins/requests.ts` does for a plugin's web part. This app runs no plugin's UI: the screens it has
-//! for a plugin call these methods, which are the contract between them (4rtofl/Gasho.Epic#177).
+//! as gasho-web's `plugins/requests.ts` does for a plugin's web part. The methods are what this app's screens and a
+//! plugin's daemon part agree on (4rtofl/Gasho.Epic#177).
 
 use std::fmt;
 use std::time::{Duration, Instant};
