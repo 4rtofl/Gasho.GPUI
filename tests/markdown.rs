@@ -1,4 +1,4 @@
-use gasho_gpui::markdown::{Block, Inline, ListItem, inlines, parse};
+use gasho_gpui::markdown::{Alignment, Block, Inline, ListItem, inlines, parse, parse_basic};
 
 fn text(s: &str) -> Inline {
     Inline::Text(s.into())
@@ -296,5 +296,138 @@ fn keeps_the_indent_of_lines_in_a_paragraph() {
     assert_eq!(
         parse("def f(x):\n    if x:\n        return 1  \n    return 0"),
         vec![paragraph("def f(x):\n    if x:\n        return 1\n    return 0")]
+    );
+}
+
+#[test]
+fn reads_table_alignment_and_fits_body_rows_to_the_header() {
+    assert_eq!(
+        parse("名前 | 状態 | 文字\n:--- | :---: | ---:\n**甲** | *済* | `\\|`\n乙\n丙 | 保留 | x | 余分\n\n次"),
+        vec![
+            Block::Table {
+                alignments: vec![Alignment::Left, Alignment::Center, Alignment::Right],
+                rows: vec![
+                    vec![vec![text("名前")], vec![text("状態")], vec![text("文字")]],
+                    vec![
+                        vec![Inline::Bold("甲".into())],
+                        vec![Inline::Italic(vec![text("済")])],
+                        vec![Inline::Code("|".into())],
+                    ],
+                    vec![vec![text("乙")], vec![], vec![]],
+                    vec![vec![text("丙")], vec![text("保留")], vec![text("x")]],
+                ],
+            },
+            paragraph("次"),
+        ]
+    );
+    assert_eq!(parse("a | b\n| --- |"), vec![paragraph("a | b\n| --- |")]);
+    assert_eq!(parse("a\n---"), vec![paragraph("a\n---")]);
+    assert_eq!(
+        parse("a | b\n--- | ---\n*italic* | b\n# 次"),
+        vec![
+            Block::Table {
+                alignments: vec![Alignment::Left, Alignment::Left],
+                rows: vec![
+                    vec![vec![text("a")], vec![text("b")]],
+                    vec![vec![Inline::Italic(vec![text("italic")])], vec![text("b")]],
+                ],
+            },
+            heading(1, "次"),
+        ]
+    );
+}
+
+#[test]
+fn reads_task_states_only_at_the_start_of_list_items() {
+    assert_eq!(
+        parse("- [ ] あとで\n  - [x] 済\n- [X] 完了\n- [x]そのまま\n\n1. [ ] 順番"),
+        vec![
+            Block::List {
+                ordered: false,
+                items: vec![
+                    ListItem {
+                        spans: vec![Inline::TaskMarker(false), text("あとで")],
+                        ..item(None, 0, "")
+                    },
+                    ListItem {
+                        spans: vec![Inline::TaskMarker(true), text("済")],
+                        ..item(None, 1, "")
+                    },
+                    ListItem {
+                        spans: vec![Inline::TaskMarker(true), text("完了")],
+                        ..item(None, 0, "")
+                    },
+                    item(None, 0, "[x]そのまま"),
+                ],
+            },
+            Block::List {
+                ordered: true,
+                items: vec![ListItem {
+                    spans: vec![Inline::TaskMarker(false), text("順番")],
+                    ..item(Some(1), 0, "")
+                }],
+            },
+        ]
+    );
+    assert_eq!(parse("[x] 文"), vec![paragraph("[x] 文")]);
+}
+
+#[test]
+fn reads_strikethrough_and_emphasis_with_nested_marks() {
+    assert_eq!(
+        inlines("~~旧 *文*~~、**太字**、_斜体_、__強調__"),
+        vec![
+            Inline::Strike(vec![text("旧 "), Inline::Italic(vec![text("文")])]),
+            text("、"),
+            Inline::Bold("太字".into()),
+            text("、"),
+            Inline::Italic(vec![text("斜体")]),
+            text("、"),
+            Inline::Strong(vec![text("強調")]),
+        ]
+    );
+    assert_eq!(inlines("~~閉じない _印"), vec![text("~~閉じない _印")]);
+}
+
+#[test]
+fn reads_inline_links_and_autolinks() {
+    let link = |label, url: &str| Inline::Link { label, url: url.into() };
+    assert_eq!(
+        inlines("[*日本語*](https://example.com/a_(b) \"題\") と https://example.org/q, www.example.net"),
+        vec![
+            link(vec![Inline::Italic(vec![text("日本語")])], "https://example.com/a_(b)"),
+            text(" と "),
+            link(vec![text("https://example.org/q")], "https://example.org/q"),
+            text(", "),
+            link(vec![text("www.example.net")], "http://www.example.net"),
+        ]
+    );
+    assert_eq!(
+        inlines("<https://example.com> と dev@example.net"),
+        vec![
+            link(vec![text("https://example.com")], "https://example.com"),
+            text(" と "),
+            link(vec![text("dev@example.net")], "mailto:dev@example.net"),
+        ]
+    );
+    assert_eq!(
+        inlines("`https://example.com *コード*`"),
+        vec![Inline::Code("https://example.com *コード*".into())]
+    );
+}
+
+#[test]
+fn keeps_gfm_as_written_in_code_and_file_previews() {
+    let body = "| A |\n| --- |\n| [例](https://example.com) |\n\n- [x] ~~済~~ *次*";
+    assert_eq!(parse(&format!("```md\n{body}\n```")), vec![code(Some("md"), body)]);
+    assert_eq!(
+        parse_basic(body),
+        vec![
+            paragraph("| A |\n| --- |\n| [例](https://example.com) |"),
+            Block::List {
+                ordered: false,
+                items: vec![item(None, 0, "[x] ~~済~~ *次*")]
+            },
+        ]
     );
 }
