@@ -1,11 +1,11 @@
 use gasho_gpui::state::{
-    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
-    SessionInfo, UsageWindow,
+    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
+    PlanUsageWindow, SessionInfo, UsageWindow,
 };
 use gasho_gpui::usage::{
-    LimitKind, Tone, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning, elapsed_time, footer_rows,
-    limit_rows, memory_amount, memory_percent, parse_iso, relative_time, reset_label, session_limit_rows, short_tokens,
-    span_name, tone,
+    LimitKind, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning,
+    elapsed_time, footer_rows, limit_rows, memory_amount, memory_percent, parse_iso, relative_time, reset_label,
+    session_limit_rows, short_tokens, span_name, tone,
 };
 
 #[test]
@@ -224,4 +224,93 @@ fn a_session_shows_the_limits_of_its_own_agent_only() {
         ..SessionInfo::default()
     };
     assert!(session_limit_rows(&machine, &bare, None).is_empty());
+}
+
+fn reported(percent: f64, at: f64) -> Option<PlanLimits> {
+    Some(PlanLimits {
+        five_hour: Some(UsageWindow {
+            percent,
+            resets_at: 9000.,
+        }),
+        seven_day: None,
+        at,
+    })
+}
+
+#[test]
+fn a_session_shows_the_limits_reported_with_its_own_account() {
+    let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m1", "name": "desk", "connected": true,
+        "accounts": {"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "a1", "status": "available", "default": false},
+        ]}},
+    }))
+    .unwrap();
+    let session = |id: &str, account: Option<&str>, limits| SessionInfo {
+        session_id: id.into(),
+        account: account.map(Into::into),
+        limits,
+        ..SessionInfo::default()
+    };
+    let machine = MachineInfo {
+        sessions: vec![
+            session("older", None, reported(10., 1000.)),
+            session("home", Some("home"), reported(20., 2000.)),
+            session("work", Some("a1"), reported(80., 3000.)),
+        ],
+        ..machine
+    };
+    let percents = |s: &SessionInfo| {
+        session_limit_rows(&machine, s, None)
+            .iter()
+            .map(|r| r.percent)
+            .collect::<Vec<_>>()
+    };
+    // A session that names no account runs with the default one.
+    assert_eq!(percents(&session("new", None, None)), [20.]);
+    assert_eq!(percents(&session("new", Some("home"), None)), [20.]);
+    assert_eq!(percents(&session("new", Some("a1"), None)), [80.]);
+    assert!(percents(&session("new", Some("a2"), None)).is_empty());
+}
+
+#[test]
+fn an_account_s_usage_is_one_line_of_its_limits() {
+    let claude = MachineUsage {
+        usage: Some(PlanUsage {
+            available: true,
+            five_hour: Some(PlanUsageWindow {
+                percent: 12.4,
+                resets_at: None,
+            }),
+            seven_day: Some(PlanUsageWindow {
+                percent: 40.,
+                resets_at: None,
+            }),
+            seven_day_sonnet: Some(PlanUsageWindow {
+                percent: 5.,
+                resets_at: None,
+            }),
+            ..PlanUsage::default()
+        }),
+        ..MachineUsage::default()
+    };
+    assert_eq!(
+        account_usage_line(Some(&claude), "claude").as_deref(),
+        Some("5時間 12% · 週 40%")
+    );
+    let codex = MachineUsage {
+        codex: Some(CodexLimits {
+            primary: codex_window(30., Some(300.)),
+            secondary: codex_window(55., Some(10_080.)),
+            ..CodexLimits::default()
+        }),
+        ..MachineUsage::default()
+    };
+    assert_eq!(
+        account_usage_line(Some(&codex), "codex").as_deref(),
+        Some("5時間 30% · 週 55%")
+    );
+    assert_eq!(account_usage_line(Some(&codex), "claude"), None);
+    assert_eq!(account_usage_line(None, "claude"), None);
 }

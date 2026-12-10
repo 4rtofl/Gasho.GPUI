@@ -55,7 +55,7 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
+    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo,
     SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
 };
@@ -1015,6 +1015,34 @@ impl Live {
         }
     }
 
+    /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
+    /// given), for the account list and the launch's account picker.
+    fn read_account_usage(&mut self, machine: Option<&str>) {
+        let messages: Vec<_> = self
+            .machines
+            .list
+            .iter()
+            .filter(|m| m.connected && m.can_read_account_usage && machine.is_none_or(|id| m.id == id))
+            .flat_map(|m| {
+                [CLAUDE, CODEX].into_iter().flat_map(move |agent| {
+                    m.agent_accounts(agent)
+                        .into_iter()
+                        .flat_map(|a| &a.accounts)
+                        .filter(|a| a.status == "available")
+                        .map(move |a| ClientToHub::UsageGet {
+                            machine: m.id.clone(),
+                            max_age_ms: USAGE_MAX_AGE_MS,
+                            agent: Some(agent),
+                            account: Some(a.id.clone()),
+                        })
+                })
+            })
+            .collect();
+        for message in &messages {
+            self.send(message).ok();
+        }
+    }
+
     /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
     /// the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
@@ -1028,10 +1056,14 @@ impl Live {
             machine.connected && machine.can_list_skills && machine.can_do(agent, "skills"),
             machine.connected && machine.can_read_usage && agent == CLAUDE,
         );
+        // The usage of the account the session runs with, where it can be read; else the default account's.
+        let account = session.account.clone().filter(|_| machine.can_read_account_usage);
         if usage {
             self.send(&ClientToHub::UsageGet {
                 machine: id.clone(),
                 max_age_ms,
+                agent: account.is_some().then_some(CLAUDE),
+                account,
             })
             .ok();
         }
@@ -4553,6 +4585,7 @@ impl Root {
             folder => folder.to_owned(),
         };
         live.launcher = Some(Launcher::new(machine, placement));
+        live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
             detail.viewer = None;
