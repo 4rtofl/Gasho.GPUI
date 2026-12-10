@@ -15,7 +15,7 @@ use super::theme::{
     AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
     dot, kbd, shortcut,
 };
-use super::{Live, Root, Route, SidebarState};
+use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
@@ -225,7 +225,7 @@ pub fn render(
             .child(
                 section_button("launch", "plus", false).on_click(cx.listener(|this, _, _, cx| {
                     this.close_drawer(cx);
-                    this.new_session(None, cx);
+                    this.new_session(LaunchPlacement::Modal, cx);
                 })),
             )
             .when(state.filter_open, |b| {

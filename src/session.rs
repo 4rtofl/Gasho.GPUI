@@ -20,6 +20,7 @@ fn file_error(e: std::io::Error) -> Error {
 
 /// Checks the saved token with gasho-hub. `Ok(None)` when the device has not paired. When the saved URL now leads
 /// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept.
+/// A protocol mismatch is returned before checking the token or saving a new URL.
 pub fn connect(agent: &ureq::Agent, path: &Path) -> Result<Option<Connected>, Error> {
     connect_via(agent, path, None)
 }

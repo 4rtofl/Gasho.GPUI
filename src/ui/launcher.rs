@@ -1,4 +1,4 @@
-//! The dialog that starts a session on a working server, as gasho-web's `LaunchDialog` (`views/launch.tsx`): the
+//! The form that starts a session on a working server, as in gasho-web's `views/launch.tsx`: the
 //! working server, the name and the folder, with the tools that make a folder or clone a repository into the chosen
 //! one first, Claude Code's question whether to trust the folder, and the folder's past conversations to open again.
 
@@ -12,7 +12,7 @@ use gasho_gpui::state::{
     AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, PastConversation, agent_name, agent_of,
 };
 use gasho_gpui::usage::account_usage_line;
-use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
 use super::dialogs::{field_label, modal, notice_box};
@@ -63,6 +63,27 @@ pub(super) fn visible_fields(
 }
 
 pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
+    modal("launcher", 576., content(live, launcher, inputs, cx), cx)
+}
+
+pub(super) fn render_home(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    div()
+        .id("home-launch-panel")
+        .p_4()
+        .rounded(px(RADIUS_2XL))
+        .border_1()
+        .border_color(border())
+        .bg(rgba((SURFACE << 8) | 0x80))
+        .text_sm()
+        .child(content(live, launcher, inputs, cx))
+}
+
+fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> gpui::Div {
     let busy = launcher.busy();
     let candidates = candidates(live);
     let header = div()
@@ -123,12 +144,7 @@ pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx
             cx,
         ),
     };
-    modal(
-        "launcher",
-        576.,
-        div().flex().flex_col().gap_4().child(header).child(body),
-        cx,
-    )
+    div().flex().flex_col().gap_4().child(header).child(body)
 }
 
 fn close_button(

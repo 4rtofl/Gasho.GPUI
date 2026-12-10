@@ -24,7 +24,7 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
 };
-use super::{Live, Root, Route, Screen};
+use super::{LaunchPlacement, Live, Root, Route, Screen, launcher};
 
 /// The accent of a single series (`CHART_BLUE`).
 pub const CHART_BLUE: u32 = 0x3987e5;
@@ -108,12 +108,7 @@ fn alpha(color: u32, alpha: u8) -> Rgba {
     rgba((color << 8) | alpha as u32)
 }
 
-pub fn render_home(
-    live: &Live,
-    notifications: &Notifications,
-    main_width: f32,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
     let machines = &live.machines.list;
     let now = now();
     let width = content_width(main_width);
@@ -129,6 +124,7 @@ pub fn render_home(
     let sent = sent_trend(&live.machines.operations, live.machines.sent.as_deref(), now);
     let tokens = token_trend(&rows, now);
     let unread = unread_notifications(live);
+    let launch = live.launcher_at(LaunchPlacement::Home);
 
     let header = div()
         .flex()
@@ -147,25 +143,27 @@ pub fn render_home(
                     rows.len()
                 ))),
         )
-        .child(
-            div()
-                .id("home-launch")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px_3()
-                .py(px(6.))
-                .rounded(px(RADIUS_LG))
-                .bg(rgb(PRIMARY))
-                .text_color(rgb(PRIMARY_FG))
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .hover(|b| b.opacity(0.9))
-                .child(icon("plus", 16., rgb(PRIMARY_FG)))
-                .child("新しいセッション")
-                .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
-        );
+        .when(launch.is_none(), |header| {
+            header.child(
+                div()
+                    .id("home-launch")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(RADIUS_LG))
+                    .bg(rgb(PRIMARY))
+                    .text_color(rgb(PRIMARY_FG))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|b| b.opacity(0.9))
+                    .child(icon("plus", 16., rgb(PRIMARY_FG)))
+                    .child("新しいセッション")
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
+            )
+        });
 
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
         stat_card(StatCard {
@@ -233,7 +231,7 @@ pub fn render_home(
         tile(None)
             .child(render_notifications(
                 &unread,
-                notifications,
+                &root.notifications,
                 now,
                 tile_inner(Size::Small),
                 cx,
@@ -336,18 +334,24 @@ pub fn render_home(
                         ),
                 )
         }));
-    div().id("home").size_full().overflow_y_scroll().child(
-        div()
-            .w_full()
-            .max_w(px(MAX_WIDTH))
-            .mx_auto()
-            .p(px(PADDING))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(header)
-            .child(grid),
-    )
+    div()
+        .id("home")
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(&root.home_scroll)
+        .child(
+            div()
+                .w_full()
+                .max_w(px(MAX_WIDTH))
+                .mx_auto()
+                .p(px(PADDING))
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(header)
+                .children(launch.map(|launch| launcher::render_home(live, launch, &root.inputs, cx)))
+                .child(grid),
+        )
 }
 
 /// The surface of every tile: as the page's ground, with a shadow only.
@@ -615,7 +619,7 @@ fn render_sessions(
                     .hover(|b| b.border_color(white(0x38)))
                     .child(icon("rocket", 16., rgb(FOREGROUND)))
                     .child("セッションを起動する")
-                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
             )
             .into_any_element();
     }
