@@ -1,5 +1,5 @@
 use gasho_gpui::outside::{MAX_DISMISSED, OutsideDismissed, end_notice, outside_sessions};
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionWorktree};
+use gasho_gpui::state::{MachineInfo, SessionInfo, SessionProfile, SessionWorktree};
 
 fn make_session(
     session_id: &str,
@@ -95,4 +95,22 @@ fn end_notice_formats_with_and_without_warning() {
         end_notice(1, Some("1 件は応答がありませんでした。")),
         "1 件の会話の Claude Code を終了しました。タブの左の過去の会話から、Gasho で開き直せます。 1 件は応答がありませんでした。"
     );
+}
+
+#[test]
+fn outside_sessions_leaves_out_a_session_with_a_profile() {
+    let chat = SessionInfo {
+        profile: Some(SessionProfile::Chat),
+        ..make_session("chat", false, Some(10), "/work", None, Some(1.0))
+    };
+    let machine = MachineInfo {
+        id: "m1".into(),
+        sessions: vec![chat, make_session("plain", false, Some(11), "/work", None, Some(2.0))],
+        ..Default::default()
+    };
+    let ids: Vec<_> = outside_sessions(&machine, "/work")
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["plain"]);
 }

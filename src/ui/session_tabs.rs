@@ -136,7 +136,8 @@ pub fn render_tabs(
             .sessions
             .iter()
             .filter(|s| {
-                (s.managed || Some(s.session_id.as_str()) == session.map(|o| o.session_id.as_str()))
+                s.is_listed()
+                    && (s.managed || Some(s.session_id.as_str()) == session.map(|o| o.session_id.as_str()))
                     && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
             })
             .collect(),

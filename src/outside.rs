@@ -14,6 +14,7 @@ pub fn outside_sessions<'a>(machine: &'a MachineInfo, worktree_path: &str) -> Ve
         .iter()
         .filter(|s| {
             !s.managed
+                && s.is_listed()
                 && s.pid.is_some_and(|p| p > 0)
                 && s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str()) == worktree_path
         })
