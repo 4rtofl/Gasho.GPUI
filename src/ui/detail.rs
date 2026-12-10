@@ -7,9 +7,9 @@ use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText, MouseButton,
-    ObjectFit, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img, prelude::*, px,
-    relative, rgb, rgba,
+    AnyElement, AvailableSpace, Context, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText,
+    MouseButton, ObjectFit, Pixels, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img,
+    point, prelude::*, px, relative, rgb, rgba, size,
 };
 use std::ops::Range;
 
@@ -95,6 +95,7 @@ pub fn render(
                     view.working.as_ref(),
                     online,
                     scale,
+                    view.popover,
                     cx,
                 ))
                 .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
@@ -118,6 +119,7 @@ fn render_transcript(
     working: Option<&Working>,
     online: bool,
     scale: f32,
+    popover: Option<Popover>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
@@ -167,7 +169,7 @@ fn render_transcript(
     let entries = &transcript.entries;
     let items = transcript_group::group(entries);
     let now = now_ms();
-    div()
+    let rows = div()
         .id("transcript")
         .track_scroll(&detail.scroll)
         .flex_1()
@@ -214,7 +216,237 @@ fn render_transcript(
         .when_some(working, |b, work| {
             b.child(column(render_working(work, now, scale)).flex_none())
         })
-        .child(div().flex_none().h(px(32.)))
+        .child(div().flex_none().h(px(32.)));
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(rows)
+        .child(render_sent_prompts(
+            sent_prompts(&items, entries, now),
+            detail,
+            popover == Some(Popover::SentPrompts),
+            scale,
+            cx,
+        ))
+}
+
+const READING_LINE: Pixels = px(120.);
+const SENT_GAP: Pixels = px(16.);
+
+struct SentPrompt {
+    row: usize,
+    label: SharedString,
+    time: Option<String>,
+}
+
+fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<SentPrompt> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let Item::Message { entry, blocks } = item else {
+                return None;
+            };
+            let entry = &entries[*entry];
+            if entry.role != TranscriptRole::User || entry.is_sidechain || entry.interrupted {
+                return None;
+            }
+            let label = blocks
+                .iter()
+                .flat_map(|&index| match &entry.blocks[index] {
+                    TranscriptBlock::Text { text } => text.lines(),
+                    TranscriptBlock::Image => "画像".lines(),
+                    _ => "".lines(),
+                })
+                .flat_map(|line| {
+                    let line = line.trim();
+                    if let Some(path) = line.strip_prefix('@')
+                        && !path.contains(char::is_whitespace)
+                        && (path.contains("/gasho/attachments/") || path.contains("/.gasho/attachments/"))
+                    {
+                        let file = file_name(path);
+                        if let Some((stamp, rest)) = file.split_once('-')
+                            && stamp.len() == 15
+                            && stamp.as_bytes()[8] == b'T'
+                            && stamp[..8].bytes().chain(stamp[9..].bytes()).all(|b| b.is_ascii_digit())
+                            && let Some((sequence, name)) = rest.split_once('-')
+                            && !sequence.is_empty()
+                            && sequence.bytes().all(|b| b.is_ascii_digit())
+                        {
+                            return name.split_whitespace();
+                        }
+                        return file.split_whitespace();
+                    }
+                    line.split_whitespace()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!label.is_empty()).then(|| SentPrompt {
+                row: index + 1, // The loading row is the first child of the scroll box.
+                label: label.into(),
+                time: time_of(entry, now),
+            })
+        })
+        .collect()
+}
+
+fn reading_prompt(
+    sent: &[SentPrompt],
+    scroll_top: Pixels,
+    open: bool,
+    row_edges: impl Fn(usize) -> (Pixels, Pixels),
+) -> Option<usize> {
+    if scroll_top <= px(0.) {
+        return None;
+    }
+    let index = sent
+        .partition_point(|item| row_edges(item.row).0 <= scroll_top + READING_LINE)
+        .checked_sub(1)?;
+    (open || row_edges(sent[index].row).1 < scroll_top).then_some(index)
+}
+
+fn render_sent_prompts(
+    sent: Vec<SentPrompt>,
+    detail: &Detail,
+    open: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let transcript = detail.scroll.clone();
+    let list = detail.sent_prompts_scroll.clone();
+    let root = cx.entity().downgrade();
+    // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
+    gpui::canvas(
+        move |bounds, window, cx| {
+            let viewport = transcript.bounds();
+            let Some(active) = reading_prompt(&sent, -transcript.offset().y, open, |row| {
+                let row = transcript
+                    .bounds_for_item(row)
+                    .expect("sent prompt is a transcript row");
+                (row.top() - viewport.top(), row.bottom() - viewport.top())
+            }) else {
+                if open {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| {
+                            if this.popover == Some(Popover::SentPrompts) {
+                                this.close_popover(cx);
+                            }
+                        });
+                    });
+                }
+                return;
+            };
+
+            let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN - 48.));
+            let row_height = (chat_px(32., scale) + px(12.)).max(px(44.));
+            let list_height = (bounds.size.height - chat_px(20., scale) - px(54.)).clamp(px(0.), px(344.));
+            let toggle_root = root.clone();
+            let toggle_list = list.clone();
+            let list_index = sent.len() - 1 - active;
+            let pill = div()
+                .id("sent-prompts-pill")
+                .flex()
+                .max_w_full()
+                .h(chat_px(20., scale))
+                .items_center()
+                .gap_1p5()
+                .px_2()
+                .rounded_full()
+                .border_1()
+                .border_color(border())
+                .bg(rgb(SURFACE))
+                .shadow_lg()
+                .text_size(chat_px(12., scale))
+                .text_color(rgb(FOREGROUND))
+                .cursor_pointer()
+                .block_mouse_except_scroll()
+                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                .on_click(move |_, _, cx| {
+                    let _ = toggle_root.update(cx, |this, cx| {
+                        this.toggle_popover(Popover::SentPrompts, cx);
+                        if this.popover == Some(Popover::SentPrompts) {
+                            let centered = row_height * (list_index as f32 + 0.5) - list_height / 2.;
+                            toggle_list.set_offset(point(px(0.), -centered.max(px(0.))));
+                        }
+                    });
+                })
+                .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
+                .child(div().min_w_0().truncate().child(sent[active].label.clone()))
+                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., rgb(MUTED_FG)).flex_none());
+
+            let mut overlay = div().w(width).flex().flex_col().items_center().gap_1p5().child(pill);
+            if open {
+                let dismiss_root = root.clone();
+                overlay = overlay.child(
+                    div()
+                        .id("sent-prompts-menu")
+                        .w(width.min(px(576.)))
+                        .flex()
+                        .flex_col()
+                        .p_1p5()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(rgb(SURFACE))
+                        .shadow_lg()
+                        .text_size(chat_px(12., scale))
+                        .occlude()
+                        .on_mouse_down_out(move |_, _, cx| {
+                            let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
+                        })
+                        .child(div().px_2().py_1().text_color(rgb(MUTED_FG)).child("送った文"))
+                        .child(
+                            div()
+                                .id("sent-prompts-list")
+                                .max_h(list_height)
+                                .overflow_y_scroll()
+                                .track_scroll(&list)
+                                .children(sent.into_iter().enumerate().rev().map(|(index, item)| {
+                                    let root = root.clone();
+                                    let transcript = transcript.clone();
+                                    div()
+                                        .id(("sent-prompt", item.row))
+                                        .h(row_height)
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_2()
+                                        .rounded(px(RADIUS_LG))
+                                        .cursor_pointer()
+                                        .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
+                                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(row) = transcript.bounds_for_item(item.row) {
+                                                let offset = transcript.bounds().top() + SENT_GAP - row.top();
+                                                transcript.set_offset(point(px(0.), offset));
+                                            }
+                                            let _ = root.update(cx, |this, cx| this.close_popover(cx));
+                                        })
+                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label))
+                                        .children(
+                                            item.time
+                                                .map(|time| div().flex_none().text_color(rgb(MUTED_FG)).child(time)),
+                                        )
+                                })),
+                        ),
+                );
+            }
+            let mut overlay = overlay.into_any_element();
+            overlay.layout_as_root(
+                size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+                window,
+                cx,
+            );
+            let origin = point(bounds.left() + (bounds.size.width - width) / 2., bounds.top() + px(6.));
+            window.defer_draw(overlay, origin, 1);
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn render_working(work: &Working, now: f64, scale: f32) -> impl IntoElement {
@@ -1613,5 +1845,62 @@ mod markdown_tests {
         assert_eq!(&runs.text[range.clone()], "参照");
         assert_eq!(style.font_style, Some(FontStyle::Italic));
         assert!(style.underline.is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sent_prompts_use_the_rendered_user_rows() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "one", "role": "user", "blocks": [
+                {"type": "text", "text": "最初の指示\n 二行目"},
+                {"type": "text", "text": "@/home/me/gasho/attachments/session/20261210T123456-1-notes.txt"},
+                {"type": "image"}
+            ]},
+            {"uuid": "answer", "role": "assistant", "blocks": [{"type": "text", "text": "回答"}]},
+            {"uuid": "side", "role": "user", "isSidechain": true, "blocks": [{"type": "text", "text": "別の会話"}]},
+            {"uuid": "interrupted", "role": "user", "interrupted": true},
+            {"uuid": "result", "role": "user", "blocks": [{"type": "tool_result", "content": "結果"}]},
+            {"uuid": "shell", "role": "user", "blocks": [
+                {"type": "text", "text": "<bash-input>pwd</bash-input>"}
+            ]},
+            {"uuid": "last", "role": "user", "blocks": [{"type": "text", "text": "最後の指示"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let sent = sent_prompts(&items, &entries, 0.);
+        assert_eq!(
+            sent.iter()
+                .rev()
+                .map(|item| (item.row, item.label.as_ref()))
+                .collect::<Vec<_>>(),
+            [(7, "最後の指示"), (1, "最初の指示 二行目 notes.txt 画像")]
+        );
+    }
+
+    #[test]
+    fn reading_prompt_changes_after_each_user_row_leaves_view() {
+        let sent = [1, 4].map(|row| SentPrompt {
+            row,
+            label: "".into(),
+            time: None,
+        });
+        let edges = |row| match row {
+            1 => (px(150.), px(200.)),
+            4 => (px(500.), px(560.)),
+            _ => unreachable!(),
+        };
+
+        assert_eq!(reading_prompt(&[], px(600.), false, edges), None);
+        assert_eq!(reading_prompt(&sent, px(0.), true, edges), None);
+        assert_eq!(reading_prompt(&sent, px(20.), false, edges), None);
+        assert_eq!(reading_prompt(&sent, px(200.), false, edges), None);
+        assert_eq!(reading_prompt(&sent, px(201.), false, edges), Some(0));
+        assert_eq!(reading_prompt(&sent, px(450.), false, edges), None);
+        assert_eq!(reading_prompt(&sent, px(450.), true, edges), Some(1));
+        assert_eq!(reading_prompt(&sent, px(561.), false, edges), Some(1));
     }
 }
