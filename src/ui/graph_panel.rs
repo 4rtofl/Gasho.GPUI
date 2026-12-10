@@ -21,6 +21,12 @@ const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
 const HEAD_BACKGROUND: u32 = 0x0a1611;
+/// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
+const BODY_PADDING: f32 = 16.;
+/// From this body width the author and the short id get columns, as Web's `@md` (28rem) gives the id one.
+/// Web's author column waits for `@3xl` (48rem), wider than a docked panel ever gets (620px), so both switch here.
+const COLUMNS_MIN_WIDTH: f32 = 448.;
+const AUTHOR_WIDTH: f32 = 128.;
 
 pub(super) struct GraphPanel {
     pub graph: Option<GitGraph>,
@@ -52,8 +58,10 @@ pub(super) fn render(
     connected: bool,
     repo: Option<&str>,
     panel: &GraphPanel,
+    panel_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let columns = has_columns(panel_width);
     let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
     let reload_repo = selected.map(str::to_owned);
     let can_reload = connected && !panel.loading;
@@ -149,7 +157,7 @@ pub(super) fn render(
                     .when_some(graph, |body, graph| {
                         body.child(summary(graph))
                             .child(branch_list(graph, panel.branches_open, cx))
-                            .child(commits(graph))
+                            .child(commits(graph, columns))
                     }),
             ),
         )
@@ -394,7 +402,11 @@ fn upstream_state(branch: &GitBranch) -> Div {
     }
 }
 
-fn commits(graph: &GitGraph) -> Div {
+fn has_columns(panel_width: f32) -> bool {
+    panel_width - BODY_PADDING * 2. >= COLUMNS_MIN_WIDTH
+}
+
+fn commits(graph: &GitGraph, columns: bool) -> Div {
     let section = div().flex().flex_col().gap_2().child(div().text_sm().child("コミット"));
     if graph.commits.is_empty() {
         return section.child(status("コミットはまだありません。", MUTED_FG));
@@ -416,7 +428,7 @@ fn commits(graph: &GitGraph) -> Div {
                     .zip(layout.rows)
                     .enumerate()
                     .map(|(index, (commit, row))| {
-                        commit_row(graph, commit, row, layout.lane_count, &upstreams, index, now)
+                        commit_row(graph, commit, row, layout.lane_count, &upstreams, index, now, columns)
                     }),
             ),
         )
@@ -430,6 +442,7 @@ fn commits(graph: &GitGraph) -> Div {
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn commit_row(
     graph: &GitGraph,
     commit: &GitCommit,
@@ -438,10 +451,17 @@ fn commit_row(
     upstreams: &HashMap<&str, &str>,
     index: usize,
     now: f64,
+    columns: bool,
 ) -> Div {
     let head = graph.head_hash.as_deref() == Some(commit.hash.as_str());
-    let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
-    let short: String = commit.hash.chars().take(7).collect();
+    let author = || {
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child(commit.author.clone())
+    };
     div()
         .flex()
         .items_center()
@@ -465,17 +485,14 @@ fn commit_row(
                         .pr_4()
                         .children(refs(commit, head, graph.head.as_deref(), upstreams))
                         .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
-                        .child(
-                            div()
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .pl_2()
-                                .text_xs()
-                                .text_color(rgb(MUTED_FG))
-                                .child(commit.author.clone()),
-                        ),
+                        .when(!columns, |line| {
+                            line.child(author().pl_2()).child(short_hash(graph, commit, index))
+                        }),
                 ),
         )
+        .when(columns, |line| {
+            line.child(author().w(px(AUTHOR_WIDTH)).pl_3().truncate())
+        })
         .child(
             div()
                 .w(px(64.))
@@ -486,22 +503,27 @@ fn commit_row(
                 .text_color(rgb(MUTED_FG))
                 .child(relative_time(commit.at, now)),
         )
-        .child(
-            div()
-                .id(("graph-commit-link", index))
-                .w(px(62.))
-                .flex_none()
-                .text_right()
-                .text_xs()
-                .text_color(rgb(MUTED_FG))
-                .font_family(MONO)
-                .child(short)
-                .when_some(url, |hash, url| {
-                    hash.cursor_pointer()
-                        .hover(|hash| hash.text_color(rgb(FOREGROUND)))
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                }),
-        )
+        .when(columns, |line| {
+            line.child(short_hash(graph, commit, index).w(px(62.)).text_right())
+        })
+}
+
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Div> {
+    let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
+    let short: String = commit.hash.chars().take(7).collect();
+    div()
+        .id(("graph-commit-link", index))
+        .flex_none()
+        .whitespace_nowrap()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .font_family(MONO)
+        .child(short)
+        .when_some(url, |hash, url| {
+            hash.cursor_pointer()
+                .hover(|hash| hash.text_color(rgb(FOREGROUND)))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        })
 }
 
 fn refs(commit: &GitCommit, head: bool, head_branch: Option<&str>, upstreams: &HashMap<&str, &str>) -> Vec<Div> {
@@ -640,4 +662,17 @@ fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color:
 fn draw_dot(window: &mut Window, center: Point<Pixels>, radius: Pixels, color: u32) {
     let bounds = Bounds::new(center - point(radius, radius), size(radius * 2., radius * 2.));
     window.paint_quad(fill(bounds, rgb(color)).corner_radii(radius));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn author_and_short_id_get_columns_from_web_md_width() {
+        assert!(!has_columns(380.));
+        assert!(!has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2. - 1.));
+        assert!(has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2.));
+        assert!(has_columns(620.));
+    }
 }

@@ -225,6 +225,8 @@ impl Root {
             return None;
         };
         let detail = live.detail.as_ref()?;
+        let overlay = panel_is_overlay(room);
+        let width = clamp_panel_width(self.panel_width, room);
         let body = match &self.panel {
             SidePanel::None => return None,
             SidePanel::Graph { repo } => {
@@ -234,6 +236,7 @@ impl Root {
                         machine.connected && matches!(live.link, Link::Online),
                         repo.as_deref(),
                         &self.graph,
+                        width,
                         cx,
                     )
                     .into_any_element()
@@ -254,8 +257,6 @@ impl Root {
             }
             SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, cx),
         };
-        let overlay = panel_is_overlay(room);
-        let width = clamp_panel_width(self.panel_width, room);
         Some(
             div()
                 .relative()
