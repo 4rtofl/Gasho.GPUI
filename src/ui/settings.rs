@@ -7,8 +7,8 @@ use std::time::Duration;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::notify;
 use gasho_gpui::state::{
-    AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult, MAX_HEADING_TITLE,
-    MachineInfo, WorktreeHeading, agent_name,
+    ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, WorktreeHeading, agent_name,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, SharedString, Stateful, Window, canvas,
@@ -22,7 +22,6 @@ use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Live, Root, Screen, failed, headings};
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
-const CODEX_DEFAULT: &str = "Codex の既定";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
 const MODELS: [(&str, &str); 4] = [
     ("opus", "Opus"),
@@ -42,6 +41,7 @@ enum Section {
     Codex,
     Headings,
     Home,
+    Antigravity,
 }
 
 impl Section {
@@ -84,6 +84,15 @@ impl Section {
                 concat!(
                     "新しく起動する Codex のセッションのモデルと Effort です。どの端末でも同じです。",
                     "「Codex の既定」を選ぶと、working server の Codex の設定で起動します。"
+                ),
+            ),
+            Self::Antigravity => (
+                "cpu",
+                "Antigravity の既定のモデルと Effort",
+                concat!(
+                    "新しく起動する Antigravity のセッションのモデルと Effort です。どの端末でも同じです。",
+                    "working server に指定したモデルがなければ、Antigravity の既定のモデルで起動します。",
+                    "選んだモデルにない Effort は、起動時に近い Effort に調整されます。"
                 ),
             ),
             Self::Notify => (
@@ -130,13 +139,14 @@ struct PendingChange {
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 9],
+    open: [bool; 10],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
     codex: Change,
+    antigravity: Change,
     headings: Change,
     home: Change,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
@@ -161,6 +171,7 @@ impl Settings {
             &mut self.model,
             &mut self.effort,
             &mut self.codex,
+            &mut self.antigravity,
             &mut self.headings,
             &mut self.home,
         ] {
@@ -178,6 +189,7 @@ impl Settings {
             &mut self.model,
             &mut self.effort,
             &mut self.codex,
+            &mut self.antigravity,
             &mut self.headings,
             &mut self.home,
         ] {
@@ -263,11 +275,17 @@ impl Root {
 
     pub(super) fn settings_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         if self.settings.result(id, result) {
-            self.set_codex_default(AgentDefaultField::Effort, None, cx);
+            self.set_agent_default(CODEX, AgentDefaultField::Effort, None, cx);
         }
     }
 
-    fn set_codex_default(&mut self, field: AgentDefaultField, value: Option<&str>, cx: &mut Context<Self>) {
+    fn set_agent_default(
+        &mut self,
+        agent: &'static str,
+        field: AgentDefaultField,
+        value: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -275,28 +293,27 @@ impl Root {
         let Some(defaults) = live.machines.server.as_ref().and_then(|s| s.agent_defaults.as_ref()) else {
             return;
         };
-        let saved_effort = defaults.get(CODEX).and_then(|saved| saved.effort.as_deref());
-        let reset_codex_effort = match (field, saved_effort) {
-            (AgentDefaultField::Model, Some(effort)) => {
-                let models = codex_models(&live.machines.list);
-                !models.is_empty() && !codex_efforts(&models, value).contains(&effort)
+        let saved_effort = defaults.get(agent).and_then(|saved| saved.effort.as_deref());
+        // Antigravity's daemon adjusts an unsupported effort on launch, so the saved value stays.
+        let reset_codex_effort = match (agent, field, saved_effort) {
+            (CODEX, AgentDefaultField::Model, Some(effort)) => {
+                let models = agent_models(&live.machines.list, agent);
+                !models.is_empty() && !agent_efforts(&models, value).contains(&effort)
             }
             _ => false,
         };
+        let change = if agent == CODEX {
+            &mut self.settings.codex
+        } else {
+            &mut self.settings.antigravity
+        };
         let message = ClientToHub::AgentDefaultSet {
             request_id: request_id.clone(),
-            agent: CODEX.to_owned(),
+            agent: agent.to_owned(),
             field,
             value: value.map(str::to_owned),
         };
-        send_change(
-            live,
-            &mut self.settings.codex,
-            request_id,
-            &message,
-            reset_codex_effort,
-            cx,
-        );
+        send_change(live, change, request_id, &message, reset_codex_effort, cx);
     }
 
     /// Shows `kind` on the home, or no longer, for every client.
@@ -598,8 +615,13 @@ pub(super) fn render(
                 .children(
                     server
                         .and_then(|s| s.agent_defaults.as_ref())
-                        .filter(|_| offers_codex)
-                        .map(|defaults| codex_defaults(machines, defaults.get(CODEX), settings, cx)),
+                        .into_iter()
+                        .flat_map(|defaults| {
+                            OTHER_AGENTS
+                                .into_iter()
+                                .filter(|agent| machines.iter().any(|machine| machine.offers(agent)))
+                                .map(move |agent| agent_defaults(agent, machines, defaults.get(agent), settings, cx))
+                        }),
                 )
                 // Not shown with an older gasho-hub, which keeps no headings.
                 .children(headings(live).map(|headings| {
@@ -1040,17 +1062,17 @@ fn choice(
     })
 }
 
-fn codex_models(machines: &[MachineInfo]) -> Vec<&AgentModel> {
+fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentModel> {
     let mut seen = HashSet::new();
     machines
         .iter()
-        .filter_map(|machine| machine.agents.get(CODEX))
+        .filter_map(|machine| machine.agents.get(agent))
         .flat_map(|agent| &agent.models)
         .filter(|model| seen.insert(model.id.as_str()))
         .collect()
 }
 
-fn codex_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a str> {
+fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a str> {
     if let Some(model) = models.iter().find(|m| Some(m.id.as_str()) == model) {
         return model.efforts.iter().map(String::as_str).collect();
     }
@@ -1062,7 +1084,7 @@ fn codex_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
-fn codex_effort_name(effort: &str) -> &str {
+fn agent_effort_name(effort: &str) -> &str {
     match effort {
         "none" => "None",
         "minimal" => "Minimal",
@@ -1074,26 +1096,37 @@ fn codex_effort_name(effort: &str) -> &str {
     }
 }
 
-fn codex_defaults(
+fn agent_defaults(
+    agent: &'static str,
     machines: &[MachineInfo],
     saved: Option<&AgentDefault>,
     settings: &Settings,
     cx: &Context<Root>,
 ) -> Div {
-    let models = codex_models(machines);
+    let (section, change) = if agent == CODEX {
+        (Section::Codex, &settings.codex)
+    } else {
+        (Section::Antigravity, &settings.antigravity)
+    };
+    let name = agent_name(agent);
+    let own = format!("{name} の既定");
+    let models = agent_models(machines, agent);
     let model = saved.and_then(|saved| saved.model.as_deref());
     let effort = saved.and_then(|saved| saved.effort.as_deref());
     let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
-    let levels = codex_efforts(&models, model);
+    let levels = agent_efforts(&models, model);
     let unlisted_model = model.filter(|_| listed.is_none());
     let unlisted_effort = effort.filter(|effort| !levels.contains(effort));
-    let no_efforts = listed.is_some_and(|m| m.efforts.is_empty());
-    let model_name = listed.map(|m| m.name.as_str()).or(model).unwrap_or(CODEX_DEFAULT);
-    let effort_name = effort.map_or(
-        if no_efforts { "Effort なし" } else { CODEX_DEFAULT },
-        codex_effort_name,
-    );
+    let no_efforts = listed.filter(|m| m.efforts.is_empty());
+    let show_efforts = agent == CODEX || no_efforts.is_none() && (!levels.is_empty() || effort.is_some());
+    let model_name = listed.map(|m| m.name.as_str()).or(model).unwrap_or(&own);
+    let effort_name = if no_efforts.is_some() && (agent == ANTIGRAVITY || effort.is_none()) {
+        "Effort なし"
+    } else {
+        effort.map_or(own.as_str(), agent_effort_name)
+    };
     let pick = |field, group, options: Vec<(Option<&str>, SharedString)>, current| {
+        let group = SharedString::from(format!("{agent}-{group}"));
         div()
             .flex()
             .flex_wrap()
@@ -1102,13 +1135,13 @@ fn codex_defaults(
                 let selected = value == current;
                 let value = value.map(str::to_owned);
                 choice(
-                    (group, index),
+                    (group.clone(), index),
                     label,
                     selected,
-                    &settings.codex,
+                    change,
                     move |this, cx| {
                         if !selected {
-                            this.set_codex_default(field, value.as_deref(), cx);
+                            this.set_agent_default(agent, field, value.as_deref(), cx);
                         }
                     },
                     cx,
@@ -1117,49 +1150,63 @@ fn codex_defaults(
     };
     accordion(
         settings,
-        Section::Codex,
+        section,
         div()
             .max_w(px(230.))
             .truncate()
             .child(format!("{model_name}・{effort_name}"))
             .into_any_element(),
         || {
-            let model_options = std::iter::once((None, CODEX_DEFAULT.into()))
+            let model_options = std::iter::once((None, own.clone().into()))
                 .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
                 .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
                 .collect();
-            let effort_options = std::iter::once((None, CODEX_DEFAULT.into()))
+            let effort_options = std::iter::once((None, own.clone().into()))
                 .chain(
                     levels
                         .into_iter()
                         .chain(unlisted_effort)
-                        .map(|id| (Some(id), codex_effort_name(id).to_owned().into())),
+                        .map(|id| (Some(id), agent_effort_name(id).to_owned().into())),
                 )
                 .collect();
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().child("Codex の既定のモデル"))
-                .child(pick(AgentDefaultField::Model, "codex-model", model_options, model))
+                .child(div().text_sm().child(format!("{own}のモデル")))
+                .child(pick(AgentDefaultField::Model, "model", model_options, model))
                 .when(models.is_empty(), |b| {
                     b.child(div().text_xs().text_color(rgb(MUTED_FG))
-                        .child("Codex のセッションを開くと、Codex のモデルの一覧から選べます。"))
+                        .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
-                .child(div().text_sm().child("Codex の既定の Effort"))
-                .child(pick(AgentDefaultField::Effort, "codex-effort", effort_options, effort))
+                .when(show_efforts, |b| {
+                    b.child(div().text_sm().child(format!("{own}の Effort")))
+                        .child(pick(AgentDefaultField::Effort, "effort", effort_options, effort))
+                })
+                .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
+                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
+                })
                 .when_some(unlisted_model.filter(|_| !models.is_empty()), |b, id| {
                     b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
-                        "既定のモデル「{id}」は、どの working server の Codex の一覧にもありません。起動時は Codex の既定のモデルを使います。"
+                        "既定のモデル「{id}」は、どの working server の {name} の一覧にもありません。起動時は {name} の既定のモデルを使います。"
                     )))
                 })
                 .when_some(unlisted_effort.filter(|_| !models.is_empty()), |b, id| {
-                    let on = listed.map_or("Codex のどのモデルでも".into(), |m| format!("{} では", m.name));
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
-                        "既定の Effort「{id}」は、{on}選べません。起動時は Codex の既定の Effort を使います。"
-                    )))
+                    let message = match (agent, listed) {
+                        (ANTIGRAVITY, Some(model)) if model.efforts.is_empty() => format!(
+                            "{} には Effort がありません。既定の Effort「{id}」は使わずに起動します。", model.name
+                        ),
+                        (ANTIGRAVITY, Some(model)) if models.iter().any(|m| m.efforts.iter().any(|effort| effort == id)) => format!(
+                            "既定の Effort「{id}」は、{} にはありません。起動時は近い Effort に調整されます。", model.name
+                        ),
+                        _ => {
+                            let on = listed.map_or_else(|| format!("{name} のどのモデルでも"), |m| format!("{} では", m.name));
+                            format!("既定の Effort「{id}」は、{on}選べません。起動時は {name} の既定の Effort を使います。")
+                        }
+                    };
+                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(message))
                 })
-                .children(error(settings.codex.error.as_ref()))
+                .children(error(change.error.as_ref()))
         },
         cx,
     )
@@ -1677,16 +1724,132 @@ mod tests {
             ]}}}
         ]))
         .unwrap();
-        let models = codex_models(&machines);
+        let models = agent_models(&machines, CODEX);
 
         assert_eq!(
             models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
             ["First", "Second"]
         );
-        assert_eq!(codex_efforts(&models, Some("first")), ["low", "high"]);
-        assert_eq!(codex_efforts(&models, Some("second")), ["low", "ultra"]);
-        assert_eq!(codex_efforts(&models, None), ["low", "high", "ultra"]);
-        assert_eq!(codex_efforts(&models, Some("removed")), ["low", "high", "ultra"]);
+        assert_eq!(agent_efforts(&models, Some("first")), ["low", "high"]);
+        assert_eq!(agent_efforts(&models, Some("second")), ["low", "ultra"]);
+        assert_eq!(agent_efforts(&models, None), ["low", "high", "ultra"]);
+        assert_eq!(agent_efforts(&models, Some("removed")), ["low", "high", "ultra"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn antigravity_keeps_effort_when_saving_a_model_with_different_choices() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        use gasho_gpui::{state::HubToClient, ws};
+        use serde_json::{Value, json};
+
+        use super::super::{Route, tests::root_for_test};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..3 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([
+                    {"id": "m1", "name": "Test", "connected": true, "agents": {"antigravity": {
+                        "canLaunch": true, "models": [
+                            {"id": "pro", "name": "Pro", "efforts": ["low", "high"]},
+                            {"id": "flash", "name": "Flash", "efforts": ["low", "medium"]},
+                            {"id": "orchestrator", "name": "Orchestrator", "efforts": []}
+                        ]
+                    }}}
+                ]))
+                .unwrap();
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+
+                let server_update = |model, effort| {
+                    let message: HubToClient = serde_json::from_value(json!({
+                        "type": "server", "server": {"agentDefaults": {
+                            "antigravity": {"model": model, "effort": effort}
+                        }}
+                    }))
+                    .unwrap();
+                    ws::Event::Message(message)
+                };
+                let check_choices = |root: &Root, expected_model, expected_effort, expected_levels: &[&str]| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let saved = &live.machines.server.as_ref().unwrap().agent_defaults.as_ref().unwrap()[ANTIGRAVITY];
+                    assert_eq!(saved.model.as_deref(), Some(expected_model));
+                    assert_eq!(saved.effort.as_deref(), Some(expected_effort));
+                    let models = agent_models(&live.machines.list, ANTIGRAVITY);
+                    assert_eq!(agent_efforts(&models, saved.model.as_deref()), expected_levels);
+                    assert!(agent_efforts(&models, Some("orchestrator")).is_empty());
+                };
+
+                root.go(Route::Settings, cx);
+                let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(watch["type"], "transcript.watch");
+                root.ws_event(server_update("pro", "high"), cx);
+                check_choices(root, "pro", "high", &["low", "high"]);
+                for (field, field_name, value, model, effort) in [
+                    (AgentDefaultField::Model, "model", "flash", "flash", "high"),
+                    (AgentDefaultField::Effort, "effort", "medium", "flash", "medium"),
+                ] {
+                    root.set_agent_default(ANTIGRAVITY, field, Some(value), cx);
+                    let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert_eq!(wire["type"], "agentDefault.set");
+                    assert_eq!(wire["agent"], ANTIGRAVITY);
+                    assert_eq!(wire["field"], field_name);
+                    assert_eq!(wire["value"], value);
+                    root.settings_result(
+                        wire["requestId"].as_str().unwrap(),
+                        &CommandResult {
+                            ok: true,
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                    assert!(root.settings.antigravity.pending.is_none());
+                    assert!(root.settings.codex.pending.is_none());
+                    root.ws_event(server_update(model, effort), cx);
+                    root.go(Route::Home, cx);
+                    root.go(Route::Settings, cx);
+                    check_choices(root, model, effort, &["low", "medium"]);
+                }
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]

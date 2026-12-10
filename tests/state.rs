@@ -1,9 +1,9 @@
 use gasho_gpui::state::{
-    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
-    CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo, Machines,
-    PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind,
-    SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, CODEX,
+    ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo,
+    Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile,
+    SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ fn session(cwd: &str) -> SessionInfo {
 fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
     HubToClient::Snapshot {
         machines,
+        beta: None,
         heartbeat: false,
         notifications: vec![],
         events: vec![],
@@ -85,6 +86,60 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
 #[test]
 fn reads_an_empty_snapshot_from_an_older_hub_without_heartbeat() {
     assert_eq!(read(r#"{"type":"snapshot","machines":[]}"#), snapshot(vec![]));
+}
+
+#[test]
+fn beta_snapshot_and_updates_replace_the_list_and_channel() {
+    let mut machines = Machines::default();
+    let mut beta = json!({
+        "channel": "beta",
+        "features": [{
+            "id": "session-accounts", "name": "セッションのアカウント選択", "description": "起動時に選ぶ",
+            "epic": "4rtofl/Gasho.Epic#498", "status": "trial", "default": true,
+            "requires": {"web":"1.63.0", "daemon":"1.63.0"}, "on": true, "chosen": false, "enabled": false,
+            "missing": [
+                {"part":"web", "need":"1.63.0", "reason":"version"},
+                {"part":"daemon", "need":"1.63.0", "reason":"version", "have":"1.62.0", "machine":"m1", "name":"desk"}
+            ]
+        }],
+        "concluded": []
+    });
+    machines.apply(&serde_json::from_value(json!({"type":"snapshot", "machines":[], "beta":beta})).unwrap());
+    let feature = &machines.beta_features().unwrap()[0];
+    assert!(feature.on && feature.default && !feature.chosen && !feature.enabled);
+    assert_eq!(feature.requires.daemon.as_deref(), Some("1.63.0"));
+    assert_eq!(feature.missing[0].part, "web");
+    assert_eq!(feature.missing[1].name.as_deref(), Some("desk"));
+    assert_eq!(feature.missing[1].have.as_deref(), Some("1.62.0"));
+
+    beta["features"][0]["on"] = json!(false);
+    beta["features"][0]["chosen"] = json!(true);
+    beta["features"][0]["missing"] = json!([]);
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    let feature = &machines.beta_features().unwrap()[0];
+    assert!(!feature.on && feature.chosen && feature.missing.is_empty());
+
+    for (request, on) in [("on", Some(true)), ("off", Some(false)), ("reset", None)] {
+        let message = machines.beta_set(request.into(), "session-accounts", on).unwrap();
+        assert_eq!(
+            serde_json::to_value(message).unwrap(),
+            json!({"type":"beta.set", "requestId":request, "id":"session-accounts", "on":on})
+        );
+    }
+    assert!(machines.beta_set("r".into(), "unknown", Some(true)).is_none());
+
+    beta["channel"] = json!("stable");
+    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    assert!(machines.beta_features().is_none());
+    assert!(machines.beta_set("r".into(), "session-accounts", Some(true)).is_none());
+    machines.apply(&snapshot(vec![]));
+    assert!(machines.beta.is_none());
+    assert!(machines.beta_set("r".into(), "session-accounts", None).is_none());
+
+    machines.apply(&read(
+        r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[]}}"#,
+    ));
+    assert_eq!(machines.beta_features(), Some([].as_slice()));
 }
 
 #[test]
@@ -1023,10 +1078,11 @@ fn gasho_hub_is_told_the_open_conversation_only_when_it_changes_and_again_on_eac
 fn says_the_features_it_takes_and_asks_for_a_machine_again() {
     assert_eq!(
         serde_json::to_value(ClientToHub::Features {
-            features: FEATURES.to_vec()
+            features: FEATURES.to_vec(),
+            beta: BETA_FEATURES.to_vec(),
         })
         .unwrap(),
-        json!({"type":"features","features":["machine.sessions"]})
+        json!({"type":"features","features":["machine.sessions"],"beta":["session-accounts","codex-account-servers"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

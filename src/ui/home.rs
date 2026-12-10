@@ -3,8 +3,11 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gasho_gpui::config;
 use gasho_gpui::dashboard::{
     self, Heatmap, MemoryLevel, Trend, compact, home_sessions, memory_meter, operation_icon, operation_text,
     recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend, usage_total,
@@ -15,16 +18,16 @@ use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, tar
 use gasho_gpui::state::{GashoNotification, MachineInfo, SessionInfo, SessionStatus};
 use gasho_gpui::worktree::{basename, shown_status};
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, canvas, div, ease_out_quint, point,
-    prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div,
+    ease_out_quint, point, prelude::*, px, rgb, rgba,
 };
 
 use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
 };
-use super::{LaunchPlacement, Live, Root, Route, Screen, launcher};
+use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
 /// The accent of a single series (`CHART_BLUE`).
 pub const CHART_BLUE: u32 = 0x3987e5;
@@ -58,6 +61,80 @@ const TOKEN_KINDS: [(&str, u32); 4] = [
 
 /// The levels of the heatmap: none, then Tailwind 4's blue-900, -700, -500 and -300.
 const HEAT: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
+
+const TILE_IDS: [&str; 12] = [
+    "busy",
+    "waiting",
+    "idle",
+    "sent",
+    "sessions",
+    "notifications",
+    "tokens",
+    "token-breakdown",
+    "token-heatmap",
+    "operations",
+    "machines",
+    "memory",
+];
+
+pub(super) struct TileOrder {
+    ids: Vec<&'static str>,
+    focus: HashMap<&'static str, ScrollFocus>,
+    reset: ScrollFocus,
+    follow: Cell<Option<&'static str>>,
+}
+
+impl TileOrder {
+    pub(super) fn new(saved: &[String], cx: &App) -> Self {
+        Self {
+            ids: arrange_tiles(&TILE_IDS, saved),
+            focus: TILE_IDS
+                .iter()
+                .map(|&id| (id, ScrollFocus::new(cx.focus_handle())))
+                .collect(),
+            reset: ScrollFocus::new(cx.focus_handle()),
+            follow: Cell::new(None),
+        }
+    }
+}
+
+fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
+    let mut order = Vec::with_capacity(defaults.len());
+    for id in saved {
+        if let Some(&id) = defaults.iter().find(|&&known| known == id)
+            && !order.contains(&id)
+        {
+            order.push(id);
+        }
+    }
+    // A new tile follows its default predecessor even if that predecessor has been moved.
+    for (index, &id) in defaults.iter().enumerate() {
+        if !order.contains(&id) {
+            let to = index.checked_sub(1).map_or(0, |previous| {
+                order.iter().position(|&id| id == defaults[previous]).unwrap() + 1
+            });
+            order.insert(to, id);
+        }
+    }
+    order
+}
+
+#[derive(Clone, Copy)]
+struct TileDrag(&'static str);
+
+impl Render for TileDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(20.))
+            .w(px(40.))
+            .pt(px(2.))
+            .flex()
+            .justify_center()
+            .rounded_b(px(RADIUS_LG))
+            .bg(rgb(SURFACE))
+            .child(icon("grip-horizontal", 16., rgb(FOREGROUND)))
+    }
+}
 
 fn now() -> f64 {
     SystemTime::now()
@@ -143,27 +220,60 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                     rows.len()
                 ))),
         )
-        .when(launch.is_none(), |header| {
-            header.child(
-                div()
-                    .id("home-launch")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px_3()
-                    .py(px(6.))
-                    .rounded(px(RADIUS_LG))
-                    .bg(rgb(PRIMARY))
-                    .text_color(rgb(PRIMARY_FG))
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|b| b.opacity(0.9))
-                    .child(icon("plus", 16., rgb(PRIMARY_FG)))
-                    .child("新しいセッション")
-                    .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
-            )
-        });
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .when(root.home_tiles.ids != TILE_IDS, |b| {
+                    b.child(
+                        div()
+                            .id("home-reset-order")
+                            .track_focus(&root.home_tiles.reset.handle)
+                            .track_scroll(&root.home_tiles.reset.layout)
+                            .rounded(px(RADIUS_LG))
+                            .px_3()
+                            .py(px(6.))
+                            .text_sm()
+                            .text_color(rgb(MUTED_FG))
+                            .cursor_pointer()
+                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .focus(|b| b.bg(rgb(SURFACE)).text_color(rgb(FOREGROUND)))
+                            .child("並びを元に戻す")
+                            .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
+                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                                if !event.keystroke.modifiers.modified()
+                                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                {
+                                    this.reset_home_tiles(window, cx);
+                                    cx.stop_propagation();
+                                }
+                            })),
+                    )
+                })
+                .when(launch.is_none(), |b| {
+                    b.child(
+                        div()
+                            .id("home-launch")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px_3()
+                            .py(px(6.))
+                            .rounded(px(RADIUS_LG))
+                            .bg(rgb(PRIMARY))
+                            .text_color(rgb(PRIMARY_FG))
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(|b| b.opacity(0.9))
+                            .child(icon("plus", 16., rgb(PRIMARY_FG)))
+                            .child("新しいセッション")
+                            .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
+                    )
+                }),
+        );
 
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
         stat_card(StatCard {
@@ -298,11 +408,29 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
             .into_any_element(),
     ));
 
+    tiles.sort_by_key(|(_, _, id, _)| root.home_tiles.ids.iter().position(|other| other == id));
     let grid = div()
+        .when_some(root.home_tiles.follow.take(), |grid, id| {
+            let focus = root.home_tiles.focus[id].clone();
+            let scroll = root.home_scroll.clone();
+            grid.on_children_prepainted(move |_, window, _| {
+                let (focus, scroll) = (focus.clone(), scroll.clone());
+                window.on_next_frame(move |window, _| {
+                    if focus.handle.is_focused(window) {
+                        let before = scroll.offset();
+                        focus.focus(None, &scroll, window);
+                        if scroll.offset() != before {
+                            window.refresh();
+                        }
+                    }
+                });
+            })
+        })
         .grid()
         .grid_cols(columns)
         .gap(px(GAP))
-        .children(tiles.into_iter().map(|(size, tall, id, content)| {
+        .children(tiles.into_iter().enumerate().map(|(index, (size, tall, id, content))| {
+            let focus = &root.home_tiles.focus[id];
             div()
                 .id(id)
                 .relative()
@@ -313,6 +441,14 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                 .min_w_0()
                 .col_span(span(size, columns))
                 .when(tall, |b| b.row_span(2))
+                .drag_over::<TileDrag>(
+                    move |style, dragged, _, _| {
+                        if dragged.0 != id { style.opacity(0.75) } else { style }
+                    },
+                )
+                .on_drop::<TileDrag>(cx.listener(move |this, dragged: &TileDrag, _, cx| {
+                    this.move_home_tile(dragged.0, index, cx);
+                }))
                 .child(content)
                 .child(
                     // The handle the tiles are moved by on gasho-web, at the middle of the top edge.
@@ -325,12 +461,30 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                         .justify_center()
                         .child(
                             div()
+                                .id("move")
+                                .track_focus(&focus.handle)
+                                .track_scroll(&focus.layout)
                                 .h(px(20.))
                                 .w(px(40.))
                                 .pt(px(2.))
                                 .flex()
                                 .justify_center()
-                                .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500))),
+                                .rounded_b(px(RADIUS_LG))
+                                .cursor(CursorStyle::OpenHand)
+                                .hover(|b| b.bg(rgb(SURFACE)))
+                                .focus(|b| b.border_1().border_color(rgb(RING)))
+                                .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.notifications.focused = None;
+                                        cx.notify();
+                                    }),
+                                )
+                                .on_drag(TileDrag(id), |dragged, _, _, cx| cx.new(|_| *dragged))
+                                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                    this.home_tile_key(id, &event.keystroke, cx);
+                                })),
                         ),
                 )
         }));
@@ -788,6 +942,121 @@ fn home_shown(live: &Live) -> bool {
     }
 }
 
+impl Root {
+    pub(super) fn tab_home_tiles(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = key.modifiers;
+        if m.control
+            || m.alt
+            || m.platform
+            || m.function
+            || !matches!(&self.screen, Screen::Connected(live) if home_shown(live))
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.modal_open()
+            || self.sidebar.drawer
+            || self
+                .visible_fields(cx)
+                .iter()
+                .any(|&i| self.focus(i, cx).is_focused(window))
+            || self
+                .additional_fields()
+                .any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
+        {
+            return false;
+        }
+
+        let stops: Vec<_> = (self.home_tiles.ids != TILE_IDS)
+            .then_some(&self.home_tiles.reset)
+            .into_iter()
+            .chain(self.home_tiles.ids.iter().map(|id| &self.home_tiles.focus[id]))
+            .collect();
+        if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
+            let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
+            if let Some(focus) = next.and_then(|i| stops.get(i)) {
+                focus.focus(None, &self.home_scroll, window);
+                return true;
+            }
+            window.focus(&self.focus);
+        }
+
+        let edge = if m.shift { stops[stops.len() - 1] } else { stops[0] }.clone();
+        // Continue into the tiles when the existing notification tab order runs out.
+        self.notification_key(key, false, cx);
+        if self.notifications.focused.is_none() {
+            edge.focus(None, &self.home_scroll, window);
+        }
+        true
+    }
+
+    fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
+        if key.modifiers.modified()
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.modal_open()
+            || self.sidebar.drawer
+        {
+            return;
+        }
+        let index = self.home_tiles.ids.iter().position(|&tile| tile == id).unwrap();
+        let to = match key.key.as_str() {
+            "left" | "up" => index.checked_sub(1),
+            "right" | "down" => Some(index + 1),
+            "home" => Some(0),
+            "end" => Some(self.home_tiles.ids.len() - 1),
+            _ => return,
+        };
+        if let Some(to) = to
+            && self.move_home_tile(id, to, cx)
+        {
+            self.home_tiles.follow.set(Some(id));
+        }
+        cx.stop_propagation();
+    }
+
+    fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
+        let mut order = self.home_tiles.ids.clone();
+        let from = order.iter().position(|&tile| tile == id).unwrap();
+        if from == to || to >= order.len() {
+            return false;
+        }
+        let tile = order.remove(from);
+        order.insert(to, tile);
+        self.set_home_tile_order(order, cx)
+    }
+
+    fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.set_home_tile_order(TILE_IDS.to_vec(), cx) && self.home_tiles.reset.handle.is_focused(window) {
+            window.focus(&self.focus);
+        }
+    }
+
+    fn set_home_tile_order(&mut self, order: Vec<&'static str>, cx: &mut Context<Self>) -> bool {
+        if self.task.is_some() {
+            return false;
+        }
+        let save = || -> Result<(), String> {
+            let path = self.path.as_ref().map_err(Clone::clone)?;
+            let mut saved = config::load(path)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            saved.home_tile_order = if order == TILE_IDS {
+                Vec::new()
+            } else {
+                order.iter().map(|&id| id.to_owned()).collect()
+            };
+            config::save(path, &saved).map_err(|e| e.to_string())
+        };
+        let result = save();
+        cx.notify();
+        if let Err(e) = result {
+            self.message = Some(format!("ホームの並びを保存できませんでした。{e}").into());
+            return false;
+        }
+        self.home_tiles.ids = order;
+        true
+    }
+}
+
 /// The notifications' state and what the mouse and the keys do to them.
 impl Root {
     fn toggle_notifications(&mut self, cx: &mut Context<Self>) {
@@ -978,8 +1247,8 @@ fn render_notifications(
             .border_color(rgb(NEUTRAL_800))
             .bg(rgb(SURFACE))
             .shadow_md()
-            // The cards behind are not reached through the one in front.
-            .block_mouse_except_scroll()
+            // Let the enclosing tile receive the drop when a tile is dragged over the cards.
+            .when(!cx.has_active_drag(), |card| card.block_mouse_except_scroll())
             .cursor(if dragging {
                 CursorStyle::ClosedHand
             } else {
@@ -1559,6 +1828,32 @@ fn render_memory(live: &Live) -> AnyElement {
                 .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tile_order_tests {
+    use super::{TILE_IDS, arrange_tiles};
+
+    #[test]
+    fn uses_the_default_order_when_nothing_was_saved() {
+        assert_eq!(arrange_tiles(&TILE_IDS, &[]), TILE_IDS);
+    }
+
+    #[test]
+    fn keeps_the_saved_order_and_adds_new_tiles_after_their_default_predecessor() {
+        let defaults = ["new-first", "busy", "new-after-busy", "new-next", "sessions", "memory"];
+        let saved = ["memory", "sessions", "busy"].map(str::to_owned);
+        assert_eq!(
+            arrange_tiles(&defaults, &saved),
+            ["new-first", "memory", "sessions", "busy", "new-after-busy", "new-next"],
+        );
+    }
+
+    #[test]
+    fn drops_removed_unknown_and_duplicate_ids() {
+        let saved = ["sessions", "removed-tile", "sessions", "unknown", "busy"].map(str::to_owned);
+        assert_eq!(arrange_tiles(&["busy", "sessions"], &saved), ["sessions", "busy"]);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
