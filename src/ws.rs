@@ -17,7 +17,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
 use crate::config::Device;
-use crate::hub::{self, Error};
+use crate::hub::{self, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient};
 
 /// The close code gasho-hub cuts a connection with when the token is not one it knows.
@@ -66,6 +66,7 @@ pub enum Event {
     },
     /// gasho-hub does not know the token (close 4401, or 401 at the handshake). The thread has ended.
     Unauthorized,
+    ProtocolMismatch(ProtocolMismatch),
 }
 
 /// The thread that keeps the connection. Dropping it stops the thread without waiting for it; after [`Client::stop`]
@@ -86,6 +87,27 @@ impl Client {
         options: Options,
         emit: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, Error> {
+        Self::spawn(server, device, options, None, emit)
+    }
+
+    /// The hub may have changed versions between socket connections.
+    pub fn start_checked(
+        server: &str,
+        device: &Device,
+        options: Options,
+        agent: ureq::Agent,
+        emit: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
+        Self::spawn(server, device, options, Some((agent, server.to_owned())), emit)
+    }
+
+    fn spawn(
+        server: &str,
+        device: &Device,
+        options: Options,
+        health_check: Option<(ureq::Agent, String)>,
+        emit: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
         // The latest operations only: the instructions are counted from their times (`sentAt`). An older gasho-hub
         // ignores it and sends those of 48 hours.
         let url = format!("{}?operations=latest", hub::ws_url(server)?);
@@ -102,6 +124,7 @@ impl Client {
         let worker = Worker {
             request,
             options,
+            health_check,
             stop: stop.clone(),
             online: online.clone(),
             outbox: queued,
@@ -171,6 +194,7 @@ fn tls_config() -> rustls::ClientConfig {
 enum End {
     Stopped,
     Unauthorized,
+    ProtocolMismatch(ProtocolMismatch),
     /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
     /// that a gasho-hub that cuts every connection at once is not asked again each second.
     Lost(String, bool),
@@ -179,6 +203,7 @@ enum End {
 struct Worker {
     request: tungstenite::handshake::client::Request,
     options: Options,
+    health_check: Option<(ureq::Agent, String)>,
     stop: Arc<AtomicBool>,
     online: Arc<AtomicBool>,
     outbox: Receiver<String>,
@@ -215,6 +240,10 @@ impl Worker {
                     self.emit(Event::Unauthorized);
                     return;
                 }
+                End::ProtocolMismatch(mismatch) => {
+                    self.emit(Event::ProtocolMismatch(mismatch));
+                    return;
+                }
                 End::Lost(error, settled) => {
                     if settled {
                         backoff = self.options.min_backoff;
@@ -246,6 +275,16 @@ impl Worker {
 
     fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
         let lost = |e: String| End::Lost(e, false);
+        if let Some((agent, server)) = &self.health_check {
+            match hub::check_health(agent, server) {
+                Ok(()) => {}
+                Err(Error::Protocol(mismatch)) => return Err(End::ProtocolMismatch(mismatch)),
+                Err(error) => return Err(lost(error.to_string())),
+            }
+            if self.stopped() {
+                return Err(End::Stopped);
+            }
+        }
         let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;

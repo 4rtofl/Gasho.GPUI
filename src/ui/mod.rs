@@ -26,6 +26,9 @@ mod plugins;
 mod session_tabs;
 mod settings;
 mod sidebar;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/common/mod.rs"]
+mod test_hub;
 mod theme;
 
 use std::cell::Cell;
@@ -39,7 +42,7 @@ use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
-use gasho_gpui::hub::{self, Error};
+use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
 use gasho_gpui::model;
 use gasho_gpui::notify;
@@ -94,7 +97,8 @@ enum Screen {
     /// Checking the saved token at startup.
     Connecting,
     /// The saved token could not be checked for a reason other than 401: try again, perhaps at another URL.
-    Retry,
+    Retry(Option<ProtocolMismatch>),
+    UpdateGuide(ProtocolMismatch),
     Pair,
     Connected(Box<Live>),
 }
@@ -1475,9 +1479,10 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.screen = Screen::Pair;
             }
+            Err(Error::Protocol(mismatch)) => self.screen = Screen::Retry(Some(mismatch)),
             Err(e) => {
                 self.message = Some(e.to_string().into());
-                self.screen = Screen::Retry;
+                self.screen = Screen::Retry(None);
             }
         }
     }
@@ -1628,10 +1633,11 @@ impl Root {
             return;
         };
         let (tx, rx) = async_channel::unbounded();
-        let client = ws::Client::start(
+        let client = ws::Client::start_checked(
             &live.connected.server,
             &live.connected.device,
             ws::Options::default(),
+            self.agent.clone(),
             move |event| {
                 tx.send_blocking(event).ok();
             },
@@ -1889,6 +1895,11 @@ impl Root {
                 self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
             }
+            ws::Event::ProtocolMismatch(mismatch) => {
+                self.message = None;
+                self.palette = None;
+                self.screen = Screen::Retry(Some(mismatch));
+            }
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -1928,7 +1939,7 @@ impl Root {
             _ if self.palette.is_some() => &[PALETTE],
             Screen::Pair if self.show_server => &[CODE, NAME, URL],
             Screen::Pair => &[CODE, NAME],
-            Screen::Retry => &[URL],
+            Screen::Retry(_) => &[URL],
             Screen::Connected(live) => {
                 if let Some(dialog) = &live.dialog {
                     return dialog.visible_fields(live);
@@ -1966,7 +1977,7 @@ impl Root {
                     _ => &[],
                 }
             }
-            Screen::Connecting => &[],
+            Screen::Connecting | Screen::UpdateGuide(_) => &[],
         }
     }
 
@@ -2082,7 +2093,7 @@ impl Root {
     fn submit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Pair => self.pair(cx),
-            Screen::Retry => self.retry(cx),
+            Screen::Retry(_) => self.retry(cx),
             Screen::Connected(_) => match index {
                 PALETTE => {
                     if let Some(row) = self.palette {
@@ -2104,7 +2115,7 @@ impl Root {
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
-            Screen::Connecting => {}
+            Screen::Connecting | Screen::UpdateGuide(_) => {}
         }
     }
 
@@ -5716,6 +5727,70 @@ fn default_download_dir() -> PathBuf {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_mismatch_opens_the_update_guide_and_can_retry() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        use test_hub::{Reply, Server, health, not_found, temp_dir};
+
+        gpui::Application::headless().run(|cx| {
+            for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
+                let hub_protocol = Arc::new(AtomicU32::new(protocol));
+                let version = hub_protocol.clone();
+                let server = Server::start(move |request| match request.path.as_str() {
+                    "/api/health" => health(version.load(Ordering::SeqCst)),
+                    "/api/me" if request.header("cookie") == Some("gasho_device=dev.tok") => {
+                        Reply::json(200, r#"{"id":"dev","name":"test"}"#)
+                    }
+                    _ => not_found(),
+                });
+                let dir = temp_dir("protocol-guide");
+                let path = dir.join("gpui.json");
+                let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+                root.update(cx, |root, cx| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    config::save(
+                        &path,
+                        &config::Config {
+                            server: server.url.clone(),
+                            device: Some(live.connected.device.clone()),
+                            chat_text_size: None,
+                            notify: None,
+                            sidebar: config::Sidebar::default(),
+                        },
+                    )
+                    .unwrap();
+                    root.set_value(URL, &server.url, cx);
+                    root.connect_done(session::connect(&root.agent, &path), cx);
+                    assert!(matches!(root.screen, Screen::Retry(Some(actual)) if actual == mismatch));
+                    root.open_update_guide(cx);
+                    assert!(matches!(root.screen, Screen::UpdateGuide(actual) if actual == mismatch));
+                    root.close_update_guide(cx);
+                    assert!(matches!(root.screen, Screen::Retry(Some(actual)) if actual == mismatch));
+                    assert_eq!(server.routes(), ["GET /api/health"]);
+
+                    hub_protocol.store(1, Ordering::SeqCst);
+                    root.connect_done(session::reconnect(&root.agent, &path, &root.value(URL, cx)), cx);
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected the connected screen after retrying");
+                    };
+                    assert_eq!(live.connected.server, server.url);
+                    assert_eq!(live.connected.me.name, "test");
+                    let (socket, _) = live.ws.take().expect("a compatible Hub starts the session");
+                    socket.join();
+                    assert_eq!(
+                        &server.routes()[..3],
+                        ["GET /api/health", "GET /api/health", "GET /api/me"]
+                    );
+                });
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 
     /// A BMP of `width` × `height` grey pixels, for an image to show.
     pub(super) fn bmp(width: u32, height: u32) -> Vec<u8> {

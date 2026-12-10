@@ -1,12 +1,14 @@
 mod common;
 
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Reply, Server};
 use gasho_gpui::config::Device;
+use gasho_gpui::hub::{self, ProtocolMismatch};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
@@ -295,6 +297,42 @@ fn reconnects_after_another_close_and_takes_the_new_snapshot() {
     assert_eq!(machines.list.len(), 1);
     assert_eq!(machines.list[0].id, "m9");
     client.join();
+}
+
+#[test]
+fn checks_health_before_reopening_the_socket() {
+    for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
+        let version = AtomicU32::new(1);
+        let hub = Server::start(move |request| match request.path.as_str() {
+            "/api/health" => common::health(version.load(Ordering::SeqCst)),
+            "/ws/client?operations=latest" => {
+                version.store(protocol, Ordering::SeqCst);
+                let key = request.header("sec-websocket-key").unwrap();
+                Reply::json(101, "")
+                    .header("upgrade", "websocket")
+                    .header("connection", "upgrade")
+                    .header(
+                        "sec-websocket-accept",
+                        &tungstenite::handshake::derive_accept_key(key.as_bytes()),
+                    )
+            }
+            _ => common::not_found(),
+        });
+        let (tx, events) = mpsc::channel();
+        let client = Client::start_checked(&hub.url, &device(), options(), hub::agent(), move |event| {
+            tx.send(event).ok();
+        })
+        .unwrap();
+        until(&events, |event| (*event == Event::Connected).then_some(()));
+        until(&events, |event| {
+            (*event == Event::ProtocolMismatch(mismatch)).then_some(())
+        });
+        client.join();
+        assert_eq!(
+            hub.routes(),
+            ["GET /api/health", "GET /ws/client?operations=latest", "GET /api/health"]
+        );
+    }
 }
 
 #[test]
