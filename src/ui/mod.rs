@@ -45,6 +45,7 @@ use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
+use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
 use gasho_gpui::model;
 use gasho_gpui::notify;
@@ -58,7 +59,8 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
+    SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    Watching, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -503,6 +505,25 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         .iter()
         .filter(|f| f.kind == SentFileKind::Image)
         .map(|f| f.path.as_str())
+}
+
+/// The images the user sent from Gasho with a message, by their path on the working server: the files of its text
+/// [`detail::user_text`] shows that are images.
+fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
+    let texts = match entry.role {
+        TranscriptRole::Assistant => &[][..],
+        _ => &entry.blocks[..],
+    };
+    texts
+        .iter()
+        .filter_map(|block| match block {
+            TranscriptBlock::Text { text } => Some(text.lines()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(attachment::sent_attachment)
+        .filter(|file| is_attached_image(file.name))
+        .map(|file| file.path)
 }
 
 fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
@@ -2375,14 +2396,23 @@ impl Root {
         cx.notify();
     }
 
-    /// Reads the images of the open transcript not asked for yet, each once.
+    /// Reads the images of the open transcript not asked for yet, each once: those Claude sent, and those the user sent
+    /// while they are small pictures and the working server is connected.
     fn fetch_media(&mut self, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let files = detail::Files::of(live);
+        let Some(detail) = &live.detail else {
             return;
         };
         let mut wanted = Vec::new();
-        for block in detail.transcript.entries.iter().flat_map(|e| &e.blocks) {
-            for path in shown_images(block) {
+        for entry in &detail.transcript.entries {
+            let attached = (files.thumbnails && files.online)
+                .then(|| attached_images(entry))
+                .into_iter()
+                .flatten();
+            for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
                 if !detail.media.contains_key(path) && !wanted.iter().any(|w| w == path) {
                     wanted.push(path.to_owned());
                 }

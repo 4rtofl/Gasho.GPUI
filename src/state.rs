@@ -456,12 +456,20 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// GPUI already follows the daemon's account-picking capabilities for these features, and shows the conversation a
-/// turn at a time with [`SESSION_PAGING`].
-pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers", SESSION_PAGING];
+/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn at
+/// a time with [`SESSION_PAGING`], and the images the user sent as small pictures with [`ATTACHMENT_THUMBNAILS`].
+pub const BETA_FEATURES: &[&str] = &[
+    "session-accounts",
+    "codex-account-servers",
+    SESSION_PAGING,
+    ATTACHMENT_THUMBNAILS,
+];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
 pub const SESSION_PAGING: &str = "session-paging";
+
+/// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
+pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {

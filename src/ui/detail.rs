@@ -5,7 +5,9 @@ use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
-use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
+use gasho_gpui::state::{
+    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole,
+};
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gasho_gpui::working::Working;
@@ -18,6 +20,7 @@ use gpui::{
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::icons::icon;
 use super::input::TextInput;
@@ -29,6 +32,23 @@ use super::{
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
+
+/// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
+/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails).
+#[derive(Clone, Copy)]
+pub(super) struct Files {
+    pub(super) online: bool,
+    pub(super) thumbnails: bool,
+}
+
+impl Files {
+    pub(super) fn of(live: &Live) -> Self {
+        Self {
+            online: live.open_session().is_some_and(|(m, _)| m.connected),
+            thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+        }
+    }
+}
 
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
@@ -107,7 +127,7 @@ pub(super) fn render_conversation(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let files = Files::of(live);
     let scale = chat_scale(view.chat_text_size);
     let pages = view.page_query.clone().zip(live.shown_turns());
     div()
@@ -123,7 +143,7 @@ pub(super) fn render_conversation(
                 detail,
                 view.pending,
                 view.working.as_ref(),
-                online,
+                files,
                 scale,
                 view.popover,
                 cx,
@@ -202,7 +222,7 @@ fn render_transcript(
     detail: &Detail,
     pending: &[Pending],
     working: Option<&Working>,
-    online: bool,
+    files: Files,
     scale: f32,
     popover: Option<Popover>,
     cx: &Context<Root>,
@@ -317,7 +337,7 @@ fn render_transcript(
                         transcript.start,
                         now,
                         detail,
-                        online,
+                        files,
                         scale,
                         cx,
                     )),
@@ -721,20 +741,22 @@ pub(super) fn render_item(
     start: u64,
     now: f64,
     detail: &Detail,
-    online: bool,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
     match item {
-        Item::Message { entry, blocks } => render_message(&entries[*entry], blocks, number, now, detail, scale, cx),
+        Item::Message { entry, blocks } => {
+            render_message(&entries[*entry], blocks, number, now, detail, files, scale, cx)
+        }
         Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
         Item::ToolRun { calls, error_count, .. } => {
             tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
         }
         Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
             TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, online, scale, cx).into_any_element()
+                render_sent(&fold_key(number, at.block), sent, detail, files.online, scale, cx).into_any_element()
             }
             _ => div().into_any_element(),
         },
@@ -786,12 +808,14 @@ pub(super) fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
     entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_message(
     entry: &TranscriptEntry,
     blocks: &[usize],
     number: u64,
     now: f64,
     detail: &Detail,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -805,7 +829,7 @@ fn render_message(
                 match block {
                     // The files sent from Gasho are in the user's text, which no one else's has.
                     TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
-                        Some(user_text(&format!("{key}-{b}"), text, detail, scale, cx))
+                        Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
                     }
                     TranscriptBlock::Text { text } => Some(
                         markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
@@ -893,8 +917,15 @@ fn render_message(
 }
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
-/// `UserText`.
-pub(super) fn user_text(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it.
+pub(super) fn user_text(
+    key: &str,
+    text: &str,
+    detail: &Detail,
+    files: Files,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -906,16 +937,81 @@ pub(super) fn user_text(key: &str, text: &str, detail: &Detail, scale: f32, cx: 
                 MessagePart::Text(typed) => {
                     markdown_body(&key, markdown::parse(&typed), detail, scale, cx).into_any_element()
                 }
-                MessagePart::Files(files) => div()
+                MessagePart::Files(sent) => div()
                     .flex()
                     .flex_wrap()
+                    .items_start()
                     .gap(px(6.))
-                    .children(files.into_iter().enumerate().map(|(j, file)| {
-                        attachment_chip(&format!("attachment-{key}-{j}"), file.path, file.name, scale, cx)
+                    .children(sent.into_iter().enumerate().map(|(j, file)| {
+                        let id = format!("attachment-{key}-{j}");
+                        match attachment_shown(file.name, detail.media.get(file.path), files) {
+                            AttachmentShown::Chip => {
+                                attachment_chip(&id, file.path, file.name, scale, cx).into_any_element()
+                            }
+                            shown => attachment_thumbnail(&id, file.path, file.name, shown, scale, cx),
+                        }
                     }))
                     .into_any_element(),
             }
         }))
+        .into_any_element()
+}
+
+/// How a file the user sent is shown in its message.
+enum AttachmentShown {
+    /// By its name, as without the Beta feature attachment-thumbnails.
+    Chip,
+    /// An empty box of the picture's size, while the image is read: the conversation does not move when it comes.
+    Reading,
+    Picture(Arc<gpui::RenderImage>),
+}
+
+/// An image as a small picture while the Beta feature attachment-thumbnails is on: read or being read, or about to be
+/// while the working server is connected. Its chip again when it could not be read or shown, as gasho-web's
+/// `AttachmentChip` falls back to it.
+fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
+    if !files.thumbnails || !is_attached_image(name) {
+        return AttachmentShown::Chip;
+    }
+    match entry {
+        Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
+        Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
+        None if files.online => AttachmentShown::Reading,
+        None | Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+    }
+}
+
+/// An image the user sent as a small picture (gasho-web's `h-24 w-32`), cut to its box. It opens over the whole window,
+/// to be zoomed, as its chip does.
+fn attachment_thumbnail(
+    id: &str,
+    path: &str,
+    name: &str,
+    shown: AttachmentShown,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .flex_none()
+        .w(chat_px(128., scale))
+        .h(chat_px(96., scale))
+        .overflow_hidden()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(rgba(0xffffff18))
+        .bg(rgba(0xffffff0f))
+        .cursor_pointer()
+        .hover(|b| b.border_color(rgba(0xffffff33)))
+        .when_some(
+            match shown {
+                AttachmentShown::Picture(image) => Some(image),
+                _ => None,
+            },
+            |b, image| b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.open_attached_image(path.clone(), name.clone(), cx)))
         .into_any_element()
 }
 
@@ -2245,5 +2341,132 @@ mod tests {
         assert_eq!(reading_prompt(&sent, px(450.), false, edges), None);
         assert_eq!(reading_prompt(&sent, px(450.), true, edges), Some(1));
         assert_eq!(reading_prompt(&sent, px(561.), false, edges), Some(1));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod attachment_tests {
+    use gpui::{Image, ImageFormat};
+
+    use super::super::{
+        Screen,
+        tests::{bmp, root_for_test},
+    };
+    use super::*;
+
+    const IMAGE: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+    const NOTES: &str = "/home/me/gasho/attachments/s1/20261210T123456-2-notes.txt";
+
+    fn shown(files: Files, entry: Option<&MediaEntry>) -> &'static str {
+        match attachment_shown("shot.png", entry, files) {
+            AttachmentShown::Chip => "chip",
+            AttachmentShown::Reading => "reading",
+            AttachmentShown::Picture(_) => "picture",
+        }
+    }
+
+    #[test]
+    fn an_image_is_a_picture_only_with_the_beta_feature_and_its_chip_when_it_cannot_be_read() {
+        gpui::Application::headless().run(|cx| {
+            let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
+                .to_image_data(cx.svg_renderer())
+                .unwrap();
+            let loaded = MediaEntry::Loaded(image);
+            let on = Files {
+                online: true,
+                thumbnails: true,
+            };
+            let off = Files {
+                thumbnails: false,
+                ..on
+            };
+            let away = Files { online: false, ..on };
+
+            // Without the Beta feature, its chip, as before, even once it was read for the viewer.
+            assert_eq!(shown(off, Some(&loaded)), "chip");
+            assert_eq!(shown(off, None), "chip");
+            // With it, a picture once read, and its box while it is read.
+            assert_eq!(shown(on, Some(&loaded)), "picture");
+            assert_eq!(shown(on, Some(&MediaEntry::Loading(1))), "reading");
+            assert_eq!(shown(on, None), "reading");
+            // What was read stays while the working server is away; what was not is its chip.
+            assert_eq!(shown(away, Some(&loaded)), "picture");
+            assert_eq!(shown(away, None), "chip");
+            // Not read, or not in a form shown: its chip.
+            let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
+            assert_eq!(shown(on, Some(&failed)), "chip");
+            assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
+            // A file that is not an image is its chip whatever is known of its path.
+            assert!(matches!(
+                attachment_shown("notes.txt", Some(&loaded), on),
+                AttachmentShown::Chip
+            ));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_images_sent_are_read_only_with_the_beta_feature_while_the_server_is_connected() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let set = |root: &mut Root, connected: bool, channel: &str, on: bool| {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    live.machines.list = vec![
+                        serde_json::from_value(serde_json::json!({
+                            "id": "m1", "name": "box", "connected": connected,
+                            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                        }))
+                        .unwrap(),
+                    ];
+                    live.machines.beta = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "channel": channel,
+                            "features": [{
+                                "id": ATTACHMENT_THUMBNAILS, "name": "添付の縮小表示", "description": "",
+                                "epic": "4rtofl/Gasho.Epic#328", "status": "trial", "default": true,
+                                "on": on, "chosen": false, "enabled": on
+                            }]
+                        }))
+                        .unwrap(),
+                    );
+                    let detail = live.detail.as_mut().unwrap();
+                    detail.media.clear();
+                    detail.transcript.entries = serde_json::from_value(serde_json::json!([
+                        {"uuid": "u1", "role": "user", "blocks": [
+                            {"type": "text", "text": format!("見て\n@{IMAGE}\n@{NOTES}")}
+                        ]},
+                        {"uuid": "a1", "role": "assistant", "blocks": [
+                            {"type": "text", "text": "@/home/me/gasho/attachments/s1/20261210T123456-3-other.png"}
+                        ]}
+                    ]))
+                    .unwrap();
+                };
+                let asked = |root: &Root| {
+                    let mut asked: Vec<_> = root.detail_ref().unwrap().media.keys().cloned().collect();
+                    asked.sort();
+                    asked
+                };
+
+                set(root, true, "beta", true);
+                root.fetch_media(cx);
+                assert_eq!(asked(root), [IMAGE]);
+
+                set(root, true, "beta", false);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "off, the chips stay and nothing is read");
+
+                set(root, true, "stable", true);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "the Stable channel has no Beta feature");
+
+                set(root, false, "beta", true);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "nothing is asked of a server away");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 }
