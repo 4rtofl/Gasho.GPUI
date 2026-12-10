@@ -78,22 +78,38 @@ pub enum Error {
     /// gasho-hub answered 401: the token was revoked, or belongs to another hub. Pairing again is the way back.
     Unauthorized,
     /// gasho-hub answered, with a `protocol` this app cannot use.
-    Protocol(u32),
+    Protocol(ProtocolMismatch),
     Other(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolMismatch {
+    HubTooOld(u32),
+    HubTooNew(u32),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Unauthorized => f.write_str("保存済みの認証が無効です。再ペアリングしてください"),
-            Error::Protocol(p) => write!(
-                f,
-                "gasho-hub の protocol {p} にはこのアプリは対応していません（対応: {}〜{}）。アプリか gasho-hub を更新してください",
-                PROTOCOLS.start(),
-                PROTOCOLS.end()
-            ),
+            Error::Protocol(mismatch) => mismatch.fmt(f),
             Error::Other(message) => f.write_str(message),
         }
+    }
+}
+
+impl fmt::Display for ProtocolMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (protocol, reason) = match self {
+            Self::HubTooOld(protocol) => (protocol, "接続先の gasho-hub が古すぎます。"),
+            Self::HubTooNew(protocol) => (protocol, "この GPUI アプリが古すぎます。"),
+        };
+        write!(
+            f,
+            "{reason} 接続先の protocol は {protocol}、このアプリの対応範囲は {}〜{} です。",
+            PROTOCOLS.start(),
+            PROTOCOLS.end()
+        )
     }
 }
 
@@ -151,42 +167,40 @@ pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let url = normalize_url(url)?;
     let first = match check_health(agent, &url) {
         Ok(()) => return Ok(url),
-        Err(Check::Protocol(p)) => return Err(Error::Protocol(p)),
-        Err(Check::NotHub(why)) => why,
+        Err(error @ Error::Protocol(_)) => return Err(error),
+        Err(why) => why,
     };
     let hub =
         well_known(agent, &url).map_err(|e| other(format!("{url} は gasho-hub として答えません（{first}）。{e}")))?;
     match check_health(agent, &hub) {
         Ok(()) => Ok(hub),
-        Err(Check::Protocol(p)) => Err(Error::Protocol(p)),
-        Err(Check::NotHub(why)) => Err(other(format!(
+        Err(error @ Error::Protocol(_)) => Err(error),
+        Err(why) => Err(other(format!(
             "{url} が案内した {hub} は gasho-hub として答えません（{why}）"
         ))),
     }
 }
 
-enum Check {
-    Protocol(u32),
-    NotHub(String),
-}
-
-fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Check> {
+pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> {
     let mut response = agent
         .get(format!("{url}/api/health"))
         .call()
-        .map_err(|e| Check::NotHub(format!("つながりません: {e}")))?;
+        .map_err(|e| other(format!("つながりません: {e}")))?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(Check::NotHub(format!("/api/health が {status} を返しました")));
+        return Err(other(format!("/api/health が {status} を返しました")));
     }
-    let body = read_body(&mut response).map_err(Check::NotHub)?;
-    let health: Health = serde_json::from_str(&body)
-        .map_err(|_| Check::NotHub("/api/health の答えが gasho-hub の形ではありません".into()))?;
+    let body = read_body(&mut response).map_err(Error::Other)?;
+    let health: Health =
+        serde_json::from_str(&body).map_err(|_| other("/api/health の答えが gasho-hub の形ではありません"))?;
     if !health.ok {
-        return Err(Check::NotHub("/api/health が ok: false を返しました".into()));
+        return Err(other("/api/health が ok: false を返しました"));
     }
-    if !PROTOCOLS.contains(&health.protocol) {
-        return Err(Check::Protocol(health.protocol));
+    if health.protocol < *PROTOCOLS.start() {
+        return Err(Error::Protocol(ProtocolMismatch::HubTooOld(health.protocol)));
+    }
+    if health.protocol > *PROTOCOLS.end() {
+        return Err(Error::Protocol(ProtocolMismatch::HubTooNew(health.protocol)));
     }
     Ok(())
 }

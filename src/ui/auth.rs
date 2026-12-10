@@ -2,6 +2,7 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
+use gasho_gpui::hub::ProtocolMismatch;
 use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px, rgb, rgba};
 
 use super::icons::icon;
@@ -11,6 +12,22 @@ use super::theme::{
     quiet_button,
 };
 use super::{CODE, NAME, Root, Screen, URL};
+
+impl Root {
+    pub(super) fn open_update_guide(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Retry(Some(mismatch)) = self.screen {
+            self.screen = Screen::UpdateGuide(mismatch);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_update_guide(&mut self, cx: &mut Context<Self>) {
+        if let Screen::UpdateGuide(mismatch) = self.screen {
+            self.screen = Screen::Retry(Some(mismatch));
+            cx.notify();
+        }
+    }
+}
 
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
     let card = div()
@@ -37,13 +54,22 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 .child(icon("refresh-cw", 16., rgb(MUTED_FG)))
                 .child("gasho-hub に接続しています…"),
         ),
-        Screen::Retry => card
-            .child(heading(
-                "refresh-cw",
-                "gasho-hub に接続できません",
-                "サーバーの URL を確かめて、もう一度接続してください。",
-            ))
+        Screen::Retry(mismatch) => card
+            .child(match mismatch {
+                Some(mismatch) => heading("refresh-cw", "protocol が合いません", mismatch.to_string()),
+                None => heading(
+                    "refresh-cw",
+                    "gasho-hub に接続できません",
+                    "サーバーの URL を確かめて、もう一度接続してください。",
+                ),
+            })
             .children(error)
+            .when(mismatch.is_some(), |card| {
+                card.child(
+                    button("show-update-guide", "更新の案内を開く", idle)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_update_guide(cx))),
+                )
+            })
             .child(field("サーバー URL", &root.inputs[URL]))
             .child(
                 div()
@@ -60,6 +86,31 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             .on_click(cx.listener(|this, _, _, cx| this.back_to_pair(cx))),
                     ),
             ),
+        Screen::UpdateGuide(mismatch) => {
+            let (text, label, url) = match mismatch {
+                ProtocolMismatch::HubTooOld(_) => (
+                    "接続先の管理者に、このアプリの対応範囲に入る gasho-hub への更新を依頼してください。",
+                    "gasho-hub の更新手順を開く",
+                    "https://github.com/4rtofl/Gasho.Hub/blob/main/docs/install.md#更新",
+                ),
+                ProtocolMismatch::HubTooNew(_) => (
+                    "接続先の protocol に対応する GPUI アプリに更新し、もう一度接続してください。",
+                    "GPUI アプリのリリースを開く",
+                    "https://github.com/4rtofl/Gasho.GPUI/releases/latest",
+                ),
+            };
+            card.child(heading("circle-arrow-up", "更新の案内", mismatch.to_string()))
+                .child(div().text_sm().child(text))
+                .child(button("open-update-instructions", label, true).on_click(move |_, _, cx| cx.open_url(url)))
+                .child(
+                    quiet_button("back-to-retry", "再接続画面に戻る", true).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_update_guide(cx);
+                            window.focus(&this.focus(URL, cx));
+                        },
+                    )),
+                )
+        }
         Screen::Pair => {
             let filled = [CODE, NAME]
                 .iter()
@@ -162,7 +213,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
         .into_any_element()
 }
 
-fn heading(name: &'static str, title: &'static str, text: &'static str) -> impl IntoElement {
+fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -177,7 +228,7 @@ fn heading(name: &'static str, title: &'static str, text: &'static str) -> impl 
                 .child(icon(name, 20., rgb(FOREGROUND)))
                 .child(title),
         )
-        .child(div().text_sm().text_color(rgb(MUTED_FG)).child(text))
+        .child(div().text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
 }
 
 fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
