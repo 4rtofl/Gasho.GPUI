@@ -1,5 +1,5 @@
 //! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token, and how the
-//! sidebar was left.
+//! sidebar and home were left.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -34,6 +34,8 @@ pub struct Config {
     /// Kept through a logout, as the URL and the text size are: they are this machine's, not the device's.
     #[serde(default, skip_serializing_if = "Sidebar::is_default")]
     pub sidebar: Sidebar,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub home_tile_order: Vec<String>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

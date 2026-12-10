@@ -449,18 +449,19 @@ impl PermissionForm {
 }
 
 struct QuestionControls {
-    options: Vec<Vec<QuestionFocus>>,
-    text: Vec<QuestionFocus>,
-    answer: QuestionFocus,
+    options: Vec<Vec<ScrollFocus>>,
+    text: Vec<ScrollFocus>,
+    answer: ScrollFocus,
     scroll: ScrollHandle,
 }
 
-struct QuestionFocus {
+#[derive(Clone)]
+struct ScrollFocus {
     handle: FocusHandle,
     layout: ScrollHandle,
 }
 
-impl QuestionFocus {
+impl ScrollFocus {
     fn new(handle: FocusHandle) -> Self {
         Self {
             handle,
@@ -1317,6 +1318,7 @@ pub struct Root {
     panel_drag: Option<(f32, f32)>,
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
+    home_tiles: home::TileOrder,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
@@ -1338,6 +1340,7 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -1415,6 +1418,7 @@ impl Root {
             panel_drag: None,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
+            home_tiles,
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -2010,7 +2014,7 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
-    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = (&QuestionFocus, Option<&ScrollHandle>)> {
+    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = (&ScrollFocus, Option<&ScrollHandle>)> {
         let session = match &self.screen {
             Screen::Connected(live)
                 if self.palette.is_none() && !self.modal_open() && matches!(live.route, Route::Session { .. }) =>
@@ -4179,6 +4183,7 @@ impl Root {
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
                 self.cancel_heading_rename(cx)
             }
+            "tab" if self.tab_home_tiles(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"
                 if {
                     let typing = self
@@ -4966,18 +4971,13 @@ impl Root {
                     let question = QuestionControls {
                         options: questions
                             .iter()
-                            .map(|q| {
-                                q.options
-                                    .iter()
-                                    .map(|_| QuestionFocus::new(cx.focus_handle()))
-                                    .collect()
-                            })
+                            .map(|q| q.options.iter().map(|_| ScrollFocus::new(cx.focus_handle())).collect())
                             .collect(),
                         text: fields
                             .iter()
-                            .map(|field| QuestionFocus::new(field.read(cx).focus_handle(cx)))
+                            .map(|field| ScrollFocus::new(field.read(cx).focus_handle(cx)))
                             .collect(),
-                        answer: QuestionFocus::new(cx.focus_handle()),
+                        answer: ScrollFocus::new(cx.focus_handle()),
                         scroll: ScrollHandle::new(),
                     };
                     PermissionForm {
@@ -5790,6 +5790,7 @@ mod tests {
                             chat_text_size: None,
                             notify: None,
                             sidebar: config::Sidebar::default(),
+                            home_tile_order: Vec::new(),
                         },
                     )
                     .unwrap();
@@ -5950,6 +5951,7 @@ mod tests {
             panel_drag: None,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
+            home_tiles: home::TileOrder::new(&[], cx),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
