@@ -10,6 +10,7 @@ pub mod file_text;
 pub mod folders;
 pub mod graph_layout;
 pub mod hub;
+pub mod image_view;
 pub mod launch;
 pub mod markdown;
 pub mod model;
