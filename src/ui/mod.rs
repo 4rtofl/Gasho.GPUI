@@ -1341,6 +1341,12 @@ pub struct Root {
     palette_scroll: ScrollHandle,
     /// ↑↓ moved the palette's row: the list scrolls it into view.
     palette_follow: bool,
+    /// What had the focus when the palette opened: it goes back there as the palette closes.
+    palette_opener: Option<FocusHandle>,
+    /// What had the focus when the registering or the clone dialog opened: it goes back there as the dialog closes.
+    dialog_opener: Option<FocusHandle>,
+    /// The focus of the controls of the registering and the clone dialog.
+    dialog_focus: dialogs::DialogFocus,
     /// Whether the pairing form shows the server's URL to change it.
     show_server: bool,
     /// The session each worktree had open last, by its key.
@@ -1465,6 +1471,9 @@ impl Root {
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
+            palette_opener: None,
+            dialog_opener: None,
+            dialog_focus: dialogs::DialogFocus::default(),
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
@@ -1536,6 +1545,15 @@ impl Root {
 
     fn focus(&self, index: usize, cx: &App) -> FocusHandle {
         self.inputs[index].read(cx).focus_handle(cx)
+    }
+
+    /// Gives the focus back to `opener` if the frame drawn last still showed it. Otherwise it goes where a screen change
+    /// leaves it (the first field shown, or the window's keys, see `render`), as gasho-web leaves it to Radix once
+    /// what had it has left the page.
+    fn focus_back(&self, opener: &FocusHandle, window: &mut Window) {
+        if self.focus.contains(opener, window) {
+            window.focus(opener);
+        }
     }
 
     /// Runs `work` off the window's thread, then `done` with its result.
@@ -2206,7 +2224,7 @@ impl Root {
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
-                if self.tab_questions(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
                 }
                 let next = if *back {
@@ -3406,6 +3424,10 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
         let working = self.sync_working(cx);
+        self.sync_dialog_focus(cx);
+        if let Some(opener) = self.closed_opener() {
+            self.focus_back(&opener, window);
+        }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
         self.accounts.prepare_inputs(cx);
@@ -3423,6 +3445,7 @@ impl Render for Root {
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
             && !self.terminal_focused(window)
+            && !self.dialog_control_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -3602,7 +3625,7 @@ impl Render for Root {
                 (None, None) => None,
             });
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
-            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
+            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, &self.dialog_focus, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
             (None, None) => None,
         };
@@ -4294,7 +4317,9 @@ impl Root {
         // the focus the message box had.
         let in_prompt = self.focus(INPUT, cx).is_focused(window) && !self.panel_alone();
         match keystroke.key.as_str() {
-            "tab" if !self.panel_alone() && self.tab_questions(m.shift, window, cx) => {}
+            "tab"
+                if self.tab_dialog(m.shift, window, cx)
+                    || (!self.panel_alone() && self.tab_questions(m.shift, window, cx)) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "escape" if self.modal_open() => self.close_modal(cx),
@@ -4402,6 +4427,7 @@ impl Root {
         self.menu = None;
         self.popover = None;
         self.sidebar.filter_open = false;
+        self.palette_opener = window.focused(cx);
         self.palette = Some(0);
         self.palette_scroll = ScrollHandle::new();
         self.set_value(PALETTE, "", cx);
@@ -4469,6 +4495,10 @@ impl Root {
             return;
         }
         self.palette = None;
+        // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
+        if let Some(opener) = self.palette_opener.take() {
+            self.focus_back(&opener, window);
+        }
         match command {
             Command::Sidebar => self.toggle_sidebar(cx),
             Command::Next => self.move_worktree(1, cx),
@@ -6064,6 +6094,9 @@ mod tests {
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
+            palette_opener: None,
+            dialog_opener: None,
+            dialog_focus: dialogs::DialogFocus::default(),
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,

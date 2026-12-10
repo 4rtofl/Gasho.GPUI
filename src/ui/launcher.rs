@@ -63,7 +63,7 @@ pub(super) fn visible_fields(
 }
 
 pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
-    modal("launcher", 576., content(live, launcher, inputs, cx), cx)
+    modal("launcher", 576., content(live, launcher, inputs, cx), None, cx)
 }
 
 pub(super) fn render_home(
