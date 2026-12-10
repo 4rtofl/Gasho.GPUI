@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::model;
-use crate::state::{InputFile, MachineInfo, SessionInfo};
+use crate::state::{InputFile, MachineInfo, SessionInfo, SessionProfile};
 use crate::transcript_group::is_shell_input;
 
 /// Maximum number of files that can be attached to a single message (`maxFiles` on gasho-web).
@@ -373,7 +373,9 @@ pub fn read_local_batch(
 
 /// Whether `session` on `machine` accepts file attachments (`files` feature + agent support).
 pub fn allows_attachments(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    machine.can_do(session.agent(), "files") && model::supports(&machine.features, "files")
+    session.profile != Some(SessionProfile::Chat)
+        && machine.can_do(session.agent(), "files")
+        && model::supports(&machine.features, "files")
 }
 
 /// Parses image pixel dimensions `(width, height)` from a PNG, JPEG, WebP, or BMP header without decoding pixel data.

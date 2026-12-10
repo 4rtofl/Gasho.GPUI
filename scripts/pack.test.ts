@@ -21,6 +21,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
+  fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
   writeVersion("1.8.0", root);
   for (const platform of platforms) {
     const native = path.join(root, "native", platform);
@@ -169,9 +170,9 @@ test("with GASHO_NATIVE_REQUIRED=1, pack fails when one machine has no program",
   assert.deepEqual(Object.keys(pack(root).platforms), ["darwin-arm64", "linux-x64"]);
 });
 
-test("pack refuses a program built from another source", () => {
+test("pack refuses a program built before a built-in plugin changed", () => {
   const root = source();
-  fs.appendFileSync(path.join(root, "src/main.rs"), "// changed\n");
+  fs.appendFileSync(path.join(root, "plugins/just-chat/src/lib.rs"), "// changed\n");
   assert.throws(() => pack(root), /built from another source/);
 });
 

@@ -57,8 +57,6 @@ pub fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
-    let online = open.is_some_and(|(m, _)| m.connected);
-    let scale = chat_scale(view.chat_text_size);
     div()
         .flex_1()
         .min_w_0()
@@ -81,18 +79,34 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
         })
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(render_transcript(detail, view.pending, online, scale, view.popover, cx))
-                .child(composer::render(live, detail, inputs[INPUT].clone(), &view, cx)),
-        )
+        .child(render_conversation(live, detail, inputs[INPUT].clone(), &view, cx))
         .when_some(open, |b, (machine, session)| {
             b.child(footer::render(live, machine, session, view.popover, cx))
         })
+}
+
+pub(super) fn render_conversation(
+    live: &Live,
+    detail: &Detail,
+    input: Entity<TextInput>,
+    view: &View<'_>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let online = live.open_session().is_some_and(|(m, _)| m.connected);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(render_transcript(
+            detail,
+            view.pending,
+            online,
+            chat_scale(view.chat_text_size),
+            view.popover,
+            cx,
+        ))
+        .child(composer::render(live, detail, input, view, cx))
 }
 
 fn chat_scale(chat_text_size: u16) -> f32 {
