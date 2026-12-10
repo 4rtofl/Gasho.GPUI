@@ -148,6 +148,11 @@ pub struct SidebarState {
     heading_order: BTreeMap<String, Vec<String>>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
+    /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
+    /// opened over it from the top bar.
+    narrow: bool,
+    /// Opened over the page while the window is narrow, as gasho-web's drawer.
+    drawer: bool,
     /// The worktrees' rows selected together (pressed with Shift), by key: a menu of one of them is theirs.
     selection: HashSet<String>,
     /// The row a range of them starts from: the one opened last from the sidebar.
@@ -179,8 +184,19 @@ impl SidebarState {
             folded_groups: kept.folded_groups.clone(),
             heading_order: kept.heading_order.clone(),
             placing: Vec::new(),
+            narrow: false,
+            drawer: false,
             selection: HashSet::new(),
             range_start: None,
+        }
+    }
+
+    /// Follows the window's width: widened past [`sidebar::NARROW`], the sidebar is beside the page again, and the
+    /// drawer is closed.
+    fn fit(&mut self, window_width: f32) {
+        self.narrow = sidebar::is_narrow(window_width);
+        if !self.narrow {
+            self.drawer = false;
         }
     }
 }
@@ -1196,6 +1212,8 @@ const HEADING_TITLE: usize = 14;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
 const NAMES_SEARCH: usize = 15;
 const NAMES_REPLACE: usize = 16;
+/// A registered device's new name, in its dialog on the devices' screen.
+const DEVICE_NAME: usize = 17;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1212,8 +1230,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`] and [`NAMES_REPLACE`].
-    inputs: [Entity<TextInput>; 17],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`] and [`DEVICE_NAME`].
+    inputs: [Entity<TextInput>; 18],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1272,6 +1290,7 @@ pub struct Root {
     panel: SidePanel,
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
+    notifications: home::Notifications,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
@@ -1315,6 +1334,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -1366,6 +1386,7 @@ impl Root {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -2031,6 +2052,7 @@ impl Root {
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
@@ -2065,6 +2087,7 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                DEVICE_NAME => self.save_device_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
@@ -3190,6 +3213,8 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
+        let window_width = f32::from(window.viewport_size().width);
+        self.sidebar.fit(window_width);
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -3241,6 +3266,7 @@ impl Render for Root {
                 this.resize_panel(event, window, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
+                this.drag_notification(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -3249,6 +3275,7 @@ impl Render for Root {
                     this.panel_drag = None;
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
+                    this.release_notification(cx);
                 }),
             )
             .relative()
@@ -3312,7 +3339,9 @@ impl Render for Root {
                 cx,
             )
             .into_any_element(),
-            (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
+            (Route::Home | Route::Session { .. }, _) => {
+                home::render_home(live, &self.notifications, main_width, cx).into_any_element()
+            }
         };
         let dock = self.docked_panel(main_width, cx);
         let main = div()
@@ -3323,6 +3352,7 @@ impl Render for Root {
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
             .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
+            .when(self.sidebar.narrow, |b| b.child(sidebar::render_top_bar(cx)))
             .child(
                 div()
                     .relative()
@@ -3376,9 +3406,19 @@ impl Render for Root {
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
-        page.child(sidebar::render(live, &self.sidebar, list, self.accounts.open, cx))
-            .child(main)
-            .children(viewer)
+        let page = if !self.sidebar.narrow {
+            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
+                .child(main)
+        } else if self.sidebar.drawer {
+            let width = sidebar::drawer_width(window_width);
+            page.child(main).child(sidebar::render_drawer(
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
+                cx,
+            ))
+        } else {
+            page.child(main)
+        };
+        page.children(viewer)
             .when(self.accounts.open, |b| {
                 b.child(accounts::render(self, live, window, cx))
             })
@@ -3430,14 +3470,19 @@ impl Root {
         }
     }
 
-    /// Marks notifications read, on every client: gasho-hub tells them all.
-    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &self.screen
-            && let Err(e) = live.send(&ClientToHub::NotificationRead { ids })
-        {
-            self.message = Some(format!("既読にできませんでした: {e}").into());
-        }
+    /// Marks notifications read, on every client: gasho-hub tells them all. Whether it was sent.
+    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) -> bool {
         cx.notify();
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        match live.send(&ClientToHub::NotificationRead { ids }) {
+            Ok(()) => true,
+            Err(e) => {
+                self.message = Some(format!("既読にできませんでした: {e}").into());
+                false
+            }
+        }
     }
 
     /// Opens the session a notification is of, which is then read.
@@ -3830,11 +3875,43 @@ impl Root {
         cx.notify();
     }
 
+    /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.collapsed = !self.sidebar.collapsed;
         self.sidebar.filter_open = false;
-        self.keep_sidebar();
+        if self.sidebar.narrow {
+            self.sidebar.drawer = !self.sidebar.drawer;
+        } else {
+            self.sidebar.collapsed = !self.sidebar.collapsed;
+            self.keep_sidebar();
+        }
         cx.notify();
+    }
+
+    fn open_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.narrow && !self.sidebar.drawer {
+            self.sidebar.drawer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.drawer {
+            self.sidebar.drawer = false;
+            self.sidebar.filter_open = false;
+            cx.notify();
+        }
+    }
+
+    /// A page of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_page(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.go(route, cx);
+    }
+
+    /// A worktree of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.open_worktree(key, cx);
     }
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
@@ -3922,12 +3999,15 @@ impl Root {
     }
 
     fn main_width(&self, window: &Window) -> f32 {
-        let sidebar_width = if self.sidebar.collapsed {
+        let window_width = f32::from(window.viewport_size().width);
+        let sidebar_width = if sidebar::is_narrow(window_width) {
+            0.
+        } else if self.sidebar.collapsed {
             sidebar::COLLAPSED
         } else {
             self.sidebar.width
         };
-        f32::from(window.viewport_size().width) - sidebar_width
+        window_width - sidebar_width
     }
 
     /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
@@ -4013,12 +4093,19 @@ impl Root {
                     && self.panel_image_focused(window)
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
-            "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
                 self.cancel_heading_rename(cx)
             }
+            "tab" | "enter" | "space" | "escape"
+                if {
+                    let typing = self
+                        .visible_fields(cx)
+                        .iter()
+                        .any(|&i| self.focus(i, cx).is_focused(window));
+                    self.notification_key(keystroke, typing, cx)
+                } => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
@@ -4039,6 +4126,7 @@ impl Root {
             }
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
+            "escape" if self.sidebar.drawer => self.close_drawer(cx),
             "escape" if self.panel != SidePanel::None && !self.focus(INPUT, cx).is_focused(window) => {
                 if !self.cancel_panel_creation(cx) {
                     self.close_panel(cx);
@@ -4194,10 +4282,10 @@ impl Root {
                 format!("Ctrl+Alt+{key}")
             })
         };
-        let sidebar = if self.sidebar.collapsed {
-            "サイドバーを開く"
-        } else {
-            "サイドバーを畳む"
+        let sidebar = match (self.sidebar.narrow, self.sidebar.drawer, self.sidebar.collapsed) {
+            (true, true, _) => "サイドバーを閉じる",
+            (true, false, _) | (false, _, true) => "サイドバーを開く",
+            (false, _, false) => "サイドバーを畳む",
         };
         let several = live.machines.list.len() > 1;
         let mut items = vec![
@@ -5596,6 +5684,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -5648,6 +5737,8 @@ mod tests {
                 folded_groups: Default::default(),
                 heading_order: Default::default(),
                 placing: vec![],
+                narrow: false,
+                drawer: false,
                 selection: HashSet::new(),
                 range_start: None,
             },
@@ -5682,6 +5773,7 @@ mod tests {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),

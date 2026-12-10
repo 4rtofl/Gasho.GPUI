@@ -1,8 +1,9 @@
 //! The dialogs besides the launcher's and the menus a right click opens, as gasho-web has them: registering
 //! repositories with each working server (`components/repos-dialog.tsx`), cloning one and registering it
 //! (`components/clone-repo-dialog.tsx`), naming and removing a worktree and renaming the worktrees selected together
-//! (`components/worktree-menu.tsx`), and the menus of the sidebar's worktrees and the session tabs
-//! (`components/session-menu.tsx`).
+//! (`components/worktree-menu.tsx`), the menus of the sidebar's worktrees and the session tabs
+//! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
+//! (`views/devices.tsx`), which `devices` opens and answers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,13 +17,14 @@ use gpui::{
     prelude::*, px, rgb, rgba,
 };
 
+use super::devices::{self, DeviceDialog};
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_tabs::session_dot;
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_REPO, FOLDER, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route, Screen, WORKTREE_NAME,
-    failed, with_warning,
+    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route, Screen,
+    WORKTREE_NAME, failed, with_warning,
 };
 
 /// red-600, the ground of the button that removes.
@@ -51,6 +53,8 @@ pub enum Dialog {
     WorktreeNames(WorktreeNames),
     WorktreeRemove(WorktreeRemove),
     EndOutside(EndOutside),
+    DeviceRename(DeviceDialog),
+    DeviceRevoke(DeviceDialog),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -241,6 +245,7 @@ impl Dialog {
                 &[CLONE_REPO, FOLDER, CLONE_AS]
             }
             Self::WorktreeName(_) => &[WORKTREE_NAME],
+            Self::DeviceRename(_) => &[DEVICE_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             _ => &[],
         }
@@ -255,6 +260,7 @@ impl Dialog {
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::EndOutside(d) => d.busy.is_some(),
+            Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
         }
     }
 
@@ -304,6 +310,8 @@ impl Dialog {
                     d.error = Some(LOST.into());
                 }
             }
+            // Asked over HTTP, not over the lost connection: its answer still comes.
+            Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
         }
     }
 }
@@ -426,7 +434,7 @@ fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, c
         )
 }
 
-fn secondary(
+pub(super) fn secondary(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
@@ -441,11 +449,19 @@ fn secondary(
         .when(enabled, |b| b.hover(|b| b.bg(rgb(SURFACE_RAISED))))
 }
 
-fn primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn primary(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
     button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
 }
 
-fn danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn danger(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(36.))
@@ -464,7 +480,7 @@ fn danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enable
         .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0xef4444))))
 }
 
-fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
+pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
     error.map(|e| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
 }
 
@@ -476,6 +492,8 @@ pub fn render(live: &Live, dialog: &Dialog, inputs: &[Entity<TextInput>], cx: &C
         Dialog::WorktreeNames(d) => modal("worktree-names", 512., render_worktree_names(live, d, inputs, cx), cx),
         Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), cx),
+        Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), cx),
+        Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), cx),
     }
 }
 
@@ -1520,7 +1538,7 @@ impl Root {
         cx.notify();
     }
 
-    fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+    pub(super) fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -2403,6 +2421,8 @@ impl Root {
                     self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_this_batch, &[], cx);
                 }
             }
+            // Answered over HTTP, in `devices`.
+            Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
         }
         cx.notify();
     }

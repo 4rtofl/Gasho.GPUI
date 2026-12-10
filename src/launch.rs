@@ -1,9 +1,7 @@
 //! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
 //! with `trust` only once the person agrees.
 
-use crate::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name};
-
-const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+use crate::state::{CLAUDE, ClientToHub, CommandResult, MachineInfo, OTHER_AGENTS, agent_login_command, agent_name};
 
 pub fn offers_agent_choice(machine: &MachineInfo) -> bool {
     OTHER_AGENTS.iter().any(|&agent| machine.offers(agent))
@@ -17,12 +15,9 @@ pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static st
             let problem = (!machine.usable(agent)).then(|| {
                 let name = agent_name(agent);
                 let machine_name = &machine.name;
-                if machine.agents[agent].status == "loginRequired" {
-                    let command = if agent == CODEX {
-                        "codex login"
-                    } else {
-                        "agy acp --login"
-                    };
+                if let Some(command) =
+                    agent_login_command(agent).filter(|_| machine.agents[agent].status == "loginRequired")
+                {
                     format!("{machine_name} で {command} を実行すると使えます。")
                 } else {
                     format!("{machine_name} の {name} の状態を確かめられません。")

@@ -1,9 +1,9 @@
 use gasho_gpui::state::{
-    AgentDefaultField, AskedOption, AskedQuestion, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts,
-    HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching,
-    WorktreeChanges, agent_of, agent_speaker, display_name,
+    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
+    CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo, Machines,
+    PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind,
+    SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -2409,6 +2409,104 @@ fn sessions_show_their_agent_once_codex_can_be_used_somewhere() {
         json!({"codex": {"status":"available","canLaunch":true}}),
     )]));
     assert!(machines.shows_agents());
+}
+
+#[test]
+fn sessions_show_their_agent_once_antigravity_can_be_used_somewhere() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![machine_with_agents(
+        json!({"antigravity": {"status":"loginRequired","canLaunch":true}}),
+    )]));
+    assert!(!machines.shows_agents());
+    machines.apply(&snapshot(vec![machine_with_agents(
+        json!({"antigravity": {"status":"available","canLaunch":true}}),
+    )]));
+    assert!(machines.shows_agents());
+    let mut s = session("/a");
+    s.agent = Some("antigravity".into());
+    assert_eq!(s.agent(), "antigravity");
+    assert_eq!(agent_speaker("antigravity"), "Antigravity");
+}
+
+fn daemon_with_agents(daemon: &str, agents: Value) -> MachineInfo {
+    serde_json::from_value(json!({"id":"m1","name":"desk","connected":true,"daemonVersion":daemon,"agents":agents}))
+        .unwrap()
+}
+
+fn line(agent: &str, state: &str, login: Option<&'static str>) -> AgentStateLine {
+    AgentStateLine {
+        agent: agent.into(),
+        state: state.into(),
+        login,
+    }
+}
+
+#[test]
+fn the_devices_screen_says_whether_each_agent_can_be_used_and_how_to_log_in() {
+    let machine = daemon_with_agents(
+        "1.24.0",
+        json!({
+            "claude": {"status":"available","canLaunch":true,"version":"2.1.0"},
+            "codex": {"status":"unknown","canLaunch":true},
+            "antigravity": {"status":"loginRequired","canLaunch":true,"version":"1.0.3"},
+            "gemini": {"status":"available","canLaunch":true},
+        }),
+    );
+    assert_eq!(
+        machine.agent_states(Some("1.28.0")),
+        vec![
+            line("Claude Code 2.1.0", "使えます", None),
+            line("Codex", "状態を確かめられませんでした", None),
+            line("Antigravity 1.0.3", "ログインしていません", Some("agy acp --login")),
+        ]
+    );
+    let available = daemon_with_agents(
+        "1.24.0",
+        json!({"antigravity": {"status":"available","canLaunch":true}}),
+    );
+    assert_eq!(
+        available.agent_states(Some("1.28.0")),
+        vec![line("Antigravity", "使えます", None)]
+    );
+    let codex = daemon_with_agents("1.24.0", json!({"codex": {"status":"loginRequired","canLaunch":true}}));
+    assert_eq!(codex.agent_states(None)[0].login, Some("codex login"));
+}
+
+#[test]
+fn a_working_server_without_antigravity_says_why() {
+    let none = daemon_with_agents("1.23.2", json!({"claude": {"status":"available","canLaunch":true}}));
+    assert_eq!(none.antigravity_absence(Some("1.27.2")), Some(AntigravityAbsence::Agy));
+    assert_eq!(
+        none.agent_states(Some("1.27.2"))[1],
+        line(
+            "Antigravity",
+            "agy が見つかりません（PATH に置くか、GASHO_AGY_BIN で指します）",
+            None
+        )
+    );
+    // The Gasho server is too old to relay Antigravity: whether agy is there cannot be told.
+    assert_eq!(none.antigravity_absence(Some("1.27.1")), Some(AntigravityAbsence::Hub));
+    assert_eq!(
+        none.agent_states(Some("1.27.1"))[1],
+        line("Antigravity", "Gasho サーバーを 1.27.2 以降に更新すると使えます", None)
+    );
+    // A gasho-daemon that does not know Antigravity, a Gasho server not known yet, and one with Antigravity say nothing.
+    let older = daemon_with_agents("1.23.1", Value::Null);
+    assert_eq!(older.antigravity_absence(Some("1.28.0")), None);
+    assert_eq!(none.antigravity_absence(None), None);
+    assert_eq!(none.antigravity_absence(Some("")), None);
+    let with = daemon_with_agents("1.24.0", json!({"antigravity": {"status":"available"}}));
+    assert_eq!(with.antigravity_absence(Some("1.28.0")), None);
+}
+
+#[test]
+fn an_offline_working_server_says_nothing_of_its_agents() {
+    let mut machine = daemon_with_agents(
+        "1.24.0",
+        json!({"antigravity": {"status":"available","canLaunch":true}}),
+    );
+    machine.connected = false;
+    assert!(machine.agent_states(Some("1.28.0")).is_empty());
 }
 
 #[test]
