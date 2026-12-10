@@ -730,6 +730,8 @@ struct Detail {
     open_next: Option<(String, String)>,
     /// The page shown, while the conversation shows a turn at a time.
     paging: session_pages::Paging,
+    /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
+    cancelling: Option<(String, String)>,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -794,6 +796,7 @@ impl Detail {
             copied: None,
             open_next: None,
             paging: session_pages::Paging::default(),
+            cancelling: None,
         }
     }
 
@@ -831,6 +834,7 @@ impl Detail {
             || self.forking.is_some()
             || self.stopping.is_some()
             || self.waking.is_some()
+            || self.cancelling.is_some()
             || self.history.resuming.is_some();
         self.loading = None;
         self.answering.clear();
@@ -840,6 +844,7 @@ impl Detail {
         self.forking = None;
         self.stopping = None;
         self.waking = None;
+        self.cancelling = None;
         self.skills_request = None;
         self.history.connection_lost();
         if waited {
@@ -1243,6 +1248,7 @@ impl Live {
                     }
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some()
                     || detail.waking.take_if(|r| *r == request_id).is_some()
+                    || detail.cancelling.take_if(|(r, _)| *r == request_id).is_some()
                 {
                     detail.result(&result, "");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
@@ -2112,11 +2118,17 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        match (self.header_open && detail.editing_name, listing) {
-                            (true, true) => &[RENAME, PAGE_QUERY, INPUT],
-                            (true, false) => &[RENAME, INPUT],
-                            (false, true) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
+                        // On the pages, the card of what Claude asks takes the place of the message box.
+                        let carded = live.keyed_card().is_some();
+                        match (self.header_open && detail.editing_name, listing, carded) {
+                            (true, true, false) => &[RENAME, PAGE_QUERY, INPUT],
+                            (true, false, false) => &[RENAME, INPUT],
+                            (false, true, false) => &[PAGE_QUERY, INPUT],
+                            (false, false, false) => &[INPUT],
+                            (true, true, true) => &[RENAME, PAGE_QUERY],
+                            (true, false, true) => &[RENAME],
+                            (false, true, true) => &[PAGE_QUERY],
+                            (false, false, true) => &[],
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -3434,6 +3446,7 @@ impl Render for Root {
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
+        self.focus_keyed_card(window);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -4369,6 +4382,14 @@ impl Root {
             }
             // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
             "escape" if self.paging_escape(window, cx) => {}
+            // The card that takes the place of the pages' message box answers with keys.
+            "1" | "2" | "3" | "escape"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && !viewing
+                    && !self.panel_alone()
+                    && self.card_key(keystroke.key.as_str(), window, cx) => {}
             "left" | "right"
                 if !m.modified()
                     && self.palette.is_none()
@@ -4981,6 +5002,27 @@ impl Root {
         }
     }
 
+    /// Takes back an input waiting on the working server (the pages' list of what was sent).
+    fn cancel_input(&mut self, input_id: &str, cx: &mut Context<Self>) {
+        if self.detail_mut().is_none_or(|d| d.cancelling.is_some()) {
+            return;
+        }
+        let input = input_id.to_owned();
+        let sent = self.send_for_session(
+            "取り消せませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionCancelInput {
+                request_id,
+                machine,
+                session_id,
+                input_id: input,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.cancelling = Some((request_id, input_id.to_owned()));
+        }
+    }
+
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5227,6 +5269,12 @@ impl Root {
         };
         let options = &controls.options[question];
         let selected = match event.keystroke.key.as_str() {
+            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            "enter" if !event.is_held && self.card_keyed(permission_id) => {
+                self.answer_questions(permission_id, cx);
+                cx.stop_propagation();
+                return;
+            }
             "space" if !event.is_held => option,
             "left" | "up" if !multi => (option + options.len() - 1) % options.len(),
             "right" | "down" if !multi => (option + 1) % options.len(),
@@ -6356,6 +6404,212 @@ mod tests {
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 3);
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(5), 4);
                 if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_pages_list_what_waits_and_put_the_card_in_place_of_the_box() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..4 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let machine = |requests: Value| -> MachineInfo {
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "canCancelInput": true,
+                        "sessions": [{
+                            "sessionId": "s1", "cwd": "/repo", "status": "waiting", "managed": true,
+                            "pendingInputs": 2,
+                            "queuedInputs": [
+                                {"id": "q1", "text": "テストも足して", "next": false},
+                                {"id": "q2", "text": "/model opus", "next": true}
+                            ],
+                            "permissionRequests": requests
+                        }]
+                    }))
+                    .unwrap()
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}
+                ]))];
+                let beta = |on: bool| {
+                    serde_json::from_value(json!({
+                        "channel": "beta",
+                        "features": [{
+                            "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
+                            "status": "trial", "default": true, "requires": {"web": "1.51.0", "daemon": "1.51.0"},
+                            "on": on, "chosen": false, "enabled": false,
+                            "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
+                        }]
+                    }))
+                    .unwrap()
+                };
+                live.machines.beta = beta(false);
+                let detail = live.detail.as_mut().unwrap();
+                detail.transcript.turns = Some(
+                    serde_json::from_value(json!([
+                        {"index": 0, "uuid": "e0", "prompt": "最初"},
+                        {"index": 4, "uuid": "e4", "prompt": "最新"}
+                    ]))
+                    .unwrap(),
+                );
+
+                // Off: the card stays over the message box, and the keys are not the card's.
+                assert!(live.composer_pages().is_none());
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                assert!(!root.answer_card_key("1", cx));
+
+                // On: the card takes the place of the message box.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.beta = beta(true);
+                let pages = live.composer_pages().unwrap();
+                assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
+                assert_eq!((pages.prefix, pages.next_number), (None, 3));
+                assert!(root.card_keyed("p1"));
+                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+
+                // What waits on the working server can be taken back; one typed into the work going on cannot.
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let session = live.open_session().unwrap().1;
+                let typed = Pending {
+                    text: "それと".into(),
+                    files: vec![],
+                    state: PendingState::Sent,
+                    request_id: "r0".into(),
+                    after: 4,
+                    while_working: true,
+                    sent_at: None,
+                };
+                let rows = composer::waiting_rows(std::slice::from_ref(&typed), session.queued_inputs.as_deref(), 3);
+                let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
+                assert_eq!(
+                    notes,
+                    [
+                        ("今の手順が終わったら届きます · 取り消せません", None),
+                        ("確認に答えたら届きます", Some("q1")),
+                        ("作業が終わったら送ります · 3 件目になります", Some("q2")),
+                    ]
+                );
+                assert!(rows[0].uncancellable);
+                root.cancel_input("q2", cx);
+                let mut wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(wire.as_object_mut().unwrap().remove("requestId").is_some());
+                assert_eq!(
+                    wire,
+                    json!({"type": "session.cancelInput", "machine": "m1", "sessionId": "s1", "inputId": "q2"})
+                );
+
+                // On an earlier page, the card says which turn asks.
+                root.go_page(0, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert_eq!(live.composer_pages().unwrap().prefix, Some(2));
+                // Back on the latest page, Esc right away is the one that moved there.
+                root.go_page(usize::MAX, cx);
+                assert!(root.detail_ref().unwrap().paging.just_moved());
+
+                // 1 2 3 answer a permission: 2 allows from now on.
+                assert!(!root.answer_card_key("4", cx));
+                assert!(root.answer_card_key("2", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p1"), &json!("always"))
+                );
+
+                // A question: Esc stops without answering; the numbers are not its.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p2", "toolName": "AskUserQuestion", "input": "{}",
+                     "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}
+                ]))];
+                root.sync_forms(cx);
+                assert!(root.card_keyed("p2"));
+                assert!(!root.answer_card_key("1", cx));
+                assert!(root.answer_card_key("escape", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p2"), &json!("deny"))
+                );
+
+                // A plan: Esc stops it, but not while what to change is written.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p3", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画"}
+                ]))];
+                root.sync_forms(cx);
+                root.toggle_fold("revise-p3", cx);
+                assert!(!root.answer_card_key("escape", cx));
+                root.toggle_fold("revise-p3", cx);
+                assert!(root.answer_card_key("escape", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p3"), &json!("deny"))
+                );
+
+                // 指示を書く: the message box comes back until another request asks.
+                root.detail_mut().unwrap().paging.put_card_aside("p3");
+                assert!(!root.card_keyed("p3"));
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p4", "toolName": "Bash", "input": "{}"}
+                ]))];
+                assert!(root.card_keyed("p4"));
+                assert!(!root.answer_card_key("2", cx));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
                     client.join();
                 }
             });

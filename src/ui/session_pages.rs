@@ -5,14 +5,20 @@
 //! bar of the turns' states stands for the ticks, and ‹ › and the list stay.
 
 use gasho_gpui::markdown;
-use gasho_gpui::state::{CLAUDE, SESSION_PAGING, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptTurn};
+use gasho_gpui::state::{
+    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, TranscriptBlock, TranscriptEntry,
+    TranscriptTurn,
+};
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns::{self, PageParts, TurnState};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px,
+    rgb, rgba,
 };
+use std::time::{Duration, Instant};
 
+use super::composer::{PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
 use super::icons::icon;
 use super::input::TextInput;
@@ -21,6 +27,10 @@ use super::{Detail, INPUT, Live, PAGE_QUERY, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
+
+/// Esc this soon after it moved to the latest page stops nothing: the person pressed it to move (gasho-web's
+/// `MOVED_MS`).
+const MOVED: Duration = Duration::from_millis(500);
 
 /// Where the pages of the open conversation are.
 #[derive(Default)]
@@ -36,6 +46,12 @@ pub(super) struct Paging {
     hover: Option<usize>,
     scroll: ScrollHandle,
     list_scroll: ScrollHandle,
+    /// When it last moved to the latest page.
+    moved_at: Option<Instant>,
+    /// The request whose card was put aside with 指示を書く: the message box shows until another one asks.
+    writing_for: Option<String>,
+    /// The request whose card took the keys as it showed (its first option has had the focus).
+    keyed: Option<String>,
 }
 
 impl Paging {
@@ -52,6 +68,26 @@ impl Paging {
         self.steps_open = false;
         self.away = None;
     }
+
+    /// 指示を書く on `permission_id`'s card.
+    pub(super) fn put_card_aside(&mut self, permission_id: &str) {
+        self.writing_for = Some(permission_id.to_owned());
+    }
+
+    pub(super) fn just_moved(&self) -> bool {
+        self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
+    }
+}
+
+/// What the message box shows for the pages (gasho-web's `Paging` that `Composer` takes).
+#[derive(Clone, Copy)]
+pub(super) struct ComposerPages<'a> {
+    /// The request whose card takes the place of the message box: the first one, until 指示を書く.
+    pub card: Option<&'a PermissionRequestInfo>,
+    /// The number of the turns, while another page than the latest is shown: put before the cards' headings.
+    pub prefix: Option<usize>,
+    /// The number the next instruction of its own gets.
+    pub next_number: usize,
 }
 
 fn states(turns: &[TranscriptTurn], status: SessionStatus) -> Vec<TurnState> {
@@ -75,6 +111,31 @@ impl Live {
             return None;
         }
         self.detail.as_ref()?.transcript.turns.as_deref()
+    }
+
+    /// What the message box shows for the pages: on the pages of a session started from Gasho.
+    pub(super) fn composer_pages(&self) -> Option<ComposerPages<'_>> {
+        let turns = self.shown_turns()?;
+        let (_, session) = self.open_session()?;
+        let detail = self.detail.as_ref()?;
+        if !session.managed {
+            return None;
+        }
+        let total = turns.len();
+        let latest = total == 0 || detail.paging.current(total) == total - 1;
+        Some(ComposerPages {
+            card: session
+                .permission_requests
+                .first()
+                .filter(|r| detail.paging.writing_for.as_deref() != Some(r.id.as_str())),
+            prefix: (!latest).then_some(total),
+            next_number: total + 1,
+        })
+    }
+
+    /// The request whose card takes the place of the message box, and the keys.
+    pub(super) fn keyed_card(&self) -> Option<&PermissionRequestInfo> {
+        self.composer_pages()?.card
     }
 
     fn open_status(&self) -> SessionStatus {
@@ -148,6 +209,9 @@ impl Root {
                 paging.away = Some((uuid, states[last]));
             }
             paging.at = (to != last).then_some(to);
+            if to == last {
+                paging.moved_at = Some(Instant::now());
+            }
             paging.steps_open = false;
             paging.scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -226,7 +290,104 @@ impl Root {
             self.go_page(usize::MAX, cx);
             true
         } else {
-            false
+            // Pressed to move to the latest page, again: what Claude does or asks stays.
+            detail.paging.just_moved()
+        }
+    }
+
+    /// 指示を書く: the card is put aside for the message box, until another request comes.
+    pub(super) fn write_instead(&mut self, permission_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.paging.put_card_aside(permission_id);
+            window.focus(&self.focus(INPUT, cx));
+            cx.notify();
+        }
+    }
+
+    /// Whether `permission_id`'s card takes the keys: it takes the place of the message box.
+    pub(super) fn card_keyed(&self, permission_id: &str) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.keyed_card().is_some_and(|r| r.id == permission_id))
+    }
+
+    /// The card's keys while it takes the place of the message box, as gasho-web's `useCardKeys`: a permission's 1, 2
+    /// and 3 allow, allow from now on and refuse it, and Esc refuses it (a question: stops without answering; a plan:
+    /// stops, unless what to change is being written). Not while a field has the keys. `true` when the key was the
+    /// card's.
+    pub(super) fn card_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        let typing = self
+            .visible_fields(cx)
+            .iter()
+            .any(|&i| self.focus(i, cx).is_focused(window))
+            || self
+                .form_fields()
+                .any(|f| f.read(cx).focus_handle(cx).is_focused(window));
+        !typing && self.answer_card_key(key, cx)
+    }
+
+    /// What [`Root::card_key`] does with a key that is the card's.
+    pub(super) fn answer_card_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(request) = live.keyed_card() else {
+            return false;
+        };
+        let id = request.id.clone();
+        let decision = match permission_card(request) {
+            PermissionCard::Terminal(_) => return false,
+            PermissionCard::Permission => {
+                // A question or a plan from a gasho-daemon that cannot pass the answer on: "allow" would spend it.
+                let unanswerable = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
+                match key {
+                    "1" if !unanswerable => PermissionDecision::Allow,
+                    "2" if !unanswerable && request.always.is_some() => PermissionDecision::Always,
+                    "3" | "escape" => PermissionDecision::Deny,
+                    _ => return false,
+                }
+            }
+            PermissionCard::Plan(_) if key == "escape" && !self.revising(&id) => PermissionDecision::Deny,
+            PermissionCard::Questions(_) if key == "escape" => PermissionDecision::Deny,
+            PermissionCard::Plan(_) | PermissionCard::Questions(_) => return false,
+        };
+        self.answer(&id, decision, cx);
+        true
+    }
+
+    fn revising(&self, permission_id: &str) -> bool {
+        self.detail_ref()
+            .is_some_and(|d| d.toggled.contains(&format!("revise-{permission_id}")))
+    }
+
+    /// A question's card that takes the place of the message box takes the keys as it shows: its first option has the
+    /// focus, for ↑↓ to move among the options and Enter to answer.
+    pub(super) fn focus_keyed_card(&mut self, window: &mut Window) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some((id, question)) = live
+            .keyed_card()
+            .map(|r| (r.id.clone(), matches!(permission_card(r), PermissionCard::Questions(_))))
+        else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        if detail.paging.keyed.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let form = detail.forms.iter().find(|f| f.permission_id == id);
+        if question && form.is_none() {
+            // Its form is made with the session's update.
+            return;
+        }
+        let first = form
+            .and_then(|f| f.question.as_ref())
+            .and_then(|q| q.options.first().and_then(|o| o.first()))
+            .map(|o| o.handle.clone());
+        detail.paging.keyed = Some(id);
+        if let Some(first) = first {
+            window.focus(&first);
         }
     }
 
