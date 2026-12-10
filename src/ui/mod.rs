@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
+use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_agent};
 use gasho_gpui::model;
@@ -635,6 +636,11 @@ struct Detail {
     slash_scroll: ScrollHandle,
     /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
     slash_closed: Option<String>,
+    /// The row of the ":" list Enter picks.
+    emoji_active: usize,
+    emoji_scroll: ScrollHandle,
+    /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
+    emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
     /// The `requestId` of the `session.fork` not answered yet.
     forking: Option<String>,
@@ -697,6 +703,9 @@ impl Detail {
             slash_active: 0,
             slash_scroll: ScrollHandle::new(),
             slash_closed: None,
+            emoji_active: 0,
+            emoji_scroll: ScrollHandle::new(),
+            emoji_closed: None,
             viewer: None,
             forking: None,
             stopping: None,
@@ -1154,6 +1163,10 @@ pub struct Root {
     dismissed: Option<(Popover, Instant)>,
     /// The "/" query the list's row was picked in: another one starts from the first row.
     slash_query: Option<String>,
+    /// The ":" and name typed before the cursor of the message box, found as its text changed (see `sync_emoji`).
+    emoji_typed: Option<emoji::Query>,
+    /// The message box's text, and whether the IME was converting in it, when the ":" list last looked.
+    emoji_seen: (String, bool),
     /// What was written (and attached) in the message box of each session (machine, session) left with it.
     drafts: HashMap<(String, String), Draft>,
     /// In-flight `session.input` requests keyed by `(machine, session_id)`, surviving tab switches.
@@ -1248,6 +1261,8 @@ impl Root {
             popover: None,
             dismissed: None,
             slash_query: None,
+            emoji_typed: None,
+            emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
@@ -1890,6 +1905,7 @@ impl Root {
         };
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
+            InputEvent::Nav(nav) if self.emoji_matches().is_some() => self.emoji_nav(*nav, cx),
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
@@ -3120,6 +3136,9 @@ impl Render for Root {
                     header_open: self.header_open,
                     popover: self.popover,
                     slash: self.slash_matches(cx),
+                    emoji: self
+                        .emoji_matches()
+                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len())),
                     chat_text_size: self.chat_text_size,
                     pending,
                     sending,
@@ -4940,7 +4959,8 @@ impl Root {
         (!found.is_empty()).then_some(found)
     }
 
-    /// Keeps the "/" list's row on the first one when the query changes, and gives it the keys while it has rows.
+    /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
+    /// while it has rows.
     fn sync_slash(&mut self, cx: &mut Context<Self>) {
         let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
         if query != self.slash_query {
@@ -4950,8 +4970,102 @@ impl Root {
                 detail.slash_scroll.scroll_to_item(0);
             }
         }
-        let listing = self.slash_matches(cx).is_some_and(|m| !m.is_empty());
+        self.sync_emoji(cx);
+        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
         self.inputs[INPUT].update(cx, |input, _| input.set_intercept(listing));
+    }
+
+    /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
+    /// it, or Esc closed it.
+    fn emoji_matches(&self) -> Option<Vec<emoji::Match>> {
+        let detail = self.detail_ref()?;
+        let typed = self.emoji_typed.as_ref()?;
+        if detail.emoji_closed.as_ref() == Some(typed) {
+            return None;
+        }
+        let found = emoji::matches(&typed.name);
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
+    /// the text finds one: a cursor moved into a name, or back to one closed by Esc, would make the next Enter put an
+    /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
+    /// until it is written), and read again once it has.
+    fn sync_emoji(&mut self, cx: &mut Context<Self>) {
+        let input = self.inputs[INPUT].read(cx);
+        let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
+        let found = (!composing && at.is_empty())
+            .then(|| emoji::query(&text[..at.start]))
+            .flatten();
+        let changed = text != self.emoji_seen.0 || self.emoji_seen.1 && !composing;
+        let typed = match found {
+            Some(found) if self.emoji_typed.as_ref() == Some(&found) => Some(found),
+            found if changed => found,
+            _ => None,
+        };
+        if changed {
+            self.emoji_seen = (text.to_owned(), composing);
+        }
+        if typed != self.emoji_typed {
+            if let Some(detail) = self.detail_mut() {
+                detail.emoji_active = 0;
+                detail.emoji_scroll.scroll_to_item(0);
+                if typed.is_none() {
+                    detail.emoji_closed = None;
+                }
+            }
+            self.emoji_typed = typed;
+        }
+    }
+
+    fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
+        let Some(found) = self.emoji_matches() else {
+            return;
+        };
+        let typed = self.emoji_typed.clone();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let len = found.len();
+        match nav {
+            Nav::Up | Nav::Down => {
+                let step = if nav == Nav::Up { len - 1 } else { 1 };
+                detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
+                detail.emoji_scroll.scroll_to_item(detail.emoji_active);
+            }
+            Nav::Pick => {
+                let at = detail.emoji_active.min(len - 1);
+                self.pick_emoji(found[at].emoji, cx);
+                return;
+            }
+            Nav::Close => detail.emoji_closed = typed,
+        }
+        cx.notify();
+    }
+
+    /// Puts `emoji` in place of the ":" and name before the message box's cursor.
+    fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        let input = self.inputs[INPUT].read(cx);
+        let at = input.selected_range();
+        let Some((text, cursor)) = at
+            .is_empty()
+            .then(|| emoji::complete(input.text(), at.start, emoji))
+            .flatten()
+        else {
+            return;
+        };
+        self.history_edited();
+        self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+        cx.notify();
+    }
+
+    fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.emoji_active != row
+        {
+            detail.emoji_active = row;
+            cx.notify();
+        }
     }
 
     fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
@@ -5204,6 +5318,8 @@ mod tests {
             popover: None,
             dismissed: None,
             slash_query: None,
+            emoji_typed: None,
+            emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
@@ -5329,6 +5445,105 @@ mod tests {
                 }
             });
             server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// Writes `text` into the message box with the cursor at `cursor`, as typed, and lets the lists look at it.
+    fn type_into_prompt(root: &mut Root, text: &str, cursor: usize, cx: &mut Context<Root>) {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text_at(text, cursor, cx));
+        root.sync_slash(cx);
+    }
+
+    fn prompt_text(root: &Root, cx: &App) -> String {
+        root.inputs[INPUT].read(cx).text().to_owned()
+    }
+
+    fn emoji_names(root: &Root) -> Option<Vec<&'static str>> {
+        root.emoji_matches().map(|found| found.iter().map(|m| m.name).collect())
+    }
+
+    #[test]
+    fn the_colon_list_shows_picks_and_closes_in_prose_and_in_a_shell_command() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                for before in ["見て ", "!echo "] {
+                    // Shown for the name typed, the first row picked.
+                    let text = format!("{before}:sm");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(
+                        emoji_names(root).unwrap()[..3],
+                        ["smile", "smirk", "smiley"],
+                        "{before}"
+                    );
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, 0);
+
+                    // ↑↓ move the row, round the ends; Enter or Tab puts its emoji in place of ":sm".
+                    root.emoji_nav(Nav::Down, cx);
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
+                    root.emoji_nav(Nav::Up, cx);
+                    root.emoji_nav(Nav::Up, cx);
+                    let last = root.emoji_matches().unwrap().len() - 1;
+                    assert_eq!(root.detail_ref().unwrap().emoji_active, last);
+                    root.emoji_nav(Nav::Down, cx);
+                    root.emoji_nav(Nav::Down, cx);
+                    root.emoji_nav(Nav::Pick, cx);
+                    root.sync_slash(cx);
+                    assert_eq!(prompt_text(root, cx), format!("{before}😏"));
+                    assert_eq!(
+                        root.inputs[INPUT].read(cx).selected_range(),
+                        text.len() - 3 + 4..text.len() - 3 + 4
+                    );
+                    assert_eq!(emoji_names(root), None);
+
+                    // Esc closes it and leaves the text as it is, until another name is typed.
+                    let text = format!("{before}:tad");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+                    root.emoji_nav(Nav::Close, cx);
+                    root.sync_slash(cx);
+                    assert_eq!(emoji_names(root), None);
+                    assert_eq!(prompt_text(root, cx), text);
+                    let text = format!("{before}:tada");
+                    type_into_prompt(root, &text, text.len(), cx);
+                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+
+                    // A row clicked is put in, the pointer moving the row to it first.
+                    root.hover_emoji(0, cx);
+                    root.pick_emoji("🎉", cx);
+                    root.sync_slash(cx);
+                    assert_eq!(prompt_text(root, cx), format!("{before}🎉"));
+                    assert_eq!(emoji_names(root), None);
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_colon_list_opens_only_as_a_name_is_typed_and_leaves_the_slash_list_alone() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                // The cursor moved into a name already written does not open it: Enter there breaks the line.
+                let text = "見て :tada と送る";
+                type_into_prompt(root, text, text.len(), cx);
+                assert_eq!(emoji_names(root), None);
+                type_into_prompt(root, text, "見て :tada".len(), cx);
+                assert_eq!(emoji_names(root), None);
+
+                // A time, a URL and a "/" command are not names.
+                for text in ["12:30", "https://example", "/sm", "/review"] {
+                    type_into_prompt(root, text, text.len(), cx);
+                    assert_eq!(emoji_names(root), None, "{text}");
+                }
+                assert_eq!(root.slash_query.as_deref(), Some("review"));
+
+                // A name no emoji has shows nothing, and Enter is the box's own.
+                type_into_prompt(root, ":zzzzz", 6, cx);
+                assert_eq!(emoji_names(root), None);
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
