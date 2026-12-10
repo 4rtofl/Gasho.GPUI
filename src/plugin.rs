@@ -193,6 +193,8 @@ pub struct PluginInfo {
     /// The values of its server settings, defaults included.
     #[serde(default, deserialize_with = "null_as_default")]
     pub values: Map<String, Value>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub shared: Map<String, Value>,
     /// Why the plugin, or its newest files, cannot be used.
     #[serde(default)]
     pub error: Option<String>,

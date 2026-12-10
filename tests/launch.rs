@@ -40,6 +40,8 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             name: Some("web".into()),
             agent: None,
             trust: None,
+            model: None,
+            effort: None,
             profile: None,
         }
     );

@@ -20,7 +20,7 @@ pub enum InputEvent {
     Submit,
     /// Tab, or Shift+Tab with `back`.
     Tab { back: bool },
-    /// A key the screen takes while it shows a list over the field (the "/" list of the message box).
+    /// A key the screen takes while it shows a list over the field (the "/" and ":" lists of the message box).
     Nav(Nav),
     /// ↑/↓ history recall requested from the first/last line of the prompt box.
     History(HistoryNav),
@@ -73,6 +73,8 @@ pub struct TextInput {
     editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    // The question card owns the Tab order because it also contains buttons and choices.
+    question: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
 }
@@ -356,6 +358,7 @@ impl TextInput {
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
+            question: false,
             intercept: false,
         }
     }
@@ -364,6 +367,12 @@ impl TextInput {
     pub fn prompt(mut self) -> Self {
         self.prompt = true;
         self.send_with_modifier = true;
+        self
+    }
+
+    pub fn question(mut self) -> Self {
+        self.send_with_modifier = true;
+        self.question = true;
         self
     }
 
@@ -405,6 +414,11 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         self.buffer.text()
+    }
+
+    /// The selection, as byte offsets in [`Self::text`]: empty at the cursor when nothing is selected.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.buffer.selected_range()
     }
 
     /// Whether the IME is converting text not committed yet: none of it is to be sent.
@@ -527,6 +541,8 @@ impl TextInput {
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if self.buffer.is_composing() => {}
+            // Holding the key that confirmed a conversion must not submit the answer.
+            "enter" if self.question && secondary && event.is_held => {}
             "enter" if editor && !secondary => {
                 let before = self.buffer.text().to_owned();
                 self.buffer.insert("\n");
@@ -549,6 +565,7 @@ impl TextInput {
                 self.buffer.insert("\t");
                 edited = self.buffer.text() != before;
             }
+            "tab" if self.question => return,
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
                 cx.stop_propagation();
@@ -567,7 +584,7 @@ impl TextInput {
                 cx.stop_propagation();
                 return;
             }
-            "up" | "down" if (editor || self.prompt) && plain_or_shift => {
+            "up" | "down" if (editor || self.prompt || self.question) && plain_or_shift => {
                 if let Some(layout) = &self.layout {
                     let (at, row) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
                     let total = layout.total_visual_lines();
@@ -1157,6 +1174,40 @@ mod tests {
             }
             editor.key_down(&key("shift-down"), cx);
             assert!(editor.follow_cursor);
+        });
+    }
+
+    #[test]
+    fn question_submit_waits_for_a_fresh_shortcut_after_ime_commit() {
+        Application::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "", cx).question());
+            let submits = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = submits.clone();
+            let _subscription = cx.subscribe(&field, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::Submit) {
+                    count.set(count.get() + 1);
+                }
+            });
+            field.update(cx, |field, cx| {
+                field.apply_replace_and_mark_text(None, "にほん", None, cx);
+                field.key_down(&key("enter"), cx);
+                field.key_down(&key("ctrl-enter"), cx);
+                field.apply_replace_text(None, "日本", cx);
+                field.key_down(
+                    &KeyDownEvent {
+                        is_held: true,
+                        ..key("ctrl-enter")
+                    },
+                    cx,
+                );
+                assert_eq!(field.text(), "日本");
+                field.key_down(&key("enter"), cx);
+                assert_eq!(field.text(), "日本\n");
+            });
+            assert_eq!(submits.get(), 0);
+            field.update(cx, |field, cx| field.key_down(&key("ctrl-enter"), cx));
+            assert_eq!(submits.get(), 1);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
 

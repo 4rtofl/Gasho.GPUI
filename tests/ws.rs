@@ -582,6 +582,8 @@ fn sends_the_session_commands_and_reads_their_results() {
             name: Some("web".into()),
             agent: None,
             trust: None,
+            model: None,
+            effort: None,
             profile: None,
         },
         ClientToHub::SessionInterrupt {

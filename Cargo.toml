@@ -17,3 +17,14 @@ serde_json = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 ureq = "3"
 webpki-roots = "1"
+
+[features]
+default = ["just-chat"]
+just-chat = ["dep:gasho-gpui-just-chat"]
+
+[dependencies.gasho-gpui-just-chat]
+path = "plugins/just-chat"
+optional = true
+
+[workspace]
+members = ["plugins/just-chat"]
