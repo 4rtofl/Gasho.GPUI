@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::worktree::grouping::Grouping;
+
 /// Names the file in place of the one under the platform's configuration folder.
 pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
 
@@ -70,6 +72,11 @@ pub struct Sidebar {
     pub order: Vec<String>,
     /// The worktrees whose nested worktrees are folded, by key.
     pub folded: Vec<String>,
+    #[serde(skip_serializing_if = "Grouping::is_default")]
+    pub grouping: Grouping,
+    /// Category IDs are scoped to the grouping that produced them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folded_groups: BTreeMap<Grouping, Vec<String>>,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,
     /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when

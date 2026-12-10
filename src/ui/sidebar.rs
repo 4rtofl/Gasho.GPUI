@@ -1,6 +1,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
+use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
     AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
@@ -56,6 +57,7 @@ impl Render for DragGhost {
 pub struct List<'a> {
     pub entries: &'a [WorktreeEntry],
     pub rows: &'a [Row],
+    pub groups: &'a [Group],
     /// The key of the worktree open on the right.
     pub open: Option<&'a str>,
     /// The repositories it can be narrowed to.
@@ -167,6 +169,8 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
             .into_any_element()
     };
     let several = live.machines.list.len() > 1;
+    let flat = state.grouping == Grouping::Flat;
+    let row = |row: &Row| render_row(&list, row, collapsed, several, state.grouping, cx);
     let rows =
         div()
             .id("worktrees")
@@ -179,7 +183,7 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
             .px_2()
             .pt(px(2.))
             .pb_2()
-            .when(list.rows.is_empty() && !collapsed, |b| {
+            .when(list.entries.is_empty() && !collapsed, |b| {
                 b.child(div().px(px(10.)).py_2().text_xs().text_color(rgb(SUBTLE_FG)).child(
                     if !live.machines.received {
                         "一覧を待っています…"
@@ -190,18 +194,47 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                     },
                 ))
             })
-            .children(list.rows.iter().map(|row| {
-                let entry = &list.entries[row.index];
-                render_row(
-                    entry,
-                    row,
-                    row.under.map(|i| list.entries[i].key.clone()),
-                    list.open == Some(entry.key.as_str()),
-                    collapsed,
-                    several,
-                    cx,
-                )
-            }));
+            .children(list.rows.iter().map(row))
+            .when(!flat, |b| {
+                b.children(list.groups.iter().map(|group| {
+                    let id = group.id.clone();
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .when(!collapsed, |b| {
+                            b.child(
+                                nav_row(SharedString::from(format!("group-{id}")), false, false)
+                                    .py_1()
+                                    .gap_2()
+                                    .text_xs()
+                                    .child(icon(
+                                        if group.folded { "chevron-right" } else { "chevron-down" },
+                                        12.,
+                                        rgb(SUBTLE_FG),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(div().truncate().child(group.title.clone()))
+                                            .when(!group.description.is_empty(), |b| {
+                                                b.child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_color(rgb(SUBTLE_FG))
+                                                        .child(group.description.clone()),
+                                                )
+                                            }),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx))),
+                            )
+                        })
+                        .children(group.rows.iter().map(row))
+                }))
+            });
     let footer = div()
         .flex_none()
         .border_t_1()
@@ -330,19 +363,24 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
 }
 
 fn render_row(
-    entry: &WorktreeEntry,
+    list: &List,
     row: &Row,
-    parent: Option<String>,
-    open: bool,
     collapsed: bool,
     several: bool,
+    grouping: Grouping,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let description = [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let entry = &list.entries[row.index];
+    let open = list.open == Some(entry.key.as_str());
+    let description = (grouping != Grouping::Repo)
+        .then(|| {
+            [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
+        .filter(|description| !description.is_empty());
     let badge = if !entry.connected {
         Some("オフライン")
     } else if entry.waits() || row.hidden_waiting {
@@ -353,27 +391,30 @@ fn render_row(
     let key = entry.key.clone();
     let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
-    let dragged = DraggedWorktree {
-        key: entry.key.clone(),
-        parent: parent.clone(),
-        title: entry.title().to_owned().into(),
-    };
-    let (target, over) = (entry.key.clone(), (entry.key.clone(), parent));
     let button = nav_row(id, open, collapsed)
         .py_1()
-        .on_drag(dragged, |dragged, _, _, cx| {
-            cx.new(|_| DragGhost(dragged.title.clone()))
+        .when(grouping == Grouping::Flat, |b| {
+            let parent = row.under.map(|i| list.entries[i].key.clone());
+            let dragged = DraggedWorktree {
+                key: entry.key.clone(),
+                parent: parent.clone(),
+                title: entry.title().to_owned().into(),
+            };
+            let (target, over) = (entry.key.clone(), (entry.key.clone(), parent));
+            b.on_drag(dragged, |dragged, _, _, cx| {
+                cx.new(|_| DragGhost(dragged.title.clone()))
+            })
+            .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
+                if dragged.key != over.0 && dragged.parent == over.1 {
+                    style.bg(rgb(SECONDARY))
+                } else {
+                    style
+                }
+            })
+            .on_drop::<DraggedWorktree>(cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
+                this.move_worktree_to(&dragged.key, &target, cx)
+            }))
         })
-        .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
-            if dragged.key != over.0 && dragged.parent == over.1 {
-                style.bg(rgb(SECONDARY))
-            } else {
-                style
-            }
-        })
-        .on_drop::<DraggedWorktree>(
-            cx.listener(move |this, dragged: &DraggedWorktree, _, cx| this.move_worktree_to(&dragged.key, &target, cx)),
-        )
         .child(slot(dot(status_color(entry.status()))))
         .when(!collapsed, |b| {
             b.child(
@@ -383,7 +424,7 @@ fn render_row(
                     .flex()
                     .flex_col()
                     .child(div().truncate().child(entry.title().to_owned()))
-                    .when(!description.is_empty(), |b| {
+                    .when_some(description, |b, description| {
                         b.child(
                             div()
                                 .truncate()
@@ -443,7 +484,7 @@ fn render_row(
         .into_any_element()
 }
 
-/// The repositories to narrow the list to, under the title.
+/// The menu for grouping and narrowing the list.
 fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
     let item = |id: SharedString, label: String, mark: Option<(&'static str, u32)>| {
         div()
@@ -476,7 +517,7 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
             .absolute()
             .top(px(40.))
             .right(px(8.))
-            .w(px(224.))
+            .w(px((state.width - 16.).min(224.)))
             .max_h(px(320.))
             .overflow_y_scroll()
             .p_1()
@@ -489,6 +530,27 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
             .shadow_lg()
             .text_sm()
             .text_color(rgb(FOREGROUND))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child("worktree の分け方"),
+            )
+            .children(
+                [
+                    (Grouping::Flat, "group-flat", "分けない"),
+                    (Grouping::Repo, "group-repo", "リポジトリ別"),
+                    (Grouping::Status, "group-status", "作業状態別"),
+                ]
+                .into_iter()
+                .map(|(grouping, id, label)| {
+                    item(id.into(), label.into(), check(state.grouping == grouping))
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
+                }),
+            )
+            .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
             .child(
                 div()
                     .px_2()
@@ -669,6 +731,8 @@ mod tests {
                 assert_eq!(root.sidebar.width, WIDTH);
                 assert!(root.sidebar.repos.is_empty() && root.sidebar.folded.is_empty());
                 assert!(root.sidebar.order.is_empty());
+                assert_eq!(root.sidebar.grouping, Grouping::Repo);
+                assert!(root.sidebar.folded_groups.is_empty());
                 assert!(root.last_opened.is_empty());
                 assert_eq!(root.selected, None);
             });
@@ -790,12 +854,49 @@ mod tests {
         gpui::Application::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
+                root.pick_grouping(Grouping::Flat, cx);
                 let path = root.path.clone().unwrap();
                 let (a, c) = (worktree::key("m1", "/a"), worktree::key("m1", "/c"));
                 root.move_worktree_to(&c, &a, cx);
                 assert_eq!(order(root), ["/c", "/a", "/b"]);
                 let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
                 assert_eq!(saved(&path).order, keys);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen")
+                };
+                let machines = live.machines.list.clone();
+                root.pick_grouping(Grouping::Repo, cx);
+                assert_eq!(root.sidebar_entries(worktree::worktrees(&machines))[0].path, "/a");
+                root.pick_grouping(Grouping::Flat, cx);
+                assert_eq!(root.sidebar_entries(worktree::worktrees(&machines))[0].path, "/c");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_grouping_and_each_modes_folds_survive_a_restart() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let repo = "m1\u{1f}\u{1f}name\u{1f}ra";
+                root.toggle_fold_group(repo, cx);
+                root.pick_grouping(Grouping::Status, cx);
+                root.toggle_fold_group("idle", cx);
+                let kept = saved(&path);
+                assert_eq!(kept.grouping, Grouping::Status);
+                assert_eq!(kept.folded_groups[&Grouping::Repo], [repo]);
+                assert_eq!(kept.folded_groups[&Grouping::Status], ["idle"]);
+
+                root.restore_sidebar(kept);
+                assert_eq!(root.sidebar.grouping, Grouping::Status);
+                root.toggle_fold_group("idle", cx);
+                root.pick_grouping(Grouping::Flat, cx);
+                let kept = saved(&path);
+                assert_eq!(kept.grouping, Grouping::Flat);
+                assert_eq!(kept.folded_groups, [(Grouping::Repo, vec![repo.into()])].into());
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
@@ -837,6 +938,7 @@ mod tests {
         gpui::Application::headless().run(move |cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
+                root.pick_grouping(Grouping::Flat, cx);
                 let path = root.path.clone().unwrap();
                 let shift = |root: &mut Root, keys: &str, cx: &mut Context<Root>| {
                     let Some(WorktreeKey::Shift(step)) = key(keys) else {

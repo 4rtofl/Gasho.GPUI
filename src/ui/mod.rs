@@ -22,7 +22,7 @@ mod settings;
 mod sidebar;
 mod theme;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,6 +46,7 @@ use gasho_gpui::state::{
     SkillInfo, Transcript, TranscriptBlock, Watching, display_name,
 };
 use gasho_gpui::transcript_group;
+use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
@@ -119,6 +120,8 @@ pub struct SidebarState {
     folded: HashSet<String>,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
+    grouping: Grouping,
+    folded_groups: BTreeMap<Grouping, Vec<String>>,
 }
 
 impl SidebarState {
@@ -135,6 +138,8 @@ impl SidebarState {
             repos: kept.repos.iter().cloned().collect(),
             folded: kept.folded.iter().cloned().collect(),
             order: kept.order.clone(),
+            grouping: kept.grouping,
+            folded_groups: kept.folded_groups.clone(),
         }
     }
 }
@@ -2839,9 +2844,12 @@ impl Render for Root {
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
-        let (entries, rows) = self.sidebar_list(live);
+        let all = worktree::worktrees(&live.machines.list);
+        let repos = worktree::repo_choices(&all);
+        let entries = self.sidebar_entries(all);
         let open = open_worktree_key(live, &entries);
-        let repos = worktree::repo_choices(&worktree::worktrees(&live.machines.list));
+        let open = open.as_deref();
+        let (rows, groups) = self.sidebar_rows(live, &entries, open);
         let main_width = self.main_width(window);
         let main = match (&live.route, &live.detail) {
             (Route::Session { .. }, Some(detail)) => {
@@ -2897,6 +2905,7 @@ impl Render for Root {
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
+            let (entries, rows) = self.sidebar_list(live);
             let items = self.palette_entries(live, &entries, &rows);
             let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
             let active = active.min(found.len().saturating_sub(1));
@@ -2913,7 +2922,8 @@ impl Render for Root {
         let list = sidebar::List {
             entries: &entries,
             rows: &rows,
-            open: open.as_deref(),
+            groups: &groups,
+            open,
             repos: &repos,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
@@ -2979,12 +2989,37 @@ impl Root {
 
 /// The sidebar, the shortcuts and the command palette.
 impl Root {
-    /// The worktrees of the sidebar, narrowed to the repositories picked, and their rows as they show.
+    /// The ungrouped rows used by the command palette and by reordering.
     fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
         let entries = worktree::narrow(self.arranged(live), &self.sidebar.repos);
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    fn sidebar_entries(&self, entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+        let entries = if self.sidebar.grouping == Grouping::Flat {
+            worktree::arrange(entries, &self.sidebar.order)
+        } else {
+            entries
+        };
+        worktree::narrow(entries, &self.sidebar.repos)
+    }
+
+    fn sidebar_rows(&self, live: &Live, entries: &[WorktreeEntry], open: Option<&str>) -> (Vec<Row>, Vec<Group>) {
+        let grouping = self.sidebar.grouping;
+        if grouping == Grouping::Flat {
+            return (worktree::rows(entries, &self.sidebar.folded, open), Vec::new());
+        }
+        let groups = grouping::groups(
+            grouping,
+            entries,
+            live.machines.list.len() > 1,
+            self.sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
+            &self.sidebar.folded,
+            open,
+        );
+        (Vec::new(), groups)
     }
 
     /// The worktrees of all working servers, in the order dragged into where there is one.
@@ -2994,6 +3029,9 @@ impl Root {
 
     /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
     fn move_worktree_to(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        if self.sidebar.grouping != Grouping::Flat {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -3010,6 +3048,9 @@ impl Root {
 
     /// Moves the open worktree one place up (-1) or down (1) among its siblings, as the sidebar shows them.
     fn shift_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.sidebar.grouping != Grouping::Flat {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -3040,6 +3081,8 @@ impl Root {
             repos: sorted(&self.sidebar.repos),
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
+            grouping: self.sidebar.grouping,
+            folded_groups: self.sidebar.folded_groups.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };
@@ -3159,9 +3202,15 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (entries, rows) = self.sidebar_list(live);
-        let keys: Vec<&str> = rows.iter().map(|r| entries[r.index].key.as_str()).collect();
-        let at = open_worktree_key(live, &entries).and_then(|o| keys.iter().position(|k| *k == o));
+        let entries = self.sidebar_entries(worktree::worktrees(&live.machines.list));
+        let open = open_worktree_key(live, &entries);
+        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
+        let keys: Vec<&str> = rows
+            .iter()
+            .chain(groups.iter().flat_map(|group| &group.rows))
+            .map(|r| entries[r.index].key.as_str())
+            .collect();
+        let at = open.and_then(|o| keys.iter().position(|k| *k == o));
         let next = match at {
             Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
             None if step > 0 => keys.first(),
@@ -3181,6 +3230,28 @@ impl Root {
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = !self.sidebar.filter_open;
+        cx.notify();
+    }
+
+    fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
+        self.sidebar.grouping = grouping;
+        self.sidebar.filter_open = false;
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    fn toggle_fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let grouping = self.sidebar.grouping;
+        let folded = self.sidebar.folded_groups.entry(grouping).or_default();
+        if let Some(i) = folded.iter().position(|key| key == id) {
+            folded.remove(i);
+            if folded.is_empty() {
+                self.sidebar.folded_groups.remove(&grouping);
+            }
+        } else {
+            folded.push(id.to_owned());
+        }
+        self.keep_sidebar();
         cx.notify();
     }
 
@@ -4679,6 +4750,8 @@ mod tests {
                 repos: HashSet::new(),
                 folded: HashSet::new(),
                 order: vec![],
+                grouping: Grouping::default(),
+                folded_groups: Default::default(),
             },
             palette: None,
             palette_query: String::new(),
