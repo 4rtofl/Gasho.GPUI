@@ -26,13 +26,28 @@ const ROW_TEXT: u32 = 0xa3a3a3;
 /// neutral-900: the ground of a row under the mouse.
 const ROW_HOVER: u32 = 0x171717;
 
-/// What a dragged row of the list carries: dropped on a sibling, it takes that one's place.
+/// What a dragged row of the list carries: dropped on a sibling, it takes that one's place. Under the headings made
+/// by hand, a row at the top of its category also goes to another heading, dropped on its rows or on the heading.
 #[derive(Clone)]
 struct DraggedWorktree {
     key: String,
     /// The key of the worktree it is nested under, if any: it goes among its siblings only.
     parent: Option<String>,
+    /// The id of the category it shows in, under the headings made by hand.
+    group: Option<String>,
     title: SharedString,
+}
+
+impl DraggedWorktree {
+    /// Whether it can be dropped in the category `group` (the one of 「手で決めた状態」 a row shows in), on a row nested
+    /// under `parent`: among its siblings in its own category, or at the top of another one.
+    fn goes_in(&self, group: &str, parent: Option<&str>) -> bool {
+        if self.group.as_deref() == Some(group) {
+            self.parent.as_deref() == parent
+        } else {
+            self.parent.is_none() && parent.is_none()
+        }
+    }
 }
 
 /// What follows the pointer while a row is dragged.
@@ -58,6 +73,10 @@ pub struct List<'a> {
     pub entries: &'a [WorktreeEntry],
     pub rows: &'a [Row],
     pub groups: &'a [Group],
+    /// The grouping shown: the one picked, or none while it cannot be used ([`Root::shown_grouping`]).
+    pub grouping: Grouping,
+    /// Whether gasho-hub keeps the headings made by hand, so that 「手で決めた状態」 can be picked.
+    pub manual_offered: bool,
     /// The key of the worktree open on the right.
     pub open: Option<&'a str>,
     /// The repositories it can be narrowed to.
@@ -171,12 +190,15 @@ pub fn render(
                 section_button("launch", "plus", false)
                     .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
             )
-            .when(state.filter_open, |b| b.child(render_filter(state, list.repos, cx)))
+            .when(state.filter_open, |b| {
+                b.child(render_filter(state, list.repos, list.manual_offered, cx))
+            })
             .into_any_element()
     };
     let several = live.machines.list.len() > 1;
-    let flat = state.grouping == Grouping::Flat;
-    let row = |row: &Row| render_row(&list, row, collapsed, several, state.grouping, cx);
+    let flat = list.grouping == Grouping::Flat;
+    let manual = list.grouping == Grouping::Manual;
+    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, collapsed, several, cx);
     let rows =
         div()
             .id("worktrees")
@@ -200,10 +222,11 @@ pub fn render(
                     },
                 ))
             })
-            .children(list.rows.iter().map(row))
+            .children(list.rows.iter().map(|r| row(r, None)))
             .when(!flat, |b| {
                 b.children(list.groups.iter().map(|group| {
                     let id = group.id.clone();
+                    let (over, target) = (id.clone(), id.clone());
                     div()
                         .flex_none()
                         .flex()
@@ -235,10 +258,27 @@ pub fn render(
                                                 )
                                             }),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx))),
+                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx)))
+                                    .when(manual, |b| {
+                                        // Dropped on a heading, a row goes first under it.
+                                        b.drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
+                                            if dragged.goes_in(&over, None) {
+                                                style.bg(rgb(SECONDARY))
+                                            } else {
+                                                style
+                                            }
+                                        })
+                                        .on_drop::<DraggedWorktree>(
+                                            cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
+                                                if dragged.goes_in(&target, None) {
+                                                    this.drop_in_heading(&dragged.key, &target, None, cx)
+                                                }
+                                            }),
+                                        )
+                                    }),
                             )
                         })
-                        .children(group.rows.iter().map(row))
+                        .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
                 }))
             });
     let footer = div()
@@ -386,11 +426,12 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
 fn render_row(
     list: &List,
     row: &Row,
+    group: Option<&str>,
     collapsed: bool,
     several: bool,
-    grouping: Grouping,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let grouping = list.grouping;
     let entry = &list.entries[row.index];
     let open = list.open == Some(entry.key.as_str());
     let description = (grouping != Grouping::Repo)
@@ -419,6 +460,7 @@ fn render_row(
             let dragged = DraggedWorktree {
                 key: entry.key.clone(),
                 parent: parent.clone(),
+                group: None,
                 title: entry.title().to_owned().into(),
             };
             let (target, over) = (entry.key.clone(), (entry.key.clone(), parent));
@@ -434,6 +476,33 @@ fn render_row(
             })
             .on_drop::<DraggedWorktree>(cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
                 this.move_worktree_to(&dragged.key, &target, cx)
+            }))
+        })
+        .when_some(group.filter(|_| grouping == Grouping::Manual), |b, group| {
+            let parent = row.under.map(|i| list.entries[i].key.clone());
+            let dragged = DraggedWorktree {
+                key: entry.key.clone(),
+                parent: parent.clone(),
+                group: Some(group.to_owned()),
+                title: entry.title().to_owned().into(),
+            };
+            let over = (entry.key.clone(), group.to_owned(), parent);
+            let target = over.clone();
+            b.on_drag(dragged, |dragged, _, _, cx| {
+                cx.new(|_| DragGhost(dragged.title.clone()))
+            })
+            .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
+                if dragged.key != over.0 && dragged.goes_in(&over.1, over.2.as_deref()) {
+                    style.bg(rgb(SECONDARY))
+                } else {
+                    style
+                }
+            })
+            .on_drop::<DraggedWorktree>(cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
+                let (key, group, parent) = &target;
+                if dragged.key != *key && dragged.goes_in(group, parent.as_deref()) {
+                    this.drop_in_heading(&dragged.key, group, Some(key), cx)
+                }
             }))
         })
         .child(slot(dot(status_color(entry.status()))))
@@ -506,7 +575,12 @@ fn render_row(
 }
 
 /// The menu for grouping and narrowing the list.
-fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> impl IntoElement + use<> {
+fn render_filter(
+    state: &SidebarState,
+    repos: &[String],
+    manual_offered: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let item = |id: SharedString, label: String, mark: Option<(&'static str, u32)>| {
         div()
             .id(id)
@@ -564,8 +638,11 @@ fn render_filter(state: &SidebarState, repos: &[String], cx: &Context<Root>) -> 
                     (Grouping::Flat, "group-flat", "分けない"),
                     (Grouping::Repo, "group-repo", "リポジトリ別"),
                     (Grouping::Status, "group-status", "作業状態別"),
+                    (Grouping::Manual, "group-manual", "手で決めた状態"),
                 ]
                 .into_iter()
+                // Not offered with an older gasho-hub, which keeps no headings, unless it is the one picked.
+                .filter(|(grouping, ..)| *grouping != Grouping::Manual || manual_offered || state.grouping == *grouping)
                 .map(|(grouping, id, label)| {
                     item(id.into(), label.into(), check(state.grouping == grouping))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
@@ -622,13 +699,54 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use gasho_gpui::config;
-    use gasho_gpui::state::MachineInfo;
-    use gasho_gpui::worktree;
+    use gasho_gpui::state::{CommandResult, MachineInfo};
+    use gasho_gpui::worktree::{self, grouping};
+    use gasho_gpui::ws;
     use gpui::{Keystroke, MouseMoveEvent, point};
 
     use super::super::tests::root_for_test;
     use super::super::{Screen, WorktreeKey, worktree_key};
     use super::*;
+
+    /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
+    fn shown_groups(root: &Root) -> Vec<(String, Vec<String>)> {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        let entries = root.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let (rows, groups) = root.sidebar_rows(live, &entries, None);
+        assert!(rows.is_empty());
+        groups
+            .iter()
+            .map(|g| {
+                (
+                    g.id.clone(),
+                    g.rows.iter().map(|r| entries[r.index].path.clone()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// gasho-hub keeps the headings h1 (進行中) and h2 (レビュー待ち), and /a is put under h1.
+    fn with_headings(root: &mut Root) {
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("expected connected screen");
+        };
+        live.machines.server = Some(
+            serde_json::from_value(serde_json::json!({
+                "headings": [{"id": "h1", "title": "進行中"}, {"id": "h2", "title": "レビュー待ち"}]
+            }))
+            .unwrap(),
+        );
+        live.machines.list[0].worktree_headings = [("/a".to_owned(), "h1".to_owned())].into();
+    }
+
+    fn groups_of(pairs: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+        pairs
+            .iter()
+            .map(|(id, paths)| ((*id).to_owned(), paths.iter().map(|p| (*p).to_owned()).collect()))
+            .collect()
+    }
 
     /// A `gpui.json` of the test's own under the system's temporary folder, holding `json`: the user's own file is
     /// never touched, and the tests running at once each write their own.
@@ -882,15 +1000,170 @@ mod tests {
                 assert_eq!(order(root), ["/c", "/a", "/b"]);
                 let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
                 assert_eq!(saved(&path).order, keys);
+                let first = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen")
+                    };
+                    root.sidebar_entries(live, worktree::worktrees(&live.machines.list))[0]
+                        .path
+                        .clone()
+                };
+                root.pick_grouping(Grouping::Repo, cx);
+                assert_eq!(first(root), "/a");
+                root.pick_grouping(Grouping::Flat, cx);
+                assert_eq!(first(root), "/c");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_headings_show_only_with_a_gasho_hub_that_keeps_them() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.pick_grouping(Grouping::Manual, cx);
+                // An older gasho-hub: the worktrees show ungrouped, in the order dragged into.
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen")
                 };
-                let machines = live.machines.list.clone();
-                root.pick_grouping(Grouping::Repo, cx);
-                assert_eq!(root.sidebar_entries(worktree::worktrees(&machines))[0].path, "/a");
-                root.pick_grouping(Grouping::Flat, cx);
-                assert_eq!(root.sidebar_entries(worktree::worktrees(&machines))[0].path, "/c");
+                assert_eq!(root.shown_grouping(live), Grouping::Flat);
+                with_headings(root);
+                assert_eq!(
+                    shown_groups(root),
+                    groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/b", "/c"])])
+                );
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_order_within_a_heading_is_kept_on_this_device() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                with_headings(root);
+                root.pick_grouping(Grouping::Manual, cx);
+                let (b, c) = (worktree::key("m1", "/b"), worktree::key("m1", "/c"));
+                root.drop_in_heading(&c, grouping::OTHER, Some(&b), cx);
+                assert_eq!(root.message, None);
+                assert_eq!(
+                    shown_groups(root),
+                    groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/c", "/b"])])
+                );
+                let kept = saved(&path);
+                assert_eq!(kept.grouping, Grouping::Manual);
+                assert_eq!(kept.heading_order[grouping::OTHER], [c.clone(), b.clone()]);
+
+                // Opened again: the same order.
+                root.restore_sidebar(kept);
+                with_headings(root);
+                assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_row_dropped_under_another_heading_is_put_there_on_gasho_hub() {
+        use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..2 {
+                    let wire: serde_json::Value =
+                        serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                with_headings(root);
+                root.pick_grouping(Grouping::Manual, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+
+                let (a, b) = (worktree::key("m1", "/a"), worktree::key("m1", "/b"));
+                // On the empty heading h2: it shows there at once, before gasho-hub answers.
+                root.drop_in_heading(&b, "h2", None, cx);
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["type"], "worktree.place");
+                assert_eq!(
+                    (&wire["machine"], &wire["path"], &wire["heading"]),
+                    (&"m1".into(), &"/b".into(), &"h2".into())
+                );
+                assert_eq!(
+                    shown_groups(root),
+                    groups_of(&[("h1", &["/a"]), ("h2", &["/b"]), (grouping::OTHER, &["/c"])])
+                );
+                // gasho-hub keeps it and sends the machine again.
+                let request_id = wire["requestId"].as_str().unwrap().to_owned();
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                root.place_result(&request_id, &ok, cx);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].worktree_headings.insert("/b".into(), "h2".into());
+                }
+                assert_eq!(shown_groups(root)[1].1, ["/b"]);
+
+                // To 「その他」, before /c: put under none. Refused, it goes back.
+                root.drop_in_heading(&a, grouping::OTHER, Some(&worktree::key("m1", "/c")), cx);
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["path"], "/a");
+                assert!(wire.get("heading").is_none());
+                assert_eq!(shown_groups(root)[2].1, ["/a", "/c"]);
+                let refused = CommandResult {
+                    ok: false,
+                    error: Some("見出しがありません".into()),
+                    ..Default::default()
+                };
+                root.place_result(wire["requestId"].as_str().unwrap(), &refused, cx);
+                assert_eq!(
+                    shown_groups(root),
+                    groups_of(&[("h1", &["/a"]), ("h2", &["/b"]), (grouping::OTHER, &["/c"])])
+                );
+                assert_eq!(
+                    root.message.as_ref().map(SharedString::as_str),
+                    Some("worktree を移せませんでした: 見出しがありません")
+                );
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }
