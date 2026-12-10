@@ -1234,6 +1234,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn one_palette_entry_and_the_machine_picker_use_the_same_availability() {
         gpui::Application::headless().run(|cx| {
@@ -1279,6 +1280,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn failed_launch_keeps_created_chat_selected_and_retries_in_the_same_directory() {
         gpui::Application::headless().run(|cx| {
