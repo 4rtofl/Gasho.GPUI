@@ -734,3 +734,73 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 pub fn remote_file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).find(|n| !n.is_empty()).unwrap_or(path)
 }
+
+/// A file the user sent from Gasho: gasho-daemon saved it on the working server and mentioned it in the message, on a
+/// line of its own, as `@path`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentAttachment<'a> {
+    /// Where gasho-daemon saved it on the working server.
+    pub path: &'a str,
+    /// Its name as it was attached, without what gasho-daemon put before it to keep the names apart.
+    pub name: &'a str,
+}
+
+/// The file a line of a message mentions, when the line is one of gasho-daemon's `@…/gasho/attachments/…`.
+pub fn sent_attachment(line: &str) -> Option<SentAttachment<'_>> {
+    let path = line.trim().strip_prefix('@')?;
+    let slashed = path.replace('\\', "/");
+    if path.contains(char::is_whitespace)
+        || !(slashed.contains("/gasho/attachments/") || slashed.contains("/.gasho/attachments/"))
+    {
+        return None;
+    }
+    let file = remote_file_name(path);
+    Some(SentAttachment {
+        path,
+        name: saved_name_tail(file).unwrap_or(file),
+    })
+}
+
+/// The name in `20261210T123456-1-name`, as gasho-daemon saves a file.
+fn saved_name_tail(file: &str) -> Option<&str> {
+    let (stamp, rest) = file.split_once('-')?;
+    let (sequence, name) = rest.split_once('-')?;
+    let stamp_ok = stamp.len() == 15
+        && stamp.as_bytes()[8] == b'T'
+        && stamp[..8].bytes().chain(stamp[9..].bytes()).all(|b| b.is_ascii_digit());
+    let sequence_ok = !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit());
+    (stamp_ok && sequence_ok && !name.is_empty()).then_some(name)
+}
+
+/// A piece of a message's text: what was typed, or the files sent with it, one after another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessagePart<'a> {
+    Text(String),
+    Files(Vec<SentAttachment<'a>>),
+}
+
+/// The text of a message, with the files sent from Gasho taken out of it in their places. Blank text between them is
+/// dropped, so that files sent together stay together.
+pub fn message_parts(text: &str) -> Vec<MessagePart<'_>> {
+    let mut parts: Vec<MessagePart<'_>> = Vec::new();
+    for line in text.split('\n') {
+        match (sent_attachment(line), parts.last_mut()) {
+            (Some(file), Some(MessagePart::Files(files))) => files.push(file),
+            (Some(file), _) => parts.push(MessagePart::Files(vec![file])),
+            (None, Some(MessagePart::Text(typed))) => {
+                typed.push('\n');
+                typed.push_str(line);
+            }
+            (None, _) => parts.push(MessagePart::Text(line.to_owned())),
+        }
+    }
+    parts.retain(|part| !matches!(part, MessagePart::Text(typed) if typed.trim().is_empty()));
+    let mut merged: Vec<MessagePart<'_>> = Vec::with_capacity(parts.len());
+    for part in parts {
+        match (part, merged.last_mut()) {
+            (MessagePart::Files(more), Some(MessagePart::Files(files))) => files.extend(more),
+            (part, _) => merged.push(part),
+        }
+    }
+    merged
+}

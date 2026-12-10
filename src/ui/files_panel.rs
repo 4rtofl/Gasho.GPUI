@@ -1648,7 +1648,7 @@ mod tests {
     use gasho_gpui::state::HubToClient;
     use gpui::{ScrollDelta, point, size};
 
-    use super::super::tests::root_for_test;
+    use super::super::tests::{bmp, root_for_test};
     use super::*;
 
     fn listing(path: &str, names: &[&str]) -> HubToClient {
@@ -1683,22 +1683,6 @@ mod tests {
     }
 
     /// A gray BMP of `width` × `height`, as gasho-daemon would send one.
-    fn bmp(width: u32, height: u32) -> Vec<u8> {
-        let data = (width * 3).div_ceil(4) * 4 * height;
-        let mut bytes = b"BM".to_vec();
-        bytes.extend((54 + data).to_le_bytes());
-        bytes.extend([0; 4]);
-        bytes.extend(54u32.to_le_bytes());
-        bytes.extend(40u32.to_le_bytes());
-        bytes.extend(width.to_le_bytes());
-        bytes.extend(height.to_le_bytes());
-        bytes.extend(1u16.to_le_bytes());
-        bytes.extend(24u16.to_le_bytes());
-        bytes.extend([0; 24]);
-        bytes.resize(bytes.len() + data as usize, 0x80);
-        bytes
-    }
-
     #[test]
     fn an_image_goes_on_to_the_other_images_of_its_folder() {
         gpui::Application::headless().run(|cx| {

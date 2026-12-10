@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use gasho_gpui::attachment::{
     AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_THUMBNAIL_BYTES, MAX_TOTAL_BYTES,
-    THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp, empty_shell_input,
-    format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of, read_local_batch, read_local_file,
-    remote_file_name, should_decode_thumbnail, summarize_problems, validate_send,
+    MessagePart, SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send,
+    downsample_bgra_to_bmp, empty_shell_input, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
+    message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, should_decode_thumbnail,
+    summarize_problems, validate_send,
 };
 use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
@@ -446,4 +447,60 @@ fn thumbnail_bounds_and_bmp_downsampling() {
     let bmp = downsample_bgra_to_bmp(&bgra, 300, 150, THUMBNAIL_EDGE_PX, 0x222222).unwrap();
     assert_eq!(image_dimensions(Some("image/bmp"), &bmp), Some((96, 48)));
     assert!(should_decode_thumbnail(Some("image/bmp"), &bmp));
+}
+
+#[test]
+fn a_line_gasho_daemon_wrote_is_a_sent_file_by_the_name_it_was_attached_as() {
+    let path = "/home/me/gasho/attachments/s1/20261210T123456-2-画面 の 写し.png";
+    assert_eq!(
+        sent_attachment(&format!("@{path}")),
+        None,
+        "a path with spaces is not gasho-daemon's"
+    );
+    assert_eq!(
+        sent_attachment("  @/home/me/gasho/attachments/s1/20261210T123456-2-shot.png  "),
+        Some(SentAttachment {
+            path: "/home/me/gasho/attachments/s1/20261210T123456-2-shot.png",
+            name: "shot.png",
+        })
+    );
+    assert_eq!(
+        sent_attachment("@/home/me/.gasho/attachments/s1/plain-name.txt").map(|f| f.name),
+        Some("plain-name.txt")
+    );
+    assert_eq!(
+        sent_attachment(r"@C:\Users\me\gasho\attachments\s1\20261210T123456-1-a.jpg").map(|f| f.name),
+        Some("a.jpg")
+    );
+    assert_eq!(sent_attachment("@/home/me/project/shot.png"), None);
+    assert_eq!(sent_attachment("見て @/home/me/gasho/attachments/s1/a.png"), None);
+}
+
+#[test]
+fn a_message_keeps_its_text_and_puts_the_files_sent_together_in_one_place() {
+    assert_eq!(
+        message_parts("ただの文\n二行目"),
+        [MessagePart::Text("ただの文\n二行目".into())]
+    );
+    let parts = message_parts(
+        "これを見て\n\n@/h/gasho/attachments/s/20261210T123456-1-a.png\n\n@/h/gasho/attachments/s/20261210T123456-2-b.txt\n\n続き",
+    );
+    assert_eq!(
+        parts,
+        [
+            MessagePart::Text("これを見て\n".into()),
+            MessagePart::Files(vec![
+                SentAttachment {
+                    path: "/h/gasho/attachments/s/20261210T123456-1-a.png",
+                    name: "a.png",
+                },
+                SentAttachment {
+                    path: "/h/gasho/attachments/s/20261210T123456-2-b.txt",
+                    name: "b.txt",
+                },
+            ]),
+            MessagePart::Text("\n続き".into()),
+        ]
+    );
+    assert!(message_parts("  \n").is_empty());
 }
