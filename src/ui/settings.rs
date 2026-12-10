@@ -41,6 +41,7 @@ enum Section {
     Notify,
     Codex,
     Headings,
+    Home,
 }
 
 impl Section {
@@ -93,6 +94,14 @@ impl Section {
                     "Gasho を前面に出して、その通知のセッションを開いているあいだは出しません。この端末だけの設定です。"
                 ),
             ),
+            Self::Home => (
+                "home",
+                "ホームに出す通知",
+                concat!(
+                    "ホームの通知の一覧と、サイドバーの「ホーム」の横の数に出す種類です。どの端末でも同じです。",
+                    "オフにした種類の通知も残ります。この端末に出す OS の通知は「デスクトップ通知」で決めます。"
+                ),
+            ),
             Self::Headings => (
                 "tag",
                 "worktree の見出し",
@@ -121,7 +130,7 @@ struct PendingChange {
 
 #[derive(Default)]
 pub(super) struct Settings {
-    open: [bool; 8],
+    open: [bool; 9],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
@@ -129,6 +138,7 @@ pub(super) struct Settings {
     effort: Change,
     codex: Change,
     headings: Change,
+    home: Change,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
@@ -152,6 +162,7 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.headings,
+            &mut self.home,
         ] {
             if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
                 change.error = error;
@@ -168,6 +179,7 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.headings,
+            &mut self.home,
         ] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
@@ -285,6 +297,27 @@ impl Root {
             reset_codex_effort,
             cx,
         );
+    }
+
+    /// Shows `kind` on the home, or no longer, for every client.
+    fn set_home_kind(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(kinds) = live
+            .machines
+            .server
+            .as_ref()
+            .and_then(|s| s.home_notification_kinds.as_deref())
+        else {
+            return;
+        };
+        let message = ClientToHub::HomeNotificationKindsSet {
+            request_id: request_id.clone(),
+            kinds: toggled_kinds(kinds, kind, on),
+        };
+        send_change(live, &mut self.settings.home, request_id, &message, false, cx);
     }
 
     /// Sends a change of the headings unless one is still in flight; whether it was sent.
@@ -518,6 +551,16 @@ pub(super) fn render(
                     || notify_choices(notify, settings, cx),
                     cx,
                 ))
+                // Not shown with an older gasho-hub, which shows them all.
+                .children(server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
+                    accordion(
+                        settings,
+                        Section::Home,
+                        div().child(home_kinds_summary(kinds)).into_any_element(),
+                        || home_kinds(kinds, &settings.home, cx),
+                        cx,
+                    )
+                }))
                 .when(server.is_some(), |b| {
                     b.when(show_agent, |b| {
                         b.child(accordion(
@@ -811,6 +854,61 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
             )
         })
         .children(error(settings.notify_error.as_ref()))
+}
+
+/// The kinds of notification the home shows, each to turn on and off, as gasho-web's settings have them.
+fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+            let on = kinds.iter().any(|k| k == kind);
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(div().text_sm().child(*label))
+                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
+                )
+                .child(choice(
+                    ("home-kind", index),
+                    if on { "出す" } else { "出さない" },
+                    on,
+                    change,
+                    move |this, cx| this.set_home_kind(kind, !on, cx),
+                    cx,
+                ))
+        }))
+        .children(error(change.error.as_ref()))
+}
+
+/// `kinds` with `kind` turned on or off, in the order the settings list them.
+fn toggled_kinds(kinds: &[String], kind: &str, on: bool) -> Vec<String> {
+    notify::KINDS
+        .iter()
+        .map(|(k, ..)| *k)
+        .filter(|k| if *k == kind { on } else { kinds.iter().any(|x| x == k) })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The kinds the home shows, as the closed section tells them.
+fn home_kinds_summary(kinds: &[String]) -> String {
+    let shown: Vec<&str> = notify::KINDS
+        .iter()
+        .filter(|(kind, ..)| kinds.iter().any(|k| k == kind))
+        .map(|(_, label, _)| *label)
+        .collect();
+    match shown.len() {
+        0 => "なし".to_owned(),
+        n if n == notify::KINDS.len() => "すべて".to_owned(),
+        _ => shown.join("・"),
+    }
 }
 
 fn text_size(size: u16, cx: &Context<Root>) -> Div {
@@ -1381,6 +1479,108 @@ mod tests {
             server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_home_kinds_are_saved_on_gasho_hub_and_leave_the_desktop_notifications_alone() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        use gasho_gpui::ws;
+        use serde_json::Value;
+
+        use super::super::tests::root_for_test;
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..2 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.server = Some(
+                    serde_json::from_value(serde_json::json!({"homeNotificationKinds": ["done", "error"]})).unwrap(),
+                );
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let desktop = root.notify.clone();
+
+                root.set_home_kind("permission", true, cx);
+                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["type"], &wire["kinds"]),
+                    (
+                        &"homeNotificationKinds.set".into(),
+                        &serde_json::json!(["done", "permission", "error"])
+                    )
+                );
+                // A second change waits for the answer to the first.
+                root.set_home_kind("done", false, cx);
+                assert_eq!(
+                    root.settings.home.pending.as_ref().map(|p| p.request_id.as_str()),
+                    wire["requestId"].as_str()
+                );
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
+                assert!(root.settings.home.pending.is_none());
+
+                root.set_home_kind("done", false, cx);
+                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["kinds"], serde_json::json!(["error"]));
+                assert_eq!(root.notify, desktop);
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn home_kinds_are_turned_on_and_off_in_the_order_listed_and_summed_up() {
+        let kinds = |list: &[&str]| list.iter().map(|&k| k.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            toggled_kinds(&kinds(&["error", "done"]), "permission", true),
+            ["done", "permission", "error"]
+        );
+        assert_eq!(toggled_kinds(&kinds(&["done", "error"]), "done", false), ["error"]);
+        assert_eq!(toggled_kinds(&kinds(&["done"]), "done", true), ["done"]);
+        assert_eq!(
+            home_kinds_summary(&kinds(&["done", "permission", "idle", "error"])),
+            "すべて"
+        );
+        assert_eq!(home_kinds_summary(&[]), "なし");
+        assert_eq!(home_kinds_summary(&kinds(&["error", "permission"])), "確認待ち・エラー");
     }
 
     #[test]

@@ -2592,6 +2592,52 @@ fn notifications_of_a_session_with_a_profile_are_left_out_and_the_others_kept() 
 }
 
 #[test]
+fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_another_client() {
+    let mut machines = Machines::default();
+    let mut message = snapshot(vec![machine("m1", "desk")]);
+    if let HubToClient::Snapshot {
+        notifications, server, ..
+    } = &mut message
+    {
+        *notifications = ["done", "permission", "idle", "error"]
+            .map(|kind| gasho_gpui::state::GashoNotification {
+                kind: kind.into(),
+                ..notification(kind, "s1", false)
+            })
+            .into();
+        *server = Some(Box::new(serde_json::from_value(json!({"version": "older"})).unwrap()));
+    }
+    machines.apply(&message);
+    let home = |machines: &Machines| machines.home_notifications().map(|n| n.id.clone()).collect::<Vec<_>>();
+    // An older gasho-hub tells no kinds: the home shows them all.
+    assert_eq!(machines.server.as_ref().unwrap().home_notification_kinds, None);
+    assert_eq!(home(&machines), ["done", "permission", "idle", "error"]);
+    assert_eq!(machines.unread(), 4);
+
+    // Another client changed them: every client gets the server again.
+    machines.apply(&read(
+        r#"{"type":"server","server":{"homeNotificationKinds":["permission","error"]}}"#,
+    ));
+    assert_eq!(home(&machines), ["permission", "error"]);
+    assert_eq!(machines.unread(), 2);
+    // The others are kept, for the desktop notifications and to be read.
+    assert_eq!(machines.notifications.len(), 4);
+
+    machines.apply(&read(r#"{"type":"server","server":{"homeNotificationKinds":[]}}"#));
+    assert!(home(&machines).is_empty());
+    assert_eq!(machines.unread(), 0);
+
+    assert_eq!(
+        serde_json::to_value(ClientToHub::HomeNotificationKindsSet {
+            request_id: "r1".into(),
+            kinds: vec!["permission".into(), "idle".into()],
+        })
+        .unwrap(),
+        json!({"type":"homeNotificationKinds.set","requestId":"r1","kinds":["permission","idle"]})
+    );
+}
+
+#[test]
 fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
     let mut machines = with_chat();
     assert_eq!(machines.waiting_profile_sessions(), 0);

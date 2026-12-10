@@ -343,6 +343,10 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// Changes the kinds of notification the home shows, for every client (`ServerInfo::home_notification_kinds`);
+    /// answered with `server.result`, and every client gets the server again.
+    #[serde(rename = "homeNotificationKinds.set", rename_all = "camelCase")]
+    HomeNotificationKindsSet { request_id: String, kinds: Vec<String> },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -1330,6 +1334,10 @@ pub struct ServerInfo {
     /// from an older gasho-hub, which keeps none.
     #[serde(default)]
     pub headings: Option<Vec<WorktreeHeading>>,
+    /// The kinds of notification the home lists and the count beside 「ホーム」 counts, the same for every client.
+    /// Notifications of the other kinds are still kept and read as before. Absent from an older gasho-hub: all.
+    #[serde(default)]
+    pub home_notification_kinds: Option<Vec<String>>,
 }
 
 /// A heading of the sidebar's worktrees, grouped by hand.
@@ -2081,9 +2089,16 @@ impl Machines {
             .is_none_or(|(_, s)| s.is_listed())
     }
 
-    /// The notifications not read yet.
+    /// The notifications the home lists: the listed ones of a kind it shows (`ServerInfo::home_notification_kinds`).
+    pub fn home_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+        let kinds = self.server.as_ref().and_then(|s| s.home_notification_kinds.as_deref());
+        self.listed_notifications()
+            .filter(move |n| kinds.is_none_or(|kinds| kinds.contains(&n.kind)))
+    }
+
+    /// The notifications the home lists not read yet.
     pub fn unread(&self) -> usize {
-        self.listed_notifications().filter(|n| !n.read).count()
+        self.home_notifications().filter(|n| !n.read).count()
     }
 
     /// How many sessions with a profile (chats) of the connected working servers wait for an answer: what no list or

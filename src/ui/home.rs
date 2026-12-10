@@ -770,7 +770,7 @@ pub struct Notifications {
 pub fn unread_notifications(live: &Live) -> Vec<&GashoNotification> {
     let machines = &live.machines.list;
     live.machines
-        .listed_notifications()
+        .home_notifications()
         .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
         .collect()
 }
