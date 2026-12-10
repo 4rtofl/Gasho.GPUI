@@ -31,6 +31,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
+use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
@@ -179,6 +180,7 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
+    Chat,
     Go(Route),
     Worktree(String),
     Session(String, String),
@@ -674,6 +676,13 @@ impl Detail {
 }
 
 impl Live {
+    fn has_chat(&self) -> bool {
+        self.machines
+            .list
+            .iter()
+            .any(|machine| chat_availability(&self.machines.plugins, machine).is_ok())
+    }
+
     fn modal_busy(&self) -> bool {
         self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
     }
@@ -3457,6 +3466,10 @@ impl Root {
         cx.notify();
     }
 
+    fn open_chat(&mut self, _cx: &mut Context<Self>) {
+        // The Chat screen is implemented in #71.
+    }
+
     fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.palette.is_some_and(|active| active != row) {
             self.palette = Some(row);
@@ -3501,6 +3514,7 @@ impl Root {
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
+            Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
@@ -3599,17 +3613,9 @@ impl Root {
                 Command::Go(Route::Settings),
             ),
         ];
-        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
-            plugin.installed(&live.machines.plugins).map(|_| {
-                entry(
-                    "ページ",
-                    plugin.title(),
-                    String::new(),
-                    "puzzle",
-                    Command::Go(plugin.route()),
-                )
-            })
-        }));
+        if live.has_chat() {
+            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
+        }
         for row in rows {
             let w = &entries[row.index];
             let description = [

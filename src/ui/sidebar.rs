@@ -100,6 +100,16 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
             Route::Home,
             (unread > 0).then(|| unread.to_string()),
         ))
+        .when(live.has_chat(), |b| {
+            b.child(
+                nav_row("nav-chat", false, collapsed)
+                    .child(slot(icon("message-circle", 18., rgb(ROW_TEXT))))
+                    .when(!collapsed, |b| {
+                        b.child(div().flex_1().min_w_0().truncate().child("Chat"))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
+            )
+        })
         .child(page("devices", "端末", "key-round", Route::Devices, None))
         .child(page(
             "plugins",

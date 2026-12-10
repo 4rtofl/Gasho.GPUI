@@ -3,6 +3,7 @@
 
 pub mod attachment;
 pub mod bulk_update;
+pub mod chat_availability;
 pub mod config;
 pub mod dashboard;
 pub mod file_text;
