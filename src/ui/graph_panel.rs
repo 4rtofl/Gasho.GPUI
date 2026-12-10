@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::Root;
+use super::dock_panel::back_to_session;
 use super::icons::icon;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SURFACE_RAISED, border,
@@ -52,6 +53,7 @@ pub(super) fn render(
     connected: bool,
     repo: Option<&str>,
     panel: &GraphPanel,
+    alone: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
@@ -66,6 +68,16 @@ pub(super) fn render(
         .flex_col()
         .size_full()
         .min_h_0()
+        .when(alone, |panel| {
+            panel.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .px_4()
+                    .pt_3()
+                    .child(back_to_session("graph-back", cx)),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -75,7 +87,8 @@ pub(super) fn render(
                 .border_b_1()
                 .border_color(border())
                 .px_4()
-                .py_3()
+                .map(|header| if alone { header.pt_2() } else { header.pt_3() })
+                .pb_3()
                 .child(
                     div()
                         .flex_1()
@@ -112,20 +125,22 @@ pub(super) fn render(
                             button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
                         }),
                 )
-                .child(
-                    div()
-                        .id("graph-close")
-                        .size(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS_MD))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(rgb(SURFACE_RAISED)))
-                        .child(icon("x", 16., rgb(MUTED_FG)))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                ),
+                .when(!alone, |header| {
+                    header.child(
+                        div()
+                            .id("graph-close")
+                            .size(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(RADIUS_MD))
+                            .cursor_pointer()
+                            .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .child(icon("x", 16., rgb(MUTED_FG)))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    )
+                }),
         )
         .when(session.repos.len() > 1, |panel| {
             panel.child(repo_tabs(session, selected, cx))

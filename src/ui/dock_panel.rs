@@ -3,11 +3,12 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px, rgb,
-    rgba,
+    AnyElement, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div,
+    prelude::*, px, rgb, rgba,
 };
 
-use super::theme::{BACKGROUND, MUTED_FG, border};
+use super::icons::icon;
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
 
 pub(super) const DEFAULT_WIDTH: f32 = 420.;
@@ -39,6 +40,12 @@ impl Root {
         };
         live.detail.as_ref()?;
         Some((machine, session_id))
+    }
+
+    /// The panel takes the conversation's place rather than sitting beside it: the window is narrow (as gasho-web on
+    /// a phone). It follows the window's width while open, so widening the window puts it beside the conversation.
+    pub(super) fn panel_alone(&self) -> bool {
+        self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()
     }
 
     pub(super) fn open_graph(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
@@ -219,7 +226,28 @@ impl Root {
         cx.notify();
     }
 
-    pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The panel in the conversation's place, while the window is narrow; closing it shows the conversation again.
+    pub(super) fn alone_panel(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.panel_alone() {
+            return None;
+        }
+        let body = self.panel_body(true, cx)?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .h_full()
+                .bg(rgb(BACKGROUND))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// The files or the Git graph; `alone`, a link back to the conversation closes it, rather than its ×.
+    fn panel_body(&self, alone: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
@@ -234,6 +262,7 @@ impl Root {
                         machine.connected && matches!(live.link, Link::Online),
                         repo.as_deref(),
                         &self.graph,
+                        alone,
                         cx,
                     )
                     .into_any_element()
@@ -242,18 +271,29 @@ impl Root {
                         .p_3()
                         .text_color(rgb(MUTED_FG))
                         .child("セッションを読み込めませんでした")
-                        .child(
+                        .child(if alone {
+                            back_to_session("back-from-unavailable-graph", cx)
+                        } else {
                             div()
                                 .id("close-unavailable-graph")
                                 .cursor_pointer()
                                 .child("閉じる ×")
-                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                        )
+                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                        })
                         .into_any_element()
                 }
             }
-            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, cx),
+            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, alone, cx),
         };
+        Some(body)
+    }
+
+    /// The panel beside the conversation, while the window is wide.
+    pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.sidebar.narrow {
+            return None;
+        }
+        let body = self.panel_body(false, cx)?;
         let overlay = panel_is_overlay(room);
         let width = clamp_panel_width(self.panel_width, room);
         Some(
@@ -312,6 +352,23 @@ impl Root {
             cx.notify();
         }
     }
+}
+
+/// The link back to the conversation atop a panel that takes its place, as gasho-web's.
+pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .cursor_pointer()
+        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+        .child("セッションに戻る")
+        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
 }
 
 #[cfg(test)]
