@@ -268,8 +268,14 @@ fn accounts_are_offered_where_one_can_be_picked_among_several() {
     };
     let machine = with_accounts(true, two.clone());
     assert_eq!(ids(&machine, CLAUDE), ["home", "a1"]);
-    // Codex is picked once its own capability is there (4rtofl/Gasho.Epic#499).
+    // Codex has a capability of its own.
     assert!(ids(&machine, CODEX).is_empty());
+    let mut codex = machine.clone();
+    codex.can_pick_codex_account = true;
+    assert_eq!(ids(&codex, CODEX), ["home", "a1"]);
+    codex.can_pick_account = false;
+    assert!(ids(&codex, CLAUDE).is_empty());
+    assert_eq!(ids(&codex, CODEX), ["home", "a1"]);
     assert!(ids(&with_accounts(false, two), CLAUDE).is_empty());
     let one_usable = json!([
         account("a1", "loginRequired", false),
@@ -288,6 +294,17 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
     assert_eq!(launch_account(&machine, CLAUDE, Some("a1")).as_deref(), Some("a1"));
     assert_eq!(launch_account(&machine, CLAUDE, Some("gone")), None);
     assert_eq!(launch_account(&machine, CODEX, Some("a1")), None);
+    let mut codex = machine.clone();
+    codex.can_pick_codex_account = true;
+    let launch = Launch {
+        agent: Some(CODEX.into()),
+        account: launch_account(&codex, CODEX, Some("a1")),
+        ..web()
+    };
+    assert_eq!(
+        serde_json::to_value(launch.message("r1", false)).unwrap(),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web","agent":"codex","account":"a1"})
+    );
     let launch = Launch {
         account: launch_account(&machine, CLAUDE, Some("a1")),
         ..web()
