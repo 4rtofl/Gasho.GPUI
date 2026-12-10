@@ -1,6 +1,7 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod accounts;
 mod auth;
 #[cfg(feature = "just-chat")]
 mod builtin_plugins;
@@ -1283,6 +1284,7 @@ pub struct Root {
     devices: devices::Devices,
     plugins: plugins::Plugins,
     settings: settings::Settings,
+    accounts: accounts::Accounts,
     chat_text_size: u16,
     notify: config::Notify,
     window_active: bool,
@@ -1376,6 +1378,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size,
             notify,
             window_active: window.is_window_active(),
@@ -1543,6 +1546,7 @@ impl Root {
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
+        self.accounts.connection_lost();
         self.sidebar.placing.clear();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
@@ -1558,6 +1562,7 @@ impl Root {
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
+                this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1572,6 +1577,7 @@ impl Root {
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings = settings::Settings::default();
+        self.accounts = accounts::Accounts::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -1664,6 +1670,7 @@ impl Root {
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
+                self.accounts.connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
@@ -1704,6 +1711,17 @@ impl Root {
                     }
                 }
                 live.machines.apply(&message);
+                if machines_changed {
+                    self.accounts.sync(&live.machines.list);
+                }
+                if let HubToClient::CommandResult {
+                    machine,
+                    request_id,
+                    result,
+                } = &message
+                {
+                    self.accounts.result(&live.machines.list, machine, request_id, result);
+                }
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
                 }
@@ -1846,6 +1864,7 @@ impl Root {
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
+                self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
             }
         }
@@ -2116,6 +2135,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
             self.devices.leave();
+            self.plugins.leave();
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -3178,6 +3198,7 @@ impl Render for Root {
         self.release_images(cx);
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
+        self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
             self.focus_panel_file_input(window, cx);
         }
@@ -3357,18 +3378,24 @@ impl Render for Root {
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         let page = if !self.sidebar.narrow {
-            page.child(sidebar::render(live, &self.sidebar, list, None, cx))
+            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
                 .child(main)
         } else if self.sidebar.drawer {
             let width = sidebar::drawer_width(window_width);
             page.child(main).child(sidebar::render_drawer(
-                sidebar::render(live, &self.sidebar, list, Some(width), cx).into_any_element(),
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
                 cx,
             ))
         } else {
             page.child(main)
         };
-        page.children(viewer).children(modal).children(menu).children(palette)
+        page.children(viewer)
+            .when(self.accounts.open, |b| {
+                b.child(accounts::render(self, live, window, cx))
+            })
+            .children(modal)
+            .children(menu)
+            .children(palette)
     }
 }
 
@@ -3665,6 +3692,9 @@ impl Root {
         }
         if route != Route::Devices {
             self.devices.leave();
+        }
+        if route != Route::Plugins {
+            self.plugins.leave();
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -3975,6 +4005,7 @@ impl Root {
         let unobscured =
             self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
         self.form_fields()
+            .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
                 (unobscured && self.devices_open())
@@ -4021,6 +4052,7 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
                 if !m.modified()
@@ -5687,6 +5719,7 @@ mod tests {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             window_active: false,

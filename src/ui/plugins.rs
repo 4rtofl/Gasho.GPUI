@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gasho_gpui::plugin::{
-    self, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind,
+    self, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll,
+    UpdateTarget,
 };
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -88,6 +89,8 @@ pub(super) struct Plugins {
     open: HashSet<String>,
     /// By plugin id and setting key.
     fields: HashMap<(String, String), Field>,
+    /// 「すべて更新」: the run under way, or the last one, whose outcomes the cards keep saying until the next.
+    all: Option<UpdateAll>,
 }
 
 impl Plugins {
@@ -100,6 +103,7 @@ impl Plugins {
             errors: HashMap::new(),
             open: HashSet::new(),
             fields: HashMap::new(),
+            all: None,
         }
     }
 
@@ -107,24 +111,43 @@ impl Plugins {
         std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
     }
 
-    /// What was waited for will not be answered: the connection is gone.
+    /// What was waited for will not be answered: the connection is gone. 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
-        for (plugin, pending) in self.pending.drain() {
-            self.errors.insert(plugin, "接続が切れました。".into());
-            drop(pending);
+        let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
+        for request_id in requests {
+            self.finish(&request_id, false, Some("接続が切れました。".into()));
+        }
+        self.leave();
+    }
+
+    /// Leaving the screen: the plugin being updated by 「すべて更新」 goes on, the rest are not started.
+    pub(super) fn leave(&mut self) {
+        if let Some(all) = &mut self.all {
+            all.cancel();
         }
     }
 
-    /// Ends the wait for `request_id`, saying `error` if it failed. The plugin and what it was asked, if it was waited for.
-    fn finish(&mut self, request_id: &str, error: Option<SharedString>) -> Option<(String, Op)> {
+    fn updating_all(&self) -> bool {
+        self.all.as_ref().is_some_and(|all| !all.is_finished())
+    }
+
+    /// Ends the wait for `request_id`: it went (`ok`), or not for `why` (if it says). A failure is kept for the plugin, as
+    /// what was asked when `why` is none; but 「すべて更新」 keeps how the plugin it updates went. The plugin and what it
+    /// was asked, if it was waited for.
+    fn finish(&mut self, request_id: &str, ok: bool, why: Option<String>) -> Option<(String, Op)> {
         let plugin = self
             .pending
             .iter()
             .find(|(_, p)| p.request_id == request_id)
             .map(|(plugin, _)| plugin.clone())?;
         let pending = self.pending.remove(&plugin)?;
-        if let Some(error) = error {
-            self.errors.insert(plugin.clone(), error);
+        let in_all = self
+            .all
+            .as_mut()
+            .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
+        if !ok && !in_all {
+            let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
+            self.errors.insert(plugin.clone(), error.into());
         }
         Some((plugin, pending.op))
     }
@@ -138,6 +161,7 @@ impl Plugins {
 enum Confirm {
     Install(Box<CatalogPlugin>),
     Remove { id: String, name: String, dev: bool },
+    UpdateAll(Vec<UpdateTarget>),
 }
 
 impl Root {
@@ -159,7 +183,53 @@ impl Root {
         }
     }
 
-    /// Sends one command about `plugin`, and waits for its `plugin.result` (`plugins_result`).
+    /// Sends one command about `plugin`, and waits for its `plugin.result` (`plugins_result`): the request id, or why it
+    /// could not be sent. None while the plugin waits for another.
+    fn send_plugin_command(
+        &mut self,
+        plugin: &str,
+        op: Op,
+        build: impl FnOnce(String) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<String, String>> {
+        if self.plugins.pending.contains_key(plugin) {
+            return None;
+        }
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        if let Err(e) = live.send(&build(request_id.clone())) {
+            return Some(Err(e.to_string()));
+        }
+        let id = request_id.clone();
+        let timer = cx.background_executor().timer(op.wait());
+        let timeout = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this
+                    .plugins
+                    .finish(&id, false, Some("応答がありませんでした。".into()))
+                    .is_some()
+                {
+                    this.plugins_update_all_step(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        self.plugins.pending.insert(
+            plugin.to_owned(),
+            Pending {
+                request_id: request_id.clone(),
+                op,
+                _timeout: timeout,
+            },
+        );
+        Some(Ok(request_id))
+    }
+
+    /// Sends one command about `plugin` from its card: why it could not be sent is said on the card.
     fn plugin_command(
         &mut self,
         plugin: &str,
@@ -170,70 +240,73 @@ impl Root {
         if self.plugins.pending.contains_key(plugin) {
             return;
         }
-        let request_id = self.request_id();
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
         self.plugins.errors.remove(plugin);
-        match live.send(&build(request_id.clone())) {
-            Ok(()) => {
-                let (id, key) = (request_id.clone(), plugin.to_owned());
-                let timer = cx.background_executor().timer(op.wait());
-                let timeout = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    this.update(cx, |this, cx| {
-                        if this
-                            .plugins
-                            .finish(&id, Some("応答がありませんでした。".into()))
-                            .is_some()
-                        {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                self.plugins.pending.insert(
-                    key,
-                    Pending {
-                        request_id,
-                        op,
-                        _timeout: timeout,
-                    },
-                );
-            }
-            Err(e) => {
-                self.plugins
-                    .errors
-                    .insert(plugin.to_owned(), format!("{}{e}", op.failure()).into());
-            }
+        if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
+            self.plugins
+                .errors
+                .insert(plugin.to_owned(), format!("{}{e}", op.failure()).into());
         }
         cx.notify();
     }
 
     pub(super) fn plugins_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some(op) = self
-            .plugins
-            .pending
-            .values()
-            .find(|p| p.request_id == request_id)
-            .map(|p| p.op)
-        else {
+        let why = result.error.clone().filter(|e| !e.is_empty());
+        let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why) else {
             return;
         };
-        let error = (!result.ok).then(|| {
-            SharedString::from(
-                result
-                    .error
-                    .clone()
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or_else(|| op.failure().to_owned()),
-            )
-        });
-        if let Some((plugin, _)) = self.plugins.finish(request_id, error)
-            && result.ok
-            && op == Op::Remove
-        {
+        if result.ok && op == Op::Remove {
             self.plugins.forget(&plugin);
+        }
+        self.plugins_update_all_step(cx);
+        cx.notify();
+    }
+
+    fn start_plugin_update_all(&mut self, targets: Vec<UpdateTarget>, cx: &mut Context<Self>) {
+        if targets.is_empty() || self.plugins.updating_all() {
+            return;
+        }
+        for target in &targets {
+            self.plugins.errors.remove(&target.id);
+        }
+        self.plugins.all = Some(UpdateAll::new(targets));
+        self.plugins_update_all_step(cx);
+    }
+
+    /// Goes on with 「すべて更新」: once none is being updated, sends the next plugin's `plugin.update`, skipping those
+    /// updated or removed meanwhile, and going on past one that cannot be sent.
+    fn plugins_update_all_step(&mut self, cx: &mut Context<Self>) {
+        if !self.plugins.updating_all() {
+            return;
+        }
+        loop {
+            let Screen::Connected(live) = &self.screen else {
+                return;
+            };
+            let still: HashSet<String> = plugin::update_targets(&live.machines.plugins, live.machines.catalog.as_ref())
+                .into_iter()
+                .map(|t| t.id)
+                .collect();
+            let Some(all) = &mut self.plugins.all else {
+                return;
+            };
+            let Some(target) = all.begin_next(|t| still.contains(&t.id)) else {
+                break;
+            };
+            let id = target.id.clone();
+            let sent = self.send_plugin_command(
+                &target.id,
+                Op::Update,
+                |request_id| ClientToHub::PluginUpdate { request_id, plugin: id },
+                cx,
+            );
+            let Some(all) = &mut self.plugins.all else {
+                return;
+            };
+            match sent {
+                Some(Ok(request_id)) => all.sent(request_id),
+                Some(Err(why)) => all.send_failed(&why),
+                None => all.send_failed("ほかの変更が終わるのを待っています。"),
+            }
         }
         cx.notify();
     }
@@ -253,6 +326,12 @@ impl Root {
     }
 
     fn update_plugin(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        if self.plugins.updating_all() {
+            return;
+        }
+        if let Some(all) = &mut self.plugins.all {
+            all.forget(plugin);
+        }
         let id = plugin.to_owned();
         self.plugin_command(
             plugin,
@@ -376,6 +455,11 @@ impl Root {
                 .to_owned(),
                 "外す",
             ),
+            Confirm::UpdateAll(targets) => (
+                format!("{} 個のプラグインを更新しますか？", targets.len()),
+                plugin::describe_updates(targets),
+                "更新する",
+            ),
         };
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -412,6 +496,7 @@ impl Root {
                                 cx,
                             )
                         }
+                        Confirm::UpdateAll(targets) => this.start_plugin_update_all(targets, cx),
                     }
                 })
                 .ok();
@@ -440,6 +525,14 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
     let available = plugin::available(infos, catalog, &query);
     let groups = plugin::by_genre(&available, catalog.and_then(|c| c.genres.as_deref()));
     let now = now_ms();
+    let targets = plugin::update_targets(infos, catalog);
+    let progress = plugins.all.as_ref().and_then(|all| all.progress());
+    let all_label = match progress {
+        Some((index, total, target)) => format!("更新しています（{index}/{total}）：{}", target.name),
+        None => format!("すべて更新（{}）", targets.len()),
+    };
+    let all_shown = progress.is_some() || !targets.is_empty();
+    let all_enabled = online && !plugins.updating_all();
     div()
         .id("plugins")
         .size_full()
@@ -467,21 +560,41 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                 .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
                                 .child(catalog_status(catalog, now)),
                         )
-                        .when_some(catalog, |b, catalog| {
-                            let enabled = online && !catalog.loading;
-                            b.child(
-                                small_button(
-                                    "plugins-reload",
-                                    "再読み込み",
-                                    Some("refresh-cw"),
-                                    false,
-                                    enabled,
-                                )
-                                .when(enabled, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .justify_end()
+                                .gap_2()
+                                .when(all_shown, |b| {
+                                    b.child(button("plugins-update-all", all_label, all_enabled).text_xs().when(
+                                        all_enabled,
+                                        |b| {
+                                            b.on_click(cx.listener(move |this, _, window, cx| {
+                                                this.confirm_plugin_action(
+                                                    Confirm::UpdateAll(targets.clone()),
+                                                    window,
+                                                    cx,
+                                                )
+                                            }))
+                                        },
+                                    ))
+                                })
+                                .when_some(catalog, |b, catalog| {
+                                    let enabled = online && !catalog.loading;
+                                    b.child(
+                                        small_button(
+                                            "plugins-reload",
+                                            "再読み込み",
+                                            Some("refresh-cw"),
+                                            false,
+                                            enabled,
+                                        )
+                                        .when(enabled, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
+                                        }),
+                                    )
                                 }),
-                            )
-                        }),
+                        ),
                 )
                 .child(section("入れたもの").child(if !machines.received {
                     note("読み込み中…").into_any_element()
@@ -676,6 +789,10 @@ fn installed_card(
     let pending = plugins.pending.get(&info.id).map(|p| p.op);
     let busy = pending.is_some();
     let enabled = online && !busy;
+    // 「すべて更新」 is going: its own turn for each, so none by hand.
+    let update_enabled = enabled && !plugins.updating_all();
+    let all_failure = plugins.all.as_ref().and_then(|all| all.failures.get(&info.id));
+    let all_done = plugins.all.as_ref().and_then(|all| all.done.get(&info.id));
     let id = info.id.clone();
     let name = info.name().to_owned();
     let can_update = update.filter(|u| plugin::api_supported(&u.api));
@@ -734,11 +851,17 @@ fn installed_card(
                         .when_some(pending, |b, op| b.child(note(op.working())))
                         .when_some(can_update, |b, _| {
                             b.child(
-                                small_button(button_id("update"), "更新", Some("circle-arrow-up"), false, enabled)
-                                    .when(enabled, |b| {
-                                        let id = id.clone();
-                                        b.on_click(cx.listener(move |this, _, _, cx| this.update_plugin(&id, cx)))
-                                    }),
+                                small_button(
+                                    button_id("update"),
+                                    "更新",
+                                    Some("circle-arrow-up"),
+                                    false,
+                                    update_enabled,
+                                )
+                                .when(update_enabled, |b| {
+                                    let id = id.clone();
+                                    b.on_click(cx.listener(move |this, _, _, cx| this.update_plugin(&id, cx)))
+                                }),
                             )
                         })
                         .when(has_settings && info.enabled, |b| {
@@ -786,6 +909,12 @@ fn installed_card(
         })
         .when_some(plugins.errors.get(&info.id), |b, e| {
             b.child(note(e.clone()).text_color(rgb(DESTRUCTIVE)))
+        })
+        .when_some(all_failure, |b, e| {
+            b.child(note(e.clone()).text_color(rgb(DESTRUCTIVE)))
+        })
+        .when_some(all_done, |b, version| {
+            b.child(note(format!("{version} に更新しました。")).text_color(rgb(EMERALD)))
         })
         .when_some(plugin::permissions_text(&info.manifest.permissions), |b, p| {
             b.child(note(p))
@@ -1169,6 +1298,108 @@ mod tests {
                 waiting(root, "github", "r1", Op::Remove, cx);
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// Plugins "a", "b" and "c", each with a newer version in the catalog.
+    fn updatable(root: &mut Root) -> Vec<UpdateTarget> {
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("not connected");
+        };
+        live.machines.plugins = serde_json::from_value(json!([
+            {"id": "a", "manifest": {"name": "a", "version": "1.0.0"}},
+            {"id": "b", "manifest": {"name": "b", "version": "1.0.0"}},
+            {"id": "c", "manifest": {"name": "c", "version": "1.0.0"}}]))
+        .unwrap();
+        live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+            {"id": "a", "version": "1.1.0", "api": "1.0"},
+            {"id": "b", "version": "1.2.0", "api": "1.0"},
+            {"id": "c", "version": "1.3.0", "api": "1.0"}]}))
+        .unwrap();
+        plugin::update_targets(&live.machines.plugins, live.machines.catalog.as_ref())
+    }
+
+    /// 「すべて更新」 of `targets`, its first plugin's update sent as `request_id`.
+    fn updating_first(root: &mut Root, targets: Vec<UpdateTarget>, request_id: &str, cx: &mut Context<Root>) {
+        let mut all = UpdateAll::new(targets);
+        let first = all.begin_next(|_| true).unwrap();
+        all.sent(request_id.to_owned());
+        root.plugins.all = Some(all);
+        waiting(root, &first.id, request_id, Op::Update, cx);
+    }
+
+    #[test]
+    fn update_all_goes_on_past_a_plugin_that_failed() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let targets = updatable(root);
+                updating_first(root, targets, "r1", cx);
+                root.plugins_result("r1", &result(json!({"ok": false, "error": "取れません"})), cx);
+                let all = root.plugins.all.as_ref().unwrap();
+                // The run keeps why, not the card's own error.
+                assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。取れません");
+                assert!(root.plugins.errors.is_empty());
+                // The rest were tried (they cannot be sent here: no connection).
+                assert!(all.failures["b"].starts_with("1.2.0 に更新できませんでした。"));
+                assert!(all.failures["c"].starts_with("1.3.0 に更新できませんでした。"));
+                assert!(all.is_finished());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn update_all_says_which_plugins_it_updated() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let targets = updatable(root);
+                updating_first(root, targets, "r1", cx);
+                root.plugins_result("r1", &result(json!({"ok": true})), cx);
+                let all = root.plugins.all.as_ref().unwrap();
+                assert_eq!(all.done["a"], "1.1.0");
+                assert!(!all.failures.contains_key("a"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_lost_connection_fails_the_plugin_being_updated_and_starts_no_other() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let targets = updatable(root);
+                updating_first(root, targets, "r1", cx);
+                root.plugins.connection_lost();
+                let all = root.plugins.all.as_ref().unwrap();
+                assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。接続が切れました。");
+                assert!(all.is_finished() && all.failures.len() == 1);
+                assert!(root.plugins.errors.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn its_own_update_waits_for_update_all_and_then_forgets_how_the_run_went() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let targets = updatable(root);
+                updating_first(root, targets, "r1", cx);
+                root.update_plugin("b", cx);
+                assert!(root.plugins.errors.is_empty() && root.plugins.pending.len() == 1);
+
+                root.plugins_result("r1", &result(json!({"ok": false})), cx);
+                assert!(root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
+                root.update_plugin("b", cx);
+                assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
+                // Its own update says on the card why it could not be sent.
+                assert!(root.plugins.errors["b"].starts_with("更新できませんでした。"));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
