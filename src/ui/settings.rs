@@ -9,7 +9,7 @@ use gasho_gpui::notify;
 use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE, STABLE_CONFIRM_LINES};
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, PromptButton, PromptLevel, SharedString,
@@ -21,6 +21,10 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
+
+mod nav;
+
+use nav::Category;
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -163,6 +167,8 @@ pub(super) struct Settings {
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
+    /// Where the settings screen of the Beta feature settings-sidebar is.
+    pub(super) nav: nav::Nav,
 }
 
 impl Settings {
@@ -531,33 +537,23 @@ fn send_change(
     cx.notify();
 }
 
-pub(super) fn render(
-    live: &Live,
-    size: u16,
-    notify: &config::Notify,
-    settings: &Settings,
-    inputs: &[Entity<TextInput>],
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let server = live.machines.server.as_ref();
-    let machines = &live.machines.list;
-    let has_pro = machines
-        .iter()
-        .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
-    let offers_fable = machines.is_empty()
-        || machines
-            .iter()
-            .any(|m| m.claude_subscription_type.as_deref() != Some("pro"));
-    let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
-    let effort = server.and_then(|s| s.default_effort.as_deref());
-    let default_agent = server.and_then(|s| s.default_agent.as_deref());
-    // Offered once an agent besides Claude Code can be started somewhere.
-    let offers_codex = machines.iter().any(|m| m.offers(CODEX));
-    let agent_choices: Vec<&str> = std::iter::once(CLAUDE)
-        .chain((offers_codex || default_agent == Some(CODEX)).then_some(CODEX))
-        .collect();
-    let show_agent = default_agent.is_some() && offers_codex;
+/// What the settings screen is drawn from.
+pub(super) struct Page<'a> {
+    pub(super) live: &'a Live,
+    pub(super) size: u16,
+    pub(super) notify: &'a config::Notify,
+    pub(super) settings: &'a Settings,
+    pub(super) inputs: &'a [Entity<TextInput>],
+    /// The window is narrower than [`super::sidebar::NARROW`].
+    pub(super) narrow: bool,
+}
 
+/// The settings: in categories with the Beta feature settings-sidebar ([`nav`]), otherwise all on one page, each
+/// section folded.
+pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
+    if page.live.machines.beta_enabled(SETTINGS_SIDEBAR) {
+        return nav::render(page, cx);
+    }
     div()
         .id("settings")
         .flex_1()
@@ -590,114 +586,195 @@ pub(super) fn render(
                                 .child("この端末で使う設定です。"),
                         ),
                 )
-                .child(accordion(
-                    settings,
-                    Section::Text,
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(format!(
-                            "{size}px{}",
-                            if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
-                        ))
-                        .when(size != CHAT_TEXT_DEFAULT, |b| {
-                            b.child(
-                                quiet_button("chat-text-reset", "標準に戻す", true)
-                                    .on_click(cx.listener(|this, _, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
-                            )
-                        })
-                        .into_any_element(),
-                    || text_size(size, cx).children(error(settings.text_error.as_ref())),
-                    cx,
-                ))
-                .child(accordion(
-                    settings,
-                    Section::Notify,
-                    div()
-                        .child(if notify.enabled { "オン" } else { "オフ" })
-                        .into_any_element(),
-                    || notify_choices(notify, settings, cx),
-                    cx,
-                ))
-                // Not shown with an older gasho-hub, which shows them all.
-                .children(server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
-                    accordion(
-                        settings,
-                        Section::Home,
-                        div().child(home_kinds_summary(kinds)).into_any_element(),
-                        || home_kinds(kinds, &settings.home, cx),
-                        cx,
-                    )
-                }))
-                .when(server.is_some(), |b| {
-                    b.when(show_agent, |b| {
-                        b.child(accordion(
-                            settings,
-                            Section::Agent,
-                            div()
-                                .child(default_agent.map_or("", agent_name).to_owned())
-                                .into_any_element(),
-                            || agent_choices_view(&agent_choices, default_agent, &settings.agent, cx),
-                            cx,
-                        ))
-                    })
-                    .child(accordion(
-                        settings,
-                        Section::Model,
-                        div().child(model_name).into_any_element(),
-                        || model_choices(model, offers_fable, has_pro, &settings.model, cx),
-                        cx,
-                    ))
-                    .child(accordion(
-                        settings,
-                        Section::Effort,
-                        div()
-                            .child(
-                                EFFORTS
-                                    .iter()
-                                    .find(|(id, ..)| Some(*id) == effort)
-                                    .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
-                            )
-                            .into_any_element(),
-                        || effort_gauge(effort, &settings.effort, cx),
-                        cx,
-                    ))
-                })
-                .children(
-                    server
-                        .and_then(|s| s.agent_defaults.as_ref())
-                        .into_iter()
-                        .flat_map(|defaults| {
-                            OTHER_AGENTS
-                                .into_iter()
-                                .filter(|agent| machines.iter().any(|machine| machine.offers(agent)))
-                                .map(move |agent| agent_defaults(agent, machines, defaults.get(agent), settings, cx))
-                        }),
-                )
-                // Not shown with an older gasho-hub, which keeps no headings.
-                .children(headings(live).map(|headings| {
-                    accordion(
-                        settings,
-                        Section::Headings,
-                        div()
-                            .child(if headings.is_empty() {
-                                "なし".to_owned()
-                            } else {
-                                format!("{} 個", headings.len())
-                            })
-                            .into_any_element(),
-                        || heading_list(headings, inputs, settings, cx),
-                        cx,
-                    )
-                }))
-                .children(release_channel_section(live, settings, cx))
-                .child(versions(live, settings, cx)),
+                .children(sections(page, None, cx)),
         )
+        .into_any_element()
+}
+
+/// The sections of the settings, in the order of the page of them all: those of the category `only`, always open
+/// (in the order gasho-web's category has them), or all of them, folded as they were left.
+fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div> {
+    let &Page {
+        live,
+        size,
+        notify,
+        settings,
+        inputs,
+        ..
+    } = page;
+    let flat = only.is_some();
+    let wanted = |category| only.is_none_or(|only| only == category);
+    let server = live.machines.server.as_ref();
+    let machines = &live.machines.list;
+    let has_pro = machines
+        .iter()
+        .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
+    let offers_fable = offers_fable(machines);
+    let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
+    let effort = server.and_then(|s| s.default_effort.as_deref());
+    let default_agent = server.and_then(|s| s.default_agent.as_deref());
+    // Offered once an agent besides Claude Code can be started somewhere.
+    let offers_codex = machines.iter().any(|m| m.offers(CODEX));
+    let agent_choices: Vec<&str> = std::iter::once(CLAUDE)
+        .chain((offers_codex || default_agent == Some(CODEX)).then_some(CODEX))
+        .collect();
+    let show_agent = shows_default_agent(live);
+
+    let mut shown = Vec::new();
+    if wanted(Category::Display) {
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Text,
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(format!(
+                    "{size}px{}",
+                    if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
+                ))
+                .when(size != CHAT_TEXT_DEFAULT, |b| {
+                    b.child(
+                        quiet_button("chat-text-reset", "標準に戻す", true)
+                            .on_click(cx.listener(|this, _, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
+                    )
+                })
+                .into_any_element(),
+            || text_size(size, cx).children(error(settings.text_error.as_ref())),
+            cx,
+        ));
+    }
+    if wanted(Category::Notify) {
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Notify,
+            div()
+                .child(if notify.enabled { "オン" } else { "オフ" })
+                .into_any_element(),
+            || notify_choices(notify, settings, cx),
+            cx,
+        ));
+        // Not shown with an older gasho-hub, which shows them all.
+        shown.extend(server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
+            accordion(
+                settings,
+                flat,
+                Section::Home,
+                div().child(home_kinds_summary(kinds)).into_any_element(),
+                || home_kinds(kinds, &settings.home, cx),
+                cx,
+            )
+        }));
+    }
+    // On the page of them all, once with Claude Code's; in categories, at the top of each agent's it picks.
+    if show_agent && (wanted(Category::Claude) || only == Some(Category::Codex)) {
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Agent,
+            div()
+                .child(default_agent.map_or("", agent_name).to_owned())
+                .into_any_element(),
+            || agent_choices_view(&agent_choices, default_agent, &settings.agent, cx),
+            cx,
+        ));
+    }
+    if server.is_some() && wanted(Category::Claude) {
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Model,
+            div().child(model_name).into_any_element(),
+            || model_choices(model, offers_fable, has_pro, &settings.model, cx),
+            cx,
+        ));
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Effort,
+            div()
+                .child(
+                    EFFORTS
+                        .iter()
+                        .find(|(id, ..)| Some(*id) == effort)
+                        .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
+                )
+                .into_any_element(),
+            || effort_gauge(effort, &settings.effort, cx),
+            cx,
+        ));
+    }
+    if let Some(defaults) = server.and_then(|s| s.agent_defaults.as_ref()) {
+        shown.extend(
+            OTHER_AGENTS
+                .into_iter()
+                .filter(|agent| wanted(Category::of_agent(agent)) && offers(machines, agent))
+                .map(|agent| agent_defaults(agent, machines, defaults.get(agent), settings, flat, cx)),
+        );
+    }
+    // Not shown with an older gasho-hub, which keeps no headings.
+    if wanted(Category::Sidebar)
+        && let Some(headings) = headings(live)
+    {
+        shown.push(accordion(
+            settings,
+            flat,
+            Section::Headings,
+            div()
+                .child(if headings.is_empty() {
+                    "なし".to_owned()
+                } else {
+                    format!("{} 個", headings.len())
+                })
+                .into_any_element(),
+            || heading_list(headings, inputs, settings, cx),
+            cx,
+        ));
+    }
+    if wanted(Category::About) {
+        let channel = release_channel_section(live, settings, flat, cx);
+        let versions = versions(live, settings, flat, cx);
+        if flat {
+            shown.push(versions);
+            shown.extend(channel);
+        } else {
+            shown.extend(channel);
+            shown.push(versions);
+        }
+    }
+    shown
+}
+
+/// The sidebar's content while the settings are open in categories on a wide window; none otherwise.
+pub(super) fn sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -> Option<AnyElement> {
+    (!page.narrow && page.live.route == super::Route::Settings && page.live.machines.beta_enabled(SETTINGS_SIDEBAR))
+        .then(|| nav::render_sidebar(page, collapsed, cx))
+}
+
+/// Whether Fable can be the default model: some working server, or none known, is not on the Pro plan.
+fn offers_fable(machines: &[MachineInfo]) -> bool {
+    machines.is_empty()
+        || machines
+            .iter()
+            .any(|m| m.claude_subscription_type.as_deref() != Some("pro"))
+}
+
+/// Whether the default agent can be picked: once an agent besides Claude Code can be started somewhere.
+fn shows_default_agent(live: &Live) -> bool {
+    let default_agent = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
+    default_agent.is_some() && live.machines.list.iter().any(|m| m.offers(CODEX))
+}
+
+/// Whether a working server can start `agent`, so that its defaults are shown.
+fn offers(machines: &[MachineInfo], agent: &str) -> bool {
+    machines.iter().any(|machine| machine.offers(agent))
 }
 
 fn accordion(
     settings: &Settings,
+    flat: bool,
     section: Section,
     action: AnyElement,
     body: impl FnOnce() -> Div,
@@ -705,7 +782,52 @@ fn accordion(
 ) -> Div {
     let (glyph, title, description) = section.heading();
     let index = section as usize;
-    let open = settings.open[index];
+    let open = flat || settings.open[index];
+    let heading = div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon(glyph, 16., rgb(FOREGROUND)))
+                .child(div().flex_1().min_w_0().child(title)),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_xs()
+                .line_height(px(16.))
+                .text_color(rgb(MUTED_FG))
+                .child(description),
+        );
+    // Always open in a category: nothing to fold.
+    let title = if flat {
+        heading.into_any_element()
+    } else {
+        div()
+            .id(("settings-section", index))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|b| b.text_color(rgb(PRIMARY)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.open[index] = !this.settings.open[index];
+                cx.notify();
+            }))
+            .child(icon(
+                if open { "chevron-down" } else { "chevron-right" },
+                16.,
+                rgb(MUTED_FG),
+            ))
+            .child(heading)
+            .into_any_element()
+    };
     div()
         .flex()
         .flex_col()
@@ -719,48 +841,7 @@ fn accordion(
                 .items_start()
                 .gap_3()
                 .p_4()
-                .child(
-                    div()
-                        .id(("settings-section", index))
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .gap_2()
-                        .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(PRIMARY)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings.open[index] = !this.settings.open[index];
-                            cx.notify();
-                        }))
-                        .child(icon(
-                            if open { "chevron-down" } else { "chevron-right" },
-                            16.,
-                            rgb(MUTED_FG),
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(icon(glyph, 16., rgb(FOREGROUND)))
-                                        .child(div().flex_1().min_w_0().child(title)),
-                                )
-                                .child(
-                                    div()
-                                        .mt_1()
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(rgb(MUTED_FG))
-                                        .child(description),
-                                ),
-                        ),
-                )
+                .child(title)
                 .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
         )
         .when(open, |b| b.child(div().px_4().pb_4().child(body())))
@@ -1154,6 +1235,7 @@ fn agent_defaults(
     machines: &[MachineInfo],
     saved: Option<&AgentDefault>,
     settings: &Settings,
+    flat: bool,
     cx: &Context<Root>,
 ) -> Div {
     let (section, change) = if agent == CODEX {
@@ -1203,6 +1285,7 @@ fn agent_defaults(
     };
     accordion(
         settings,
+        flat,
         section,
         div()
             .max_w(px(230.))
@@ -1369,7 +1452,7 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
 /// with an older gasho-hub, which knows no channel.
-fn release_channel_section(live: &Live, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
+fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Option<Div> {
     let channel = release_channel::channel_of(live.machines.server.as_ref())?;
     let beta = channel == BETA;
     let enabled = matches!(live.link, Link::Online) && settings.channel.pending.is_none();
@@ -1386,6 +1469,7 @@ fn release_channel_section(live: &Live, settings: &Settings, cx: &Context<Root>)
         .into_any_element();
     let section = accordion(
         settings,
+        flat,
         Section::Channel,
         action,
         || {
@@ -1501,7 +1585,7 @@ fn switch(id: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
 }
 
-fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
+fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Div {
     let hub = live.machines.server.as_ref();
     let rows = [
         (
@@ -1528,6 +1612,7 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
     let copied = settings.copied.is_some();
     accordion(
         settings,
+        flat,
         Section::Versions,
         {
             let text = rows
