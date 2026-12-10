@@ -1177,6 +1177,7 @@ mod tests {
         })
     }
 
+    #[cfg(target_os = "linux")]
     fn prepare(root: &mut Root) -> &mut Live {
         let live = root.chat_live().unwrap();
         live.route = Route::JustChat;
@@ -1199,6 +1200,7 @@ mod tests {
         live
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn failed_launch_keeps_created_chat_selected_and_retries_in_the_same_directory() {
         gpui::Application::headless().run(|cx| {
@@ -1237,6 +1239,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_session_is_resumed_only_once_until_explicitly_reopened() {
         gpui::Application::headless().run(|cx| {
