@@ -99,6 +99,39 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    #[serde(rename = "account.login.start", rename_all = "camelCase")]
+    AccountLoginStart {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+    },
+    #[serde(rename = "account.login.code", rename_all = "camelCase")]
+    AccountLoginCode {
+        request_id: String,
+        machine: String,
+        login_id: String,
+        code: String,
+    },
+    #[serde(rename = "account.login.cancel", rename_all = "camelCase")]
+    AccountLoginCancel {
+        request_id: String,
+        machine: String,
+        login_id: String,
+    },
+    #[serde(rename = "account.logout", rename_all = "camelCase")]
+    AccountLogout {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
+    #[serde(rename = "account.default.set", rename_all = "camelCase")]
+    AccountDefaultSet {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
     #[serde(rename = "session.launch", rename_all = "camelCase")]
@@ -608,12 +641,47 @@ pub struct MachineInfo {
     /// there, only Claude Code runs.
     #[serde(default, deserialize_with = "null_as_default")]
     pub agents: HashMap<String, AgentInfo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_manage_accounts: bool,
+    pub accounts: Option<Box<MachineAccounts>>,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct MachineAccounts {
+    pub claude: Option<AgentAccounts>,
+    pub codex: Option<AgentAccounts>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentAccounts {
+    pub accounts: Vec<AgentAccount>,
+    pub login: Option<AccountLogin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentAccount {
+    pub id: String,
+    pub status: String,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    #[serde(rename = "default")]
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLogin {
+    pub login_id: String,
+    pub url: String,
+    pub user_code: Option<String>,
+    pub needs_code: bool,
+    pub error: Option<String>,
 }
 
 /// An agent installed on a working server.
@@ -656,6 +724,15 @@ pub fn agent_name(agent: &str) -> &str {
 }
 
 impl MachineInfo {
+    pub fn agent_accounts(&self, agent: &str) -> Option<&AgentAccounts> {
+        let accounts = self.accounts.as_deref()?;
+        match agent {
+            CLAUDE => accounts.claude.as_ref(),
+            CODEX => accounts.codex.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
     /// Code always is.
     pub fn offers(&self, agent: &str) -> bool {
@@ -1483,6 +1560,8 @@ pub struct CommandResult {
     /// then failed).
     #[serde(default, deserialize_with = "null_as_default")]
     pub ended: Vec<String>,
+    pub login: Option<AccountLogin>,
+    pub stopped_turns: Option<u32>,
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,

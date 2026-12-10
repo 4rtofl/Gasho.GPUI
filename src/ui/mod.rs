@@ -1,6 +1,7 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod accounts;
 mod auth;
 mod composer;
 mod detail;
@@ -1087,6 +1088,7 @@ pub struct Root {
     devices: devices::Devices,
     plugins: plugins::Plugins,
     settings: settings::Settings,
+    accounts: accounts::Accounts,
     chat_text_size: u16,
     notify: config::Notify,
 }
@@ -1169,6 +1171,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size,
             notify,
         };
@@ -1335,6 +1338,7 @@ impl Root {
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
+        self.accounts.connection_lost();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
@@ -1349,6 +1353,7 @@ impl Root {
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
+                this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1363,6 +1368,7 @@ impl Root {
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings = settings::Settings::default();
+        self.accounts = accounts::Accounts::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -1452,6 +1458,7 @@ impl Root {
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
+                self.accounts.connection_lost();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -1482,6 +1489,17 @@ impl Root {
                     }
                 }
                 live.machines.apply(&message);
+                if machines_changed {
+                    self.accounts.sync(&live.machines.list);
+                }
+                if let HubToClient::CommandResult {
+                    machine,
+                    request_id,
+                    result,
+                } = &message
+                {
+                    self.accounts.result(&live.machines.list, machine, request_id, result);
+                }
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
                 }
@@ -1616,6 +1634,7 @@ impl Root {
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
+                self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
             }
         }
@@ -2822,6 +2841,7 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
+        self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
             self.focus_panel_file_input(window, cx);
         }
@@ -2979,9 +2999,12 @@ impl Render for Root {
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
-        page.child(sidebar::render(live, &self.sidebar, list, cx))
+        page.child(sidebar::render(live, &self.sidebar, list, self.accounts.open, cx))
             .child(main)
             .children(viewer)
+            .when(self.accounts.open, |b| {
+                b.child(accounts::render(self, live, window, cx))
+            })
             .children(modal)
             .children(menu)
             .children(palette)
@@ -3391,6 +3414,7 @@ impl Root {
         let unobscured =
             self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
         self.form_fields()
+            .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
                 (unobscured && self.devices_open())
@@ -3436,6 +3460,7 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            "escape" if self.accounts.open => self.close_accounts(cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
@@ -4890,6 +4915,7 @@ mod tests {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
         }
