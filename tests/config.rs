@@ -174,6 +174,7 @@ fn arranged() -> Sidebar {
         folded: vec!["m\u{1f}/a".into()],
         last_opened: [("m\u{1f}/a".to_owned(), "s1".to_owned())].into(),
         selected: Some("m\u{1f}/a".into()),
+        ..Sidebar::default()
     }
 }
 
