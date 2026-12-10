@@ -121,8 +121,7 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
     let tokens = token_trend(&rows, now);
     let unread: Vec<&GashoNotification> = live
         .machines
-        .notifications
-        .iter()
+        .listed_notifications()
         .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
         .collect();
 
@@ -1183,7 +1182,7 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
         .flex_col()
         .gap(px(10.))
         .children(machines.iter().map(|m| {
-            let shown = m.sessions.iter().filter(|s| s.managed).count();
+            let shown = m.sessions.iter().filter(|s| s.managed && s.is_listed()).count();
             let facts = if m.connected {
                 format!(
                     "接続中・セッション {shown}{}",

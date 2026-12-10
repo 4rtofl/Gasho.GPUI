@@ -6,7 +6,7 @@ use gasho_gpui::dashboard::{
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
-    SessionStatus, TokenDay, TokenUsage,
+    SessionProfile, SessionStatus, TokenDay, TokenUsage,
 };
 
 const HOUR: f64 = 3_600_000.;
@@ -384,4 +384,23 @@ fn lists_the_latest_operations_in_words() {
         operation_text(&operation("Gasho:permission.answer", 0., "[allow] Bash npm test")),
         "許可：Bash npm test"
     );
+}
+
+#[test]
+fn a_session_with_a_profile_is_not_on_the_home_screen() {
+    let chat = SessionInfo {
+        profile: Some(SessionProfile::Chat),
+        ..session("chat", SessionStatus::Waiting, 9.)
+    };
+    let plain = session("plain", SessionStatus::Idle, 1.);
+    let with = vec![machine("m1", true, vec![chat, plain.clone()])];
+    let without = vec![machine("m1", true, vec![plain])];
+    let ids = |machines: &[MachineInfo]| -> Vec<String> {
+        home_sessions(machines)
+            .iter()
+            .map(|(_, s)| s.session_id.clone())
+            .collect()
+    };
+    assert_eq!(ids(&with), ["plain"]);
+    assert_eq!(status_summary(&with), status_summary(&without));
 }

@@ -1437,6 +1437,7 @@ impl Root {
                 // A notification gasho-hub sends again is not news.
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
+                    && live.machines.notification_is_listed(notification)
                 {
                     let viewing = matches!(&live.route, Route::Session { machine, session_id }
                         if *machine == notification.machine && *session_id == notification.session_id);
@@ -3563,7 +3564,7 @@ impl Root {
             });
         }
         for machine in &live.machines.list {
-            for s in &machine.sessions {
+            for s in machine.sessions.iter().filter(|s| s.is_listed()) {
                 let description = [Some(s.cwd.clone()), several.then(|| machine.name.clone())]
                     .into_iter()
                     .flatten()

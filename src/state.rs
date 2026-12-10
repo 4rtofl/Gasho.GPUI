@@ -1235,6 +1235,12 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
+    /// Whether the lists and notifications show it. A session with a profile (a chat) has a screen of its own, and
+    /// shows in none of them.
+    pub fn is_listed(&self) -> bool {
+        self.profile.is_none()
+    }
+
     /// The agent that runs the session: one that names none is Claude Code.
     pub fn agent(&self) -> &str {
         agent_of(self.agent.as_deref())
@@ -1740,9 +1746,32 @@ impl Machines {
         self.list.iter().any(|m| m.usable(CODEX))
     }
 
+    /// The notifications to show: those of a session with a profile (a chat) are left out. One of a session this app
+    /// does not know (it ended) is kept.
+    pub fn listed_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+        self.notifications.iter().filter(|n| self.notification_is_listed(n))
+    }
+
+    /// Whether `notification` is shown: not of a session with a profile.
+    pub fn notification_is_listed(&self, notification: &GashoNotification) -> bool {
+        self.session(&notification.machine, &notification.session_id)
+            .is_none_or(|(_, s)| s.is_listed())
+    }
+
     /// The notifications not read yet.
     pub fn unread(&self) -> usize {
-        self.notifications.iter().filter(|n| !n.read).count()
+        self.listed_notifications().filter(|n| !n.read).count()
+    }
+
+    /// How many sessions with a profile (chats) of the connected working servers wait for an answer: what no list or
+    /// notification tells.
+    pub fn waiting_profile_sessions(&self) -> usize {
+        self.list
+            .iter()
+            .filter(|m| m.connected)
+            .flat_map(|m| &m.sessions)
+            .filter(|s| !s.is_listed() && (s.status == SessionStatus::Waiting || !s.permission_requests.is_empty()))
+            .count()
     }
 
     pub fn session(&self, machine: &str, session_id: &str) -> Option<(&MachineInfo, &SessionInfo)> {

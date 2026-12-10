@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::state::{
     GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo, SessionParent,
-    SessionStatus, SessionWorktree,
+    SessionProfile, SessionStatus, SessionWorktree,
 };
 use gasho_gpui::worktree::{
     self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
@@ -550,4 +550,22 @@ fn what_is_saved_is_the_new_order_then_the_saved_keys_not_in_it_up_to_the_limit(
     // The ones shown are all kept, past the limit.
     let many: Vec<String> = (0..worktree::MAX_SAVED_ORDER + 5).map(|i| format!("w{i}")).collect();
     assert_eq!(remember_order(many.clone(), &old), many);
+}
+
+#[test]
+fn a_session_with_a_profile_gets_no_worktree_row_and_leaves_the_others_as_they_are() {
+    let chat = SessionInfo {
+        profile: Some(SessionProfile::Chat),
+        ..session("chat", "/data/chats/a", Some(9.))
+    };
+    let unknown = SessionInfo {
+        profile: Some(SessionProfile::Unknown),
+        ..session("other", "/data/chats/b", Some(9.))
+    };
+    let plain = session("plain", "/work", Some(1.));
+    let with = worktrees(&[machine("m1", vec![chat, unknown, plain.clone()])]);
+    let without = worktrees(&[machine("m1", vec![plain])]);
+    assert_eq!(with, without);
+    assert_eq!(with.len(), 1);
+    assert_eq!(with[0].path, "/work");
 }

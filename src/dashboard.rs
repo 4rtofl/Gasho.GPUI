@@ -24,7 +24,12 @@ pub fn home_sessions(machines: &[MachineInfo]) -> Vec<(&MachineInfo, &SessionInf
     };
     let mut rows: Vec<(&MachineInfo, &SessionInfo)> = machines
         .iter()
-        .flat_map(|m| m.sessions.iter().filter(|s| s.managed).map(move |s| (m, s)))
+        .flat_map(|m| {
+            m.sessions
+                .iter()
+                .filter(|s| s.managed && s.is_listed())
+                .map(move |s| (m, s))
+        })
         .collect();
     rows.sort_by(|(am, a), (bm, b)| {
         order(am, a).cmp(&order(bm, b)).then_with(|| {

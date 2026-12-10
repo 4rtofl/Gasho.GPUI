@@ -192,7 +192,7 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
     let mut list: Vec<WorktreeEntry> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for machine in machines {
-        for s in &machine.sessions {
+        for s in machine.sessions.iter().filter(|s| s.is_listed()) {
             let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
             let k = key(&machine.id, path);
             let session = WorktreeSession {

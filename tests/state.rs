@@ -2258,3 +2258,89 @@ fn reads_the_plan_limits_codex_told_of_a_session() {
     let none: SessionInfo = serde_json::from_value(json!({"sessionId":"s1","cwd":"/a","codexLimits":null})).unwrap();
     assert!(none.codex_limits.is_none());
 }
+
+fn notification(id: &str, session_id: &str, read: bool) -> gasho_gpui::state::GashoNotification {
+    gasho_gpui::state::GashoNotification {
+        id: id.into(),
+        machine: "m1".into(),
+        session_id: session_id.into(),
+        read,
+        ..Default::default()
+    }
+}
+
+fn with_chat() -> Machines {
+    let mut desk = machine("m1", "desk");
+    desk.sessions = vec![
+        SessionInfo {
+            session_id: "chat".into(),
+            profile: Some(SessionProfile::Chat),
+            ..session("/chats/a")
+        },
+        session_of("plain", "/work"),
+    ];
+    let mut machines = Machines::default();
+    let mut message = snapshot(vec![desk]);
+    if let HubToClient::Snapshot { notifications, .. } = &mut message {
+        *notifications = vec![
+            notification("n-chat", "chat", false),
+            notification("n-plain", "plain", false),
+            notification("n-gone", "ended", false),
+        ];
+    }
+    machines.apply(&message);
+    machines
+}
+
+#[test]
+fn a_session_with_a_profile_is_not_listed() {
+    assert!(
+        !SessionInfo {
+            profile: Some(SessionProfile::Chat),
+            ..session("/a")
+        }
+        .is_listed()
+    );
+    assert!(
+        !SessionInfo {
+            profile: Some(SessionProfile::Unknown),
+            ..session("/a")
+        }
+        .is_listed()
+    );
+    assert!(session("/a").is_listed());
+}
+
+#[test]
+fn notifications_of_a_session_with_a_profile_are_left_out_and_the_others_kept() {
+    let machines = with_chat();
+    let ids: Vec<_> = machines.listed_notifications().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["n-plain", "n-gone"]);
+    assert_eq!(machines.unread(), 2);
+    assert!(!machines.notification_is_listed(&notification("x", "chat", false)));
+    assert!(machines.notification_is_listed(&notification("x", "plain", false)));
+}
+
+#[test]
+fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
+    let mut machines = with_chat();
+    assert_eq!(machines.waiting_profile_sessions(), 0);
+    let mut desk = machine("m1", "desk");
+    desk.sessions = vec![
+        SessionInfo {
+            session_id: "chat".into(),
+            profile: Some(SessionProfile::Chat),
+            status: SessionStatus::Waiting,
+            ..session("/chats/a")
+        },
+        SessionInfo {
+            status: SessionStatus::Waiting,
+            ..session_of("plain", "/work")
+        },
+    ];
+    machines.apply(&HubToClient::Machine { machine: desk.clone() });
+    assert_eq!(machines.waiting_profile_sessions(), 1);
+    desk.connected = false;
+    machines.apply(&HubToClient::Machine { machine: desk });
+    assert_eq!(machines.waiting_profile_sessions(), 0);
+}
