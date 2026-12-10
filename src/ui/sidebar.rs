@@ -105,12 +105,14 @@ pub fn drawer_width(window_width: f32) -> f32 {
 }
 
 /// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
+/// `settings`, while the settings are open in categories, takes the place of the logo, the pages and the worktrees.
 pub fn render(
     live: &Live,
     state: &SidebarState,
     list: List,
     drawer: Option<f32>,
     accounts_open: bool,
+    settings: Option<AnyElement>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let collapsed = state.collapsed && drawer.is_none();
@@ -362,10 +364,10 @@ pub fn render(
         .border_color(rgb(SIDEBAR_BORDER))
         .bg(rgb(SIDEBAR_BG))
         .text_sm()
-        .child(header)
-        .child(pages)
-        .child(heading)
-        .child(rows)
+        .map(|b| match settings {
+            Some(settings) => b.child(settings),
+            None => b.child(header).child(pages).child(heading).child(rows),
+        })
         .child(footer)
         .when(!collapsed && drawer.is_none(), |b| {
             b.child(
@@ -461,7 +463,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
 }
 
 /// A row of the sidebar: 36 high, its icon in a 20 square, the open one on a ground of its own.
-fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .min_h(px(36.))
@@ -479,7 +481,7 @@ fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpu
         })
 }
 
-fn slot(child: impl IntoElement) -> impl IntoElement {
+pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
     div()
         .flex_none()
         .size(px(20.))
