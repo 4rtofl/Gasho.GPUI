@@ -9,8 +9,9 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, ago, launch_account, offers_agent_choice};
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, PastConversation, agent_name, agent_of,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, PastConversation, agent_name, agent_of,
 };
+use gasho_gpui::usage::account_usage_line;
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
@@ -134,12 +135,12 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
             )
             .into_any_element(),
         Some(machine) => render_form(
+            &live.machines,
             machine,
             &candidates,
             launcher,
             inputs,
             launcher.effective_agent(machine, live),
-            live.machines.shows_agents(),
             cx,
         ),
     };
@@ -239,7 +240,13 @@ fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Ro
 }
 
 /// The accounts to start the session with, as chips, the default first and picked until another is.
-fn account_picker(accounts: &[&AgentAccount], picked: Option<&str>, busy: bool, cx: &Context<Root>) -> AnyElement {
+fn account_picker(
+    accounts: &[&AgentAccount],
+    usage: impl Fn(&AgentAccount) -> Option<String>,
+    picked: Option<&str>,
+    busy: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     field_label("アカウント")
         .child(
             div()
@@ -250,6 +257,7 @@ fn account_picker(accounts: &[&AgentAccount], picked: Option<&str>, busy: bool, 
                     let on = picked.map_or(account.is_default, |id| id == account.id);
                     let id = account.id.clone();
                     let name = account_name(account);
+                    let usage = usage(account);
                     div()
                         .id(("launch-account", i))
                         .flex()
@@ -271,21 +279,23 @@ fn account_picker(accounts: &[&AgentAccount], picked: Option<&str>, busy: bool, 
                         } else {
                             name.to_owned()
                         })
+                        .children(usage.map(|usage| div().ml_2().text_xs().text_color(rgb(MUTED_FG)).child(usage)))
                 })),
         )
         .into_any_element()
 }
 
 fn render_form(
+    machines: &Machines,
     machine: &MachineInfo,
     candidates: &[&MachineInfo],
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
     agent: &str,
-    marks: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let busy = launcher.busy();
+    let marks = machines.shows_agents();
     let folder = inputs[FOLDER].read(cx).text().trim().to_owned();
     let can_make = can_make(machine);
     let choices = folder_choices(&machine.folders, &launcher.made, can_make);
@@ -302,7 +312,13 @@ fn render_form(
     let accounts = account_choices(machine, agent);
     if !accounts.is_empty() {
         let picked = launch_account(machine, agent, launcher.account.as_deref());
-        form = form.child(account_picker(&accounts, picked.as_deref(), busy, cx));
+        let usage = |account: &AgentAccount| {
+            machine
+                .can_read_account_usage
+                .then(|| account_usage_line(machines.usage_of(&machine.id, agent, Some(&account.id)), agent))
+                .flatten()
+        };
+        form = form.child(account_picker(&accounts, usage, picked.as_deref(), busy, cx));
     }
     let name_label = if agent == CLAUDE {
         "名前（任意。公式アプリにこの名前で出ます）"

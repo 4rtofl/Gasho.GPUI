@@ -2003,8 +2003,19 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
         sent(&ClientToHub::UsageGet {
             machine: "m1".into(),
             max_age_ms: 60_000,
+            agent: None,
+            account: None,
         }),
         json!({"type":"usage.get","machine":"m1","maxAgeMs":60000})
+    );
+    assert_eq!(
+        sent(&ClientToHub::UsageGet {
+            machine: "m1".into(),
+            max_age_ms: 60_000,
+            agent: Some("codex"),
+            account: Some("a1".into()),
+        }),
+        json!({"type":"usage.get","machine":"m1","maxAgeMs":60000,"agent":"codex","account":"a1"})
     );
 }
 
@@ -2880,4 +2891,62 @@ fn reads_the_results_of_the_account_commands() {
     let refused = result(json!({"ok": false, "error": "in use", "inUse": ["s1", "s2"]}));
     assert_eq!(refused.in_use, ["s1", "s2"]);
     assert!(result(json!({"ok": true, "inUse": null})).in_use.is_empty());
+}
+
+#[test]
+fn keeps_the_usage_of_each_account_apart() {
+    let mut machines = Machines::default();
+    machines.apply(&snapshot(vec![
+        serde_json::from_value(json!({
+            "id": "m1", "name": "desk", "connected": true, "canReadAccountUsage": true,
+            "accounts": {
+                "claude": {"accounts": [
+                    {"id": "home", "status": "available", "default": true},
+                    {"id": "a1", "status": "available", "default": false},
+                ]},
+                "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
+            },
+        }))
+        .unwrap(),
+    ]));
+    assert!(machines.list[0].can_read_account_usage);
+    let five_hour = |known: Option<&gasho_gpui::state::MachineUsage>| {
+        known
+            .and_then(|k| k.usage.as_ref()?.five_hour.as_ref())
+            .map(|w| w.percent)
+    };
+    // The old shape, without agent and account: the default Claude Code account's.
+    machines.apply(&read(
+        r#"{"type":"machine.usage","machine":"m1","usage":{"usage":{"at":1,"available":true,"fiveHour":{"percent":10}}}}"#,
+    ));
+    assert_eq!(five_hour(machines.usage_of("m1", "claude", None)), Some(10.));
+    assert_eq!(five_hour(machines.usage_of("m1", "claude", Some("home"))), Some(10.));
+    assert_eq!(five_hour(machines.usage_of("m1", "claude", Some("a1"))), None);
+    assert!(machines.usage_of("m1", "codex", None).is_none());
+
+    machines.apply(&read(
+        r#"{"type":"machine.usage","machine":"m1","agent":"claude","account":"a1",
+        "usage":{"usage":{"at":2,"account":"a1","available":true,"fiveHour":{"percent":70}}}}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"machine.usage","machine":"m1","agent":"codex","account":"home",
+        "usage":{"codex":{"primary":{"percent":30,"minutes":300},"at":3}}}"#,
+    ));
+    assert_eq!(five_hour(machines.usage_of("m1", "claude", Some("a1"))), Some(70.));
+    assert_eq!(five_hour(machines.usage_of("m1", "claude", Some("home"))), Some(10.));
+    let codex = machines.usage_of("m1", "codex", Some("home")).unwrap();
+    assert_eq!(codex.codex.as_ref().unwrap().primary.as_ref().unwrap().percent, 30.);
+
+    // Read with another account than the one now the default: not the default's.
+    machines.apply(&read(
+        r#"{"type":"machine.usage","machine":"m1","usage":{"usage":{"at":4,"account":"a1","available":true}}}"#,
+    ));
+    assert!(machines.usage_of("m1", "claude", Some("home")).is_none());
+
+    machines.apply(&read(
+        r#"{"type":"machine.usage","machine":"m1","agent":"claude","account":"a1","usage":null}"#,
+    ));
+    assert!(machines.usage_of("m1", "claude", Some("a1")).is_none());
+    machines.apply(&read(r#"{"type":"machine.removed","id":"m1"}"#));
+    assert!(machines.account_usage.is_empty());
 }

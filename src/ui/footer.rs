@@ -1,7 +1,7 @@
 //! The line at the bottom of the session screen, as gasho-web's `components/session-footer.tsx` draws it: the
 //! connection, the machine's memory, the session's context and the plan's limits, opening on their details.
 
-use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo, agent_name};
+use gasho_gpui::state::{CLAUDE, MachineInfo, MachineUsage, SessionInfo, agent_name};
 use gasho_gpui::usage::{
     LimitRow, Tone, clamp_percent, codex_plan_name, footer_rows, memory_amount, memory_percent, memory_tone, now_ms,
     relative_time, reset_label, session_limit_rows, short_tokens, tone,
@@ -76,6 +76,14 @@ fn ring(percent: u32) -> impl IntoElement {
         )
 }
 
+/// What gasho-hub knows of the usage of the Claude Code account the session runs with.
+fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Option<&'a MachineUsage> {
+    let account = (session.agent() == CLAUDE)
+        .then(|| machine.account_of(session))
+        .flatten();
+    live.machines.usage_of(&machine.id, CLAUDE, account)
+}
+
 pub fn render(
     live: &Live,
     machine: &MachineInfo,
@@ -89,7 +97,7 @@ pub fn render(
         .connected
         .then(|| live.machines.memory.get(&machine.id))
         .flatten();
-    let known = live.machines.usage.get(&machine.id);
+    let known = known_usage(live, machine, session);
     let rows = session_limit_rows(machine, session, known.and_then(|k| k.usage.as_ref()));
     let shown = footer_rows(&rows, now);
     let item = |first: bool| {
@@ -290,7 +298,7 @@ fn render_details(
         .connected
         .then(|| live.machines.memory.get(&machine.id))
         .flatten();
-    let known = live.machines.usage.get(&machine.id);
+    let known = known_usage(live, machine, session);
     let reading = known.is_some_and(|k| k.reading);
     let read_at = known.and_then(|k| k.usage.as_ref()).map(|u| u.at);
     let problem = if machine.connected && !machine.can_read_usage {

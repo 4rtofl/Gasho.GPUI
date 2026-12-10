@@ -882,6 +882,8 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
         .send(&ClientToHub::UsageGet {
             machine: "m1".into(),
             max_age_ms: 300_000,
+            agent: None,
+            account: None,
         })
         .unwrap();
     assert_eq!(
