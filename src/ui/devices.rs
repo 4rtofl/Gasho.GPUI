@@ -6,7 +6,7 @@ use std::{
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
-    state::{ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
+    state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
     usage::{db_write_warning, now_ms, relative_time},
 };
 use gpui::{
@@ -702,7 +702,9 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
         online,
         last_seen: None,
         db_write_failed: server.and_then(|s| s.db_write_failed.as_ref()),
+        agents: vec![],
     };
+    let hub_version = server.map(|s| s.version.as_str());
     let targets = bulk_update::targets(&live.machines);
     let all = devices.all.as_ref().and_then(|all| all.progress());
     let all_label = match all {
@@ -776,6 +778,7 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                     online: online && m.connected,
                     last_seen: m.last_seen,
                     db_write_failed: None,
+                    agents: if online { m.agent_states(hub_version) } else { vec![] },
                 },
                 devices,
                 now,
@@ -821,6 +824,8 @@ struct UpdateRow<'a> {
     last_seen: Option<f64>,
     /// gasho-hub's writes to its database fail (its row only).
     db_write_failed: Option<&'a DbWriteFailure>,
+    /// Its agents and whether each can be used (a working server's row only).
+    agents: Vec<AgentStateLine>,
 }
 
 fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {
@@ -948,6 +953,23 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
                             .child(command_line(("update-command", i), command.to_owned())),
                     )
                 })
+                .children(item.agents.iter().enumerate().map(|(j, agent)| {
+                    div()
+                        .mt_1()
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .child(note(agent.agent.clone()).font_family(MONO))
+                                .child(note(format!("：{}", agent.state))),
+                        )
+                        .when_some(agent.login, |b, command| {
+                            b.child(note("working server でこのコマンドを実行して、ログインしてください。").mt_1())
+                                .child(div().mt_1().child(command_line(
+                                    SharedString::from(format!("agent-login-{i}-{j}")),
+                                    command.to_owned(),
+                                )))
+                        })
+                }))
                 .when_some(rollback, |b, r| {
                     b.child(
                         note(format!(
