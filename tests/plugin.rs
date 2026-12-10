@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 
 use gasho_gpui::plugin::{
-    CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, SettingKind, api_supported, available,
-    by_genre, compare_versions, genre_name, genre_of, installed, not_in_catalog, parse_number, permissions_text,
-    setting_text, setting_value, updates_of,
+    CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, SettingKind, UpdateAll, UpdateTarget,
+    api_supported, available, by_genre, compare_versions, describe_updates, genre_name, genre_of, installed,
+    not_in_catalog, parse_number, permissions_text, setting_text, setting_value, update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -410,4 +410,147 @@ fn keeps_the_plugins_and_the_catalog_as_the_messages_leave_them() {
     // A snapshot from a gasho-hub without plugins: none left.
     machines.apply(&read(r#"{"type":"snapshot","machines":[]}"#));
     assert!(machines.plugins.is_empty() && machines.catalog.is_none());
+}
+
+fn target(id: &str, to: &str) -> UpdateTarget {
+    UpdateTarget {
+        id: id.into(),
+        name: id.to_uppercase(),
+        from: "1.0.0".into(),
+        to: to.into(),
+        permissions: Vec::new(),
+        new_permissions: Vec::new(),
+    }
+}
+
+#[test]
+fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissions_they_ask_for() {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "b", "manifest": {"name": "Bravo", "version": "1.0.0", "permissions": ["session.input"]}},
+        {"id": "a", "manifest": {"name": "Alpha", "version": "2.0.0"}},
+        {"id": "c", "manifest": {"name": "Charlie", "version": "1.0.0"}},
+        {"id": "d", "dev": true, "manifest": {"name": "Delta", "version": "1.0.0"}},
+        {"id": "e", "manifest": {"name": "Echo", "version": "1.0.0"}}]))
+    .unwrap();
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "a", "version": "2.1.0", "api": "1.0"},
+        {"id": "b", "version": "1.1.0", "api": "1.0", "permissions": ["session.input", "session.launch"]},
+        // Not for this Gasho's plugin API.
+        {"id": "c", "version": "1.1.0", "api": "9.0"},
+        {"id": "d", "version": "1.1.0", "api": "1.0"},
+        // Not newer.
+        {"id": "e", "version": "1.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(
+        targets,
+        [
+            UpdateTarget {
+                id: "a".into(),
+                name: "Alpha".into(),
+                from: "2.0.0".into(),
+                to: "2.1.0".into(),
+                permissions: vec![],
+                new_permissions: vec![],
+            },
+            UpdateTarget {
+                id: "b".into(),
+                name: "Bravo".into(),
+                from: "1.0.0".into(),
+                to: "1.1.0".into(),
+                permissions: vec!["session.input".into(), "session.launch".into()],
+                new_permissions: vec!["session.launch".into()],
+            },
+        ]
+    );
+    assert!(update_targets(&infos, None).is_empty());
+}
+
+#[test]
+fn the_dialog_says_each_plugins_versions_and_the_permissions_it_asks_for() {
+    let mut bravo = target("b", "1.1.0");
+    bravo.name = "Bravo".into();
+    bravo.permissions = vec!["session.input".into(), "session.launch".into()];
+    bravo.new_permissions = vec!["session.launch".into()];
+    let mut alpha = target("a", "2.1.0");
+    alpha.name = "Alpha".into();
+    alpha.from = String::new();
+    let text = describe_updates(&[alpha, bravo]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[..4],
+        [
+            "・Alpha：2.1.0",
+            "・Bravo：1.0.0 → 1.1.0",
+            "　権限：セッションに発言を送る、セッションを起動する",
+            "　新しく要る権限：セッションを起動する",
+        ]
+    );
+    assert!(text.contains("残りを続けます"));
+}
+
+#[test]
+fn update_all_updates_one_plugin_at_a_time_in_order() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0")]);
+    assert!(all.progress().is_none() && !all.is_finished());
+
+    assert_eq!(all.begin_next(|_| true).map(|t| t.id), Some("a".into()));
+    all.sent("r1".into());
+    // The next waits for the answer.
+    assert!(all.begin_next(|_| true).is_none());
+    let (index, total, running) = all.progress().unwrap();
+    assert_eq!((index, total, running.id.as_str()), (1, 2, "a"));
+    // Another request's answer is not this one's.
+    assert!(!all.answered("other", true, None));
+
+    assert!(all.answered("r1", true, None));
+    assert_eq!(all.done["a"], "1.1.0");
+    assert_eq!(all.begin_next(|_| true).map(|t| t.id), Some("b".into()));
+    all.sent("r2".into());
+    assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((2, 2)));
+    assert!(all.answered("r2", true, None));
+    assert!(all.is_finished() && all.progress().is_none() && all.failures.is_empty());
+}
+
+#[test]
+fn update_all_keeps_why_one_failed_and_goes_on_with_the_rest() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0"), target("c", "3.0.0")]);
+    all.begin_next(|_| true);
+    all.sent("r1".into());
+    assert!(all.answered("r1", false, Some("取れません")));
+    assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。取れません");
+
+    // One that cannot be sent fails too, and the next is started.
+    assert_eq!(all.begin_next(|_| true).map(|t| t.id), Some("b".into()));
+    all.send_failed("gasho-hub に接続していません");
+    assert_eq!(
+        all.failures["b"],
+        "2.0.0 に更新できませんでした。gasho-hub に接続していません"
+    );
+
+    assert_eq!(all.begin_next(|_| true).map(|t| t.id), Some("c".into()));
+    all.sent("r3".into());
+    assert!(all.answered("r3", false, None));
+    assert_eq!(all.failures["c"], "3.0.0 に更新できませんでした。");
+    assert!(all.is_finished() && all.done.is_empty());
+
+    // Updating one by itself forgets how it went.
+    all.forget("a");
+    assert!(!all.failures.contains_key("a"));
+}
+
+#[test]
+fn update_all_skips_what_was_updated_or_removed_meanwhile_and_stops_when_the_screen_is_left() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0"), target("c", "3.0.0")]);
+    assert_eq!(all.begin_next(|t| t.id != "a").map(|t| t.id), Some("b".into()));
+    assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((2, 3)));
+    all.sent("r2".into());
+
+    // Left: the one being updated goes on, the rest are not started.
+    all.cancel();
+    assert!(!all.is_finished());
+    assert!(all.answered("r2", true, None));
+    assert!(all.begin_next(|_| true).is_none());
+    assert!(all.is_finished());
+    assert!(!all.done.contains_key("c") && !all.failures.contains_key("a"));
 }

@@ -2087,6 +2087,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
             self.devices.leave();
+            self.plugins.leave();
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -3625,6 +3626,9 @@ impl Root {
         }
         if route != Route::Devices {
             self.devices.leave();
+        }
+        if route != Route::Plugins {
+            self.plugins.leave();
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;
