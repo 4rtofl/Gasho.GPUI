@@ -966,18 +966,17 @@ enum AttachmentShown {
     Picture(Arc<gpui::RenderImage>),
 }
 
-/// An image as a small picture while the Beta feature attachment-thumbnails is on: read or being read, or about to be
-/// while the working server is connected. Its chip again when it could not be read or shown, as gasho-web's
-/// `AttachmentChip` falls back to it.
+/// An image as a small picture while the Beta feature attachment-thumbnails is on and the working server is connected:
+/// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
+/// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
 fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
-    if !files.thumbnails || !is_attached_image(name) {
+    if !files.thumbnails || !files.online || !is_attached_image(name) {
         return AttachmentShown::Chip;
     }
     match entry {
         Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
-        Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
-        None if files.online => AttachmentShown::Reading,
-        None | Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+        None | Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
+        Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
     }
 }
 
@@ -2389,8 +2388,8 @@ mod attachment_tests {
             assert_eq!(shown(on, Some(&loaded)), "picture");
             assert_eq!(shown(on, Some(&MediaEntry::Loading(1))), "reading");
             assert_eq!(shown(on, None), "reading");
-            // What was read stays while the working server is away; what was not is its chip.
-            assert_eq!(shown(away, Some(&loaded)), "picture");
+            // While the working server is away, its chip, as gasho-web: the chip opens what was read.
+            assert_eq!(shown(away, Some(&loaded)), "chip");
             assert_eq!(shown(away, None), "chip");
             // Not read, or not in a form shown: its chip.
             let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
