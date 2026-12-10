@@ -20,6 +20,9 @@ impl Launch {
             cwd: self.cwd.clone(),
             name: self.name.clone(),
             trust: trust.then_some(true),
+            agent: None,
+            model: None,
+            effort: None,
             profile: None,
         }
     }

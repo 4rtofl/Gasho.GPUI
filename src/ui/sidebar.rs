@@ -262,6 +262,8 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Plugins => Some("plugins"),
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,
+        #[cfg(feature = "just-chat")]
+        Route::JustChat => None,
     }
 }
 

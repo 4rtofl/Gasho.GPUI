@@ -37,6 +37,9 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             cwd: "/a/web".into(),
             name: Some("web".into()),
             trust: None,
+            agent: None,
+            model: None,
+            effort: None,
             profile: None,
         }
     );

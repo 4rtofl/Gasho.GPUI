@@ -7,7 +7,7 @@ use gasho_gpui::attachment;
 use gasho_gpui::model;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionStatus, SkillInfo, agent_name, agent_speaker,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -975,7 +975,7 @@ fn render_prompt(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
     let agent = session.agent();
-    let shell = machine.can_do(agent, "shell") && is_shell_input(&text);
+    let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
     let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
@@ -986,6 +986,7 @@ fn render_prompt(
         && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
+        && (session.profile != Some(SessionProfile::Chat) || !is_shell_input(&text))
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
@@ -1433,7 +1434,7 @@ fn render_hints(
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text();
     let count = text.chars().count();
-    let shell = machine.can_do(session.agent(), "shell") && is_shell_input(text);
+    let shell = session.allows_shell(machine) && is_shell_input(text);
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
@@ -1451,7 +1452,14 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if let Some(error) = detail.error.clone() {
+    let left = if session.profile == Some(SessionProfile::Chat) && is_shell_input(text) {
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_color(rgb(RED_400))
+            .child("チャットではシェルを使えません。")
+            .into_any_element()
+    } else if let Some(error) = detail.error.clone() {
         div()
             .flex_1()
             .min_w_0()

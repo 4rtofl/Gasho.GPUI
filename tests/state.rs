@@ -1065,6 +1065,9 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         cwd: "/chats/a".into(),
         name: None,
         trust: Some(true),
+        agent: None,
+        model: None,
+        effort: None,
         profile,
     };
     assert_eq!(
@@ -1245,6 +1248,9 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         cwd: "/a".into(),
         name: name.map(Into::into),
         trust,
+        agent: None,
+        model: None,
+        effort: None,
         profile: None,
     };
     assert_eq!(

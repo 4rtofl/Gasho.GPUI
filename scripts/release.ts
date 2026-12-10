@@ -54,7 +54,7 @@ export const SUBMODULE = "Gasho.GPUI";
 /** Where the gitlink is read from, unless $GASHO_GITLINK_URL says another. */
 export const GITLINK_URL = `https://api.github.com/repos/${EPIC_REPO}/contents/${SUBMODULE}`;
 /** What goes into a release: a change under these paths releases it. */
-export const SOURCES = ["src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/pack.ts", "scripts/native.ts"];
+export const SOURCES = ["src", "plugins", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/pack.ts", "scripts/native.ts"];
 
 /** series: x.y up to the series (<series>.0); patch: z up; first: <series>.0 with no tag before it. */
 export type Bump = "series" | "patch" | "first";

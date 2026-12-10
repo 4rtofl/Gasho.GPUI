@@ -2,6 +2,7 @@
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod auth;
+mod builtin_plugins;
 mod composer;
 mod detail;
 mod devices;
@@ -13,6 +14,8 @@ mod graph_panel;
 mod home;
 pub mod icons;
 mod input;
+#[cfg(feature = "just-chat")]
+mod just_chat;
 mod launcher;
 mod pages;
 mod palette;
@@ -101,6 +104,8 @@ pub enum Route {
     },
     Devices,
     Plugins,
+    #[cfg(feature = "just-chat")]
+    JustChat,
     Settings,
 }
 
@@ -197,6 +202,8 @@ struct Live {
     link: Link,
     machines: Machines,
     route: Route,
+    #[cfg(feature = "just-chat")]
+    chat: just_chat::ChatPage,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
     ws: Option<(ws::Client, Task<()>)>,
@@ -1333,6 +1340,8 @@ impl Root {
             link: Link::Stopped,
             machines: Machines::default(),
             route: Route::Home,
+            #[cfg(feature = "just-chat")]
+            chat: just_chat::ChatPage::default(),
             ws: None,
             detail: None,
             worktree_history: History::default(),
@@ -1416,6 +1425,8 @@ impl Root {
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
+                #[cfg(feature = "just-chat")]
+                self.chat_disconnected(cx);
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -1426,6 +1437,8 @@ impl Root {
                     return;
                 }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
+                #[cfg(feature = "just-chat")]
+                let chat_answer = live.chat.hub_message(&message, snapshot);
                 restore = snapshot && std::mem::take(&mut self.restoring);
                 let machines_changed = matches!(
                     message,
@@ -1556,6 +1569,12 @@ impl Root {
                     self.plugins_result(&request_id, &result, cx);
                     self.settings.result(&request_id, &result);
                     self.worktree_history_result(&request_id, &result, cx);
+                    #[cfg(feature = "just-chat")]
+                    self.chat_command_result(&request_id, &result, cx);
+                }
+                #[cfg(feature = "just-chat")]
+                if let Some((id, result)) = chat_answer {
+                    self.chat_plugin_result(&id, result, cx);
                 }
                 self.update_all_step(cx);
                 if reload_devices {
@@ -1582,6 +1601,8 @@ impl Root {
                 self.screen = Screen::Pair;
             }
         }
+        #[cfg(feature = "just-chat")]
+        self.chat_sync(cx);
         if restore {
             self.restore_selected(cx);
         }
@@ -1622,6 +1643,17 @@ impl Root {
                 }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
+                }
+                #[cfg(feature = "just-chat")]
+                if live.route == Route::JustChat {
+                    let input = live.chat.conversation_visible(live)
+                        && live.detail.as_ref().is_some_and(|d| d.viewer.is_none());
+                    return match (live.chat.editing, input) {
+                        (true, true) => &[RENAME, INPUT],
+                        (true, false) => &[RENAME],
+                        (false, true) => &[INPUT],
+                        (false, false) => &[],
+                    };
                 }
                 match &live.detail {
                     Some(detail) if detail.viewer.is_some() => &[],
@@ -1693,6 +1725,8 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                #[cfg(feature = "just-chat")]
+                RENAME if self.chat_open() => self.chat_save_name(cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -1733,6 +1767,19 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        self.show_session(
+            machine,
+            session_id,
+            Route::Session {
+                machine: machine.to_owned(),
+                session_id: session_id.to_owned(),
+            },
+            cx,
+        );
+    }
+
+    fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        let ordinary = matches!(route, Route::Session { .. });
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
@@ -1746,27 +1793,21 @@ impl Root {
         };
         if same {
             live.launcher = None;
-            live.route = Route::Session {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-            };
+            live.route = route;
             self.reload(cx);
             cx.notify();
             return;
         }
         let awaiting = live.machines.session(machine, session_id).is_none();
         let mut remembered = false;
-        if let Some((_, session)) = live.machines.session(machine, session_id) {
+        if ordinary && let Some((_, session)) = live.machines.session(machine, session_id) {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             let before = self
                 .last_opened
                 .insert(worktree::key(machine, path), session_id.to_owned());
             remembered = before.as_deref() != Some(session_id);
         }
-        live.route = Route::Session {
-            machine: machine.to_owned(),
-            session_id: session_id.to_owned(),
-        };
+        live.route = route;
         live.launcher = None;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
@@ -1793,9 +1834,11 @@ impl Root {
             detail.attachment_thumbs = draft_thumbs;
         }
         self.set_value(INPUT, &draft_text, cx);
-        self.set_value(RENAME, "", cx);
+        if ordinary {
+            self.set_value(RENAME, "", cx);
+        }
         self.sync_forms(cx);
-        if self.select_open() || remembered {
+        if ordinary && (self.select_open() || remembered) {
             self.keep_sidebar();
         }
         cx.notify();
@@ -1987,6 +2030,9 @@ impl Root {
             return;
         };
         if !session.managed || !machine.connected {
+            return;
+        }
+        if session.profile == Some(gasho_gpui::state::SessionProfile::Chat) && transcript_group::is_shell_input(&text) {
             return;
         }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
@@ -2308,7 +2354,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        live.open_session().is_some_and(|(m, s)| m.can_do(s.agent(), "shell"))
+        live.open_session().is_some_and(|(m, s)| s.allows_shell(m))
             && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
     }
 
@@ -2873,6 +2919,8 @@ impl Render for Root {
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
+            #[cfg(feature = "just-chat")]
+            (Route::JustChat, _) => just_chat::render(self, live, main_width, cx),
             (Route::Settings, _) => {
                 settings::render(live, self.chat_text_size, &self.notify, &self.settings, cx).into_any_element()
             }
@@ -2955,6 +3003,8 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             Some(Some(worktree::key(machine, path)))
         }
         Route::Home | Route::Devices | Route::Plugins | Route::Settings => Some(None),
+        #[cfg(feature = "just-chat")]
+        Route::JustChat => Some(None),
     }
 }
 
@@ -3083,6 +3133,10 @@ impl Root {
             return;
         };
         if live.route != route {
+            #[cfg(feature = "just-chat")]
+            if route == Route::JustChat {
+                live.chat.enter();
+            }
             live.worktree_history = History::default();
             live.route = route;
             self.popover = None;
@@ -3098,6 +3152,8 @@ impl Root {
         if self.select_open() {
             self.keep_sidebar();
         }
+        #[cfg(feature = "just-chat")]
+        self.chat_sync(cx);
         cx.notify();
     }
 
@@ -3326,6 +3382,8 @@ impl Root {
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
+            #[cfg(feature = "just-chat")]
+            "escape" if self.chat_cancel_rename(cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "up" | "down" if worktree.is_some() => match worktree {
@@ -3541,6 +3599,17 @@ impl Root {
                 Command::Go(Route::Settings),
             ),
         ];
+        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
+            plugin.installed(&live.machines.plugins).map(|_| {
+                entry(
+                    "ページ",
+                    plugin.title(),
+                    String::new(),
+                    "puzzle",
+                    Command::Go(plugin.route()),
+                )
+            })
+        }));
         for row in rows {
             let w = &entries[row.index];
             let description = [
@@ -4654,6 +4723,8 @@ mod tests {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
             },
+            #[cfg(feature = "just-chat")]
+            chat: just_chat::ChatPage::default(),
             ws: None,
             detail: Some(Detail::new(open_machine, open_session, false)),
             worktree_history: History::default(),
