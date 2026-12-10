@@ -65,6 +65,7 @@ fn pairs_connects_and_logs_out() {
             device: None,
             chat_text_size: Some(18),
             sidebar: sidebar(),
+            home_tile_order: vec!["sessions".into(), "busy".into()],
             notify: None,
         },
     )
@@ -77,6 +78,7 @@ fn pairs_connects_and_logs_out() {
         Some(Config {
             chat_text_size: Some(18),
             sidebar: sidebar(),
+            home_tile_order: vec!["sessions".into(), "busy".into()],
             notify: None,
             server: hub.url.clone(),
             device: Some(device())
@@ -93,6 +95,7 @@ fn pairs_connects_and_logs_out() {
         Some(Config {
             chat_text_size: Some(18),
             sidebar: sidebar(),
+            home_tile_order: vec!["sessions".into(), "busy".into()],
             notify: None,
             server: hub.url.clone(),
             device: None
@@ -137,6 +140,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
         &Config {
             chat_text_size: None,
             sidebar: Default::default(),
+            home_tile_order: vec![],
             notify: None,
             server: web.url.clone(),
             device: Some(device()),
@@ -151,6 +155,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
         Some(Config {
             chat_text_size: None,
             sidebar: Default::default(),
+            home_tile_order: vec![],
             notify: None,
             server: hub.url.clone(),
             device: Some(device())
@@ -165,6 +170,7 @@ fn a_revoked_token_is_unauthorized() {
     let saved = Config {
         chat_text_size: None,
         sidebar: Default::default(),
+        home_tile_order: vec![],
         notify: None,
         server: hub.url.clone(),
         device: Some(device()),
@@ -183,6 +189,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
     let moved = Config {
         chat_text_size: None,
         sidebar: Default::default(),
+        home_tile_order: vec![],
         notify: None,
         server: closed_url(),
         device: Some(device()),
@@ -206,6 +213,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
         &Config {
             chat_text_size: None,
             sidebar: Default::default(),
+            home_tile_order: vec![],
             notify: None,
             server: hub.url.clone(),
             device: Some(device()),
@@ -222,6 +230,7 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
     let saved = Config {
         chat_text_size: None,
         sidebar: Default::default(),
+        home_tile_order: vec![],
         notify: None,
         server: closed_url(),
         device: Some(device()),
@@ -248,6 +257,7 @@ fn logs_out_with_json_and_the_cookie() {
         &Config {
             chat_text_size: None,
             sidebar: Default::default(),
+            home_tile_order: vec![],
             notify: None,
             server: server.url.clone(),
             device: Some(device()),
