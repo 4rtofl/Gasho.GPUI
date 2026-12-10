@@ -2,16 +2,21 @@ use std::{collections::HashMap, sync::Arc};
 
 use gasho_gpui::{
     file_text::{
-        EditableText, base_name, decode_base64, format_bytes, is_markdown, join_path, line_count,
+        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, normalize_newlines, parent_path, path_steps,
     },
-    state::{ClientToHub, CommandResult, DirListing, FileContent},
+    image_view::{
+        Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
+        step_image, wheel_factor,
+    },
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, Image, ImageFormat, ObjectFit, PromptButton, PromptLevel, RenderImage,
-    ScrollHandle, SharedString, Subscription, Task, Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Image, ImageFormat, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage, ScrollHandle,
+    ScrollWheelEvent, SharedString, Subscription, Task, Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::{
@@ -20,8 +25,8 @@ use super::{
     icons::icon,
     input::{InputEvent, TextInput},
     theme::{
-        AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER, SURFACE_RAISED,
-        border, border_hover, button, edge, quiet_button, soft,
+        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER,
+        SURFACE_RAISED, border, border_hover, button, edge, quiet_button, soft,
     },
 };
 
@@ -59,6 +64,12 @@ enum Write {
     Save { key: FileKey, value: String },
 }
 
+/// What a picture is drawn from: an image as gasho-daemon sends it, or an SVG's own text.
+enum Picture {
+    Image(FileImage),
+    Svg(Vec<u8>),
+}
+
 enum PreviewImage {
     Loading,
     Ready(Arc<RenderImage>),
@@ -81,6 +92,17 @@ pub(super) struct Files {
     source: bool,
     image: Option<PreviewImage>,
     image_task: Option<Task<()>>,
+    /// The listing of the open image's folder, for the images the arrows go to.
+    siblings: Option<(FileKey, Vec<DirEntry>)>,
+    /// Where the image is, once zoomed or moved; until then, it is fitted whole to the stage.
+    image_view: Option<View>,
+    /// The stage's bounds in the window, as last drawn.
+    stage: Option<Bounds<Pixels>>,
+    /// Where the pointer was as the image is dragged.
+    image_drag: Option<gpui::Point<Pixels>>,
+    /// The image's preview, which takes ← → to the other images of its folder.
+    image_focus: Option<FocusHandle>,
+    focus_image: bool,
     scroll: ScrollHandle,
 }
 
@@ -114,6 +136,50 @@ impl Files {
         if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
             self.drafts.remove(key);
         }
+    }
+
+    /// The picture shown of the file at `path`: an image's, or an SVG's while its text is not asked for.
+    fn picture(&self, path: &str) -> Option<&PreviewImage> {
+        self.image.as_ref().filter(|_| !(self.source && is_svg(path)))
+    }
+
+    /// The image's size and the stage's, and where the image is in the stage; none until both are known.
+    fn image_geometry(&self) -> Option<(Size, Bounds<Pixels>, View)> {
+        let Some(PreviewImage::Ready(image)) = &self.image else {
+            return None;
+        };
+        let bounds = self.stage?;
+        let size = image.size(0);
+        let natural = Size {
+            width: size.width.0 as f32,
+            height: size.height.0 as f32,
+        };
+        let stage = Size {
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        };
+        if natural.width <= 0. || natural.height <= 0. || stage.width <= 0. || stage.height <= 0. {
+            return None;
+        }
+        // A view kept from a stage of another size is put back within this one.
+        let view = self.image_view.map_or_else(
+            || fit_view(natural, stage),
+            |view| move_view(view, natural, stage, 1., Point::default(), Point::default()),
+        );
+        Some((natural, bounds, view))
+    }
+
+    /// The images of the open file's folder and where it is among them, when there are others to go to.
+    fn image_nav(&self, path: &str) -> Option<(Vec<String>, usize)> {
+        let (folder, entries) = self.siblings.as_ref()?;
+        let (file, false) = self.active.as_ref()? else {
+            return None;
+        };
+        if file.path != path || !same_folder(folder, file) {
+            return None;
+        }
+        let (paths, index) = folder_images(path, entries);
+        index.filter(|_| paths.len() > 1).map(|index| (paths, index))
     }
 
     fn release_image(&mut self, cx: &mut Context<Root>) {
@@ -152,12 +218,27 @@ impl Root {
         if self.files.active == active {
             return;
         }
-        if let Some((old, false)) = self.files.active.take() {
-            self.files.prune_draft(&old, cx);
+        let old = self.files.active.take();
+        if let Some((old, false)) = &old {
+            self.files.prune_draft(old, cx);
         }
         self.files.release_image(cx);
+        // An image opened from its folder's list, or the next image of the same folder, keeps the listing it was in.
+        let dir = self.files.dir.take();
+        let siblings = self.files.siblings.take();
+        self.files.siblings = match &active {
+            Some((file, false)) => match (old, dir) {
+                (Some((folder, true)), Some(dir)) if same_folder(&folder, file) => Some((folder, dir.entries)),
+                _ => siblings.filter(|(folder, _)| same_folder(folder, file)),
+            },
+            _ => None,
+        };
+        if matches!(&active, Some((file, false)) if is_previewed_image(&file.path)) {
+            self.files.image_focus.get_or_insert_with(|| cx.focus_handle());
+        }
+        self.files.image_view = None;
+        self.files.image_drag = None;
         self.files.active = active;
-        self.files.dir = None;
         self.files.file = None;
         self.files.error = None;
         self.files.loading = false;
@@ -172,35 +253,171 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, mut file: FileContent, cx: &mut Context<Self>) {
-        self.files.release_image(cx);
-        if let Some(source) = file.image.take() {
-            self.files.image = Some(PreviewImage::Loading);
-            let svg = cx.svg_renderer();
-            let work = cx.background_executor().spawn(async move {
-                let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
-                    return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
-                };
-                let Some(bytes) = decode_base64(&source.data) else {
-                    return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
-                };
-                match Image::from_bytes(format, bytes).to_image_data(svg) {
-                    Ok(image) => PreviewImage::Ready(image),
-                    Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
-                }
-            });
-            self.files.image_task = Some(cx.spawn(async move |this, cx| {
-                let image = work.await;
-                this.update(cx, |this, cx| {
-                    this.files.image = Some(image);
-                    cx.notify();
-                })
-                .ok();
-            }));
-        }
+        let image = file.image.take();
         self.files.file = Some(file);
+        self.draw_panel_picture(image, cx);
         if std::mem::take(&mut self.files.edit_on_load) {
             self.edit_panel_file(cx);
         }
+    }
+
+    /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
+    /// sends an SVG as text. A save changes that text, so the SVG is drawn again then.
+    fn draw_panel_picture(&mut self, image: Option<FileImage>, cx: &mut Context<Self>) {
+        self.files.release_image(cx);
+        let picture = match image {
+            Some(image) => Some(Picture::Image(image)),
+            None => self.files.file.as_ref().and_then(|file| {
+                let text = file.text.as_deref().filter(|_| is_svg(&file.path))?;
+                let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+                (!text.trim().is_empty()).then(|| Picture::Svg(text.as_bytes().to_vec()))
+            }),
+        };
+        let Some(picture) = picture else {
+            return;
+        };
+        self.files.image = Some(PreviewImage::Loading);
+        let svg = cx.svg_renderer();
+        let work = cx.background_executor().spawn(async move {
+            let (format, bytes) = match picture {
+                Picture::Image(source) => {
+                    let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
+                        return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
+                    };
+                    let Some(bytes) = decode_base64(&source.data) else {
+                        return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
+                    };
+                    (format, bytes)
+                }
+                Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
+            };
+            match Image::from_bytes(format, bytes).to_image_data(svg) {
+                Ok(image) => PreviewImage::Ready(image),
+                Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
+            }
+        });
+        self.files.image_task = Some(cx.spawn(async move |this, cx| {
+            let image = work.await;
+            this.update(cx, |this, cx| {
+                this.files.image = Some(image);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Asks for the listing of the open image's folder, for the images the arrows go to.
+    pub(super) fn request_panel_images(&self) {
+        let SidePanel::File { path } = &self.panel else {
+            return;
+        };
+        let (Some((machine, session_id)), Screen::Connected(live)) = (self.panel_session(), &self.screen) else {
+            return;
+        };
+        if is_previewed_image(path) && matches!(live.link, Link::Online) && live.panel_machine_connected() {
+            // Without it, the image is shown all the same, with no arrows.
+            let _ = live.send(&ClientToHub::DirGet {
+                machine: machine.to_owned(),
+                session_id: session_id.to_owned(),
+                path: parent_path(path).to_owned(),
+            });
+        }
+    }
+
+    /// The listing of the folder `path`, read for the image open in the panel.
+    pub(super) fn panel_images_received(&mut self, path: String, entries: Vec<DirEntry>) {
+        if let Some((file, false)) = &self.files.active {
+            let folder = FileKey { path, ..file.clone() };
+            if same_folder(&folder, file) {
+                self.files.siblings = Some((folder, entries));
+            }
+        }
+    }
+
+    pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
+        matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
+            && self
+                .files
+                .image_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
+    pub(super) fn step_panel_image(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let SidePanel::File { path } = &self.panel else {
+            return false;
+        };
+        let Some(to) = self
+            .files
+            .image_nav(path)
+            .and_then(|(paths, index)| step_image(&paths, index, by).map(str::to_owned))
+        else {
+            return false;
+        };
+        self.files.focus_image = true;
+        self.open_file(to, cx);
+        true
+    }
+
+    fn measure_panel_image(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.files.stage != Some(bounds) {
+            self.files.stage = Some(bounds);
+            cx.notify();
+        }
+    }
+
+    /// Zooms the image by `factor` about `at` (in the window) and moves it by `by`.
+    fn move_panel_image(&mut self, factor: f32, at: gpui::Point<Pixels>, by: Point, cx: &mut Context<Self>) {
+        let Some((natural, bounds, view)) = self.files.image_geometry() else {
+            return;
+        };
+        let stage = Size {
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+        };
+        let at = Point {
+            x: f32::from(at.x - bounds.origin.x),
+            y: f32::from(at.y - bounds.origin.y),
+        };
+        let next = move_view(view, natural, stage, factor, at, by);
+        // A wheel turned down or a drag while the whole image is shown changes nothing, and it stays fitted.
+        if changed(view, next) {
+            self.files.image_view = Some(next);
+            cx.notify();
+        }
+    }
+
+    fn zoom_panel_image(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
+        self.move_panel_image(wheel_factor(up), event.position, Point::default(), cx);
+    }
+
+    pub(super) fn drag_panel_image(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(last) = self.files.image_drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.stop_panel_image_drag(cx);
+            return;
+        }
+        self.files.image_drag = Some(event.position);
+        let by = Point {
+            x: f32::from(event.position.x - last.x),
+            y: f32::from(event.position.y - last.y),
+        };
+        self.move_panel_image(1., event.position, by, cx);
+    }
+
+    pub(super) fn stop_panel_image_drag(&mut self, cx: &mut Context<Self>) {
+        if self.files.image_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn fit_panel_image(&mut self, cx: &mut Context<Self>) {
+        self.files.image_view = None;
+        cx.notify();
     }
 
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
@@ -238,6 +455,11 @@ impl Root {
     }
 
     pub(super) fn focus_panel_file_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.files.focus_image)
+            && let Some(focus) = &self.files.image_focus
+        {
+            window.focus(focus);
+        }
         if std::mem::take(&mut self.files.focus_editor)
             && let Some(input) = self.panel_file_input()
         {
@@ -446,6 +668,8 @@ impl Root {
                 if active {
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
+                    } else if result.ok && is_svg(&key.path) {
+                        self.draw_panel_picture(None, cx);
                     }
                 } else {
                     self.files.prune_draft(&key, cx);
@@ -854,6 +1078,8 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
                                         if folder {
                                             this.open_folder(next_path.clone(), cx);
                                         } else {
+                                            // As on gasho-web, ← → then go on to the next image.
+                                            this.files.focus_image = is_previewed_image(&next_path);
                                             this.open_file(next_path.clone(), cx);
                                         }
                                     }))
@@ -883,18 +1109,25 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
 }
 
 fn image_name(name: &str) -> bool {
-    base_name(name).rsplit_once('.').is_some_and(|(_, ext)| {
-        ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]
-            .iter()
-            .any(|kind| ext.eq_ignore_ascii_case(kind))
-    })
+    is_previewed_image(name)
+        || base_name(name)
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
+
+fn same_folder(folder: &FileKey, file: &FileKey) -> bool {
+    folder.machine == file.machine && folder.session_id == file.session_id && folder.path == parent_path(&file.path)
+}
+
+/// Markdown and SVG are shown, or as their text (表示・テキスト).
+fn has_views(path: &str) -> bool {
+    is_markdown(path) || is_svg(path)
 }
 
 fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
     let file = files.file.as_ref();
     let draft = files.draft();
     let dirty = draft.is_some_and(|draft| draft.dirty(cx));
-    let markdown = is_markdown(path);
     let mut body = div()
         .flex()
         .flex_col()
@@ -927,7 +1160,7 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
                 .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
                 .when(dirty, |b| b.child(message("未保存", AMBER)))
                 .when(displayed.is_some(), |b| {
-                    b.child(view_options(files, markdown && draft.is_none(), cx))
+                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
                 }),
         );
     }
@@ -951,7 +1184,7 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
             .into_any_element();
     }
 
-    body.when_some(file, |b, file| b.child(file_view(files, file, markdown, detail, cx)))
+    body.when_some(file, |b, file| b.child(file_view(files, path, file, detail, cx)))
         .into_any_element()
 }
 
@@ -1037,18 +1270,23 @@ fn conflict_notice(overwrite: bool, reload: bool, cx: &Context<Root>) -> impl In
         )
 }
 
-fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail, cx: &Context<Root>) -> AnyElement {
-    if file.too_large {
-        return message(
+fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+    let too_large = file.too_large.then(|| {
+        message(
             format!(
                 "ファイルが大きすぎるため表示できません（{}）。テキストは 1 MB、画像は 5 MB まで表示できます。",
                 format_bytes(file.size)
             ),
             MUTED_FG,
         )
-        .into_any_element();
+    });
+    if is_previewed_image(path) && (too_large.is_some() || files.image.is_some()) {
+        return image_preview(files, path, too_large, cx);
     }
-    if let Some(image) = &files.image {
+    if let Some(too_large) = too_large {
+        return too_large.into_any_element();
+    }
+    if let Some(image) = files.picture(path) {
         return match image {
             PreviewImage::Loading => message("画像を読み込み中…", MUTED_FG).into_any_element(),
             PreviewImage::Failed(error) => message(error.clone(), DESTRUCTIVE).into_any_element(),
@@ -1080,7 +1318,7 @@ fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail,
     if text.is_empty() {
         return message("空のファイルです。", MUTED_FG).into_any_element();
     }
-    if markdown && !files.source {
+    if is_markdown(path) && !files.source {
         if text.trim().is_empty() {
             return message("空のファイルです。", MUTED_FG).into_any_element();
         }
@@ -1138,4 +1376,440 @@ fn file_view(files: &Files, file: &FileContent, markdown: bool, detail: &Detail,
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod svg_tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const SVG: &str =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#;
+    /// A 1×1 PNG.
+    const PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    fn read(path: &str, body: serde_json::Value) -> FileContent {
+        let mut file = json!({"path": path, "size": 1, "mtime": 0, "writable": true});
+        file.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        serde_json::from_value(file).unwrap()
+    }
+
+    /// The picture of the file at `path` once it is drawn: `None` when the panel shows no picture of it.
+    async fn drawn(root: &Entity<Root>, path: &'static str, cx: &mut gpui::AsyncApp) -> Option<bool> {
+        loop {
+            let picture = root
+                .read_with(cx, |root, _| match root.files.picture(path) {
+                    Some(PreviewImage::Loading) => None,
+                    Some(PreviewImage::Ready(_)) => Some(Some(true)),
+                    Some(PreviewImage::Failed(_)) => Some(Some(false)),
+                    None => Some(None),
+                })
+                .unwrap();
+            if let Some(picture) = picture {
+                return picture;
+            }
+            cx.background_executor().timer(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[test]
+    fn markdown_and_svg_have_views_and_other_images_do_not() {
+        assert!(has_views("README.md"));
+        assert!(has_views("logo.SVG"));
+        assert!(!has_views("logo.png"));
+        assert!(!has_views("main.rs"));
+    }
+
+    #[test]
+    fn an_svg_shows_the_picture_drawn_from_its_text_or_the_text_and_a_png_only_its_picture() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                // gasho-daemon sends an SVG as text, and it may start with a BOM.
+                root.panel_file_received(read("logo.svg", json!({"text": format!("\u{feff}{SVG}")})), cx);
+            });
+            cx.spawn(async move |cx| {
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 shows the picture");
+                root.update(cx, |root, _| root.files.source = true).unwrap();
+                assert_eq!(drawn(&root, "logo.svg", cx).await, None, "テキスト shows the text");
+                root.update(cx, |root, _| root.files.source = false).unwrap();
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 again");
+                // As a save leaves the text written in the file read.
+                root.update(cx, |root, cx| {
+                    root.files.file.as_mut().unwrap().text = Some("<svg".into());
+                    root.draw_panel_picture(None, cx);
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "logo.svg", cx).await,
+                    Some(false),
+                    "the text saved is drawn"
+                );
+
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx);
+                })
+                .unwrap();
+                assert_eq!(drawn(&root, "notes.md", cx).await, None, "Markdown has no picture");
+
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx);
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "empty.svg", cx).await,
+                    None,
+                    "an empty SVG shows that it is empty"
+                );
+
+                root.update(cx, |root, cx| {
+                    root.files.source = true;
+                    root.panel_file_received(
+                        read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
+                        cx,
+                    );
+                })
+                .unwrap();
+                assert_eq!(
+                    drawn(&root, "dot.png", cx).await,
+                    Some(true),
+                    "a PNG shows its picture whatever is picked"
+                );
+
+                cx.update(|cx| cx.quit()).unwrap();
+            })
+            .detach();
+        });
+    }
+}
+
+/// The stage's height, as the image was shown before it could be zoomed.
+const STAGE_HEIGHT: f32 = 540.;
+
+/// An image of the panel, at `path`: in a stage where the wheel zooms it and a drag moves it, with arrows to the other
+/// images of its folder. `notice`: what is shown in its place when it is too large.
+fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Context<Root>) -> AnyElement {
+    let nav = files.image_nav(path);
+    let geometry = files.image_geometry();
+    let stage = div()
+        .id("panel-image-stage")
+        .relative()
+        .w_full()
+        .h(px(STAGE_HEIGHT))
+        .overflow_hidden()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(CARD));
+    let stage = match (&files.image, notice) {
+        (_, Some(notice)) => stage.flex().items_center().justify_center().px(px(56.)).child(notice),
+        (Some(PreviewImage::Loading), _) | (None, _) => stage
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(message("画像を読み込み中…", MUTED_FG)),
+        (Some(PreviewImage::Failed(error)), _) => stage
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(56.))
+            .child(message(error.clone(), DESTRUCTIVE)),
+        (Some(PreviewImage::Ready(image)), _) => {
+            let root = cx.entity().downgrade();
+            let dragging = files.image_drag.is_some();
+            stage
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            cx.defer(move |cx| {
+                                let _ = root.update(cx, |this, cx| this.measure_panel_image(bounds, cx));
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .when_some(geometry, |b, (natural, bounds, view)| {
+                    let stage = Size {
+                        width: f32::from(bounds.size.width),
+                        height: f32::from(bounds.size.height),
+                    };
+                    b.when(movable(view, natural, stage), |b| {
+                        b.cursor(if dragging {
+                            CursorStyle::ClosedHand
+                        } else {
+                            CursorStyle::OpenHand
+                        })
+                    })
+                    .child(
+                        img(image.clone())
+                            .absolute()
+                            .left(px(view.x))
+                            .top(px(view.y))
+                            .w(px(natural.width * view.scale))
+                            .h(px(natural.height * view.scale))
+                            .object_fit(ObjectFit::Fill),
+                    )
+                })
+                // The wheel zooms the image, and does not scroll the panel.
+                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                    this.zoom_panel_image(event, cx);
+                    cx.stop_propagation();
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.files.image_drag = Some(event.position);
+                        cx.notify();
+                    }),
+                )
+        }
+    };
+    let position = nav
+        .as_ref()
+        .map(|(paths, index)| format!("{} / {}", index + 1, paths.len()));
+    let arrows = nav.map(|(paths, index)| {
+        [(-1, "chevron-left"), (1, "chevron-right")].map(|(by, name)| {
+            let enabled = step_image(&paths, index, by).is_some();
+            div()
+                .id(SharedString::from(format!("panel-image-step/{by}")))
+                .absolute()
+                .top(relative(0.5))
+                .mt(px(-18.))
+                .when(by < 0, |b| b.left_2())
+                .when(by > 0, |b| b.right_2())
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(border())
+                .bg(rgba((BACKGROUND << 8) | 0xcc))
+                .when(enabled, |b| {
+                    b.cursor_pointer()
+                        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.step_panel_image(by, cx);
+                        }))
+                })
+                .when(!enabled, |b| b.opacity(0.3))
+                .child(icon(name, 20., rgb(FOREGROUND)))
+        })
+    });
+    let natural = geometry.map(|(natural, ..)| natural);
+    let scale = geometry.map(|(.., view)| view.scale);
+    div()
+        .id("panel-image")
+        .when_some(files.image_focus.as_ref(), |b, focus| b.track_focus(focus))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_2()
+                .when_some(natural, |b, natural| {
+                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG))
+                })
+                .when_some(position, |b, position| b.child(message(position, MUTED_FG)))
+                .when_some(scale, |b, scale| {
+                    b.child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG))
+                            .child(
+                                panel_button("fit-panel-image", true)
+                                    .child(icon("maximize", 14., rgb(MUTED_FG)))
+                                    .child("全体を表示")
+                                    .on_click(cx.listener(|this, _, _, cx| this.fit_panel_image(cx))),
+                            ),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gasho_gpui::state::HubToClient;
+    use gpui::{ScrollDelta, point, size};
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    fn listing(path: &str, names: &[&str]) -> HubToClient {
+        HubToClient::Dir {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+            dir: Some(DirListing {
+                path: path.into(),
+                entries: names
+                    .iter()
+                    .map(|name| DirEntry {
+                        name: (*name).into(),
+                        kind: "file".into(),
+                        size: Some(1),
+                        mtime: None,
+                        link: false,
+                        outside: false,
+                    })
+                    .collect(),
+                truncated: false,
+            }),
+            error: None,
+        }
+    }
+
+    fn open_path(root: &Root) -> &str {
+        match &root.panel {
+            SidePanel::File { path } => path,
+            _ => panic!("no file is open"),
+        }
+    }
+
+    /// A gray BMP of `width` × `height`, as gasho-daemon would send one.
+    fn bmp(width: u32, height: u32) -> Vec<u8> {
+        let data = (width * 3).div_ceil(4) * 4 * height;
+        let mut bytes = b"BM".to_vec();
+        bytes.extend((54 + data).to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(54u32.to_le_bytes());
+        bytes.extend(40u32.to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(height.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(24u16.to_le_bytes());
+        bytes.extend([0; 24]);
+        bytes.resize(bytes.len() + data as usize, 0x80);
+        bytes
+    }
+
+    #[test]
+    fn an_image_goes_on_to_the_other_images_of_its_folder() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.open_folder("pics".into(), cx);
+                root.panel_message(
+                    listing("pics", &["a.png", "notes.md", "b.png", "logo.svg", "c.jpg"]),
+                    cx,
+                );
+                // Opened from its folder's list, it keeps the listing.
+                root.open_file("pics/a.png".into(), cx);
+                assert!(!root.step_panel_image(-1, cx));
+                assert!(root.step_panel_image(1, cx));
+                assert_eq!(open_path(root), "pics/b.png");
+                assert!(root.step_panel_image(1, cx));
+                assert_eq!(open_path(root), "pics/c.jpg");
+                assert!(!root.step_panel_image(1, cx));
+                assert_eq!(open_path(root), "pics/c.jpg");
+                assert!(root.step_panel_image(-1, cx));
+                assert_eq!(open_path(root), "pics/b.png");
+
+                // Opened by itself, it gets the listing read for it; its folder's alone image goes nowhere.
+                root.open_file("solo/only.png".into(), cx);
+                root.panel_message(listing("pics", &["a.png", "b.png"]), cx);
+                assert!(!root.step_panel_image(1, cx));
+                root.panel_message(listing("solo", &["only.png", "readme.md"]), cx);
+                assert!(root.files.image_nav("solo/only.png").is_none());
+                assert!(!root.step_panel_image(1, cx));
+                assert!(!root.step_panel_image(-1, cx));
+                assert_eq!(open_path(root), "solo/only.png");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_wheel_zooms_a_drag_moves_and_fitting_shows_the_whole_image() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.open_file("pics/a.bmp".into(), cx);
+                let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
+                    .to_image_data(cx.svg_renderer())
+                    .unwrap();
+                root.files.image = Some(PreviewImage::Ready(image));
+                root.measure_panel_image(Bounds::new(point(px(100.), px(50.)), size(px(40.), px(30.))), cx);
+                let view = |root: &Root| root.files.image_geometry().unwrap().2;
+                let fitted = View {
+                    scale: 0.5,
+                    x: 0.,
+                    y: 0.,
+                };
+                assert_eq!(view(root), fitted);
+
+                // Turned up hard over the stage's middle, the image is twice as large about that point.
+                root.zoom_panel_image(
+                    &ScrollWheelEvent {
+                        position: point(px(120.), px(65.)),
+                        delta: ScrollDelta::Lines(point(0., 30.)),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    view(root),
+                    View {
+                        scale: 1.,
+                        x: -20.,
+                        y: -15.
+                    }
+                );
+
+                let to = |x: f32, y: f32| MouseMoveEvent {
+                    position: point(px(x), px(y)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Default::default(),
+                };
+                root.files.image_drag = Some(point(px(120.), px(65.)));
+                root.drag_panel_image(&to(130., 60.), cx);
+                assert_eq!(
+                    view(root),
+                    View {
+                        scale: 1.,
+                        x: -10.,
+                        y: -20.
+                    }
+                );
+                // Dragged past its edge, it stops there.
+                root.drag_panel_image(&to(200., 60.), cx);
+                assert_eq!(view(root).x, 0.);
+                root.stop_panel_image_drag(cx);
+                assert!(root.files.image_drag.is_none());
+
+                root.fit_panel_image(cx);
+                assert_eq!(view(root), fitted);
+
+                // The next image is shown whole.
+                root.zoom_panel_image(
+                    &ScrollWheelEvent {
+                        position: point(px(120.), px(65.)),
+                        delta: ScrollDelta::Lines(point(0., 3.)),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert!(root.files.image_view.is_some());
+                root.open_file("pics/b.bmp".into(), cx);
+                assert!(root.files.image_view.is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 }

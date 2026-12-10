@@ -1,6 +1,8 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
+use std::collections::HashSet;
+
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
@@ -8,7 +10,6 @@ use gpui::{
     rgb, rgba,
 };
 
-use super::dialogs::Menu;
 use super::icons::icon;
 use super::theme::{
     AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
@@ -20,11 +21,21 @@ pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 360.;
 pub const COLLAPSED: f32 = 56.;
+/// A window narrower than this has no sidebar beside the page, as gasho-web below `md`: the top bar opens it over the
+/// page. The right panel lies over the conversation below 740 of room, so this leaves it as it is.
+pub const NARROW: f32 = 768.;
+/// The drawer's width, gasho-web's `w-[17rem]`, at most 85% of the window.
+const DRAWER_WIDTH: f32 = 272.;
+/// The top bar's height, gasho-web's `h-12`.
+const TOP_BAR: f32 = 48.;
 
 /// neutral-400: the text of a row that is not the open one.
 const ROW_TEXT: u32 = 0xa3a3a3;
 /// neutral-900: the ground of a row under the mouse.
 const ROW_HOVER: u32 = 0x171717;
+/// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
+const SELECTED_BG: u32 = 0xffffff0b;
+const SELECTED_RING: u32 = 0xffffff40;
 
 /// What a dragged row of the list carries: dropped on a sibling, it takes that one's place. Under the headings made
 /// by hand, a row at the top of its category also goes to another heading, dropped on its rows or on the heading.
@@ -81,11 +92,29 @@ pub struct List<'a> {
     pub open: Option<&'a str>,
     /// The repositories it can be narrowed to.
     pub repos: &'a [String],
+    /// The worktrees selected together, by key.
+    pub selection: &'a HashSet<String>,
 }
 
-pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let collapsed = state.collapsed;
-    let width = if collapsed { COLLAPSED } else { state.width };
+pub fn is_narrow(window_width: f32) -> bool {
+    window_width < NARROW
+}
+
+pub fn drawer_width(window_width: f32) -> f32 {
+    DRAWER_WIDTH.min(window_width * 0.85)
+}
+
+/// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
+pub fn render(
+    live: &Live,
+    state: &SidebarState,
+    list: List,
+    drawer: Option<f32>,
+    accounts_open: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let collapsed = state.collapsed && drawer.is_none();
+    let width = drawer.unwrap_or(if collapsed { COLLAPSED } else { state.width });
     let header = div()
         .h(px(56.))
         .flex_none()
@@ -106,21 +135,32 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                 b.child(div().flex_1().min_w_0().truncate().child(label))
                     .when_some(badge, |b, badge| b.child(count(badge)))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
     };
-    let pages = div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .px_2()
-        .pt_2()
-        .child(page(
-            "home",
-            "ホーム",
-            "home",
-            Route::Home,
-            (unread > 0).then(|| unread.to_string()),
-        ))
+    let pages = div().flex().flex_col().gap(px(2.)).px_2().pt_2().child(page(
+        "home",
+        "ホーム",
+        "home",
+        Route::Home,
+        (unread > 0).then(|| unread.to_string()),
+    ));
+    #[cfg(feature = "just-chat")]
+    let pages = pages.when(live.has_chat(), |b| {
+        let active = route_page(&live.route) == Some("chat");
+        b.child(
+            nav_row("nav-chat", active, collapsed)
+                .child(slot(icon(
+                    "message-circle",
+                    18.,
+                    rgb(if active { FOREGROUND } else { ROW_TEXT }),
+                )))
+                .when(!collapsed, |b| {
+                    b.child(div().flex_1().min_w_0().truncate().child("Chat"))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
+        )
+    });
+    let pages = pages
         .child(page("devices", "端末", "key-round", Route::Devices, None))
         .child(page(
             "plugins",
@@ -177,12 +217,16 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
             )
             .child(
-                section_button("repo-clone", "book-open", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_clone(window, cx))),
+                section_button("repo-clone", "book-open", false).on_click(cx.listener(|this, _, window, cx| {
+                    this.close_drawer(cx);
+                    this.open_clone(window, cx);
+                })),
             )
             .child(
-                section_button("launch", "plus", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+                section_button("launch", "plus", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_drawer(cx);
+                    this.new_session(None, cx);
+                })),
             )
             .when(state.filter_open, |b| {
                 b.child(render_filter(state, list.repos, list.manual_offered, cx))
@@ -275,16 +319,31 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                         .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
                 }))
             });
+    // In the drawer, it closes the drawer.
     let footer = div()
         .flex_none()
         .border_t_1()
         .border_color(rgb(SIDEBAR_BORDER))
         .p_2()
         .child(
+            nav_row("sidebar-accounts", accounts_open, collapsed)
+                .child(slot(
+                    div()
+                        .relative()
+                        .child(icon("circle-user-round", 18., rgb(ROW_TEXT)))
+                        .when(super::accounts::needs_login(&live.machines.list), |b| {
+                            b.child(div().absolute().top(px(-2.)).right(px(-2.)).child(dot(AMBER)))
+                        }),
+                ))
+                .when(!collapsed, |b| b.child("アカウント"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_accounts(cx))),
+        )
+        .child(
             nav_row("fold", false, collapsed)
                 .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
                 .when(!collapsed, |b| {
-                    b.child(div().flex_1().child("畳む")).child(kbd(shortcut("B")))
+                    b.child(div().flex_1().child(if drawer.is_some() { "閉じる" } else { "畳む" }))
+                        .child(kbd(shortcut("B")))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
         );
@@ -305,7 +364,7 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
         .child(heading)
         .child(rows)
         .child(footer)
-        .when(!collapsed, |b| {
+        .when(!collapsed && drawer.is_none(), |b| {
             b.child(
                 div()
                     .id("sidebar-resize")
@@ -327,6 +386,63 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
         })
 }
 
+/// The bar over the page while the window is narrow, as gasho-web's on a phone: the button that opens the sidebar
+/// over the page, and the logo.
+pub fn render_top_bar(cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .h(px(TOP_BAR))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .border_b_1()
+        .border_color(rgb(SIDEBAR_BORDER))
+        .child(
+            div()
+                .id("sidebar-open")
+                .flex_none()
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_MD))
+                .cursor_pointer()
+                .hover(|b| b.bg(rgb(SECONDARY)))
+                .child(icon("panel-left", 18., rgb(ROW_TEXT)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("🙏")
+                .child("Gasho"),
+        )
+}
+
+/// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width) over the page, on a ground that closes it
+/// when pressed.
+pub fn render_drawer(sidebar: AnyElement, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id("drawer")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .child(
+            div()
+                .id("drawer-backdrop")
+                .absolute()
+                .inset_0()
+                // gasho-web's neutral-950/40.
+                .bg(rgba(0x0a0a0a66))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_drawer(cx))),
+        )
+        .child(div().absolute().top_0().left_0().h_full().shadow_2xl().child(sidebar))
+}
+
 /// Which page of the sidebar a route is, if one.
 fn route_page(route: &Route) -> Option<&'static str> {
     match route {
@@ -336,7 +452,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,
         #[cfg(feature = "just-chat")]
-        Route::JustChat => None,
+        Route::JustChat => Some("chat"),
     }
 }
 
@@ -415,6 +531,7 @@ fn render_row(
     let grouping = list.grouping;
     let entry = &list.entries[row.index];
     let open = list.open == Some(entry.key.as_str());
+    let selected = list.selection.contains(&entry.key);
     let description = (grouping != Grouping::Repo)
         .then(|| {
             [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
@@ -486,6 +603,19 @@ fn render_row(
                 }
             }))
         })
+        .when(selected, |b| {
+            b.relative().child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(px(RADIUS_MD))
+                    .bg(rgba(SELECTED_BG))
+                    .border_1()
+                    .border_color(rgba(SELECTED_RING)),
+            )
+        })
         .child(slot(dot(status_color(entry.status()))))
         .when(!collapsed, |b| {
             b.child(
@@ -508,11 +638,19 @@ fn render_row(
             )
             .when_some(badge, |b, badge| b.child(count(badge)))
         })
-        .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&key, cx)))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            if event.modifiers().shift {
+                this.select_worktrees_to(&key, cx);
+                // The keys come to the sidebar, as to Web's row pressed: Esc lets the rows go.
+                window.focus(&this.focus);
+            } else {
+                this.pick_worktree(&key, cx)
+            }
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                this.open_menu(Menu::Worktree(menu_key.clone()), event.position, cx);
+                this.open_worktree_menu(&menu_key, event.position, cx);
             }),
         );
     if collapsed {
@@ -685,8 +823,11 @@ mod tests {
     use gasho_gpui::ws;
     use gpui::{Keystroke, MouseMoveEvent, point};
 
+    use gasho_gpui::worktree::Renamed;
+
+    use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
     use super::super::tests::root_for_test;
-    use super::super::{Screen, WorktreeKey, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, WorktreeKey, worktree_key};
     use super::*;
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
@@ -1188,6 +1329,290 @@ mod tests {
                 let kept = saved(&path);
                 assert_eq!(kept.last_opened.get(&c).map(String::as_str), Some("sc"));
                 assert_eq!(kept.selected.as_deref(), Some(c.as_str()));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// The worktrees selected together, in the order they show.
+    fn selected(root: &Root) -> Vec<String> {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        root.selected_worktrees(live)
+    }
+
+    #[test]
+    fn shift_selects_the_worktrees_from_the_one_opened_to_the_one_pressed() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                root.pick_grouping(Grouping::Flat, cx);
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                // sb's worktree /b is open: the range starts from it, and stays there for the next press with Shift.
+                root.select_worktrees_to(&c, cx);
+                assert_eq!(selected(root), [b.clone(), c.clone()]);
+                root.select_worktrees_to(&a, cx);
+                assert_eq!(selected(root), [a.clone(), b.clone()]);
+                // The menu of one of them is theirs; that of another row is its own.
+                let at = point(px(0.), px(0.));
+                root.open_worktree_menu(&a, at, cx);
+                assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::Worktrees(keys), .. }) if *keys == [a.clone(), b.clone()]));
+                root.open_worktree_menu(&c, at, cx);
+                assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::Worktree(key), .. }) if *key == c));
+
+                // Pressed without Shift: they are let go, and a range starts from the one pressed.
+                root.open_worktree(&c, cx);
+                assert!(selected(root).is_empty());
+                root.select_worktrees_to(&a, cx);
+                assert_eq!(selected(root), [a.clone(), b.clone(), c.clone()]);
+                root.clear_worktree_selection(cx);
+                assert!(selected(root).is_empty());
+                // One alone has its own menu.
+                root.select_worktrees_to(&c, cx);
+                assert_eq!(selected(root), std::slice::from_ref(&c));
+                root.open_worktree_menu(&c, at, cx);
+                assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::Worktree(key), .. }) if *key == c));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn renaming_the_worktrees_selected_shows_each_before_and_after_and_sends_only_once_applied() {
+        use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..4 {
+                    let wire: serde_json::Value =
+                        serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.pick_grouping(Grouping::Flat, cx);
+                // Selected before gasho-hub is there: opening /a asks for its session's transcript.
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                root.open_worktree(&a, cx);
+                root.select_worktrees_to(&c, cx);
+                let keys = selected(root);
+                assert_eq!(keys, [a.clone(), b.clone(), c.clone()]);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list[0].worktree_names = [
+                    ("/a".to_owned(), "feat-a".to_owned()),
+                    ("/b".to_owned(), "feat-b".to_owned()),
+                ]
+                .into();
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+
+                let plan = |root: &Root, search: &str, replacement: &str| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let Some(Dialog::WorktreeNames(d)) = &live.dialog else {
+                        panic!("expected the renaming of the worktrees selected");
+                    };
+                    plan_names(live, d, search, replacement)
+                        .into_iter()
+                        .map(|p| (p.before, p.after))
+                        .collect::<Vec<_>>()
+                };
+                let dialog = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    match &live.dialog {
+                        Some(Dialog::WorktreeNames(d)) => Some((d.busy.len(), d.failed.clone(), d.renamed.clone())),
+                        Some(_) => panic!("another dialog is open"),
+                        None => None,
+                    }
+                };
+                let renamed = |name: &str| Renamed::Named(name.into());
+
+                // Before and after, for each of them, before anything is sent.
+                assert!(root.open_worktree_names(keys.clone(), cx));
+                assert_eq!(
+                    plan(root, "feat-", ""),
+                    [
+                        ("feat-a".to_owned(), renamed("a")),
+                        ("feat-b".to_owned(), renamed("b")),
+                        ("c".to_owned(), Renamed::Unchanged)
+                    ]
+                );
+                // Cancelled: nothing is sent (the first message gasho-hub gets is from the one applied below).
+                root.set_value(NAMES_SEARCH, "feat-", cx);
+                root.close_modal(cx);
+                assert_eq!(dialog(root), None);
+
+                // Applied: those that change are renamed as one is, and it closes once every one is answered.
+                assert!(root.open_worktree_names(keys.clone(), cx));
+                assert_eq!(root.value(NAMES_SEARCH, cx), "");
+                root.set_value(NAMES_SEARCH, "feat-", cx);
+                root.rename_worktrees(cx);
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                let mut requests = Vec::new();
+                for (path, name) in [("/a", "a"), ("/b", "b")] {
+                    let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    assert_eq!(wire["type"], "worktree.name");
+                    assert_eq!(
+                        (&wire["machine"], &wire["path"], &wire["name"]),
+                        (&"m1".into(), &path.into(), &name.into())
+                    );
+                    requests.push(wire["requestId"].as_str().unwrap().to_owned());
+                }
+                assert_eq!(dialog(root).map(|d| d.0), Some(2));
+                root.close_modal(cx);
+                root.dialog_result(&requests[0], &ok, cx);
+                assert_eq!(
+                    dialog(root).map(|d| d.0),
+                    Some(1),
+                    "it stays open while one is not answered"
+                );
+                root.dialog_result(&requests[1], &ok, cx);
+                assert_eq!(dialog(root), None);
+
+                // One refused: it tells why, and the one renamed is not replaced in again.
+                assert!(root.open_worktree_names(keys, cx));
+                root.set_value(NAMES_SEARCH, "feat-", cx);
+                root.rename_worktrees(cx);
+                let requests: Vec<String> = (0..2)
+                    .map(|_| {
+                        let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                        wire["requestId"].as_str().unwrap().to_owned()
+                    })
+                    .collect();
+                root.dialog_result(&requests[0], &ok, cx);
+                let refused = CommandResult {
+                    ok: false,
+                    error: Some("オフラインです".into()),
+                    ..Default::default()
+                };
+                root.dialog_result(&requests[1], &refused, cx);
+                let (busy, failed, done) = dialog(root).unwrap();
+                assert_eq!(busy, 0);
+                assert_eq!(
+                    failed.get(&b).map(SharedString::as_str),
+                    Some("名前を変えられませんでした: オフラインです")
+                );
+                assert_eq!(done, [a.clone()].into());
+                assert_eq!(plan(root, "feat-", "")[0], ("feat-a".to_owned(), Renamed::Unchanged));
+                assert_eq!(plan(root, "feat-", "")[1], ("feat-b".to_owned(), renamed("b")));
+                assert!(sent_rx.try_recv().is_err(), "nothing else was sent");
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_window_narrower_than_768_has_no_sidebar_beside_the_page() {
+        assert!(is_narrow(767.));
+        assert!(!is_narrow(768.));
+        assert!(!is_narrow(1280.));
+        assert_eq!(drawer_width(720.), 272.);
+        assert_eq!(drawer_width(300.), 255.);
+    }
+
+    fn route(root: &Root) -> Route {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        live.route.clone()
+    }
+
+    #[test]
+    fn the_sidebar_opens_over_a_narrow_window_and_closes_once_widened() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                // Wide, the button of the top bar opens nothing.
+                root.sidebar.fit(1024.);
+                root.open_drawer(cx);
+                assert!(!root.sidebar.narrow && !root.sidebar.drawer);
+
+                root.sidebar.fit(700.);
+                assert!(root.sidebar.narrow && !root.sidebar.drawer);
+                root.open_drawer(cx);
+                assert!(root.sidebar.drawer);
+                // Ctrl+B and the palette close it again, folding nothing.
+                root.toggle_sidebar(cx);
+                assert!(!root.sidebar.drawer && !root.sidebar.collapsed);
+                root.toggle_sidebar(cx);
+                assert!(root.sidebar.drawer);
+                root.close_drawer(cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(written(&path), serde_json::Value::Null);
+
+                // Widened while it is open, the sidebar is beside the page again, as it was.
+                root.open_drawer(cx);
+                root.sidebar.fit(1024.);
+                assert!(!root.sidebar.narrow && !root.sidebar.drawer && !root.sidebar.collapsed);
+                root.sidebar.fit(700.);
+                assert!(!root.sidebar.drawer);
+                root.sidebar.fit(1024.);
+                root.toggle_sidebar(cx);
+                assert!(root.sidebar.collapsed && !root.sidebar.drawer);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn picking_a_row_in_the_drawer_opens_it_and_closes_the_drawer() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                root.sidebar.fit(700.);
+                root.open_drawer(cx);
+                root.pick_worktree(&worktree::key("m1", "/a"), cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(
+                    route(root),
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "sa".into()
+                    }
+                );
+
+                root.open_drawer(cx);
+                root.pick_page(Route::Settings, cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(route(root), Route::Settings);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });

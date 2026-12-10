@@ -13,6 +13,11 @@ const ICONS: &[(&str, &str)] = &[
         "home",
         r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
     ),
+    ("message-circle", r#"<path d="M7.9 20.5a9 9 0 1 0-4.4-4.4L2 22Z"/>"#),
+    (
+        "circle-user-round",
+        r#"<path d="M18 20a6 6 0 0 0-12 0"/><circle cx="12" cy="10" r="4"/><circle cx="12" cy="12" r="10"/>"#,
+    ),
     (
         "key-round",
         r#"<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>"#,
@@ -32,6 +37,10 @@ const ICONS: &[(&str, &str)] = &[
     ("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
     ("chevrons-up-down", r#"<path d="m7 10 5-5 5 5m-10 4 5 5 5-5"/>"#),
     ("chevron-right", r#"<path d="m9 18 6-6-6-6"/>"#),
+    (
+        "maximize",
+        r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#,
+    ),
     ("chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#),
     ("chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#),
     (
@@ -77,6 +86,7 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m-2 0h20l1 2a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1z"/>"#,
     ),
     ("arrow-left", r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#),
+    ("arrow-right", r#"<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>"#),
     (
         "layers",
         r#"<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>"#,

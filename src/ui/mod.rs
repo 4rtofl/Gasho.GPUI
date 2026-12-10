@@ -1,7 +1,9 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod accounts;
 mod auth;
+#[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
 mod detail;
@@ -32,6 +34,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
+#[cfg(feature = "just-chat")]
+use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
@@ -144,6 +148,15 @@ pub struct SidebarState {
     heading_order: BTreeMap<String, Vec<String>>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
+    /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
+    /// opened over it from the top bar.
+    narrow: bool,
+    /// Opened over the page while the window is narrow, as gasho-web's drawer.
+    drawer: bool,
+    /// The worktrees' rows selected together (pressed with Shift), by key: a menu of one of them is theirs.
+    selection: HashSet<String>,
+    /// The row a range of them starts from: the one opened last from the sidebar.
+    range_start: Option<String>,
 }
 
 /// A worktree's row dropped under another heading: `worktree.place` was sent.
@@ -171,6 +184,19 @@ impl SidebarState {
             folded_groups: kept.folded_groups.clone(),
             heading_order: kept.heading_order.clone(),
             placing: Vec::new(),
+            narrow: false,
+            drawer: false,
+            selection: HashSet::new(),
+            range_start: None,
+        }
+    }
+
+    /// Follows the window's width: widened past [`sidebar::NARROW`], the sidebar is beside the page again, and the
+    /// drawer is closed.
+    fn fit(&mut self, window_width: f32) {
+        self.narrow = sidebar::is_narrow(window_width);
+        if !self.narrow {
+            self.drawer = false;
         }
     }
 }
@@ -216,6 +242,8 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
+    #[cfg(feature = "just-chat")]
+    Chat,
     Go(Route),
     Worktree(String),
     Session(String, String),
@@ -830,6 +858,16 @@ impl Live {
             .collect()
     }
 
+    #[cfg(feature = "just-chat")]
+    fn has_chat(&self) -> bool {
+        matches!(self.link, Link::Online)
+            && self
+                .machines
+                .list
+                .iter()
+                .any(|machine| chat_availability(&self.machines.plugins, machine).is_ok())
+    }
+
     fn modal_busy(&self) -> bool {
         self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
     }
@@ -1165,6 +1203,11 @@ const WORKTREE_NAME: usize = 12;
 /// The name of a heading to add, and of the heading being renamed, on the settings screen.
 const HEADING_NEW: usize = 13;
 const HEADING_TITLE: usize = 14;
+/// The text to replace in the names of the worktrees selected together, and what to replace it with.
+const NAMES_SEARCH: usize = 15;
+const NAMES_REPLACE: usize = 16;
+/// A registered device's new name, in its dialog on the devices' screen.
+const DEVICE_NAME: usize = 17;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1180,9 +1223,9 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`] and
-    /// [`HEADING_TITLE`].
-    inputs: [Entity<TextInput>; 15],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`] and [`DEVICE_NAME`].
+    inputs: [Entity<TextInput>; 18],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1242,11 +1285,13 @@ pub struct Root {
     panel: SidePanel,
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
+    notifications: home::Notifications,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
     plugins: plugins::Plugins,
     settings: settings::Settings,
+    accounts: accounts::Accounts,
     chat_text_size: u16,
     notify: config::Notify,
     window_active: bool,
@@ -1282,6 +1327,9 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -1334,11 +1382,13 @@ impl Root {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size,
             notify,
             window_active: window.is_window_active(),
@@ -1506,6 +1556,7 @@ impl Root {
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
+        self.accounts.connection_lost();
         self.sidebar.placing.clear();
         self.run(cx, logout, |this, result, cx| match result {
             Ok(()) => {
@@ -1521,6 +1572,7 @@ impl Root {
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
+                this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -1535,6 +1587,7 @@ impl Root {
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings = settings::Settings::default();
+        self.accounts = accounts::Accounts::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -1627,6 +1680,7 @@ impl Root {
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
+                self.accounts.connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
@@ -1667,6 +1721,17 @@ impl Root {
                     }
                 }
                 live.machines.apply(&message);
+                if machines_changed {
+                    self.accounts.sync(&live.machines.list);
+                }
+                if let HubToClient::CommandResult {
+                    machine,
+                    request_id,
+                    result,
+                } = &message
+                {
+                    self.accounts.result(&live.machines.list, machine, request_id, result);
+                }
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
                 }
@@ -1809,6 +1874,7 @@ impl Root {
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
+                self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
             }
         }
@@ -1982,6 +2048,8 @@ impl Root {
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
+            InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
@@ -2015,6 +2083,8 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                DEVICE_NAME => self.save_device_name(cx),
+                NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 HEADING_NEW => self.add_heading(cx),
@@ -2077,6 +2147,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
             self.devices.leave();
+            self.plugins.leave();
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -3174,6 +3245,9 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
         let working = self.sync_working(cx);
+        let window_width = f32::from(window.viewport_size().width);
+        self.sidebar.fit(window_width);
+        self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none()) {
             self.focus_panel_file_input(window, cx);
         }
@@ -3186,6 +3260,7 @@ impl Render for Root {
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
+            && !self.panel_image_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -3221,12 +3296,16 @@ impl Render for Root {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_to(event, cx);
                 this.resize_panel(event, window, cx);
+                this.drag_panel_image(event, cx);
+                this.drag_notification(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.stop_resize(cx);
                     this.panel_drag = None;
+                    this.stop_panel_image_drag(cx);
+                    this.release_notification(cx);
                 }),
             )
             .relative()
@@ -3291,7 +3370,9 @@ impl Render for Root {
                 cx,
             )
             .into_any_element(),
-            (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
+            (Route::Home | Route::Session { .. }, _) => {
+                home::render_home(live, &self.notifications, main_width, cx).into_any_element()
+            }
         };
         let dock = self.docked_panel(main_width, cx);
         let main = div()
@@ -3302,6 +3383,7 @@ impl Render for Root {
             .flex_col()
             .children(pages::render_banner(live, self.message.clone()))
             .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
+            .when(self.sidebar.narrow, |b| b.child(sidebar::render_top_bar(cx)))
             .child(
                 div()
                     .relative()
@@ -3335,6 +3417,7 @@ impl Render for Root {
             manual_offered: headings(live).is_some(),
             open,
             repos: &repos,
+            selection: &self.sidebar.selection,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
         let viewer = live.detail.as_ref().filter(|_| !self.modal_open()).and_then(|d| {
@@ -3348,9 +3431,22 @@ impl Render for Root {
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
-        page.child(sidebar::render(live, &self.sidebar, list, cx))
-            .child(main)
-            .children(viewer)
+        let page = if !self.sidebar.narrow {
+            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
+                .child(main)
+        } else if self.sidebar.drawer {
+            let width = sidebar::drawer_width(window_width);
+            page.child(main).child(sidebar::render_drawer(
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
+                cx,
+            ))
+        } else {
+            page.child(main)
+        };
+        page.children(viewer)
+            .when(self.accounts.open, |b| {
+                b.child(accounts::render(self, live, window, cx))
+            })
             .children(modal)
             .children(menu)
             .children(palette)
@@ -3399,14 +3495,19 @@ impl Root {
         }
     }
 
-    /// Marks notifications read, on every client: gasho-hub tells them all.
-    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &self.screen
-            && let Err(e) = live.send(&ClientToHub::NotificationRead { ids })
-        {
-            self.message = Some(format!("既読にできませんでした: {e}").into());
-        }
+    /// Marks notifications read, on every client: gasho-hub tells them all. Whether it was sent.
+    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) -> bool {
         cx.notify();
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        match live.send(&ClientToHub::NotificationRead { ids }) {
+            Ok(()) => true,
+            Err(e) => {
+                self.message = Some(format!("既読にできませんでした: {e}").into());
+                false
+            }
+        }
     }
 
     /// Opens the session a notification is of, which is then read.
@@ -3651,14 +3752,17 @@ impl Root {
         if route != Route::Devices {
             self.devices.leave();
         }
+        if route != Route::Plugins {
+            self.plugins.leave();
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        #[cfg(feature = "just-chat")]
+        if route == Route::JustChat {
+            live.chat.enter();
+        }
         if live.route != route {
-            #[cfg(feature = "just-chat")]
-            if route == Route::JustChat {
-                live.chat.enter();
-            }
             live.worktree_history = History::default();
             live.route = route;
             self.popover = None;
@@ -3718,6 +3822,9 @@ impl Root {
         let Some(entry) = entries.iter().find(|e| e.key == key) else {
             return;
         };
+        // Opened without Shift: the rows selected together are let go, and a range starts from this one.
+        self.sidebar.selection.clear();
+        self.sidebar.range_start = Some(key.to_owned());
         let route = match entry.session_to_open(self.last_opened.get(key).map(String::as_str)) {
             Some(session_id) => Route::Session {
                 machine: entry.machine_id.clone(),
@@ -3731,36 +3838,105 @@ impl Root {
         self.go(route, cx);
     }
 
+    /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.
+    fn shown_worktrees(&self, live: &Live) -> (Vec<String>, Option<String>) {
+        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let open = open_worktree_key(live, &entries);
+        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
+        let keys = rows
+            .iter()
+            .chain(groups.iter().flat_map(|group| &group.rows))
+            .map(|r| entries[r.index].key.clone())
+            .collect();
+        (keys, open)
+    }
+
     /// Opens the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the last
     /// from elsewhere. It stops at the ends.
     fn move_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
-        let open = open_worktree_key(live, &entries);
-        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
-        let keys: Vec<&str> = rows
-            .iter()
-            .chain(groups.iter().flat_map(|group| &group.rows))
-            .map(|r| entries[r.index].key.as_str())
-            .collect();
+        let (keys, open) = self.shown_worktrees(live);
         let at = open.and_then(|o| keys.iter().position(|k| *k == o));
         let next = match at {
             Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
             None if step > 0 => keys.first(),
             None => keys.last(),
         };
-        if let Some(key) = next.map(|k| k.to_string()) {
+        if let Some(key) = next.cloned() {
             self.open_worktree(&key, cx);
         }
     }
 
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.collapsed = !self.sidebar.collapsed;
-        self.sidebar.filter_open = false;
-        self.keep_sidebar();
+    /// A worktree's row pressed with Shift: the rows from the one opened last from the sidebar (or the open one) to it
+    /// are selected, as in Web.
+    fn select_worktrees_to(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let (shown, open) = self.shown_worktrees(live);
+        let start = [self.sidebar.range_start.clone(), open]
+            .into_iter()
+            .flatten()
+            .find(|k| shown.contains(k))
+            .unwrap_or_else(|| key.to_owned());
+        self.sidebar.selection = worktree::range(&shown, &start, key).into_iter().collect();
+        self.sidebar.range_start = Some(start);
         cx.notify();
+    }
+
+    /// The worktrees selected together, in the order the sidebar shows them.
+    fn selected_worktrees(&self, live: &Live) -> Vec<String> {
+        let (shown, _) = self.shown_worktrees(live);
+        shown
+            .into_iter()
+            .filter(|k| self.sidebar.selection.contains(k))
+            .collect()
+    }
+
+    fn clear_worktree_selection(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.selection.clear();
+        cx.notify();
+    }
+
+    /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.filter_open = false;
+        if self.sidebar.narrow {
+            self.sidebar.drawer = !self.sidebar.drawer;
+        } else {
+            self.sidebar.collapsed = !self.sidebar.collapsed;
+            self.keep_sidebar();
+        }
+        cx.notify();
+    }
+
+    fn open_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.narrow && !self.sidebar.drawer {
+            self.sidebar.drawer = true;
+            cx.notify();
+        }
+    }
+
+    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.drawer {
+            self.sidebar.drawer = false;
+            self.sidebar.filter_open = false;
+            cx.notify();
+        }
+    }
+
+    /// A page of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_page(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.go(route, cx);
+    }
+
+    /// A worktree of the sidebar was picked: it opens, and the drawer it was picked in closes.
+    fn pick_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.close_drawer(cx);
+        self.open_worktree(key, cx);
     }
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
@@ -3848,12 +4024,15 @@ impl Root {
     }
 
     fn main_width(&self, window: &Window) -> f32 {
-        let sidebar_width = if self.sidebar.collapsed {
+        let window_width = f32::from(window.viewport_size().width);
+        let sidebar_width = if sidebar::is_narrow(window_width) {
+            0.
+        } else if self.sidebar.collapsed {
             sidebar::COLLAPSED
         } else {
             self.sidebar.width
         };
-        f32::from(window.viewport_size().width) - sidebar_width
+        window_width - sidebar_width
     }
 
     /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
@@ -3885,6 +4064,7 @@ impl Root {
         let unobscured =
             self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| d.viewer.is_none());
         self.form_fields()
+            .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
                 (unobscured && self.devices_open())
@@ -3931,13 +4111,28 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            "escape" if self.accounts.open => self.close_accounts(cx),
+            // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
+            "left" | "right"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && self.panel_image_focused(window)
+                    && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
-            "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
                 self.cancel_heading_rename(cx)
             }
+            "tab" | "enter" | "space" | "escape"
+                if {
+                    let typing = self
+                        .visible_fields(cx)
+                        .iter()
+                        .any(|&i| self.focus(i, cx).is_focused(window));
+                    self.notification_key(keystroke, typing, cx)
+                } => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
@@ -3953,8 +4148,12 @@ impl Root {
             },
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
+                self.clear_worktree_selection(cx)
+            }
             // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
             "escape" if self.focus(INPUT, cx).is_focused(window) && self.open_busy() => self.interrupt(cx),
+            "escape" if self.sidebar.drawer => self.close_drawer(cx),
             "escape" if self.panel != SidePanel::None && !self.focus(INPUT, cx).is_focused(window) => {
                 if !self.cancel_panel_creation(cx) {
                     self.close_panel(cx);
@@ -4017,6 +4216,17 @@ impl Root {
         cx.notify();
     }
 
+    #[cfg(feature = "just-chat")]
+    fn open_chat(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.screen, Screen::Connected(live) if live.has_chat())
+            && let Some(plugin) = builtin_plugins::REGISTERED
+                .iter()
+                .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+        {
+            self.go(plugin.route(), cx);
+        }
+    }
+
     fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.palette.is_some_and(|active| active != row) {
             self.palette = Some(row);
@@ -4068,6 +4278,8 @@ impl Root {
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
+            #[cfg(feature = "just-chat")]
+            Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
@@ -4097,10 +4309,10 @@ impl Root {
                 format!("Ctrl+Alt+{key}")
             })
         };
-        let sidebar = if self.sidebar.collapsed {
-            "サイドバーを開く"
-        } else {
-            "サイドバーを畳む"
+        let sidebar = match (self.sidebar.narrow, self.sidebar.drawer, self.sidebar.collapsed) {
+            (true, true, _) => "サイドバーを閉じる",
+            (true, false, _) | (false, _, true) => "サイドバーを開く",
+            (false, _, false) => "サイドバーを畳む",
         };
         let several = live.machines.list.len() > 1;
         let mut items = vec![
@@ -4178,17 +4390,10 @@ impl Root {
                 Command::Go(Route::Settings),
             ),
         ];
-        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
-            plugin.installed(&live.machines.plugins).map(|_| {
-                entry(
-                    "ページ",
-                    plugin.title(),
-                    String::new(),
-                    "puzzle",
-                    Command::Go(plugin.route()),
-                )
-            })
-        }));
+        #[cfg(feature = "just-chat")]
+        if live.has_chat() {
+            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
+        }
         for row in rows {
             let w = &entries[row.index];
             let description = [
@@ -5485,6 +5690,9 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -5537,6 +5745,10 @@ mod tests {
                 folded_groups: Default::default(),
                 heading_order: Default::default(),
                 placing: vec![],
+                narrow: false,
+                drawer: false,
+                selection: HashSet::new(),
+                range_start: None,
             },
             palette: None,
             palette_query: String::new(),
@@ -5570,11 +5782,13 @@ mod tests {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             settings: settings::Settings::default(),
+            accounts: accounts::Accounts::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             window_active: false,

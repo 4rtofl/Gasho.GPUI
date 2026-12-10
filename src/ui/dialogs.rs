@@ -1,23 +1,31 @@
 //! The dialogs besides the launcher's and the menus a right click opens, as gasho-web has them: registering
 //! repositories with each working server (`components/repos-dialog.tsx`), cloning one and registering it
-//! (`components/clone-repo-dialog.tsx`), naming and removing a worktree (`components/worktree-menu.tsx`), and the menus
-//! of the sidebar's worktrees and the session tabs (`components/session-menu.tsx`).
+//! (`components/clone-repo-dialog.tsx`), naming and removing a worktree and renaming the worktrees selected together
+//! (`components/worktree-menu.tsx`), the menus of the sidebar's worktrees and the session tabs
+//! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
+//! (`views/devices.tsx`), which `devices` opens and answers.
+
+use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::outside;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, SessionStatus, WorktreeChanges, display_name};
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, basename, is_inside, remove_problem, shown_status};
+use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred, div,
     prelude::*, px, rgb, rgba,
 };
 
+use super::devices::{self, DeviceDialog};
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_tabs::session_dot;
 use super::theme::*;
-use super::{CLONE_AS, CLONE_REPO, FOLDER, Live, REPO_PATH, Root, Route, Screen, WORKTREE_NAME, failed, with_warning};
+use super::{
+    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route, Screen,
+    WORKTREE_NAME, failed, with_warning,
+};
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = 0xdc2626;
@@ -42,8 +50,11 @@ pub enum Dialog {
     Repos(Repos),
     Clone(CloneRepo),
     WorktreeName(WorktreeName),
+    WorktreeNames(WorktreeNames),
     WorktreeRemove(WorktreeRemove),
     EndOutside(EndOutside),
+    DeviceRename(DeviceDialog),
+    DeviceRevoke(DeviceDialog),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -97,6 +108,67 @@ pub struct WorktreeName {
     pub machine_name: String,
     pub busy: Option<String>,
     pub error: Option<SharedString>,
+}
+
+/// Renaming the worktrees selected together by replacing a text in the name each shows (its branch when it has none).
+/// Each one's name now and what it becomes show before anything is sent; only those that change are.
+#[derive(Default)]
+pub struct WorktreeNames {
+    /// Their keys, in the order the sidebar showed them.
+    pub keys: Vec<String>,
+    /// The `worktree.name` sent and not answered yet: its `requestId` and the worktree's key.
+    pub busy: Vec<(String, String)>,
+    /// Why some were not renamed by the last press, by key.
+    pub failed: HashMap<String, SharedString>,
+    /// Those renamed by this replacing: a second press, for the others, does not replace in their new names again.
+    pub renamed: HashSet<String>,
+    /// Those renamed by the press whose answers are not all in: added to `renamed` once they are.
+    answered: Vec<String>,
+    pub error: Option<SharedString>,
+}
+
+/// A worktree of [`WorktreeNames`]: its name now and what it becomes.
+pub struct PlannedName {
+    pub key: String,
+    pub machine: String,
+    pub path: String,
+    /// Its branch, or its folder's name, which it shows without a name.
+    pub label: String,
+    pub before: String,
+    pub after: Renamed,
+}
+
+impl PlannedName {
+    /// The name to send, `None` to take it away: `None` when nothing is sent.
+    fn to_send(&self) -> Option<Option<String>> {
+        match &self.after {
+            Renamed::Named(name) => Some(Some(name.clone())),
+            Renamed::Cleared => Some(None),
+            Renamed::Unchanged | Renamed::Refused { .. } => None,
+        }
+    }
+}
+
+/// What `search` replaced with `replacement` makes of the names of the worktrees, as the working servers have them now:
+/// once some were renamed and others failed, those renamed show as they are.
+pub fn plan_names(live: &Live, d: &WorktreeNames, search: &str, replacement: &str) -> Vec<PlannedName> {
+    let entries = worktree::worktrees(&live.machines.list);
+    d.keys
+        .iter()
+        .filter_map(|key| entries.iter().find(|e| e.key == *key))
+        .map(|e| PlannedName {
+            key: e.key.clone(),
+            machine: e.machine_id.clone(),
+            path: e.path.clone(),
+            label: e.label.clone(),
+            before: e.title().to_owned(),
+            after: if d.renamed.contains(&e.key) {
+                Renamed::Unchanged
+            } else {
+                rename_by_replacing(e.name.as_deref(), &e.label, search, replacement)
+            },
+        })
+        .collect()
 }
 
 pub struct WorktreeRemove {
@@ -173,6 +245,8 @@ impl Dialog {
                 &[CLONE_REPO, FOLDER, CLONE_AS]
             }
             Self::WorktreeName(_) => &[WORKTREE_NAME],
+            Self::DeviceRename(_) => &[DEVICE_NAME],
+            Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             _ => &[],
         }
     }
@@ -183,8 +257,10 @@ impl Dialog {
             Self::Repos(d) => d.busy.is_some(),
             Self::Clone(d) => d.running.is_some(),
             Self::WorktreeName(d) => d.busy.is_some(),
+            Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::EndOutside(d) => d.busy.is_some(),
+            Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
         }
     }
 
@@ -216,6 +292,13 @@ impl Dialog {
                     d.error = Some(LOST.into());
                 }
             }
+            Self::WorktreeNames(d) => {
+                if !d.busy.is_empty() {
+                    d.busy.clear();
+                    d.renamed.extend(d.answered.drain(..));
+                    d.error = Some(LOST.into());
+                }
+            }
             Self::WorktreeRemove(d) => {
                 if d.busy.take().is_some() {
                     d.error = Some(LOST.into());
@@ -227,6 +310,8 @@ impl Dialog {
                     d.error = Some(LOST.into());
                 }
             }
+            // Asked over HTTP, not over the lost connection: its answer still comes.
+            Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
         }
     }
 }
@@ -235,6 +320,8 @@ impl Dialog {
 pub enum Menu {
     /// A worktree of the sidebar, by its key.
     Worktree(String),
+    /// The worktrees of the sidebar selected together, by key, in the order they show.
+    Worktrees(Vec<String>),
     /// A session's tab.
     Session { machine: String, session_id: String },
 }
@@ -251,6 +338,10 @@ impl Menu {
             Self::Worktree(key) => worktree::worktrees(&live.machines.list)
                 .iter()
                 .any(|entry| entry.key == *key),
+            Self::Worktrees(keys) => {
+                let entries = worktree::worktrees(&live.machines.list);
+                keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
+            }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
         }
     }
@@ -343,7 +434,7 @@ fn title(text: &'static str, description: impl Into<SharedString>, busy: bool, c
         )
 }
 
-fn secondary(
+pub(super) fn secondary(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
@@ -358,11 +449,19 @@ fn secondary(
         .when(enabled, |b| b.hover(|b| b.bg(rgb(SURFACE_RAISED))))
 }
 
-fn primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn primary(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
     button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
 }
 
-fn danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn danger(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(36.))
@@ -381,7 +480,7 @@ fn danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, enable
         .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0xef4444))))
 }
 
-fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
+pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
     error.map(|e| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
 }
 
@@ -390,8 +489,11 @@ pub fn render(live: &Live, dialog: &Dialog, inputs: &[Entity<TextInput>], cx: &C
         Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, inputs, cx), cx),
         Dialog::Clone(d) => modal("clone", 512., render_clone(live, d, inputs, cx), cx),
         Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), cx),
+        Dialog::WorktreeNames(d) => modal("worktree-names", 512., render_worktree_names(live, d, inputs, cx), cx),
         Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), cx),
+        Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), cx),
+        Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), cx),
     }
 }
 
@@ -846,6 +948,139 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
         )
 }
 
+fn render_worktree_names(
+    live: &Live,
+    d: &WorktreeNames,
+    inputs: &[Entity<TextInput>],
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let busy = !d.busy.is_empty();
+    let (search, replacement) = (inputs[NAMES_SEARCH].read(cx), inputs[NAMES_REPLACE].read(cx));
+    let composing = search.is_composing() || replacement.is_composing();
+    let plan = plan_names(live, d, search.text(), replacement.text());
+    let changes = plan.iter().filter(|p| p.to_send().is_some()).count();
+    let ready = !busy && !composing && changes > 0;
+    let muted = |text: String| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    let rows = plan.into_iter().map(|p| {
+        let error = d.failed.get(&p.key).cloned().or(match &p.after {
+            Renamed::Refused { error, .. } => Some(error.clone().into()),
+            _ => None,
+        });
+        let after = match p.after {
+            Renamed::Named(name) => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)),
+            Renamed::Refused { after, .. } => div().flex_1().min_w_0().truncate().child(after),
+            Renamed::Unchanged => muted("変わりません".to_owned()),
+        };
+        div()
+            .px_2()
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().truncate().child(p.before))
+                    .child(icon("arrow-right", 14., rgb(MUTED_FG)))
+                    .child(after),
+            )
+            .children(error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e)))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("{} 件の worktree の名前を変更", d.keys.len())),
+        )
+        .child(
+            div()
+                .mt_2()
+                .text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child("今の名前（名前が無ければブランチ名）の中の検索文字列を、すべて置換文字列に置き換えます。"),
+        )
+        .child(
+            div()
+                .mt_4()
+                .flex()
+                .gap_3()
+                .child(
+                    field_label("検索文字列")
+                        .flex_1()
+                        .min_w_0()
+                        .child(inputs[NAMES_SEARCH].clone()),
+                )
+                .child(
+                    field_label("置換文字列")
+                        .flex_1()
+                        .min_w_0()
+                        .child(inputs[NAMES_REPLACE].clone()),
+                ),
+        )
+        .child(
+            div()
+                .id("worktree-names-plan")
+                .mt_3()
+                .max_h(px(256.))
+                .overflow_y_scroll()
+                .p_1()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .rounded(px(RADIUS_LG))
+                .border_1()
+                .border_color(border())
+                .children(rows),
+        )
+        .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("worktree-names-cancel", "キャンセル", !busy).when(!busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                    }),
+                )
+                .child(
+                    primary(
+                        "worktree-names-save",
+                        if busy {
+                            "変更しています…".to_owned()
+                        } else if changes > 0 {
+                            format!("{changes} 件を変更する")
+                        } else {
+                            "変更する".to_owned()
+                        },
+                        ready,
+                    )
+                    .when(ready, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.rename_worktrees(cx)))
+                    }),
+                ),
+        )
+}
+
 fn changes_text(c: &WorktreeChanges) -> String {
     [
         (c.uncommitted > 0).then(|| format!("未コミットの変更 {} 件", c.uncommitted)),
@@ -1171,6 +1406,33 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     )
                 })
         }
+        Menu::Worktrees(keys) => {
+            let keys = keys.clone();
+            div()
+                .child(header(format!("選んだ {} 件の worktree", keys.len())))
+                .child(
+                    menu_item("menu-worktrees-rename", "pencil", "名前を変更…", true, false).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.menu = None;
+                            if this.open_worktree_names(keys.clone(), cx) {
+                                window.focus(&this.focus(NAMES_SEARCH, cx));
+                            }
+                        },
+                    )),
+                )
+                .child(separator())
+                .child(menu_item("menu-worktrees-remove", "trash-2", "削除…", false, true))
+                .child(
+                    div()
+                        .max_w(px(240.))
+                        .px(px(10.))
+                        .pt(px(6.))
+                        .pb_1()
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child("選んだ worktree をまとめて削除することは、まだできません。"),
+                )
+        }
         Menu::Session { machine, session_id } => {
             let Some((m, s)) = live.machines.session(machine, session_id) else {
                 return div().into_any_element();
@@ -1276,7 +1538,7 @@ impl Root {
         cx.notify();
     }
 
-    fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+    pub(super) fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -1295,6 +1557,20 @@ impl Root {
         self.sidebar.filter_open = false;
         self.menu = Some(OpenMenu { menu, at });
         cx.notify();
+    }
+
+    /// A worktree's row's menu: the menu of the rows selected together when it is one of them, as in Web.
+    pub(super) fn open_worktree_menu(&mut self, key: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let selection = self.selected_worktrees(live);
+        let menu = if selection.len() > 1 && selection.iter().any(|k| k == key) {
+            Menu::Worktrees(selection)
+        } else {
+            Menu::Worktree(key.to_owned())
+        };
+        self.open_menu(menu, at, cx);
     }
 
     pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -1563,6 +1839,88 @@ impl Root {
                 }
                 Err(e) => d.error = Some(e),
             }
+        }
+        cx.notify();
+    }
+
+    /// Opens the renaming of the worktrees `keys` together, with nothing to replace yet: whether it opened.
+    pub(super) fn open_worktree_names(&mut self, keys: Vec<String>, cx: &mut Context<Self>) -> bool {
+        if self.live_mut().filter(|live| !live.modal_busy()).is_none() {
+            return false;
+        }
+        self.set_value(NAMES_SEARCH, "", cx);
+        self.set_value(NAMES_REPLACE, "", cx);
+        self.open_dialog(
+            Dialog::WorktreeNames(WorktreeNames {
+                keys,
+                ..WorktreeNames::default()
+            }),
+            cx,
+        );
+        true
+    }
+
+    /// The text to replace or what replaces it was edited: what failed is for the replacing before.
+    pub(super) fn names_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::WorktreeNames(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_empty()
+        {
+            d.failed.clear();
+            d.renamed.clear();
+            d.error = None;
+            cx.notify();
+        }
+    }
+
+    /// Sends the new names of those of the worktrees selected together whose names the replacing changes, each as one
+    /// is renamed (`worktree.name`).
+    pub(super) fn rename_worktrees(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[NAMES_SEARCH, NAMES_REPLACE], cx) {
+            return;
+        }
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(Dialog::WorktreeNames(d)) = &live.dialog else {
+            return;
+        };
+        if !d.busy.is_empty() {
+            return;
+        }
+        let (search, replacement) = (
+            self.inputs[NAMES_SEARCH].read(cx).text(),
+            self.inputs[NAMES_REPLACE].read(cx).text(),
+        );
+        let changes: Vec<(String, String, String, Option<String>)> = plan_names(live, d, search, replacement)
+            .into_iter()
+            .filter_map(|p| {
+                let name = p.to_send()?;
+                Some((p.key, p.machine, p.path, name))
+            })
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        let mut busy = Vec::new();
+        let mut not_sent = HashMap::new();
+        for (key, machine, path, name) in changes {
+            match self.send_command(|request_id| ClientToHub::WorktreeName {
+                request_id,
+                machine,
+                path,
+                name,
+            }) {
+                Ok(request_id) => busy.push((request_id, key)),
+                Err(e) => {
+                    not_sent.insert(key, e);
+                }
+            }
+        }
+        if let Some(Dialog::WorktreeNames(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            d.busy = busy;
+            d.failed = not_sent;
+            d.answered.clear();
+            d.error = None;
         }
         cx.notify();
     }
@@ -1939,6 +2297,24 @@ impl Root {
                     d.error = Some(failed("名前を変えられませんでした", result));
                 }
             }
+            Dialog::WorktreeNames(d) => {
+                let Some(at) = d.busy.iter().position(|(r, _)| r == request_id) else {
+                    return;
+                };
+                let (_, key) = d.busy.remove(at);
+                if result.ok {
+                    d.answered.push(key);
+                } else {
+                    d.failed.insert(key, failed("名前を変えられませんでした", result));
+                }
+                if d.busy.is_empty() {
+                    if d.failed.is_empty() {
+                        live.dialog = None;
+                    } else {
+                        d.renamed.extend(d.answered.drain(..));
+                    }
+                }
+            }
             Dialog::WorktreeRemove(d) => {
                 if d.busy.take_if(|r| r == request_id).is_none() {
                     return;
@@ -2044,6 +2420,8 @@ impl Root {
                     self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_this_batch, &[], cx);
                 }
             }
+            // Answered over HTTP, in `devices`.
+            Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
         }
         cx.notify();
     }
