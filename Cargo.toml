@@ -9,6 +9,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 gpui = "0.2.2"
+markdown = "1.0.0"
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
