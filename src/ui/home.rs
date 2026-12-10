@@ -3,7 +3,7 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::dashboard::{
     self, Heatmap, MemoryLevel, Trend, compact, home_sessions, memory_meter, operation_icon, operation_text,
@@ -11,16 +11,20 @@ use gasho_gpui::dashboard::{
     waiting_text,
 };
 use gasho_gpui::launch::ago;
+use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{GashoNotification, MachineInfo, SessionInfo, SessionStatus};
 use gasho_gpui::worktree::{basename, shown_status};
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, PathBuilder, Rgba, SharedString, canvas, div, point, prelude::*, px, rgb,
-    rgba,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, canvas, div, ease_out_quint, point,
+    prelude::*, px, rgb, rgba,
 };
 
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SURFACE};
-use super::{Live, Root};
+use super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
+};
+use super::{Live, Root, Route, Screen};
 
 /// The accent of a single series (`CHART_BLUE`).
 pub const CHART_BLUE: u32 = 0x3987e5;
@@ -104,7 +108,12 @@ fn alpha(color: u32, alpha: u8) -> Rgba {
     rgba((color << 8) | alpha as u32)
 }
 
-pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_home(
+    live: &Live,
+    notifications: &Notifications,
+    main_width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let machines = &live.machines.list;
     let now = now();
     let width = content_width(main_width);
@@ -119,11 +128,7 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
     let summary = status_summary(machines);
     let sent = sent_trend(&live.machines.operations, live.machines.sent.as_deref(), now);
     let tokens = token_trend(&rows, now);
-    let unread: Vec<&GashoNotification> = live
-        .machines
-        .listed_notifications()
-        .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
-        .collect();
+    let unread = unread_notifications(live);
 
     let header = div()
         .flex()
@@ -226,7 +231,13 @@ pub fn render_home(live: &Live, main_width: f32, cx: &Context<Root>) -> impl Int
         columns >= 3,
         "notifications",
         tile(None)
-            .child(render_notifications(&unread, now, cx))
+            .child(render_notifications(
+                &unread,
+                notifications,
+                now,
+                tile_inner(Size::Small),
+                cx,
+            ))
             .into_any_element(),
     ));
     let token_steps = Trend {
@@ -744,19 +755,180 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
         .into_any_element()
 }
 
-fn render_notifications(unread: &[&GashoNotification], now: f64, cx: &Context<Root>) -> AnyElement {
+/// What the home's notifications keep between frames.
+#[derive(Default)]
+pub struct Notifications {
+    /// 「すべて表示」 was pressed: every card is shown, one under another.
+    expanded: bool,
+    /// The card pressed and followed while the button is held, or left where it was released to be read.
+    drag: Option<Drag>,
+    /// What Tab reached.
+    focused: Option<Target>,
+}
+
+/// The unread notifications the home shows: those of the working servers still registered, newest first.
+pub fn unread_notifications(live: &Live) -> Vec<&GashoNotification> {
+    let machines = &live.machines.list;
+    live.machines
+        .listed_notifications()
+        .filter(|n| !n.read && machines.iter().any(|m| m.id == n.machine))
+        .collect()
+}
+
+/// Whether the home is on screen: a session the page is of that is not found yet shows it too.
+fn home_shown(live: &Live) -> bool {
+    match &live.route {
+        Route::Home => true,
+        Route::Session { .. } => live.detail.is_none(),
+        _ => false,
+    }
+}
+
+/// The notifications' state and what the mouse and the keys do to them.
+impl Root {
+    fn toggle_notifications(&mut self, cx: &mut Context<Self>) {
+        self.notifications.expanded = !self.notifications.expanded;
+        cx.notify();
+    }
+
+    fn press_notification(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.notifications.drag = Some(Drag::new(id, (f32::from(at.x), f32::from(at.y))));
+        cx.notify();
+    }
+
+    /// The pressed card follows the pointer to the right.
+    pub(super) fn drag_notification(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.notifications.drag.as_mut().filter(|d| !d.released) else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.release_notification(cx);
+            return;
+        }
+        drag.to = (f32::from(event.position.x), f32::from(event.position.y));
+        if drag.moved() {
+            cx.notify();
+        }
+    }
+
+    /// A card released far enough to the right is read, and stays there until gasho-hub says it is; one released short
+    /// of it goes back.
+    pub(super) fn release_notification(&mut self, cx: &mut Context<Self>) {
+        if self.notifications.drag.as_ref().is_none_or(|d| d.released) {
+            return;
+        }
+        let Some(drag) = self.notifications.drag.take() else {
+            return;
+        };
+        if drag.moved() && drag.dismisses() && self.mark_read(vec![drag.id.clone()], cx) {
+            self.notifications.drag = Some(Drag { released: true, ..drag });
+        }
+        cx.notify();
+    }
+
+    /// Tab and Shift+Tab go between the notifications' button, cards and ×, Enter and Space press the one reached and
+    /// Esc leaves them, while the home is shown and nothing else takes the keys (`typing`: a field has them). Whether the
+    /// key was taken.
+    pub(super) fn notification_key(&mut self, keystroke: &Keystroke, typing: bool, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let m = keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        let pressed = matches!(key, "enter" | "space") && !m.modified();
+        let tab = key == "tab" && !m.control && !m.alt && !m.platform && !m.function;
+        if !(tab || pressed || key == "escape" && !m.modified())
+            || !home_shown(live)
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.modal_open()
+            || typing
+        {
+            return false;
+        }
+        let unread = unread_notifications(live);
+        let shown = notification_stack::shown(unread.len(), self.notifications.expanded);
+        let targets = targets(unread.iter().take(shown).map(|n| n.id.as_str()), unread.len());
+        let focused = self.notifications.focused.clone().filter(|t| targets.contains(t));
+        if tab {
+            self.notifications.focused = step(&targets, focused.as_ref(), m.shift);
+            cx.notify();
+            return self.notifications.focused.is_some() || focused.is_some();
+        }
+        if key == "escape" {
+            self.notifications.focused = None;
+            cx.notify();
+            return focused.is_some();
+        }
+        let open = |id: &str| {
+            unread
+                .iter()
+                .find(|n| n.id == id)
+                .map(|n| (n.machine.clone(), n.session_id.clone()))
+        };
+        match focused {
+            Some(Target::Toggle) => self.toggle_notifications(cx),
+            Some(Target::Open(id)) => {
+                if let Some((machine, session)) = open(&id) {
+                    self.notifications.focused = None;
+                    self.open_notification(&id, &machine, &session, cx);
+                }
+            }
+            Some(Target::Dismiss(id)) => {
+                self.mark_read(vec![id], cx);
+            }
+            None => return false,
+        }
+        true
+    }
+}
+
+fn render_notifications(
+    unread: &[&GashoNotification],
+    state: &Notifications,
+    now: f64,
+    width: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let total = unread.len();
+    let ring = |b: gpui::Stateful<gpui::Div>, target: &Target| {
+        b.when(state.focused.as_ref() == Some(target), |b| b.border_color(rgb(RING)))
+    };
     let header = div()
         .px_1()
         .flex()
         .items_center()
-        .gap_2()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(NEUTRAL_400))
-        .child(icon("bell", 14., rgb(NEUTRAL_600)))
-        .child(format!("通知（{}）", unread.len()));
-    let body = if unread.is_empty() {
-        div()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(NEUTRAL_400))
+                .child(icon("bell", 14., rgb(NEUTRAL_600)))
+                .child(format!("通知（{total}）")),
+        )
+        .when(notification_stack::can_expand(total), |b| {
+            b.child(ring(
+                div()
+                    .id("notifications-toggle")
+                    .px_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .text_size(px(11.))
+                    .text_color(rgb(NEUTRAL_500))
+                    .cursor_pointer()
+                    .hover(|b| b.text_color(rgb(NEUTRAL_400)))
+                    .child(if state.expanded { "重ねる" } else { "すべて表示" })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))),
+                &Target::Toggle,
+            ))
+        });
+    if unread.is_empty() {
+        let empty = div()
             .p_6()
             .flex()
             .justify_center()
@@ -766,88 +938,160 @@ fn render_notifications(unread: &[&GashoNotification], now: f64, cx: &Context<Ro
             .bg(rgb(SURFACE))
             .text_xs()
             .text_color(rgb(NEUTRAL_500))
-            .child("新しい通知はありません")
-            .into_any_element()
-    } else {
+            .child("新しい通知はありません");
+        return div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(header)
+            .child(empty)
+            .into_any_element();
+    }
+    let shown = notification_stack::shown(total, state.expanded);
+    let last = shown - 1;
+    let card = |index: usize, n: &GashoNotification| {
+        let (icon_name, color) = match n.kind.as_str() {
+            "done" => ("check", FOREGROUND),
+            "permission" | "error" => ("triangle-alert", AMBER_TEXT),
+            _ => ("message-circle-question", 0xe5e5e5),
+        };
+        let drag = state
+            .drag
+            .as_ref()
+            .filter(|d| d.id == n.id && (d.released || d.moved()));
+        let dx = drag.map_or(0., Drag::offset);
+        let dragging = drag.is_some_and(|d| !d.released);
+        let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
+        let (pressed, dismiss) = (n.id.clone(), n.id.clone());
+        let base = div()
+            .id(SharedString::from(format!("notification-{}", n.id)))
+            .flex()
+            .items_start()
+            .gap_2()
+            .p(px(14.))
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(rgb(NEUTRAL_800))
+            .bg(rgb(SURFACE))
+            .shadow_md()
+            // The cards behind are not reached through the one in front.
+            .block_mouse_except_scroll()
+            .cursor(if dragging {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
+            .hover(|b| b.border_color(rgb(0x404040)));
+        // While stacked, those behind lie lower and narrower, as tall as the first and cut there.
+        let (top, bottom, inset) = if state.expanded {
+            (0., 0., 0.)
+        } else {
+            let (offset, scale) = notification_stack::stacked(index);
+            (offset, (last - index) as f32 * STACK_OFFSET, width * (1. - scale) / 2.)
+        };
+        let behind = index > 0 && !state.expanded;
+        let placed = if !behind {
+            base.relative()
+        } else {
+            base.absolute().overflow_hidden().bottom(px(bottom))
+        };
+        let placed = placed.left(px(inset + dx)).right(px(inset - dx));
+        let open = Target::Open(n.id.clone());
+        ring(placed, &open)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.press_notification(&pressed, event.position, cx)
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // The click that ends a drag does not open the card.
+                if let ClickEvent::Mouse(click) = event {
+                    let at = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
+                    if notification_stack::moved(at(click.down.position), at(click.up.position)) {
+                        return;
+                    }
+                }
+                this.open_notification(&id, &machine, &session, cx)
+            }))
+            .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xfafafa))
+                                    .child(n.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(NEUTRAL_500))
+                                    .child(ago(n.at, now)),
+                            ),
+                    )
+                    .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
+                        b.child(
+                            div()
+                                .mt(px(2.))
+                                .text_size(px(11.))
+                                .text_color(rgb(NEUTRAL_400))
+                                .line_clamp(2)
+                                .child(body),
+                        )
+                    }),
+            )
+            .child(ring(
+                div()
+                    .id(SharedString::from(format!("notification-read-{}", n.id)))
+                    .flex_none()
+                    .p(px(1.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .cursor_pointer()
+                    .child(icon("x", 14., rgb(NEUTRAL_600)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mark_read(vec![dismiss.clone()], cx);
+                        cx.stop_propagation();
+                    })),
+                &Target::Dismiss(n.id.clone()),
+            ))
+            // A card that comes appears from a little above, as on gasho-web.
+            .with_animation(
+                SharedString::from(format!("notification-in-{}", n.id)),
+                Animation::new(Duration::from_millis(250)).with_easing(ease_out_quint()),
+                move |b, t| {
+                    let rise = 20. * (1. - t);
+                    let b = b.opacity(t).top(px(top - rise));
+                    if behind { b.bottom(px(bottom + rise)) } else { b }
+                },
+            )
+    };
+    let body = if state.expanded {
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .children(unread.iter().map(|n| {
-                let (icon_name, color) = match n.kind.as_str() {
-                    "done" => ("check", FOREGROUND),
-                    "permission" | "error" => ("triangle-alert", AMBER_TEXT),
-                    _ => ("message-circle-question", 0xe5e5e5),
-                };
-                let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
-                let dismiss = n.id.clone();
-                div()
-                    .id(SharedString::from(format!("notification-{}", n.id)))
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .p(px(14.))
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(rgb(NEUTRAL_800))
-                    .bg(rgb(SURFACE))
-                    .cursor_pointer()
-                    .hover(|b| b.border_color(rgb(0x404040)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_notification(&id, &machine, &session, cx)))
-                    .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xfafafa))
-                                            .child(n.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(px(10.))
-                                            .text_color(rgb(NEUTRAL_500))
-                                            .child(ago(n.at, now)),
-                                    ),
-                            )
-                            .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
-                                b.child(
-                                    div()
-                                        .mt(px(2.))
-                                        .text_size(px(11.))
-                                        .text_color(rgb(NEUTRAL_400))
-                                        .line_clamp(2)
-                                        .child(body),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("notification-read-{}", n.id)))
-                            .flex_none()
-                            .p(px(2.))
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .child(icon("x", 14., rgb(NEUTRAL_600)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.mark_read(vec![dismiss.clone()], cx);
-                                cx.stop_propagation();
-                            })),
-                    )
-            }))
-            .into_any_element()
+            .children(unread.iter().enumerate().map(|(i, n)| card(i, n)))
+    } else {
+        // Painted from the last: the first, in front, sets the stack's height.
+        div()
+            .relative()
+            .pb(px(last as f32 * STACK_OFFSET))
+            .children(unread[..shown].iter().enumerate().rev().map(|(i, n)| card(i, n)))
     };
     div()
         .flex()
@@ -1311,4 +1555,189 @@ fn render_memory(live: &Live) -> AnyElement {
                 .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
         }))
         .into_any_element()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{net::TcpListener, sync::mpsc, thread};
+
+    use gasho_gpui::ws;
+    use gpui::{AppContext, point};
+    use serde_json::{Value, json};
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    fn notification(id: &str, session: &str) -> GashoNotification {
+        serde_json::from_value(json!({
+            "id": id, "machine": "m1", "sessionId": session, "at": 0, "kind": "done", "title": id
+        }))
+        .unwrap()
+    }
+
+    fn key(source: &str) -> Keystroke {
+        Keystroke::parse(source).unwrap()
+    }
+
+    fn mouse_to(x: f32, pressed: bool) -> MouseMoveEvent {
+        MouseMoveEvent {
+            position: point(px(x), px(10.)),
+            pressed_button: pressed.then_some(MouseButton::Left),
+            modifiers: Default::default(),
+        }
+    }
+
+    #[test]
+    fn notifications_are_spread_read_by_a_drag_or_their_x_and_opened_by_the_keys() {
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel::<Value>();
+            thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                while let Ok(message) = socket.read() {
+                    if let Ok(text) = message.to_text()
+                        && let Ok(wire) = serde_json::from_str(text)
+                    {
+                        let _ = sent_tx.send(wire);
+                    }
+                }
+            });
+            // What the app sent to mark read since the last look.
+            let read = || -> Vec<Value> {
+                let mut read = vec![];
+                while let Ok(wire) = sent_rx.recv_timeout(Duration::from_millis(300)) {
+                    if wire["type"] == "notification.read" {
+                        read.push(wire["ids"].clone());
+                    }
+                }
+                read
+            };
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.list = vec![
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true,
+                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                    }))
+                    .unwrap(),
+                ];
+                live.machines.notifications = ["n1", "n2", "n3", "n4"]
+                    .into_iter()
+                    .map(|id| notification(id, "s1"))
+                    .collect();
+                live.route = Route::Home;
+                live.detail = None;
+
+                // Spread, then stacked again.
+                assert!(!root.notifications.expanded);
+                root.toggle_notifications(cx);
+                assert!(root.notifications.expanded);
+                root.toggle_notifications(cx);
+                assert!(!root.notifications.expanded);
+
+                // Dragged short of 60, the card goes back and stays unread.
+                root.press_notification("n1", point(px(10.), px(10.)), cx);
+                root.drag_notification(&mouse_to(60., true), cx);
+                assert_eq!(root.notifications.drag.as_ref().map(Drag::offset), Some(50.));
+                root.release_notification(cx);
+                assert!(root.notifications.drag.is_none());
+                assert!(read().is_empty());
+
+                // Dragged past it, it is read and stays where it was left until it goes.
+                root.press_notification("n1", point(px(10.), px(10.)), cx);
+                root.drag_notification(&mouse_to(90., true), cx);
+                root.release_notification(cx);
+                assert_eq!(read(), [json!(["n1"])]);
+                assert!(
+                    root.notifications
+                        .drag
+                        .as_ref()
+                        .is_some_and(|d| d.released && d.offset() == 80.)
+                );
+                // A move with no button held after it does not move it.
+                root.drag_notification(&mouse_to(10., false), cx);
+                assert!(root.notifications.drag.as_ref().is_some_and(|d| d.offset() == 80.));
+                // Nor does a click elsewhere.
+                root.release_notification(cx);
+                assert!(root.notifications.drag.as_ref().is_some_and(|d| d.offset() == 80.));
+
+                // gasho-hub says it is read: it leaves the list.
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                live.machines.notifications[0].read = true;
+                let ids = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    unread_notifications(live)
+                        .iter()
+                        .map(|n| n.id.clone())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(ids(root), ["n2", "n3", "n4"]);
+
+                // Tab reaches the button, then the first card and its ×: Enter on the × reads it.
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert_eq!(root.notifications.focused, Some(Target::Toggle));
+                assert!(root.notification_key(&key("enter"), false, cx));
+                assert!(root.notifications.expanded);
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert_eq!(root.notifications.focused, Some(Target::Dismiss("n2".into())));
+                assert!(root.notification_key(&key("space"), false, cx));
+                assert_eq!(read(), [json!(["n2"])]);
+
+                // Shift+Tab goes back to the card; Enter opens its session, which is read.
+                assert!(root.notification_key(&key("shift-tab"), false, cx));
+                assert_eq!(root.notifications.focused, Some(Target::Open("n2".into())));
+                // While a field has the keys, they are its own.
+                assert!(!root.notification_key(&key("enter"), true, cx));
+                // Esc leaves the cards, and Enter then does nothing.
+                assert!(root.notification_key(&key("escape"), false, cx));
+                assert!(!root.notification_key(&key("enter"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert_eq!(root.notifications.focused, Some(Target::Open("n3".into())));
+                assert!(root.notification_key(&key("enter"), false, cx));
+                assert_eq!(read(), [json!(["n3"])]);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    live.route,
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "s1".into()
+                    }
+                );
+                assert_eq!(root.notifications.focused, None);
+                // Off the home, the keys are not the notifications'.
+                assert!(!root.notification_key(&key("tab"), false, cx));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
 }

@@ -1263,6 +1263,7 @@ pub struct Root {
     panel: SidePanel,
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
+    notifications: home::Notifications,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
@@ -1357,6 +1358,7 @@ impl Root {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -3230,6 +3232,7 @@ impl Render for Root {
                 this.resize_to(event, cx);
                 this.resize_panel(event, window, cx);
                 this.drag_panel_image(event, cx);
+                this.drag_notification(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -3237,6 +3240,7 @@ impl Render for Root {
                     this.stop_resize(cx);
                     this.panel_drag = None;
                     this.stop_panel_image_drag(cx);
+                    this.release_notification(cx);
                 }),
             )
             .relative()
@@ -3300,7 +3304,9 @@ impl Render for Root {
                 cx,
             )
             .into_any_element(),
-            (Route::Home | Route::Session { .. }, _) => home::render_home(live, main_width, cx).into_any_element(),
+            (Route::Home | Route::Session { .. }, _) => {
+                home::render_home(live, &self.notifications, main_width, cx).into_any_element()
+            }
         };
         let dock = self.docked_panel(main_width, cx);
         let main = div()
@@ -3412,14 +3418,19 @@ impl Root {
         }
     }
 
-    /// Marks notifications read, on every client: gasho-hub tells them all.
-    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &self.screen
-            && let Err(e) = live.send(&ClientToHub::NotificationRead { ids })
-        {
-            self.message = Some(format!("既読にできませんでした: {e}").into());
-        }
+    /// Marks notifications read, on every client: gasho-hub tells them all. Whether it was sent.
+    fn mark_read(&mut self, ids: Vec<String>, cx: &mut Context<Self>) -> bool {
         cx.notify();
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        match live.send(&ClientToHub::NotificationRead { ids }) {
+            Ok(()) => true,
+            Err(e) => {
+                self.message = Some(format!("既読にできませんでした: {e}").into());
+                false
+            }
+        }
     }
 
     /// Opens the session a notification is of, which is then read.
@@ -4003,6 +4014,14 @@ impl Root {
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
                 self.cancel_heading_rename(cx)
             }
+            "tab" | "enter" | "space" | "escape"
+                if {
+                    let typing = self
+                        .visible_fields(cx)
+                        .iter()
+                        .any(|&i| self.focus(i, cx).is_focused(window));
+                    self.notification_key(keystroke, typing, cx)
+                } => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             "k" if only_secondary => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
@@ -5647,6 +5666,7 @@ mod tests {
             panel: SidePanel::None,
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
+            notifications: home::Notifications::default(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
