@@ -1,6 +1,6 @@
 //! The dialogs besides the launcher's and the menus a right click opens, as gasho-web has them: registering
 //! repositories with each working server (`components/repos-dialog.tsx`), cloning one and registering it
-//! (`components/clone-repo-dialog.tsx`), naming and removing a worktree and renaming the worktrees selected together
+//! (`components/clone-repo-dialog.tsx`), naming and removing worktrees
 //! (`components/worktree-menu.tsx`), the menus of the sidebar's worktrees and the session tabs
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
@@ -27,6 +27,9 @@ use super::{
     WORKTREE_NAME, failed, with_warning,
 };
 
+mod bulk_remove;
+use bulk_remove::BulkRemove;
+
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = 0xdc2626;
 
@@ -52,6 +55,7 @@ pub enum Dialog {
     WorktreeName(WorktreeName),
     WorktreeNames(WorktreeNames),
     WorktreeRemove(WorktreeRemove),
+    BulkRemove(BulkRemove),
     EndOutside(EndOutside),
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
@@ -259,6 +263,7 @@ impl Dialog {
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
+            Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
         }
@@ -304,6 +309,7 @@ impl Dialog {
                     d.error = Some(LOST.into());
                 }
             }
+            Self::BulkRemove(d) => d.connection_lost(),
             Self::EndOutside(d) => {
                 if d.busy.take().is_some() {
                     d.pending.clear();
@@ -491,6 +497,7 @@ pub fn render(live: &Live, dialog: &Dialog, inputs: &[Entity<TextInput>], cx: &C
         Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), cx),
         Dialog::WorktreeNames(d) => modal("worktree-names", 512., render_worktree_names(live, d, inputs, cx), cx),
         Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), cx),
+        Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, cx), cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), cx),
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), cx),
@@ -1407,31 +1414,41 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 })
         }
         Menu::Worktrees(keys) => {
-            let keys = keys.clone();
+            let can_remove = BulkRemove::can_remove(&live.machines.list, keys);
+            let (rename_keys, remove_keys) = (keys.clone(), keys.clone());
             div()
                 .child(header(format!("選んだ {} 件の worktree", keys.len())))
                 .child(
                     menu_item("menu-worktrees-rename", "pencil", "名前を変更…", true, false).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.menu = None;
-                            if this.open_worktree_names(keys.clone(), cx) {
+                            if this.open_worktree_names(rename_keys.clone(), cx) {
                                 window.focus(&this.focus(NAMES_SEARCH, cx));
                             }
                         },
                     )),
                 )
                 .child(separator())
-                .child(menu_item("menu-worktrees-remove", "trash-2", "削除…", false, true))
                 .child(
-                    div()
-                        .max_w(px(240.))
-                        .px(px(10.))
-                        .pt(px(6.))
-                        .pb_1()
-                        .text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .child("選んだ worktree をまとめて削除することは、まだできません。"),
+                    menu_item("menu-worktrees-remove", "trash-2", "削除…", can_remove, true).when(can_remove, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.open_bulk_remove(&remove_keys, cx);
+                        }))
+                    }),
                 )
+                .when(!can_remove, |b| {
+                    b.child(
+                        div()
+                            .max_w(px(240.))
+                            .px(px(10.))
+                            .pt(px(6.))
+                            .pb_1()
+                            .text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child("選んだ worktree は、どれも削除できません。"),
+                    )
+                })
         }
         Menu::Session { machine, session_id } => {
             let Some((m, s)) = live.machines.session(machine, session_id) else {
@@ -1977,6 +1994,23 @@ impl Root {
         cx.notify();
     }
 
+    fn send_worktree_remove(
+        &mut self,
+        machine: String,
+        path: String,
+        branch: Option<String>,
+        force: bool,
+    ) -> Result<String, SharedString> {
+        self.send_command(|request_id| ClientToHub::WorktreeRemove {
+            request_id,
+            machine,
+            path,
+            branch,
+            force: force.then_some(true),
+            pushed: None,
+        })
+    }
+
     /// Removes the worktree; once it was kept for its changes, with `force`, dropping them.
     fn remove_worktree(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
@@ -1987,15 +2021,8 @@ impl Root {
         }
         let (machine, path) = (d.machine.clone(), d.path.clone());
         let branch = d.branch.clone().filter(|_| d.delete_branch);
-        let force = d.changes.is_some().then_some(true);
-        let sent = self.send_command(|request_id| ClientToHub::WorktreeRemove {
-            request_id,
-            machine,
-            path,
-            branch,
-            force,
-            pushed: None,
-        });
+        let force = d.changes.is_some();
+        let sent = self.send_worktree_remove(machine, path, branch, force);
         if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
             match sent {
                 Ok(request_id) => {
@@ -2325,11 +2352,7 @@ impl Root {
                     let mut ended: Vec<String> = d.sessions.iter().map(|(id, _, _)| id.clone()).collect();
                     ended.extend(result.ended.iter().cloned());
                     live.dialog = None;
-                    let shows = match &live.route {
-                        Route::Worktree { machine: m, path: p } => *m == machine && *p == path,
-                        Route::Session { machine: m, session_id } => *m == machine && ended.contains(session_id),
-                        _ => false,
-                    };
+                    let shows = shows_removed_worktree(&live.route, &machine, &path, &ended);
                     if let Some(warning) = result.warning.clone() {
                         self.message = Some(warning.into());
                     }
@@ -2352,6 +2375,10 @@ impl Root {
                         None => d.error = Some(failed("削除できませんでした", result)),
                     }
                 }
+            }
+            Dialog::BulkRemove(_) => {
+                self.bulk_remove_result(request_id, result, cx);
+                return;
             }
             Dialog::EndOutside(d) => {
                 if d.busy.take_if(|r| r == request_id).is_none() {
@@ -2425,5 +2452,13 @@ impl Root {
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
         }
         cx.notify();
+    }
+}
+
+fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[String]) -> bool {
+    match route {
+        Route::Worktree { machine: m, path: p } => m == machine && p == path,
+        Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
+        _ => false,
     }
 }
