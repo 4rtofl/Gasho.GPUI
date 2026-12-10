@@ -21,6 +21,13 @@ pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 360.;
 pub const COLLAPSED: f32 = 56.;
+/// A window narrower than this has no sidebar beside the page, as gasho-web below `md`: the top bar opens it over the
+/// page. The right panel lies over the conversation below 740 of room, so this leaves it as it is.
+pub const NARROW: f32 = 768.;
+/// The drawer's width, gasho-web's `w-[17rem]`, at most 85% of the window.
+const DRAWER_WIDTH: f32 = 272.;
+/// The top bar's height, gasho-web's `h-12`.
+const TOP_BAR: f32 = 48.;
 
 /// neutral-400: the text of a row that is not the open one.
 const ROW_TEXT: u32 = 0xa3a3a3;
@@ -89,9 +96,25 @@ pub struct List<'a> {
     pub selection: &'a HashSet<String>,
 }
 
-pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let collapsed = state.collapsed;
-    let width = if collapsed { COLLAPSED } else { state.width };
+pub fn is_narrow(window_width: f32) -> bool {
+    window_width < NARROW
+}
+
+pub fn drawer_width(window_width: f32) -> f32 {
+    DRAWER_WIDTH.min(window_width * 0.85)
+}
+
+/// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
+pub fn render(
+    live: &Live,
+    state: &SidebarState,
+    list: List,
+    drawer: Option<f32>,
+    accounts_open: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let collapsed = state.collapsed && drawer.is_none();
+    let width = drawer.unwrap_or(if collapsed { COLLAPSED } else { state.width });
     let header = div()
         .h(px(56.))
         .flex_none()
@@ -112,7 +135,7 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                 b.child(div().flex_1().min_w_0().truncate().child(label))
                     .when_some(badge, |b, badge| b.child(count(badge)))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
     };
     let pages = div().flex().flex_col().gap(px(2.)).px_2().pt_2().child(page(
         "home",
@@ -194,12 +217,16 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
             )
             .child(
-                section_button("repo-clone", "book-open", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_clone(window, cx))),
+                section_button("repo-clone", "book-open", false).on_click(cx.listener(|this, _, window, cx| {
+                    this.close_drawer(cx);
+                    this.open_clone(window, cx);
+                })),
             )
             .child(
-                section_button("launch", "plus", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.new_session(None, cx))),
+                section_button("launch", "plus", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_drawer(cx);
+                    this.new_session(None, cx);
+                })),
             )
             .when(state.filter_open, |b| {
                 b.child(render_filter(state, list.repos, list.manual_offered, cx))
@@ -292,16 +319,31 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                         .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
                 }))
             });
+    // In the drawer, it closes the drawer.
     let footer = div()
         .flex_none()
         .border_t_1()
         .border_color(rgb(SIDEBAR_BORDER))
         .p_2()
         .child(
+            nav_row("sidebar-accounts", accounts_open, collapsed)
+                .child(slot(
+                    div()
+                        .relative()
+                        .child(icon("circle-user-round", 18., rgb(ROW_TEXT)))
+                        .when(super::accounts::needs_login(&live.machines.list), |b| {
+                            b.child(div().absolute().top(px(-2.)).right(px(-2.)).child(dot(AMBER)))
+                        }),
+                ))
+                .when(!collapsed, |b| b.child("アカウント"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_accounts(cx))),
+        )
+        .child(
             nav_row("fold", false, collapsed)
                 .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
                 .when(!collapsed, |b| {
-                    b.child(div().flex_1().child("畳む")).child(kbd(shortcut("B")))
+                    b.child(div().flex_1().child(if drawer.is_some() { "閉じる" } else { "畳む" }))
+                        .child(kbd(shortcut("B")))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
         );
@@ -322,7 +364,7 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
         .child(heading)
         .child(rows)
         .child(footer)
-        .when(!collapsed, |b| {
+        .when(!collapsed && drawer.is_none(), |b| {
             b.child(
                 div()
                     .id("sidebar-resize")
@@ -342,6 +384,63 @@ pub fn render(live: &Live, state: &SidebarState, list: List, cx: &Context<Root>)
                     ),
             )
         })
+}
+
+/// The bar over the page while the window is narrow, as gasho-web's on a phone: the button that opens the sidebar
+/// over the page, and the logo.
+pub fn render_top_bar(cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .h(px(TOP_BAR))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .border_b_1()
+        .border_color(rgb(SIDEBAR_BORDER))
+        .child(
+            div()
+                .id("sidebar-open")
+                .flex_none()
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_MD))
+                .cursor_pointer()
+                .hover(|b| b.bg(rgb(SECONDARY)))
+                .child(icon("panel-left", 18., rgb(ROW_TEXT)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("🙏")
+                .child("Gasho"),
+        )
+}
+
+/// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width) over the page, on a ground that closes it
+/// when pressed.
+pub fn render_drawer(sidebar: AnyElement, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id("drawer")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .child(
+            div()
+                .id("drawer-backdrop")
+                .absolute()
+                .inset_0()
+                // gasho-web's neutral-950/40.
+                .bg(rgba(0x0a0a0a66))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_drawer(cx))),
+        )
+        .child(div().absolute().top_0().left_0().h_full().shadow_2xl().child(sidebar))
 }
 
 /// Which page of the sidebar a route is, if one.
@@ -545,7 +644,7 @@ fn render_row(
                 // The keys come to the sidebar, as to Web's row pressed: Esc lets the rows go.
                 window.focus(&this.focus);
             } else {
-                this.open_worktree(&key, cx)
+                this.pick_worktree(&key, cx)
             }
         }))
         .on_mouse_down(
@@ -1435,6 +1534,86 @@ mod tests {
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_window_narrower_than_768_has_no_sidebar_beside_the_page() {
+        assert!(is_narrow(767.));
+        assert!(!is_narrow(768.));
+        assert!(!is_narrow(1280.));
+        assert_eq!(drawer_width(720.), 272.);
+        assert_eq!(drawer_width(300.), 255.);
+    }
+
+    fn route(root: &Root) -> Route {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        live.route.clone()
+    }
+
+    #[test]
+    fn the_sidebar_opens_over_a_narrow_window_and_closes_once_widened() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                // Wide, the button of the top bar opens nothing.
+                root.sidebar.fit(1024.);
+                root.open_drawer(cx);
+                assert!(!root.sidebar.narrow && !root.sidebar.drawer);
+
+                root.sidebar.fit(700.);
+                assert!(root.sidebar.narrow && !root.sidebar.drawer);
+                root.open_drawer(cx);
+                assert!(root.sidebar.drawer);
+                // Ctrl+B and the palette close it again, folding nothing.
+                root.toggle_sidebar(cx);
+                assert!(!root.sidebar.drawer && !root.sidebar.collapsed);
+                root.toggle_sidebar(cx);
+                assert!(root.sidebar.drawer);
+                root.close_drawer(cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(written(&path), serde_json::Value::Null);
+
+                // Widened while it is open, the sidebar is beside the page again, as it was.
+                root.open_drawer(cx);
+                root.sidebar.fit(1024.);
+                assert!(!root.sidebar.narrow && !root.sidebar.drawer && !root.sidebar.collapsed);
+                root.sidebar.fit(700.);
+                assert!(!root.sidebar.drawer);
+                root.sidebar.fit(1024.);
+                root.toggle_sidebar(cx);
+                assert!(root.sidebar.collapsed && !root.sidebar.drawer);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn picking_a_row_in_the_drawer_opens_it_and_closes_the_drawer() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                root.sidebar.fit(700.);
+                root.open_drawer(cx);
+                root.pick_worktree(&worktree::key("m1", "/a"), cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(
+                    route(root),
+                    Route::Session {
+                        machine: "m1".into(),
+                        session_id: "sa".into()
+                    }
+                );
+
+                root.open_drawer(cx);
+                root.pick_page(Route::Settings, cx);
+                assert!(!root.sidebar.drawer);
+                assert_eq!(route(root), Route::Settings);
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }

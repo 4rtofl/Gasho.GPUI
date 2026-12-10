@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
@@ -98,6 +99,39 @@ pub enum ClientToHub {
         /// With "deny": what Claude is told, to go on from (a plan: to plan again), instead of stopping.
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+    },
+    #[serde(rename = "account.login.start", rename_all = "camelCase")]
+    AccountLoginStart {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+    },
+    #[serde(rename = "account.login.code", rename_all = "camelCase")]
+    AccountLoginCode {
+        request_id: String,
+        machine: String,
+        login_id: String,
+        code: String,
+    },
+    #[serde(rename = "account.login.cancel", rename_all = "camelCase")]
+    AccountLoginCancel {
+        request_id: String,
+        machine: String,
+        login_id: String,
+    },
+    #[serde(rename = "account.logout", rename_all = "camelCase")]
+    AccountLogout {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
+    #[serde(rename = "account.default.set", rename_all = "camelCase")]
+    AccountDefaultSet {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
     },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
@@ -657,16 +691,51 @@ pub struct MachineInfo {
     pub can_list_skills: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_usage: bool,
-    /// The agents found on it, by name ("claude", "codex"). Absent from a gasho-daemon that does not look for them:
+    /// The agents found on it, by name ("claude", "codex", "antigravity"). Absent from a gasho-daemon that does not look for them:
     /// there, only Claude Code runs.
     #[serde(default, deserialize_with = "null_as_default")]
     pub agents: HashMap<String, AgentInfo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_manage_accounts: bool,
+    pub accounts: Option<Box<MachineAccounts>>,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct MachineAccounts {
+    pub claude: Option<AgentAccounts>,
+    pub codex: Option<AgentAccounts>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentAccounts {
+    pub accounts: Vec<AgentAccount>,
+    pub login: Option<AccountLogin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentAccount {
+    pub id: String,
+    pub status: String,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    #[serde(rename = "default")]
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLogin {
+    pub login_id: String,
+    pub url: String,
+    pub user_code: Option<String>,
+    pub needs_code: bool,
+    pub error: Option<String>,
 }
 
 /// An agent installed on a working server.
@@ -676,6 +745,9 @@ pub struct AgentInfo {
     /// "available", "loginRequired" or "unknown".
     #[serde(default)]
     pub status: String,
+    /// The agent's own version, when gasho-daemon tells it.
+    #[serde(default)]
+    pub version: Option<String>,
     /// gasho-daemon starts sessions of this agent. Absent from one that only reports the agent.
     #[serde(default)]
     pub can_launch: bool,
@@ -699,6 +771,16 @@ pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
 
+/// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them.
+pub const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+
+/// The first gasho-daemon that knows Antigravity (4rtofl/Gasho.Daemon#130): an older one never lists it.
+pub const ANTIGRAVITY_DAEMON_VERSION: &str = "1.23.2";
+
+/// The first Gasho server that relays Antigravity (4rtofl/Gasho.Hub#101): an older one leaves it out of what a working
+/// server has, so that it looks as if agy were not found there.
+pub const ANTIGRAVITY_HUB_VERSION: &str = "1.27.2";
+
 /// What the agent is called as the one who works and answers in a session ("Claude からの質問").
 pub fn agent_speaker(agent: &str) -> &str {
     match agent {
@@ -717,7 +799,113 @@ pub fn agent_name(agent: &str) -> &str {
     }
 }
 
+/// What to run on the working server to log in to the agent.
+pub fn agent_login_command(agent: &str) -> Option<&'static str> {
+    match agent {
+        CLAUDE => Some("claude auth login"),
+        CODEX => Some("codex login"),
+        ANTIGRAVITY => Some("agy acp --login"),
+        _ => None,
+    }
+}
+
+/// What the screen says of an agent's `AgentInfo::status`.
+pub fn agent_status_label(status: &str) -> &'static str {
+    match status {
+        "available" => "使えます",
+        "loginRequired" => "ログインしていません",
+        _ => "状態を確かめられませんでした",
+    }
+}
+
+/// Why a working server whose gasho-daemon knows Antigravity has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AntigravityAbsence {
+    /// gasho-daemon did not find agy.
+    Agy,
+    /// The Gasho server is too old to relay Antigravity: whether agy is there cannot be told.
+    Hub,
+}
+
+/// A line of the 端末 screen about an agent on a working server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStateLine {
+    /// The agent's name, with its version when known.
+    pub agent: String,
+    /// Whether it can be used, or why it is not there.
+    pub state: String,
+    /// What to run on the working server to log in, when the agent needs it.
+    pub login: Option<&'static str>,
+}
+
 impl MachineInfo {
+    /// Why it has no Antigravity though its gasho-daemon knows it (an older one lists none, which is told apart by its
+    /// version). None where it has Antigravity, or while the Gasho server's version is not known.
+    pub fn antigravity_absence(&self, hub_version: Option<&str>) -> Option<AntigravityAbsence> {
+        let hub_version = hub_version.filter(|v| !v.is_empty())?;
+        if self.agents.contains_key(ANTIGRAVITY) {
+            return None;
+        }
+        let daemon = self.daemon_version.as_deref()?;
+        if version_key(daemon) < version_key(ANTIGRAVITY_DAEMON_VERSION) {
+            return None;
+        }
+        Some(if version_key(hub_version) >= version_key(ANTIGRAVITY_HUB_VERSION) {
+            AntigravityAbsence::Agy
+        } else {
+            AntigravityAbsence::Hub
+        })
+    }
+
+    /// What the 端末 screen says of its agents: each one's version and whether it can be used, with the login it needs,
+    /// then why Antigravity is not there. Nothing while it is offline.
+    pub fn agent_states(&self, hub_version: Option<&str>) -> Vec<AgentStateLine> {
+        if !self.connected {
+            return vec![];
+        }
+        let mut lines: Vec<AgentStateLine> = std::iter::once(CLAUDE)
+            .chain(OTHER_AGENTS)
+            .filter_map(|agent| {
+                let info = self.agents.get(agent)?;
+                let name = agent_name(agent);
+                let label = info
+                    .version
+                    .as_deref()
+                    .map_or_else(|| name.to_owned(), |v| format!("{name} {v}"));
+                Some(AgentStateLine {
+                    agent: label,
+                    state: agent_status_label(&info.status).to_owned(),
+                    login: (info.status == "loginRequired")
+                        .then(|| agent_login_command(agent))
+                        .flatten(),
+                })
+            })
+            .collect();
+        if let Some(why) = self.antigravity_absence(hub_version) {
+            let reason = match why {
+                AntigravityAbsence::Agy => "agy が見つかりません（PATH に置くか、GASHO_AGY_BIN で指します）".to_owned(),
+                AntigravityAbsence::Hub => {
+                    format!("Gasho サーバーを {ANTIGRAVITY_HUB_VERSION} 以降に更新すると使えます")
+                }
+            };
+            lines.push(AgentStateLine {
+                agent: agent_name(ANTIGRAVITY).to_owned(),
+                state: reason,
+                login: None,
+            });
+        }
+        lines
+    }
+
+    pub fn agent_accounts(&self, agent: &str) -> Option<&AgentAccounts> {
+        let accounts = self.accounts.as_deref()?;
+        match agent {
+            CLAUDE => accounts.claude.as_ref(),
+            CODEX => accounts.codex.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
     /// Code always is.
     pub fn offers(&self, agent: &str) -> bool {
@@ -1585,6 +1773,8 @@ pub struct CommandResult {
     /// then failed).
     #[serde(default, deserialize_with = "null_as_default")]
     pub ended: Vec<String>,
+    pub login: Option<AccountLogin>,
+    pub stopped_turns: Option<u32>,
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,
@@ -1859,9 +2049,12 @@ impl Machines {
         self.operations.drain(..over);
     }
 
-    /// Whether the sessions say which agent runs them: once an agent besides Claude Code can be used somewhere.
+    /// Whether the sessions say which agent runs them: once an agent besides Claude Code (Codex, Antigravity) can be
+    /// used somewhere.
     pub fn shows_agents(&self) -> bool {
-        self.list.iter().any(|m| m.usable(CODEX))
+        self.list
+            .iter()
+            .any(|m| OTHER_AGENTS.iter().any(|agent| m.usable(agent)))
     }
 
     /// The notifications to show: those of a session with a profile (a chat) are left out. One of a session this app
