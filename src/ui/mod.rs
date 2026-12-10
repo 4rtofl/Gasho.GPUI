@@ -3,6 +3,7 @@
 
 mod accounts;
 mod auth;
+#[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
 mod detail;
@@ -26,12 +27,15 @@ mod settings;
 mod sidebar;
 mod theme;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
+#[cfg(feature = "just-chat")]
+use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error};
@@ -55,8 +59,8 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, ScrollHandle,
-    SharedString, Task, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
+    ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use composer::{PermissionCard, permission_card};
@@ -215,6 +219,8 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
+    #[cfg(feature = "just-chat")]
+    Chat,
     Go(Route),
     Worktree(String),
     Session(String, String),
@@ -611,6 +617,8 @@ struct Detail {
     transcript: Transcript,
     /// The `transcript.get` not answered yet.
     loading: Option<Loading>,
+    older_error: Option<SharedString>,
+    prepend_anchor: Cell<Option<(usize, Pixels)>>,
     /// Files attached in the composer, waiting to be sent with the next input.
     attachments: AttachmentQueue,
     /// Decoded thumbnails for attached image files, keyed by [`gasho_gpui::attachment::QueuedFile::id`].
@@ -697,6 +705,8 @@ impl Detail {
         Self {
             transcript: Transcript::new(machine, session_id),
             loading: None,
+            older_error: None,
+            prepend_anchor: Cell::new(None),
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
             saving_file: None,
@@ -741,8 +751,21 @@ impl Detail {
         scroll.offset().y <= -scroll.max_offset().height + px(FOLLOW)
     }
 
+    fn can_load_older(&self) -> bool {
+        self.transcript.loaded && self.transcript.start > 0 && self.loading.is_none()
+    }
+
+    fn should_prefetch_older(&self) -> bool {
+        self.can_load_older()
+            && self.older_error.is_none()
+            && detail::near_transcript_top(self.scroll.offset().y, self.scroll.bounds().size.height)
+    }
+
     fn connection_lost(&mut self, had_inflight_send: bool) {
-        let waited = self.loading.is_some()
+        if self.loading == Some(Loading::Older) {
+            self.older_error = Some("gasho-hub との接続が切れました".into());
+        }
+        let waited = self.loading == Some(Loading::Last)
             || had_inflight_send
             || !self.answering.is_empty()
             || self.interrupting.is_some()
@@ -808,6 +831,16 @@ impl Live {
             })
             .map(|n| n.id.clone())
             .collect()
+    }
+
+    #[cfg(feature = "just-chat")]
+    fn has_chat(&self) -> bool {
+        matches!(self.link, Link::Online)
+            && self
+                .machines
+                .list
+                .iter()
+                .any(|machine| chat_availability(&self.machines.plugins, machine).is_ok())
     }
 
     fn modal_busy(&self) -> bool {
@@ -973,7 +1006,7 @@ impl Live {
         let transcript = &detail.transcript;
         let before = match which {
             Loading::Last => None,
-            Loading::Older if transcript.loaded && transcript.start > 0 => Some(transcript.start),
+            Loading::Older if detail.can_load_older() => Some(transcript.start),
             Loading::Older => return,
         };
         let message = ClientToHub::TranscriptGet {
@@ -985,7 +1018,13 @@ impl Live {
         let sent = self.send(&message);
         if let Some(detail) = &mut self.detail {
             match sent {
-                Ok(()) => detail.loading = Some(which),
+                Ok(()) => {
+                    detail.loading = Some(which);
+                    if which == Loading::Older {
+                        detail.older_error = None;
+                    }
+                }
+                Err(e) if which == Loading::Older => detail.older_error = Some(e.to_string().into()),
                 Err(e) => detail.error = Some(format!("トランスクリプトを読み込めませんでした: {e}").into()),
             }
         }
@@ -1022,7 +1061,8 @@ impl Live {
                     return false;
                 };
                 let older = loading == Loading::Older;
-                let shown = transcript_group::group(&detail.transcript.entries).len();
+                let previous = (older && error.is_none()).then(|| transcript_group::group(&detail.transcript.entries));
+                let previous_len = detail.transcript.entries.len();
                 if !detail
                     .transcript
                     .apply_page(&machine, &session_id, &entries, start, total, error.as_deref(), older)
@@ -1030,15 +1070,22 @@ impl Live {
                     return false;
                 }
                 detail.loading = None;
+                if error.is_none() {
+                    // A page read again after the connection came back: the older pages may be read again too.
+                    detail.older_error = None;
+                }
                 if let Some(error) = error {
-                    detail.error = Some(format!("トランスクリプトを読み込めませんでした: {error}").into());
-                } else if older {
-                    // Keeps the item that was first in view where it was, below those that came (the first row is the
-                    // button that loads them).
-                    let added = transcript_group::group(&detail.transcript.entries)
-                        .len()
-                        .saturating_sub(shown);
-                    detail.scroll.scroll_to_top_of_item(added + 1);
+                    if older {
+                        detail.older_error = Some(error.into());
+                    } else {
+                        detail.error = Some(format!("トランスクリプトを読み込めませんでした: {error}").into());
+                    }
+                } else if let Some(previous) = previous {
+                    let added = detail.transcript.entries.len() - previous_len;
+                    let items = transcript_group::group(&detail.transcript.entries);
+                    detail
+                        .prepend_anchor
+                        .set(detail::prepend_anchor(&detail.scroll, &previous, &items, added));
                 } else {
                     detail.scroll.scroll_to_bottom();
                     return true;
@@ -2277,11 +2324,23 @@ impl Root {
         self.go(Route::Home, cx);
     }
 
-    fn load_older(&mut self, cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen {
+    /// Asks for the entries before those shown once the conversation is scrolled near their top, as gasho-web does.
+    fn prefetch_older(&mut self, cx: &mut Context<Self>) {
+        self.load_older_if(Detail::should_prefetch_older, cx);
+    }
+
+    /// Asks again for the entries before those shown, after asking for them failed.
+    fn retry_older(&mut self, cx: &mut Context<Self>) {
+        self.load_older_if(|detail| detail.can_load_older() && detail.older_error.is_some(), cx);
+    }
+
+    fn load_older_if(&mut self, ready: impl FnOnce(&Detail) -> bool, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && live.detail.as_ref().is_some_and(ready)
+        {
             live.load(Loading::Older);
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn send_input(&mut self, cx: &mut Context<Self>) {
@@ -3120,6 +3179,7 @@ impl Render for Root {
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
+            && !self.panel_image_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -3155,12 +3215,14 @@ impl Render for Root {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.resize_to(event, cx);
                 this.resize_panel(event, window, cx);
+                this.drag_panel_image(event, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.stop_resize(cx);
                     this.panel_drag = None;
+                    this.stop_panel_image_drag(cx);
                 }),
             )
             .relative()
@@ -3590,11 +3652,11 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        #[cfg(feature = "just-chat")]
+        if route == Route::JustChat {
+            live.chat.enter();
+        }
         if live.route != route {
-            #[cfg(feature = "just-chat")]
-            if route == Route::JustChat {
-                live.chat.enter();
-            }
             live.worktree_history = History::default();
             live.route = route;
             self.popover = None;
@@ -3869,6 +3931,13 @@ impl Root {
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
+            // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
+            "left" | "right"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && self.panel_image_focused(window)
+                    && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "escape" if self.devices_open() && self.cancel_device_rename(cx) => {}
             #[cfg(feature = "just-chat")]
@@ -3955,6 +4024,17 @@ impl Root {
         cx.notify();
     }
 
+    #[cfg(feature = "just-chat")]
+    fn open_chat(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.screen, Screen::Connected(live) if live.has_chat())
+            && let Some(plugin) = builtin_plugins::REGISTERED
+                .iter()
+                .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+        {
+            self.go(plugin.route(), cx);
+        }
+    }
+
     fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.palette.is_some_and(|active| active != row) {
             self.palette = Some(row);
@@ -4006,6 +4086,8 @@ impl Root {
             Command::Launch => self.new_session(None, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
+            #[cfg(feature = "just-chat")]
+            Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
@@ -4116,17 +4198,10 @@ impl Root {
                 Command::Go(Route::Settings),
             ),
         ];
-        items.extend(builtin_plugins::REGISTERED.iter().filter_map(|plugin| {
-            plugin.installed(&live.machines.plugins).map(|_| {
-                entry(
-                    "ページ",
-                    plugin.title(),
-                    String::new(),
-                    "puzzle",
-                    Command::Go(plugin.route()),
-                )
-            })
-        }));
+        #[cfg(feature = "just-chat")]
+        if live.has_chat() {
+            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
+        }
         for row in rows {
             let w = &entries[row.index];
             let description = [
@@ -5517,6 +5592,99 @@ mod tests {
             notify: config::Notify::default(),
             window_active: false,
         }
+    }
+
+    #[test]
+    fn older_history_retries_the_failed_page_and_stops_at_the_oldest_entry() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..2 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+                // Asked for neither while the page was read nor once the oldest entry came.
+                socket
+                    .get_ref()
+                    .set_read_timeout(Some(Duration::from_millis(500)))
+                    .unwrap();
+                assert!(!matches!(socket.read(), Ok(tungstenite::Message::Text(_))));
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+
+                let page = |start, error| HubToClient::TranscriptPage {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                    entries: vec![],
+                    start,
+                    total: 100,
+                    error,
+                };
+                live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+                live.message_for_detail(page(50, None));
+                live.load(Loading::Older);
+                assert!(!live.detail.as_ref().unwrap().can_load_older());
+                live.load(Loading::Older);
+
+                live.message_for_detail(page(0, Some("履歴を取得できませんでした".into())));
+                let detail = live.detail.as_ref().unwrap();
+                assert_eq!(detail.transcript.start, 50);
+                assert_eq!(
+                    detail.older_error.as_ref().map(SharedString::as_str),
+                    Some("履歴を取得できませんでした")
+                );
+
+                root.retry_older(cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let detail = live.detail.as_ref().unwrap();
+                assert!(detail.loading == Some(Loading::Older));
+                assert!(detail.older_error.is_none());
+
+                let expected = json!({
+                    "type": "transcript.get", "machine": "m1", "sessionId": "s1", "before": 50, "limit": PAGE
+                });
+                assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), expected);
+                assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), expected);
+                live.message_for_detail(page(0, None));
+                assert!(!live.detail.as_ref().unwrap().can_load_older());
+                live.load(Loading::Older);
+                assert!(live.detail.as_ref().unwrap().loading.is_none());
+                if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]

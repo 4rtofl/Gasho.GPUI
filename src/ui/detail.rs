@@ -7,11 +7,14 @@ use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, Tra
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
-    AnyElement, AvailableSpace, Context, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    MouseButton, ObjectFit, Pixels, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img,
-    point, prelude::*, px, relative, rgb, rgba, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, ExternalPaths, FontStyle, FontWeight,
+    GlobalElementId, HighlightStyle, InspectorElementId, InteractiveText, LayoutId, MouseButton, ObjectFit, Pixels,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
+    prelude::*, px, relative, rgb, rgba, size,
 };
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::icons::icon;
 use super::input::TextInput;
@@ -120,6 +123,63 @@ fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
 }
 
+pub(super) fn near_transcript_top(offset: Pixels, viewport_height: Pixels) -> bool {
+    viewport_height > px(0.) && -offset <= viewport_height * 2.
+}
+
+fn older_error_message(detail: &Detail) -> Option<String> {
+    detail
+        .older_error
+        .as_ref()
+        .filter(|_| detail.can_load_older())
+        .map(|error| format!("会話を読み込めませんでした：{error}"))
+}
+
+pub(super) fn prepend_anchor(
+    scroll: &ScrollHandle,
+    previous: &[Item],
+    items: &[Item],
+    added: usize,
+) -> Option<(usize, Pixels)> {
+    // The rows are the scroll view's children after its first one, the row above them.
+    let first = scroll.top_item().saturating_sub(1);
+    anchor_after_prepend(first, previous, items, added, |index| {
+        let bounds = scroll.bounds_for_item(index + 1)?;
+        Some(bounds.top() + scroll.offset().y - scroll.bounds().top())
+    })
+}
+
+/// The first row from `first` on that is still there once `added` older entries came, at its index among `items`,
+/// with how far below the top of the view it was (`top_of`).
+fn anchor_after_prepend(
+    first: usize,
+    previous: &[Item],
+    items: &[Item],
+    added: usize,
+    top_of: impl Fn(usize) -> Option<Pixels>,
+) -> Option<(usize, Pixels)> {
+    // A row at the page boundary can disappear when its tool call or shell command arrives with the older page.
+    previous.iter().enumerate().skip(first).find_map(|(index, old)| {
+        let top = top_of(index)?;
+        let new_index = items.iter().position(|item| {
+            item.entry() == old.entry() + added
+                && std::mem::discriminant(item) == std::mem::discriminant(old)
+                && first_block(item) == first_block(old)
+        })?;
+        Some((new_index, top))
+    })
+}
+
+fn first_block(item: &Item) -> Option<usize> {
+    match item {
+        Item::Message { blocks, .. } => blocks.first().copied(),
+        Item::SingleTool(call) => Some(call.at.block),
+        Item::ToolRun { calls, .. } => calls.first().map(|call| call.at.block),
+        Item::SentFiles(at) | Item::OrphanResult(at) => Some(at.block),
+        Item::Shell { .. } | Item::Compaction { .. } => None,
+    }
+}
+
 fn render_transcript(
     detail: &Detail,
     pending: &[Pending],
@@ -129,7 +189,10 @@ fn render_transcript(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let transcript = &detail.transcript;
-    let loading_older = detail.loading == Some(Loading::Older);
+    let anchor = detail
+        .prepend_anchor
+        .take()
+        .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
     let note = |text: &'static str| {
         div()
             .flex()
@@ -153,20 +216,31 @@ fn render_transcript(
             .child("会話を読み込めていません")
             .child(pill_button("reload", "再読み込み", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
     } else if transcript.start > 0 {
-        div().flex().justify_center().child(
-            pill_button(
-                "older",
-                if loading_older {
-                    "読み込み中…"
-                } else {
-                    "過去の履歴を読み込む"
-                },
-                scale,
+        let row = div()
+            .flex()
+            .flex_none()
+            .h(chat_px(26., scale))
+            .justify_center()
+            .items_center()
+            .gap_2();
+        if detail.loading == Some(Loading::Older) {
+            row.child(note("前の会話を読み込んでいます…"))
+        } else if let Some(message) = older_error_message(detail) {
+            row.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgb(0xf87171))
+                    .child(message),
             )
-            .when(!loading_older, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
-            }),
-        )
+            .child(
+                pill_button("retry-older", "もう一度", scale)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
+            )
+        } else {
+            row
+        }
     } else if transcript.entries.is_empty() && pending.is_empty() {
         note("まだ会話がありません")
     } else {
@@ -176,6 +250,18 @@ fn render_transcript(
     let items = transcript_group::group(entries);
     let now = now_ms();
     let rows = div()
+        .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
+            let root = cx.entity().downgrade();
+            let scroll = detail.scroll.clone();
+            view.on_children_prepainted(move |_, _, cx| {
+                if near_transcript_top(scroll.offset().y, scroll.bounds().size.height) {
+                    let root = root.clone();
+                    cx.defer(move |cx| {
+                        root.update(cx, |root, cx| root.prefetch_older(cx)).ok();
+                    });
+                }
+            })
+        })
         .id("transcript")
         .track_scroll(&detail.scroll)
         .flex_1()
@@ -188,11 +274,11 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt_4().child(top)))
-        .children(items.iter().map(|item| {
+        .children(items.iter().enumerate().map(|(index, item)| {
             let entry = &entries[item.entry()];
             let number = transcript.start + item.entry() as u64;
             let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            column(
+            let row = column(
                 div()
                     .flex()
                     .flex_col()
@@ -216,10 +302,33 @@ fn render_transcript(
                         scale,
                         cx,
                     )),
-            )
+            );
+            if let Some((anchor_index, _, layout)) = &anchor
+                && index == *anchor_index
+            {
+                AnchorElement {
+                    child: row.into_any_element(),
+                    layout: layout.clone(),
+                    restore: None,
+                }
+                .into_any_element()
+            } else {
+                row.into_any_element()
+            }
         }))
         .children(pending.iter().map(|p| column(render_pending(p, scale))))
-        .child(div().flex_none().h(px(32.)));
+        .child(div().flex_none().h(px(32.)))
+        .into_any_element();
+    let rows = if let Some((_, top, layout)) = anchor {
+        AnchorElement {
+            child: rows,
+            layout,
+            restore: Some((detail.scroll.clone(), top)),
+        }
+        .into_any_element()
+    } else {
+        rows
+    };
     div()
         .relative()
         .flex_1()
@@ -450,6 +559,80 @@ fn render_sent_prompts(
     )
     .absolute()
     .inset_0()
+}
+
+// The new row bounds must be available before the scroll view prepaints its children and hitboxes.
+struct AnchorElement {
+    child: AnyElement,
+    layout: Rc<Cell<Option<LayoutId>>>,
+    restore: Option<(ScrollHandle, Pixels)>,
+}
+
+impl IntoElement for AnchorElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for AnchorElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let id = self.child.request_layout(window, cx);
+        if self.restore.is_none() {
+            self.layout.set(Some(id));
+        }
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some((scroll, top)) = &self.restore
+            && let Some(id) = self.layout.get()
+        {
+            let mut offset = scroll.offset();
+            offset.y = bounds.top() + *top - window.layout_bounds(id).top();
+            scroll.set_offset(offset);
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
@@ -1780,6 +1963,100 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     )
                 }),
         )
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn older_pages_are_prefetched_within_two_viewport_heights() {
+        assert!(!near_transcript_top(px(0.), px(0.)));
+        assert!(!near_transcript_top(px(-601.), px(300.)));
+        assert!(near_transcript_top(px(-600.), px(300.)));
+        assert!(near_transcript_top(px(0.), px(300.)));
+    }
+
+    fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks,
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+        }
+    }
+
+    fn text(role: TranscriptRole, text: &str) -> TranscriptEntry {
+        entry(role, vec![TranscriptBlock::Text { text: text.into() }])
+    }
+
+    #[test]
+    fn the_row_on_screen_keeps_its_place_when_older_entries_come() {
+        let tail = [
+            entry(
+                TranscriptRole::User,
+                vec![TranscriptBlock::ToolResult {
+                    tool_use_id: Some("t1".into()),
+                    content: "out".into(),
+                    is_error: false,
+                }],
+            ),
+            text(TranscriptRole::Assistant, "done"),
+            text(TranscriptRole::User, "next"),
+        ];
+        let older = [
+            text(TranscriptRole::User, "ls please"),
+            entry(
+                TranscriptRole::Assistant,
+                vec![TranscriptBlock::ToolUse {
+                    id: Some("t1".into()),
+                    name: "Bash".into(),
+                    input: "{}".into(),
+                    summary: None,
+                    sent: None,
+                }],
+            ),
+        ];
+        let previous = transcript_group::group(&tail);
+        let all: Vec<TranscriptEntry> = older.iter().chain(&tail).cloned().collect();
+        let items = transcript_group::group(&all);
+        let top_of = |index: usize| Some(px(index as f32 * 100. - 30.));
+
+        // "done", 70 px below the top of the view, is the third row once the older page came.
+        assert_eq!(
+            anchor_after_prepend(1, &previous, &items, older.len(), top_of),
+            Some((2, px(70.)))
+        );
+        // The result at the top joined its call above: the row after it keeps its place.
+        assert_eq!(
+            anchor_after_prepend(0, &previous, &items, older.len(), top_of),
+            Some((2, px(70.)))
+        );
+        assert_eq!(anchor_after_prepend(0, &previous, &items, older.len(), |_| None), None);
+    }
+
+    #[test]
+    fn older_history_error_row_shows_the_reason_when_retry_is_available() {
+        let mut detail = Detail::new("m1", "s1", false);
+        detail.transcript.loaded = true;
+        detail.transcript.start = 50;
+        assert_eq!(older_error_message(&detail), None);
+
+        detail.older_error = Some("履歴の取得がタイムアウトしました".into());
+        assert_eq!(
+            older_error_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：履歴の取得がタイムアウトしました")
+        );
+
+        detail.loading = Some(Loading::Older);
+        assert_eq!(older_error_message(&detail), None);
+        detail.loading = None;
+        detail.transcript.start = 0;
+        assert_eq!(older_error_message(&detail), None);
+    }
 }
 
 #[cfg(test)]

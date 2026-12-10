@@ -29,6 +29,24 @@ pub fn api_supported(api: &str) -> bool {
     }
 }
 
+/// Built-in screens share a specific API contract with their daemon plugin.
+pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
+    let info = infos
+        .iter()
+        .find(|info| info.id == id)
+        .ok_or("プラグインがインストールされていません。")?;
+    if !info.enabled {
+        return Err("プラグインが無効です。");
+    }
+    if info.manifest.api != api || !api_supported(api) {
+        return Err("このバージョンのプラグイン API に対応していません。");
+    }
+    if let Some(error) = &info.error {
+        return Err(error);
+    }
+    Ok(info)
+}
+
 /// How a plugin's daemon part stands on one working server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
