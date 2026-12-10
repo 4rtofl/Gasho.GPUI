@@ -298,8 +298,9 @@ pub(super) fn account_name(account: &AgentAccount) -> &str {
     })
 }
 
+/// The turns of Codex that switching its account stops: none where each account has an app-server of its own.
 fn codex_turns(machine: &MachineInfo, agent: &str) -> usize {
-    if agent != CODEX {
+    if agent != CODEX || machine.can_pick_codex_account {
         return 0;
     }
     machine
@@ -899,6 +900,21 @@ mod tests {
             "既定のアカウントを切り替えました。新しく始めるセッションから使います。Codex のターンが 2 個止まりました。"
         );
         assert!(accounts.machines["second"][CODEX].notice.is_none());
+    }
+
+    #[test]
+    fn switching_codex_stops_its_turns_only_where_its_accounts_share_one_app_server() {
+        let mut server = machine("server", &["home", "other"], None);
+        server.sessions = serde_json::from_value(json!([
+            {"sessionId": "busy", "cwd": "/a", "agent": "codex", "status": "busy"},
+            {"sessionId": "idle", "cwd": "/a", "agent": "codex", "status": "idle"},
+            {"sessionId": "claude", "cwd": "/a", "status": "busy"},
+        ]))
+        .unwrap();
+        assert_eq!(codex_turns(&server, CODEX), 1);
+        assert_eq!(codex_turns(&server, CLAUDE), 0);
+        server.can_pick_codex_account = true;
+        assert_eq!(codex_turns(&server, CODEX), 0);
     }
 
     #[test]

@@ -929,6 +929,7 @@ impl MachineInfo {
     pub fn can_pick(&self, agent: &str) -> bool {
         match agent {
             CLAUDE => self.can_pick_account,
+            CODEX => self.can_pick_codex_account,
             _ => false,
         }
     }
