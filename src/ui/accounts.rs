@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, SessionStatus,
-    agent_name, display_name,
+    AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines,
+    SessionStatus, agent_name, display_name,
 };
+use gasho_gpui::usage::account_usage_line;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px,
     rgb,
@@ -316,6 +317,9 @@ impl Root {
             self.close_accounts(cx);
         } else {
             self.accounts.open = true;
+            if let Screen::Connected(live) = &mut self.screen {
+                live.read_account_usage(None);
+            }
             cx.notify();
         }
     }
@@ -538,6 +542,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                 .children(AGENTS.map(|agent| {
                                     render_agent(
                                         m,
+                                        &live.machines,
                                         agent,
                                         root.accounts.machines.get(&m.id).and_then(|agents| agents.get(agent)),
                                         m.connected && m.can_manage_accounts && matches!(live.link, Link::Online),
@@ -560,6 +565,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
 
 fn render_agent(
     machine: &MachineInfo,
+    machines: &Machines,
     agent: &'static str,
     ui: Option<&AgentUi>,
     online: bool,
@@ -629,6 +635,10 @@ fn render_agent(
         })
         .children(accounts.into_iter().map(|a| {
             let switch = Operation::Switch(a.id.clone());
+            let usage = machine
+                .can_read_account_usage
+                .then(|| account_usage_line(machines.usage_of(&machine.id, agent, Some(&a.id)), agent))
+                .flatten();
             div()
                 .id(SharedString::from(a.id.clone()))
                 .flex()
@@ -651,7 +661,8 @@ fn render_agent(
                                 .collect::<Vec<_>>()
                                 .join(" · "),
                             ),
-                        ),
+                        )
+                        .children(usage.map(|usage| div().text_xs().text_color(rgb(MUTED_FG)).child(usage))),
                 )
                 .when(!a.is_default && a.status == "available", |b| {
                     b.child(quiet_button("default", "既定にする", can_edit).when(can_edit, |b| {
