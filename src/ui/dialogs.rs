@@ -23,8 +23,8 @@ use super::input::TextInput;
 use super::session_tabs::session_dot;
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route, Screen,
-    WORKTREE_NAME, failed, with_warning,
+    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root,
+    Route, Screen, WORKTREE_NAME, failed, with_warning,
 };
 
 /// red-600, the ground of the button that removes.
@@ -1516,9 +1516,10 @@ impl Root {
         }
     }
 
-    /// Whether a dialog (or the launcher) is open over the screen.
+    /// Whether a dialog is open over the screen.
     pub(super) fn modal_open(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some() || live.launcher.is_some())
+        matches!(&self.screen, Screen::Connected(live)
+            if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
     }
 
     pub(super) fn clone_dialog_open(&self) -> bool {
@@ -1533,12 +1534,16 @@ impl Root {
         match &live.dialog {
             Some(dialog) if !dialog.busy() => live.dialog = None,
             Some(_) => {}
-            None => self.close_launcher(cx),
+            None if live.launcher_at(LaunchPlacement::Modal).is_some() => self.close_launcher(cx),
+            None => {}
         }
         cx.notify();
     }
 
     pub(super) fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        if self.home_launch_busy() {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
