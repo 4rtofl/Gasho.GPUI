@@ -76,12 +76,15 @@ pub fn render(
                         .gap_2()
                         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
                             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
-                            match (form, &request.questions, &request.plan) {
-                                (Some(form), Some(questions), _) if !questions.is_empty() => {
+                            match (permission_card(request), form) {
+                                (PermissionCard::Terminal(reason), _) => {
+                                    render_terminal_answer(i, request, reason, session).into_any_element()
+                                }
+                                (PermissionCard::Questions(questions), Some(form)) => {
                                     render_questions(i, request, questions, form, detail, session.agent(), cx)
                                         .into_any_element()
                                 }
-                                (Some(form), _, Some(plan)) => {
+                                (PermissionCard::Plan(plan), Some(form)) => {
                                     render_plan(i, request, plan, form, detail, session.agent(), cx).into_any_element()
                                 }
                                 _ => render_permission(i, request, detail, cx).into_any_element(),
@@ -224,6 +227,128 @@ fn answering(detail: &Detail, request: &PermissionRequestInfo) -> bool {
     detail.answering.iter().any(|(p, _)| *p == request.id)
 }
 
+pub(super) enum PermissionCard<'a> {
+    Terminal(&'a str),
+    Questions(&'a [AskedQuestion]),
+    Plan(&'a str),
+    Permission,
+}
+
+pub(super) fn permission_card(request: &PermissionRequestInfo) -> PermissionCard<'_> {
+    if let Some(reason) = request.unanswerable_reason() {
+        PermissionCard::Terminal(reason)
+    } else if let Some(questions) = request.questions.as_deref().filter(|questions| !questions.is_empty()) {
+        PermissionCard::Questions(questions)
+    } else if let Some(plan) = request.plan.as_deref() {
+        PermissionCard::Plan(plan)
+    } else {
+        PermissionCard::Permission
+    }
+}
+
+fn render_terminal_answer(
+    index: usize,
+    request: &PermissionRequestInfo,
+    reason: &str,
+    session: &SessionInfo,
+) -> impl IntoElement + use<> {
+    let reason = match reason {
+        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
+        "undelivered" => "この質問は Gasho に届かなかったため、Gasho からは答えられません。端末で答えてください。",
+        _ => "この質問は Gasho から答えられなくなりました。端末で答えてください。",
+    };
+    let terminal = session.terminal.as_deref().filter(|name| !name.is_empty());
+    let (command, instructions) = match terminal {
+        Some(name) => (
+            format!("gasho-daemon attach {name}"),
+            "working server で次のコマンドを実行すると、このセッションの端末が開きます（Ctrl+] で抜けます）。",
+        ),
+        None => (
+            "gasho-daemon attach".into(),
+            "working server で次のコマンドを実行すると、セッションの端末の一覧が出ます。",
+        ),
+    };
+    let questions = request.questions.as_deref().unwrap_or_default();
+    card(AMBER)
+        .child(card_title(
+            "message-circle-question",
+            AMBER_400,
+            AMBER_300,
+            format!("{} からの質問（端末で答える）", agent_speaker(session.agent())),
+        ))
+        .child(div().px_3().pt_1().text_xs().child(reason))
+        .when(!questions.is_empty(), |b| {
+            b.child(
+                div()
+                    .id(("terminal-questions", index))
+                    .mx_3()
+                    .mt_2()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .rounded(px(RADIUS_MD))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgba(0x00000033))
+                    .px_3()
+                    .py_2()
+                    .children(questions.iter().map(|question| {
+                        div()
+                            .when_some(question.header.clone(), |b, header| {
+                                b.child(div().text_xs().text_color(rgb(SKY_300)).child(header))
+                            })
+                            .child(div().font_weight(FontWeight::MEDIUM).child(question.question.clone()))
+                            .children(question.options.iter().map(|option| {
+                                div()
+                                    .pl_2()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(format!("• {}", option.label))
+                            }))
+                    })),
+            )
+        })
+        .when_some(request.summary.as_ref().filter(|_| questions.is_empty()), |b, summary| {
+            b.child(div().px_3().pt_2().font_weight(FontWeight::MEDIUM).child(summary.clone()))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py(px(10.))
+                .text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(instructions)
+                .child(command_line(("copy-attach", index), command))
+                .when(terminal.is_none(), |b| {
+                    b.child(format!(
+                        "一覧からこのセッションのフォルダー（{}）の名前を選び、gasho-daemon attach <名前> で開いてください（Ctrl+] で抜けます）。",
+                        session.cwd
+                    ))
+                })
+                .when_some(session.bridge_session_id.as_ref().filter(|id| !id.is_empty()), |b, id| {
+                    let url = format!("https://claude.ai/code/{id}");
+                    b.child(
+                        div()
+                            .id(("open-official-app", index))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .text_color(rgb(FOREGROUND))
+                            .hover(|b| b.underline())
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .child(icon("external-link", 14., rgb(FOREGROUND)))
+                            .child("公式アプリで開く"),
+                    )
+                }),
+        )
+}
+
 fn render_permission(
     index: usize,
     request: &PermissionRequestInfo,
@@ -231,8 +356,8 @@ fn render_permission(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
-    // "allow" would leave the questions unanswered, and there are none to answer them with.
-    let unanswerable = request.questions.is_some();
+    // An older daemon can show these tools without the data needed to answer them.
+    let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
     let answer = |id: &'static str, label: String, decision: PermissionDecision, look: Look| {
         let permission = request.id.clone();
         card_button((id, index), label, look, idle).when(idle, |b| {
@@ -331,14 +456,14 @@ fn render_permission(
                     )
                 }),
         )
-        .when(unanswerable, |b| {
+        .when(needs_response, |b| {
             b.child(
                 div()
                     .px_3()
                     .pt_2()
                     .text_xs()
                     .text_color(rgb(MUTED_FG))
-                    .child("答えられる質問がありません"),
+                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
             )
         })
         .child(
@@ -350,10 +475,10 @@ fn render_permission(
                 .px_3()
                 .pt_2()
                 .pb(px(10.))
-                .when(!unanswerable, |b| {
+                .when(!needs_response, |b| {
                     b.child(answer("allow", "許可".into(), PermissionDecision::Allow, Look::Primary))
                 })
-                .when_some(request.always.as_ref().filter(|_| !unanswerable), |b, always| {
+                .when_some(request.always.as_ref().filter(|_| !needs_response), |b, always| {
                     b.child(answer(
                         "always",
                         format!("今後も許可（{}）", clip(always, 60)),
@@ -363,7 +488,7 @@ fn render_permission(
                 })
                 .child(answer(
                     "deny",
-                    if unanswerable {
+                    if request.tool_name == "AskUserQuestion" {
                         "答えずに止める"
                     } else {
                         "拒否"
