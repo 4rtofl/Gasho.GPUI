@@ -3,8 +3,8 @@ use gasho_gpui::state::{
     ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo,
     Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING,
     SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay,
-    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, Watching, WorktreeChanges, agent_of,
-    agent_speaker, display_name,
+    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching,
+    WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -154,6 +154,54 @@ fn reads_a_machine_without_sessions_and_a_session_without_optional_fields() {
     let session: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
     assert_eq!(session.status, SessionStatus::Unknown);
     assert_eq!(session.agent, None);
+}
+
+#[test]
+fn reads_the_inputs_waiting_and_whether_they_can_be_taken_back() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "canCancelInput": true,
+        "sessions": [
+            {"sessionId": "s1", "cwd": "/a", "pendingInputs": 2, "queuedInputs": [
+                {"id": "q1", "text": "次も", "next": true},
+                {"id": "q2", "text": "", "files": ["a.png"], "next": false}
+            ]},
+            {"sessionId": "s2", "cwd": "/b", "pendingInputs": 1}
+        ]
+    }))
+    .unwrap();
+    assert!(machine.can_cancel_input);
+    assert_eq!(
+        machine.sessions[0].queued_inputs,
+        Some(vec![
+            WaitingInput {
+                id: "q1".into(),
+                text: "次も".into(),
+                files: vec![],
+                next: true,
+            },
+            WaitingInput {
+                id: "q2".into(),
+                text: String::new(),
+                files: vec!["a.png".into()],
+                next: false,
+            },
+        ])
+    );
+    // A gasho-daemon that does not list them.
+    assert_eq!(machine.sessions[1].queued_inputs, None);
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true})).unwrap();
+    assert!(!older.can_cancel_input);
+
+    assert_eq!(
+        serde_json::to_value(ClientToHub::SessionCancelInput {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            input_id: "q1".into(),
+        })
+        .unwrap(),
+        json!({"type": "session.cancelInput", "requestId": "r1", "machine": "m1", "sessionId": "s1", "inputId": "q1"})
+    );
 }
 
 #[test]
@@ -1202,7 +1250,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["session-accounts","codex-account-servers","session-paging","attachment-thumbnails"]})
+            "beta":["session-accounts","codex-account-servers","session-paging","attachment-thumbnails","settings-sidebar"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

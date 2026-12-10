@@ -8,7 +8,7 @@ use gasho_gpui::emoji;
 use gasho_gpui::model;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, agent_name, agent_speaker,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -20,8 +20,11 @@ use gpui::{
 use super::detail::{COLUMN, View, render_markdown};
 use super::icons::icon;
 use super::input::TextInput;
+use super::session_pages::ComposerPages;
 use super::theme::*;
-use super::{Detail, Live, MAX_INPUT, PermissionForm, Popover, QuestionControls, Root, over_limit};
+use super::{
+    Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, QuestionControls, Root, over_limit,
+};
 
 const AMBER_300: u32 = 0xfcd34d;
 const AMBER_400: u32 = 0xfbbf24;
@@ -49,7 +52,9 @@ pub fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     // The pages have their own way to the latest (the pill over the ticks).
-    let near_end = detail.near_end() || (view.page_query.is_some() && live.shown_turns().is_some());
+    let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
+    let near_end = detail.near_end() || pages.is_some();
+    let carded = pages.is_some_and(|p| p.card.is_some());
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
@@ -66,42 +71,31 @@ pub fn render(
             .min_h_0()
             .flex()
             .flex_col()
-            .when(!session.permission_requests.is_empty(), |b| {
-                b.child(
-                    div()
-                        .id("permissions")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&detail.permission_scroll)
-                        .mb_2()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
-                            let form = detail.forms.iter().find(|f| f.permission_id == request.id);
-                            match (permission_card(request), form) {
-                                (PermissionCard::Terminal(reason), _) => {
-                                    render_terminal_answer(i, request, reason, session).into_any_element()
-                                }
-                                (PermissionCard::Questions(questions), Some(form)) => {
-                                    render_questions(i, request, questions, form, detail, session.agent(), cx)
-                                        .into_any_element()
-                                }
-                                (PermissionCard::Plan(plan), Some(form)) => {
-                                    render_plan(i, request, plan, form, detail, session.agent(), cx).into_any_element()
-                                }
-                                _ => render_permission(i, request, detail, cx).into_any_element(),
-                            }
-                        })),
-                )
+            .when(!carded && !session.permission_requests.is_empty(), |b| {
+                b.child(render_requests(session, detail, "", cx).mb_2())
             })
             .when(
                 session.managed && detail.background_open && !session.background.is_empty(),
                 |b| b.child(render_background(machine, session, detail, cx)),
             )
             .children(render_hibernation(machine, session, detail, cx))
-            .child(render_prompt(machine, session, detail, input.clone(), view, cx))
-            .child(render_hints(machine, session, detail, input, cx))
+            .map(|b| match pages {
+                Some(pages) if carded => b.child(render_carded(machine, session, detail, view, pages, cx)),
+                Some(pages) => b
+                    .children(render_waiting(
+                        machine,
+                        session,
+                        view.pending,
+                        pages.next_number,
+                        detail,
+                        cx,
+                    ))
+                    .child(render_prompt(machine, session, detail, input.clone(), view, cx))
+                    .child(render_hints(machine, session, detail, input, cx)),
+                None => b
+                    .child(render_prompt(machine, session, detail, input.clone(), view, cx))
+                    .child(render_hints(machine, session, detail, input, cx)),
+            })
             .into_any_element(),
     };
     div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
@@ -143,6 +137,255 @@ pub fn render(
             })
             .child(body),
     )
+}
+
+/// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
+/// while the pages show another one).
+fn render_requests(
+    session: &SessionInfo,
+    detail: &Detail,
+    prefix: &str,
+    cx: &Context<Root>,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("permissions")
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(&detail.permission_scroll)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
+            let form = detail.forms.iter().find(|f| f.permission_id == request.id);
+            match (permission_card(request), form) {
+                (PermissionCard::Terminal(reason), _) => {
+                    render_terminal_answer(i, request, reason, session, prefix).into_any_element()
+                }
+                (PermissionCard::Questions(questions), Some(form)) => {
+                    render_questions(i, request, questions, form, detail, session.agent(), prefix, cx)
+                        .into_any_element()
+                }
+                (PermissionCard::Plan(plan), Some(form)) => {
+                    render_plan(i, request, plan, form, detail, session.agent(), prefix, cx).into_any_element()
+                }
+                _ => render_permission(i, request, detail, prefix, cx).into_any_element(),
+            }
+        }))
+}
+
+/// What was sent and has not reached Claude yet, over the pages' message box, as gasho-web's `WaitingInputs`: those
+/// waiting on the working server can be taken back.
+fn render_waiting(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    pending: &[Pending],
+    next_number: usize,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> Option<impl IntoElement + use<>> {
+    let rows = waiting_rows(pending, session.queued_inputs.as_deref(), next_number);
+    if rows.is_empty() {
+        return None;
+    }
+    let cancelling = detail.cancelling.as_ref().map(|(_, id)| id.clone());
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .mb_2()
+            .px_3()
+            .py_2()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(rgba(0xffffff0f))
+            .bg(rgb(SURFACE))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(format!("送った指示 {} 件", rows.len())),
+            )
+            .children(rows.into_iter().enumerate().map(|(i, row)| {
+                let cancel = row.id.clone().filter(|_| machine.can_cancel_input);
+                let this_cancelling = cancel.is_some() && cancelling == cancel;
+                let enabled = cancelling.is_none() && machine.connected;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px_3()
+                    .py_2()
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rgb(0x3a3a42))
+                    .bg(rgb(0x17171b))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_sm().text_color(rgba(0xfafafad9)).child(row.text))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(if row.uncancellable { AMBER_400 } else { MUTED_FG }))
+                                    .child(row.note),
+                            ),
+                    )
+                    .when_some(cancel, |b, id| {
+                        b.child(
+                            card_button(
+                                ("cancel-input", i),
+                                if this_cancelling { "…" } else { "取り消す" },
+                                Look::Quiet,
+                                enabled,
+                            )
+                            .when(enabled, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| this.cancel_input(&id, cx)))
+                            }),
+                        )
+                    })
+            })),
+    )
+}
+
+/// A row of [`render_waiting`].
+#[derive(Debug, PartialEq)]
+pub(super) struct WaitingRow {
+    pub text: String,
+    pub note: String,
+    /// Typed into the work going on already: it cannot be taken back.
+    pub uncancellable: bool,
+    /// What `session.cancelInput` takes: one waiting on the working server.
+    pub id: Option<String>,
+}
+
+/// The rows of what was sent and waits: the inputs sent from here that wait (those the working server does not list,
+/// from a gasho-daemon that does not), then those `queued` lists. `next_number`: the number the next instruction of
+/// its own gets.
+pub(super) fn waiting_rows(
+    pending: &[Pending],
+    queued: Option<&[WaitingInput]>,
+    next_number: usize,
+) -> Vec<WaitingRow> {
+    let shown = |text: &str, files: &[String]| {
+        if text.is_empty() {
+            files.join("、")
+        } else {
+            text.to_owned()
+        }
+    };
+    let mut rows: Vec<WaitingRow> = pending
+        .iter()
+        .filter_map(|p| {
+            let (note, uncancellable) = match p.state {
+                PendingState::Sending => ("送っています…", false),
+                PendingState::Queued if queued.is_none() => ("作業が終わったら送ります", false),
+                PendingState::Sent if p.while_working => ("今の手順が終わったら届きます · 取り消せません", true),
+                _ => return None,
+            };
+            Some(WaitingRow {
+                text: shown(&p.text, &p.files),
+                note: note.into(),
+                uncancellable,
+                id: None,
+            })
+        })
+        .collect();
+    let mut number = next_number;
+    for input in queued.unwrap_or_default() {
+        let note = if input.next {
+            number += 1;
+            format!("作業が終わったら送ります · {} 件目になります", number - 1)
+        } else {
+            "確認に答えたら届きます".into()
+        };
+        rows.push(WaitingRow {
+            text: shown(&input.text, &input.files),
+            note,
+            uncancellable: false,
+            id: Some(input.id.clone()),
+        });
+    }
+    rows
+}
+
+/// The pages' message box while Claude asks: the first request's card takes its place, until 指示を書く, as on
+/// gasho-web.
+fn render_carded(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    view: &View<'_>,
+    pages: ComposerPages<'_>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let asking = pages.card.expect("a card to show");
+    let question = asking.questions.is_some() || asking.tool_name == "AskUserQuestion";
+    let prefix = pages.prefix.map(|total| format!("{total} 件目 · ")).unwrap_or_default();
+    let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
+    let id = asking.id.clone();
+    let line = detail
+        .error
+        .clone()
+        .map(|e| (e, 0xf43f5e))
+        .or_else(|| detail.notice.clone().map(|n| (n, AMBER_400)));
+    div()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .p_2()
+                .rounded(px(RADIUS_COMPOSER))
+                .border_1()
+                .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
+                .bg(rgb(SURFACE))
+                .shadow_lg()
+                .children(render_waiting(
+                    machine,
+                    session,
+                    view.pending,
+                    pages.next_number,
+                    detail,
+                    cx,
+                ))
+                .child(render_requests(session, detail, &prefix, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .px_1()
+                        .pt_2()
+                        .when(queued, |b| {
+                            b.child(div().flex_1().min_w_0().text_xs().text_color(rgb(MUTED_FG)).child(
+                                if asking.questions.is_some() {
+                                    "答えずに止めると、送った指示の 1 件目が次の指示になります"
+                                } else {
+                                    "拒否すると、送った指示の 1 件目が次の指示になります"
+                                },
+                            ))
+                        })
+                        .child(
+                            div().ml_auto().child(
+                                card_button("write-instead", "指示を書く", Look::Quiet, true).on_click(
+                                    cx.listener(move |this, _, window, cx| this.write_instead(&id, window, cx)),
+                                ),
+                            ),
+                        ),
+                ),
+        )
+        .when_some(line, |b, (text, color)| {
+            b.child(div().mt(px(6.)).px_3().text_xs().text_color(rgb(color)).child(text))
+        })
 }
 
 fn note(text: &'static str) -> impl IntoElement {
@@ -254,6 +497,7 @@ fn render_terminal_answer(
     request: &PermissionRequestInfo,
     reason: &str,
     session: &SessionInfo,
+    prefix: &str,
 ) -> impl IntoElement + use<> {
     let reason = match reason {
         "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
@@ -277,7 +521,7 @@ fn render_terminal_answer(
             "message-circle-question",
             AMBER_400,
             AMBER_300,
-            format!("{} からの質問（端末で答える）", agent_speaker(session.agent())),
+            format!("{prefix}{} からの質問（端末で答える）", agent_speaker(session.agent())),
         ))
         .child(div().px_3().pt_1().text_xs().child(reason))
         .when(!questions.is_empty(), |b| {
@@ -356,6 +600,7 @@ fn render_permission(
     index: usize,
     request: &PermissionRequestInfo,
     detail: &Detail,
+    prefix: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
@@ -389,7 +634,7 @@ fn render_permission(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_xs().text_color(rgb(AMBER_300)).child("権限の確認"))
+                        .child(div().text_xs().text_color(rgb(AMBER_300)).child(format!("{prefix}権限の確認")))
                         .child(
                             div()
                                 .mt(px(2.))
@@ -523,6 +768,7 @@ fn choice_mark(multi: bool, picked: bool) -> impl IntoElement {
 }
 
 /// An AskUserQuestion: the options of each question to pick, and its own words besides them.
+#[allow(clippy::too_many_arguments)]
 fn render_questions(
     index: usize,
     request: &PermissionRequestInfo,
@@ -530,6 +776,7 @@ fn render_questions(
     form: &PermissionForm,
     detail: &Detail,
     agent: &str,
+    prefix: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let idle = !answering(detail, request);
@@ -544,7 +791,7 @@ fn render_questions(
             "message-circle-question",
             SKY_400,
             SKY_300,
-            format!("{speaker} からの質問"),
+            format!("{prefix}{speaker} からの質問"),
         ))
         .when(request.answer_as_message, |b| {
             b.child(
@@ -751,6 +998,7 @@ fn render_question(
 }
 
 /// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at.
+#[allow(clippy::too_many_arguments)]
 fn render_plan(
     index: usize,
     request: &PermissionRequestInfo,
@@ -758,6 +1006,7 @@ fn render_plan(
     form: &PermissionForm,
     detail: &Detail,
     agent: &str,
+    prefix: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let speaker = agent_speaker(agent).to_owned();
@@ -777,7 +1026,12 @@ fn render_plan(
     let (back, stop) = (request.id.clone(), request.id.clone());
     let (open_revise, close_revise) = (revise_key.clone(), revise_key);
     card(VIOLET)
-        .child(card_title("clipboard-list", VIOLET_400, VIOLET_300, "計画の承認"))
+        .child(card_title(
+            "clipboard-list",
+            VIOLET_400,
+            VIOLET_300,
+            format!("{prefix}計画の承認"),
+        ))
         .child(
             div()
                 .px_3()

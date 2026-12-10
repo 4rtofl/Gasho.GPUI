@@ -47,6 +47,23 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         turns: bool,
     },
+    #[serde(rename = "terminal.open", rename_all = "camelCase")]
+    TerminalOpen {
+        request_id: String,
+        plugin: String,
+        machine: String,
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.input")]
+    TerminalInput { terminal: String, data: String },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize { terminal: String, cols: u16, rows: u16 },
+    #[serde(rename = "terminal.close")]
+    TerminalClose { terminal: String },
+    #[serde(rename = "terminal.end")]
+    TerminalEnd { terminal: String },
     #[serde(rename = "git.graph.get", rename_all = "camelCase")]
     GitGraphGet {
         machine: String,
@@ -188,6 +205,15 @@ pub enum ClientToHub {
         session_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         task_id: Option<String>,
+    },
+    /// Takes back an input waiting (one of the session's [`SessionInfo::queued_inputs`]): it is not typed into the
+    /// session. One already typed is not taken back (an error says so). The Beta feature session-paging.
+    #[serde(rename = "session.cancelInput", rename_all = "camelCase")]
+    SessionCancelInput {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        input_id: String,
     },
     #[serde(rename = "session.rename", rename_all = "camelCase")]
     SessionRename {
@@ -364,6 +390,11 @@ pub enum ClientToHub {
     },
     #[serde(rename = "defaultAgent.set", rename_all = "camelCase")]
     DefaultAgentSet { request_id: String, agent: String },
+    /// Changes the release channel (`ServerInfo::release_channel`), for every client: answered with `server.result`,
+    /// and every client gets the server, the Beta features and the latest versions of the channel again. An older
+    /// gasho-hub does not answer it.
+    #[serde(rename = "server.channel.set", rename_all = "camelCase")]
+    ServerChannelSet { request_id: String, channel: &'static str },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
         request_id: String,
@@ -456,13 +487,15 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn at
-/// a time with [`SESSION_PAGING`], and the images the user sent as small pictures with [`ATTACHMENT_THUMBNAILS`].
+/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
+/// at a time with [`SESSION_PAGING`], the images the user sent as small pictures with [`ATTACHMENT_THUMBNAILS`], and
+/// the settings in categories with [`SETTINGS_SIDEBAR`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
     SESSION_PAGING,
     ATTACHMENT_THUMBNAILS,
+    SETTINGS_SIDEBAR,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -470,6 +503,10 @@ pub const SESSION_PAGING: &str = "session-paging";
 
 /// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
 pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
+
+/// The settings screen split into its categories, each with what it is set to now, and the one picked
+/// (4rtofl/Gasho.Epic#320, #401).
+pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -548,6 +585,26 @@ pub enum PermissionDecision {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum HubToClient {
+    #[serde(rename = "terminal.opened", rename_all = "camelCase")]
+    TerminalOpened {
+        request_id: String,
+        machine: String,
+        terminal: Option<String>,
+        error: Option<String>,
+    },
+    #[serde(rename = "terminal.output")]
+    TerminalOutput {
+        terminal: String,
+        data: String,
+        #[serde(default)]
+        reset: bool,
+    },
+    #[serde(rename = "terminal.exit")]
+    TerminalExit {
+        terminal: String,
+        code: Option<i32>,
+        error: Option<String>,
+    },
     #[serde(rename = "git.graph", rename_all = "camelCase")]
     GitGraph {
         machine: String,
@@ -793,6 +850,11 @@ pub struct MachineInfo {
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_end: bool,
+    /// Whether it takes back an input waiting (`session.cancelInput`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_cancel_input: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_terminal: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1322,6 +1384,24 @@ pub struct CodexLimits {
     pub at: f64,
 }
 
+/// An input sent but not typed into Claude Code yet ([`SessionInfo::queued_inputs`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingInput {
+    /// What `session.cancelInput` takes.
+    pub id: String,
+    /// What was sent, its first 500 characters.
+    #[serde(default)]
+    pub text: String,
+    /// The names of the files sent with it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<String>,
+    /// Typed once the session's work is done, as an instruction of its own. `false`: typed into the work going on
+    /// once Claude Code can take it (after a confirmation is answered), as more of that work.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub next: bool,
+}
+
 /// Work Claude Code runs in the background for a session.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1491,6 +1571,10 @@ pub struct ServerInfo {
     /// Notifications of the other kinds are still kept and read as before. Absent from an older gasho-hub: all.
     #[serde(default)]
     pub home_notification_kinds: Option<Vec<String>>,
+    /// The release channel (4rtofl/Gasho.Epic#261), the same for every client: "beta" (the latest releases) or
+    /// "stable" (the versions 4rtofl/Gasho.Epic's stable.json names). Absent from an older gasho-hub, which is on Beta.
+    #[serde(default)]
+    pub release_channel: Option<String>,
 }
 
 /// A heading of the sidebar's worktrees, grouped by hand.
@@ -1574,12 +1658,19 @@ pub struct UpdateRollback {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestVersions {
+    /// The channel the versions are of (`ServerInfo::release_channel`). Absent from an older gasho-hub: Beta.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// On Stable, the version stable.json names, which may be older than the one running.
     #[serde(default)]
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
+    /// On Stable: the running gasho-hub is newer than Stable's (`hub`). It stays as it is until Stable catches up.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub hub_ahead: bool,
     #[serde(default)]
     pub checked_at: Option<f64>,
     #[serde(default)]
@@ -1635,6 +1726,10 @@ pub struct SessionInfo {
     /// Inputs Gasho holds to type into the session once it is free.
     #[serde(default, deserialize_with = "null_as_default")]
     pub pending_inputs: u32,
+    /// The inputs waiting (those `pending_inputs` counts), oldest first: sessions started from Gasho, from a
+    /// gasho-daemon with the Beta feature session-paging enabled. `None` from one that does not list them.
+    #[serde(default)]
+    pub queued_inputs: Option<Vec<WaitingInput>>,
     /// Started from Gasho, so that it takes `session.input`.
     #[serde(default)]
     pub managed: bool,
@@ -2304,6 +2399,9 @@ impl Machines {
                 }
             }
             HubToClient::Pong
+            | HubToClient::TerminalOpened { .. }
+            | HubToClient::TerminalOutput { .. }
+            | HubToClient::TerminalExit { .. }
             | HubToClient::GitGraph { .. }
             | HubToClient::Dir { .. }
             | HubToClient::File { .. }

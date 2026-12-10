@@ -5,7 +5,6 @@ mod accounts;
 mod attached_image;
 mod auth;
 mod beta;
-#[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
 mod detail;
@@ -28,6 +27,7 @@ mod session_pages;
 mod session_tabs;
 mod settings;
 mod sidebar;
+mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
@@ -59,8 +59,8 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    Watching, agent_of, display_name,
+    SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -751,6 +751,8 @@ struct Detail {
     open_next: Option<(String, String)>,
     /// The page shown, while the conversation shows a turn at a time.
     paging: session_pages::Paging,
+    /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
+    cancelling: Option<(String, String)>,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -815,6 +817,7 @@ impl Detail {
             copied: None,
             open_next: None,
             paging: session_pages::Paging::default(),
+            cancelling: None,
         }
     }
 
@@ -852,6 +855,7 @@ impl Detail {
             || self.forking.is_some()
             || self.stopping.is_some()
             || self.waking.is_some()
+            || self.cancelling.is_some()
             || self.history.resuming.is_some();
         self.loading = None;
         self.answering.clear();
@@ -861,6 +865,7 @@ impl Detail {
         self.forking = None;
         self.stopping = None;
         self.waking = None;
+        self.cancelling = None;
         self.skills_request = None;
         self.history.connection_lost();
         if waited {
@@ -1264,6 +1269,7 @@ impl Live {
                     }
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some()
                     || detail.waking.take_if(|r| *r == request_id).is_some()
+                    || detail.cancelling.take_if(|(r, _)| *r == request_id).is_some()
                 {
                     detail.result(&result, "");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
@@ -1333,6 +1339,8 @@ const NAMES_REPLACE: usize = 16;
 const DEVICE_NAME: usize = 17;
 /// What narrows the list of the turns, on the pages of the Beta feature session-paging.
 const PAGE_QUERY: usize = 18;
+/// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
+const SETTINGS_QUERY: usize = 19;
 
 #[derive(PartialEq, Eq)]
 enum SidePanel {
@@ -1340,6 +1348,7 @@ enum SidePanel {
     Graph { repo: Option<String> },
     Folder { path: String },
     File { path: String },
+    Terminal,
 }
 
 pub struct Root {
@@ -1349,8 +1358,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`] and [`PAGE_QUERY`].
-    inputs: [Entity<TextInput>; 19],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`] and [`SETTINGS_QUERY`].
+    inputs: [Entity<TextInput>; 20],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1361,6 +1370,12 @@ pub struct Root {
     palette_scroll: ScrollHandle,
     /// ↑↓ moved the palette's row: the list scrolls it into view.
     palette_follow: bool,
+    /// What had the focus when the palette opened: it goes back there as the palette closes.
+    palette_opener: Option<FocusHandle>,
+    /// What had the focus when the registering or the clone dialog opened: it goes back there as the dialog closes.
+    dialog_opener: Option<FocusHandle>,
+    /// The focus of the controls of the registering and the clone dialog.
+    dialog_focus: dialogs::DialogFocus,
     /// Whether the pairing form shows the server's URL to change it.
     show_server: bool,
     /// The session each worktree had open last, by its key.
@@ -1408,6 +1423,8 @@ pub struct Root {
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
     panel: SidePanel,
+    terminal: Option<terminal::Panel>,
+    terminal_focus: FocusHandle,
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
     notifications: home::Notifications,
@@ -1459,6 +1476,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
+            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).bare()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -1483,6 +1501,9 @@ impl Root {
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
+            palette_opener: None,
+            dialog_opener: None,
+            dialog_focus: dialogs::DialogFocus::default(),
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
@@ -1509,6 +1530,8 @@ impl Root {
             outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
+            terminal: None,
+            terminal_focus: cx.focus_handle(),
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
@@ -1552,6 +1575,15 @@ impl Root {
 
     fn focus(&self, index: usize, cx: &App) -> FocusHandle {
         self.inputs[index].read(cx).focus_handle(cx)
+    }
+
+    /// Gives the focus back to `opener` if the frame drawn last still showed it. Otherwise it goes where a screen change
+    /// leaves it (the first field shown, or the window's keys, see `render`), as gasho-web leaves it to Radix once
+    /// what had it has left the page.
+    fn focus_back(&self, opener: &FocusHandle, window: &mut Window) {
+        if self.focus.contains(opener, window) {
+            window.focus(opener);
+        }
     }
 
     /// Runs `work` off the window's thread, then `done` with its result.
@@ -1830,6 +1862,15 @@ impl Root {
                     self.panel_message(message, cx);
                     return;
                 }
+                if matches!(
+                    message,
+                    HubToClient::TerminalOpened { .. }
+                        | HubToClient::TerminalOutput { .. }
+                        | HubToClient::TerminalExit { .. }
+                ) {
+                    self.terminal_message(message, cx);
+                    return;
+                }
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
                 #[cfg(feature = "just-chat")]
                 let chat_answer = live.chat.hub_message(&message, snapshot);
@@ -1994,6 +2035,10 @@ impl Root {
                     self.chat_plugin_result(&id, result, cx);
                 }
                 self.update_all_step(cx);
+                if snapshot {
+                    self.terminal_snapshot();
+                }
+                self.sync_terminal(cx);
                 if reload_devices {
                     self.devices_reload(cx);
                 }
@@ -2023,6 +2068,7 @@ impl Root {
             ws::Event::ProtocolMismatch(mismatch) => {
                 self.message = None;
                 self.palette = None;
+                self.close_panel(cx);
                 self.screen = Screen::Retry(Some(mismatch));
             }
         }
@@ -2083,6 +2129,9 @@ impl Root {
                         (false, false) => &[],
                     };
                 }
+                if matches!(live.route, Route::Settings) && live.machines.beta_enabled(SETTINGS_SIDEBAR) {
+                    return self.settings_fields(live);
+                }
                 if matches!(live.route, Route::Settings) && headings(live).is_some() {
                     return if self.settings.renaming.is_some() {
                         &[HEADING_TITLE, HEADING_NEW]
@@ -2096,11 +2145,17 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        match (self.header_open && detail.editing_name, listing) {
-                            (true, true) => &[RENAME, PAGE_QUERY, INPUT],
-                            (true, false) => &[RENAME, INPUT],
-                            (false, true) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
+                        // On the pages, the card of what Claude asks takes the place of the message box.
+                        let carded = live.keyed_card().is_some();
+                        match (self.header_open && detail.editing_name, listing, carded) {
+                            (true, true, false) => &[RENAME, PAGE_QUERY, INPUT],
+                            (true, false, false) => &[RENAME, INPUT],
+                            (false, true, false) => &[PAGE_QUERY, INPUT],
+                            (false, false, false) => &[INPUT],
+                            (true, true, true) => &[RENAME, PAGE_QUERY],
+                            (true, false, true) => &[RENAME],
+                            (false, true, true) => &[PAGE_QUERY],
+                            (false, false, true) => &[],
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -2203,12 +2258,12 @@ impl Root {
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
+            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
-                if self.tab_questions(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
                 }
                 let next = if *back {
@@ -2245,6 +2300,7 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
+                SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.save_heading_title(cx),
                 RENAME => self.save_rename(cx),
@@ -3417,12 +3473,17 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
         let working = self.sync_working(cx);
+        self.sync_dialog_focus(cx);
+        if let Some(opener) = self.closed_opener() {
+            self.focus_back(&opener, window);
+        }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
+        self.focus_keyed_card(window);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -3433,6 +3494,8 @@ impl Render for Root {
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
+            && !self.terminal_focused(window)
+            && !self.dialog_control_focused(window)
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx)),
@@ -3500,7 +3563,7 @@ impl Render for Root {
         let (rows, groups) = self.sidebar_rows(live, &entries, open);
         let main_width = self.main_width(window);
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
-        let alone = self.alone_panel(cx);
+        let alone = self.alone_panel(main_width, cx);
         let main = match (&live.route, &live.detail, alone) {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             (Route::Session { .. }, Some(detail), None) => {
@@ -3541,15 +3604,7 @@ impl Render for Root {
             (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, main_width, cx),
-            (Route::Settings, _, _) => settings::render(
-                live,
-                self.chat_text_size,
-                &self.notify,
-                &self.settings,
-                &self.inputs,
-                cx,
-            )
-            .into_any_element(),
+            (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, cx).into_any_element()
             }
@@ -3612,18 +3667,28 @@ impl Render for Root {
                 (None, None) => None,
             });
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
-            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
+            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, &self.dialog_focus, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         let page = if !self.sidebar.narrow {
-            page.child(sidebar::render(live, &self.sidebar, list, None, self.accounts.open, cx))
-                .child(main)
+            let settings = settings::sidebar(&self.settings_page(live), self.sidebar.collapsed, cx);
+            page.child(sidebar::render(
+                live,
+                &self.sidebar,
+                list,
+                None,
+                self.accounts.open,
+                settings,
+                cx,
+            ))
+            .child(main)
         } else if self.sidebar.drawer {
             let width = sidebar::drawer_width(window_width);
             page.child(main).child(sidebar::render_drawer(
-                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, cx).into_any_element(),
+                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, None, cx)
+                    .into_any_element(),
                 cx,
             ))
         } else {
@@ -3918,6 +3983,18 @@ impl Root {
         }
     }
 
+    /// What the settings screen is drawn from.
+    fn settings_page<'a>(&'a self, live: &'a Live) -> settings::Page<'a> {
+        settings::Page {
+            live,
+            size: self.chat_text_size,
+            notify: &self.notify,
+            settings: &self.settings,
+            inputs: &self.inputs,
+            narrow: self.sidebar.narrow,
+        }
+    }
+
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.home_launch_busy() {
             return;
@@ -3956,6 +4033,12 @@ impl Root {
         if route == Route::JustChat {
             live.chat.enter();
         }
+        // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
+        // there before is let go.
+        let entering_settings = route == Route::Settings && live.route != Route::Settings;
+        if route == Route::Settings {
+            self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+        }
         if live.route != route {
             live.worktree_history = History::default();
             live.route = route;
@@ -3968,6 +4051,9 @@ impl Root {
         }
         if plugins {
             self.request_catalog(false, cx);
+        }
+        if entering_settings {
+            self.set_value(SETTINGS_QUERY, "", cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -4276,6 +4362,9 @@ impl Root {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
+            return;
+        }
         // What the IME is converting takes the keys first.
         if self
             .visible_fields(cx)
@@ -4301,7 +4390,9 @@ impl Root {
         // the focus the message box had.
         let in_prompt = self.focus(INPUT, cx).is_focused(window) && !self.panel_alone();
         match keystroke.key.as_str() {
-            "tab" if !self.panel_alone() && self.tab_questions(m.shift, window, cx) => {}
+            "tab"
+                if self.tab_dialog(m.shift, window, cx)
+                    || (!self.panel_alone() && self.tab_questions(m.shift, window, cx)) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "escape" if self.modal_open() => self.close_modal(cx),
@@ -4351,6 +4442,14 @@ impl Root {
             }
             // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
             "escape" if self.paging_escape(window, cx) => {}
+            // The card that takes the place of the pages' message box answers with keys.
+            "1" | "2" | "3" | "escape"
+                if !m.modified()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && !viewing
+                    && !self.panel_alone()
+                    && self.card_key(keystroke.key.as_str(), window, cx) => {}
             "left" | "right"
                 if !m.modified()
                     && self.palette.is_none()
@@ -4409,6 +4508,7 @@ impl Root {
         self.menu = None;
         self.popover = None;
         self.sidebar.filter_open = false;
+        self.palette_opener = window.focused(cx);
         self.palette = Some(0);
         self.palette_scroll = ScrollHandle::new();
         self.set_value(PALETTE, "", cx);
@@ -4427,8 +4527,9 @@ impl Root {
             && let Some(plugin) = builtin_plugins::REGISTERED
                 .iter()
                 .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+            && let Some(route) = plugin.route()
         {
-            self.go(plugin.route(), cx);
+            self.go(route, cx);
         }
     }
 
@@ -4475,6 +4576,10 @@ impl Root {
             return;
         }
         self.palette = None;
+        // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
+        if let Some(opener) = self.palette_opener.take() {
+            self.focus_back(&opener, window);
+        }
         match command {
             Command::Sidebar => self.toggle_sidebar(cx),
             Command::Next => self.move_worktree(1, cx),
@@ -4957,6 +5062,27 @@ impl Root {
         }
     }
 
+    /// Takes back an input waiting on the working server (the pages' list of what was sent).
+    fn cancel_input(&mut self, input_id: &str, cx: &mut Context<Self>) {
+        if self.detail_mut().is_none_or(|d| d.cancelling.is_some()) {
+            return;
+        }
+        let input = input_id.to_owned();
+        let sent = self.send_for_session(
+            "取り消せませんでした",
+            |request_id, machine, session_id| ClientToHub::SessionCancelInput {
+                request_id,
+                machine,
+                session_id,
+                input_id: input,
+            },
+            cx,
+        );
+        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
+            detail.cancelling = Some((request_id, input_id.to_owned()));
+        }
+    }
+
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5203,6 +5329,12 @@ impl Root {
         };
         let options = &controls.options[question];
         let selected = match event.keystroke.key.as_str() {
+            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            "enter" if !event.is_held && self.card_keyed(permission_id) => {
+                self.answer_questions(permission_id, cx);
+                cx.stop_propagation();
+                return;
+            }
             "space" if !event.is_held => option,
             "left" | "up" if !multi => (option + options.len() - 1) % options.len(),
             "right" | "down" if !multi => (option + 1) % options.len(),
@@ -6008,6 +6140,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -6070,6 +6203,9 @@ mod tests {
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
             palette_follow: false,
+            palette_opener: None,
+            dialog_opener: None,
+            dialog_focus: dialogs::DialogFocus::default(),
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
@@ -6096,6 +6232,8 @@ mod tests {
             outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
+            terminal: None,
+            terminal_focus: cx.focus_handle(),
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
@@ -6327,6 +6465,212 @@ mod tests {
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 3);
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(5), 4);
                 if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_pages_list_what_waits_and_put_the_card_in_place_of_the_box() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..4 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let machine = |requests: Value| -> MachineInfo {
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "canCancelInput": true,
+                        "sessions": [{
+                            "sessionId": "s1", "cwd": "/repo", "status": "waiting", "managed": true,
+                            "pendingInputs": 2,
+                            "queuedInputs": [
+                                {"id": "q1", "text": "テストも足して", "next": false},
+                                {"id": "q2", "text": "/model opus", "next": true}
+                            ],
+                            "permissionRequests": requests
+                        }]
+                    }))
+                    .unwrap()
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}
+                ]))];
+                let beta = |on: bool| {
+                    serde_json::from_value(json!({
+                        "channel": "beta",
+                        "features": [{
+                            "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
+                            "status": "trial", "default": true, "requires": {"web": "1.51.0", "daemon": "1.51.0"},
+                            "on": on, "chosen": false, "enabled": false,
+                            "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
+                        }]
+                    }))
+                    .unwrap()
+                };
+                live.machines.beta = beta(false);
+                let detail = live.detail.as_mut().unwrap();
+                detail.transcript.turns = Some(
+                    serde_json::from_value(json!([
+                        {"index": 0, "uuid": "e0", "prompt": "最初"},
+                        {"index": 4, "uuid": "e4", "prompt": "最新"}
+                    ]))
+                    .unwrap(),
+                );
+
+                // Off: the card stays over the message box, and the keys are not the card's.
+                assert!(live.composer_pages().is_none());
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                assert!(!root.answer_card_key("1", cx));
+
+                // On: the card takes the place of the message box.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.beta = beta(true);
+                let pages = live.composer_pages().unwrap();
+                assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
+                assert_eq!((pages.prefix, pages.next_number), (None, 3));
+                assert!(root.card_keyed("p1"));
+                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+
+                // What waits on the working server can be taken back; one typed into the work going on cannot.
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let session = live.open_session().unwrap().1;
+                let typed = Pending {
+                    text: "それと".into(),
+                    files: vec![],
+                    state: PendingState::Sent,
+                    request_id: "r0".into(),
+                    after: 4,
+                    while_working: true,
+                    sent_at: None,
+                };
+                let rows = composer::waiting_rows(std::slice::from_ref(&typed), session.queued_inputs.as_deref(), 3);
+                let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
+                assert_eq!(
+                    notes,
+                    [
+                        ("今の手順が終わったら届きます · 取り消せません", None),
+                        ("確認に答えたら届きます", Some("q1")),
+                        ("作業が終わったら送ります · 3 件目になります", Some("q2")),
+                    ]
+                );
+                assert!(rows[0].uncancellable);
+                root.cancel_input("q2", cx);
+                let mut wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(wire.as_object_mut().unwrap().remove("requestId").is_some());
+                assert_eq!(
+                    wire,
+                    json!({"type": "session.cancelInput", "machine": "m1", "sessionId": "s1", "inputId": "q2"})
+                );
+
+                // On an earlier page, the card says which turn asks.
+                root.go_page(0, cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert_eq!(live.composer_pages().unwrap().prefix, Some(2));
+                // Back on the latest page, Esc right away is the one that moved there.
+                root.go_page(usize::MAX, cx);
+                assert!(root.detail_ref().unwrap().paging.just_moved());
+
+                // 1 2 3 answer a permission: 2 allows from now on.
+                assert!(!root.answer_card_key("4", cx));
+                assert!(root.answer_card_key("2", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p1"), &json!("always"))
+                );
+
+                // A question: Esc stops without answering; the numbers are not its.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p2", "toolName": "AskUserQuestion", "input": "{}",
+                     "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}
+                ]))];
+                root.sync_forms(cx);
+                assert!(root.card_keyed("p2"));
+                assert!(!root.answer_card_key("1", cx));
+                assert!(root.answer_card_key("escape", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p2"), &json!("deny"))
+                );
+
+                // A plan: Esc stops it, but not while what to change is written.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p3", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画"}
+                ]))];
+                root.sync_forms(cx);
+                root.toggle_fold("revise-p3", cx);
+                assert!(!root.answer_card_key("escape", cx));
+                root.toggle_fold("revise-p3", cx);
+                assert!(root.answer_card_key("escape", cx));
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["permissionId"], &wire["decision"]),
+                    (&json!("p3"), &json!("deny"))
+                );
+
+                // 指示を書く: the message box comes back until another request asks.
+                root.detail_mut().unwrap().paging.put_card_aside("p3");
+                assert!(!root.card_keyed("p3"));
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![machine(json!([
+                    {"id": "p4", "toolName": "Bash", "input": "{}"}
+                ]))];
+                assert!(root.card_keyed("p4"));
+                assert!(!root.answer_card_key("2", cx));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
                     client.join();
                 }
             });
@@ -7324,14 +7668,14 @@ mod tests {
                     root.open_panel(panel(), cx);
                     assert!(root.panel == panel());
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert!(root.docked_panel(1200., cx).is_some());
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Narrowed while open: in the conversation's place, which is hidden.
                     root.sidebar.narrow = true;
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(cx).is_some());
+                    assert!(root.alone_panel(400., cx).is_some());
                     assert!(root.docked_panel(1200., cx).is_none());
                     assert!(root.visible_fields(cx).is_empty());
 
@@ -7339,7 +7683,7 @@ mod tests {
                     root.close_panel(cx);
                     assert!(root.panel == SidePanel::None);
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert_eq!(route_of(root), session);
                     assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
@@ -7347,9 +7691,9 @@ mod tests {
                     // Opened while narrow: in the conversation's place at once; widened, beside it.
                     root.open_panel(panel(), cx);
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(cx).is_some());
+                    assert!(root.alone_panel(400., cx).is_some());
                     root.sidebar.narrow = false;
-                    assert!(root.alone_panel(cx).is_none());
+                    assert!(root.alone_panel(400., cx).is_none());
                     assert!(root.docked_panel(1200., cx).is_some());
                     root.close_panel(cx);
                 }

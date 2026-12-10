@@ -1,0 +1,10 @@
+{
+  "id": "gpui-terminal-test",
+  "name": "GPUI ターミナル試験",
+  "description": "GPUI でセッションのフォルダーの対話シェルを開く試験用プラグイン",
+  "version": "0.1.0",
+  "genre": "devtools",
+  "api": "1.22",
+  "permissions": ["terminal"],
+  "web": { "js": "web.js" }
+}

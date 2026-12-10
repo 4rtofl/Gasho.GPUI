@@ -1207,3 +1207,80 @@ fn exchanges_graph_directory_file_and_write_messages() {
     assert_eq!(result.written.unwrap().hash, "new");
     client.join();
 }
+
+#[test]
+fn terminal_round_trip_carries_input_size_exit_and_the_reattached_screen() {
+    use gasho_gpui::terminal::{Size, Status, Terminal};
+
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| matches!(e, Event::Connected).then_some(()));
+
+    let mut terminal = Terminal::default();
+    assert!(terminal.resize(Size::new(48, 12)).is_none());
+    let open = terminal.open("open-1".into(), "gpui-terminal-test".into(), "m1".into(), "s1".into());
+    client.send(&open).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({
+            "type": "terminal.open", "requestId": "open-1", "plugin": "gpui-terminal-test",
+            "machine": "m1", "sessionId": "s1", "cols": 48, "rows": 12
+        })
+    );
+
+    assert!(terminal.resize(Size::new(56, 14)).is_none());
+    conn.send(r#"{"type":"terminal.opened","requestId":"other","machine":"m1","terminal":"other"}"#);
+    assert!(terminal.receive(message(&events)).is_empty());
+    assert!(terminal.pending("open-1"));
+    conn.send(r#"{"type":"terminal.opened","requestId":"open-1","machine":"m1","terminal":"t1"}"#);
+    let [resize] = terminal.receive(message(&events)).try_into().unwrap();
+    client.send(&resize).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({"type":"terminal.resize", "terminal":"t1", "cols":56, "rows":14})
+    );
+
+    let [input] = terminal.type_keys("stty size\r").try_into().unwrap();
+    client.send(&input).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({"type":"terminal.input", "terminal":"t1", "data":"stty size\r"})
+    );
+    conn.send(r#"{"type":"terminal.output","terminal":"t1","data":"stale screen"}"#);
+    terminal.receive(message(&events));
+    assert_eq!(terminal.screen().contents(), "stale screen");
+
+    conn.send(r#"{"type":"terminal.exit","terminal":"t1","error":"working server が切断されました"}"#);
+    terminal.receive(message(&events));
+    assert!(matches!(&terminal.status, Status::Exited(reason) if reason.contains("切断")));
+    assert!(terminal.type_keys("pwd\r").is_empty());
+
+    client
+        .send(&terminal.open("open-2".into(), "gpui-terminal-test".into(), "m1".into(), "s1".into()))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap()["requestId"],
+        "open-2"
+    );
+    conn.send(r#"{"type":"terminal.opened","requestId":"open-2","machine":"m1","terminal":"t2"}"#);
+    terminal.receive(message(&events));
+    conn.send(r#"{"type":"terminal.output","terminal":"t2","data":"\u001b[32m14 56\u001b[0m\r\n$ ","reset":true}"#);
+    terminal.receive(message(&events));
+    conn.send(r#"{"type":"terminal.output","terminal":"t1","data":"late data","reset":true}"#);
+    terminal.receive(message(&events));
+    assert_eq!(terminal.screen().contents(), "14 56\n$ ");
+    assert_eq!(terminal.screen().cell(0, 0).unwrap().fgcolor(), vt100::Color::Idx(2));
+
+    for command in [
+        ClientToHub::TerminalEnd { terminal: "t2".into() },
+        ClientToHub::TerminalClose { terminal: "t2".into() },
+    ] {
+        client.send(&command).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&conn.text()).unwrap(),
+            serde_json::to_value(command).unwrap()
+        );
+    }
+    client.join();
+}
