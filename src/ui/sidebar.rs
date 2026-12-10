@@ -171,6 +171,9 @@ pub fn render(
                 .filter(|n| *n > 0)
                 .map(|n| n.to_string()),
         ))
+        .when(live.machines.beta_features().is_some(), |b| {
+            b.child(page("beta", "Beta 機能", "flask-conical", Route::Beta, None))
+        })
         .child(page("settings", "設定", "settings", Route::Settings, None));
     let heading = if collapsed {
         div()
@@ -449,6 +452,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Home => Some("home"),
         Route::Devices => Some("devices"),
         Route::Plugins => Some("plugins"),
+        Route::Beta => Some("beta"),
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,
         #[cfg(feature = "just-chat")]

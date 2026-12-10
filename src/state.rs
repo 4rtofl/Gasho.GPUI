@@ -17,7 +17,16 @@ use crate::plugin::{PluginCatalog, PluginInfo};
 pub enum ClientToHub {
     /// What this app takes beyond what every client does, said when it connects. An older gasho-hub ignores it.
     #[serde(rename = "features")]
-    Features { features: Vec<&'static str> },
+    Features {
+        features: Vec<&'static str>,
+        beta: Vec<&'static str>,
+    },
+    #[serde(rename = "beta.set", rename_all = "camelCase")]
+    BetaSet {
+        request_id: String,
+        id: String,
+        on: Option<bool>,
+    },
     /// Sends the working server again with `machine`, after a `machine.sessions` that could not be applied.
     #[serde(rename = "machine.get")]
     MachineGet { machine: String },
@@ -435,6 +444,49 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
+/// GPUI already follows the daemon's account-picking capabilities for these features.
+pub const BETA_FEATURES: &[&str] = &["session-accounts", "codex-account-servers"];
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaInfo {
+    pub channel: String,
+    pub features: Vec<BetaFeature>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaFeature {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub epic: String,
+    pub judge: Option<String>,
+    pub status: String,
+    pub default: bool,
+    pub on: bool,
+    pub chosen: bool,
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub requires: BetaRequirements,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub missing: Vec<BetaMissing>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct BetaRequirements {
+    pub web: Option<String>,
+    pub daemon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaMissing {
+    pub part: String,
+    pub need: String,
+    pub reason: String,
+    pub have: Option<String>,
+    pub machine: Option<String>,
+    pub name: Option<String>,
+}
+
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InputFile {
@@ -499,6 +551,8 @@ pub enum HubToClient {
     #[serde(rename = "snapshot")]
     Snapshot {
         machines: Vec<MachineInfo>,
+        #[serde(default)]
+        beta: Option<Box<BetaInfo>>,
         /// gasho-hub answers `{"type":"ping"}` with `{"type":"pong"}` (absent from an older one, which ignores ping).
         #[serde(default)]
         heartbeat: bool,
@@ -531,6 +585,8 @@ pub enum HubToClient {
         #[serde(default)]
         catalog: Option<Box<PluginCatalog>>,
     },
+    #[serde(rename = "beta")]
+    Beta { beta: BetaInfo },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
     /// What changed in a working server's sessions, instead of `machine`: `ids` is every session's id in the list's
@@ -1889,6 +1945,7 @@ pub enum SessionStatus {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machines {
     pub list: Vec<MachineInfo>,
+    pub beta: Option<BetaInfo>,
     /// Whether a `snapshot` has come: until then, no machines says nothing yet.
     pub received: bool,
     pub notifications: Vec<GashoNotification>,
@@ -1934,10 +1991,25 @@ fn is_operation(event: &MachineHookEvent) -> bool {
 }
 
 impl Machines {
+    pub fn beta_features(&self) -> Option<&[BetaFeature]> {
+        let beta = self.beta.as_ref().filter(|beta| beta.channel == "beta")?;
+        Some(&beta.features)
+    }
+
+    pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {
+        self.beta_features()?.iter().find(|feature| feature.id == id)?;
+        Some(ClientToHub::BetaSet {
+            request_id,
+            id: id.to_owned(),
+            on,
+        })
+    }
+
     pub fn apply(&mut self, message: &HubToClient) {
         match message {
             HubToClient::Snapshot {
                 machines,
+                beta,
                 notifications,
                 events,
                 operations,
@@ -1955,6 +2027,7 @@ impl Machines {
                     self.upsert(machine);
                 }
                 self.received = true;
+                self.beta = beta.as_deref().cloned();
                 self.notifications = notifications.clone();
                 self.memory = memory.clone();
                 self.usage = usage.clone();
@@ -1975,6 +2048,7 @@ impl Machines {
                 self.trim_sent();
                 self.asked_again.clear();
             }
+            HubToClient::Beta { beta } => self.beta = Some(beta.clone()),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(machine);

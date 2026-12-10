@@ -15,6 +15,10 @@ const ICONS: &[(&str, &str)] = &[
     ),
     ("message-circle", r#"<path d="M7.9 20.5a9 9 0 1 0-4.4-4.4L2 22Z"/>"#),
     (
+        "flask-conical",
+        r#"<path d="M10 2v7.31"/><path d="M14 9.3V2"/><path d="M8.5 2h7"/><path d="M14 9.3 20.9 20a1.3 1.3 0 0 1-1.1 2H4.2a1.3 1.3 0 0 1-1.1-2L10 9.3"/><path d="M6.4 15h11.2"/>"#,
+    ),
+    (
         "circle-user-round",
         r#"<path d="M18 20a6 6 0 0 0-12 0"/><circle cx="12" cy="10" r="4"/><circle cx="12" cy="12" r="10"/>"#,
     ),
