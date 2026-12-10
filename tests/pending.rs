@@ -10,6 +10,8 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
         interrupted: false,
         is_sidechain: false,
         compaction: None,
+        queued: false,
+        stop_blocked: false,
     }
 }
 

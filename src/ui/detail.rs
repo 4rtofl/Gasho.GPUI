@@ -24,7 +24,7 @@ use super::input::TextInput;
 use super::theme::*;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
-    composer, footer, session_tabs,
+    composer, footer, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -43,6 +43,11 @@ pub struct View<'a> {
     pub sending: bool,
     pub outside_banner: Option<OutsideBanner>,
     pub working: Option<Working>,
+    /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
+    /// session-paging has it (the session screen only).
+    pub page_query: Option<Entity<TextInput>>,
+    /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
+    pub narrow: bool,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -103,28 +108,36 @@ pub(super) fn render_conversation(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let scale = chat_scale(view.chat_text_size);
+    let pages = view.page_query.clone().zip(live.shown_turns());
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(render_transcript(
-            detail,
-            view.pending,
-            view.working.as_ref(),
-            online,
-            chat_scale(view.chat_text_size),
-            view.popover,
-            cx,
-        ))
+        .child(match pages {
+            Some((query, turns)) => {
+                session_pages::render(live, detail, turns, query, view.narrow, scale, cx).into_any_element()
+            }
+            None => render_transcript(
+                detail,
+                view.pending,
+                view.working.as_ref(),
+                online,
+                scale,
+                view.popover,
+                cx,
+            )
+            .into_any_element(),
+        })
         .child(composer::render(live, detail, input, view, cx))
 }
 
-fn chat_scale(chat_text_size: u16) -> f32 {
+pub(super) fn chat_scale(chat_text_size: u16) -> f32 {
     f32::from(chat_text_size) / f32::from(gasho_gpui::config::CHAT_TEXT_DEFAULT)
 }
 
-fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
+pub(super) fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
 }
 
@@ -668,7 +681,7 @@ impl Element for AnchorElement {
 
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
-fn column(content: impl IntoElement) -> gpui::Div {
+pub(super) fn column(content: impl IntoElement) -> gpui::Div {
     div()
         .w_full()
         .flex()
@@ -701,7 +714,7 @@ pub(super) fn fold_key(number: u64, index: usize) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_item(
+pub(super) fn render_item(
     item: &Item,
     number: u64,
     entries: &[TranscriptEntry],
@@ -769,7 +782,7 @@ fn render_item(
 }
 
 /// How long ago an entry was recorded.
-fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
+pub(super) fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
     entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
 }
 
@@ -881,7 +894,7 @@ fn render_message(
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
 /// `UserText`.
-fn user_text(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+pub(super) fn user_text(key: &str, text: &str, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -1399,7 +1412,7 @@ pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Conte
     markdown_body(key, markdown::parse_basic(text), detail, 1., cx)
 }
 
-fn markdown_body(
+pub(super) fn markdown_body(
     key: &str,
     blocks: Vec<Block>,
     detail: &Detail,
@@ -2073,6 +2086,8 @@ mod history_tests {
             interrupted: false,
             is_sidechain: false,
             compaction: None,
+            queued: false,
+            stop_blocked: false,
         }
     }
 

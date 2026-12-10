@@ -486,6 +486,7 @@ fn sends_the_commands_of_the_session_screen() {
             session_id: "s1".into(),
             before: Some(50),
             limit: 50,
+            turns: false,
         })
         .unwrap();
     client.send(&input("r1", "hello")).unwrap();
