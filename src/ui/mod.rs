@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
 use gasho_gpui::hub::{self, Error};
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_agent};
 use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
@@ -56,6 +56,7 @@ use gpui::{
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
+use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use theme::{BACKGROUND, FOREGROUND};
 
@@ -237,6 +238,7 @@ enum Tool {
 /// The dialog that starts a session on a machine, or opens one of its past conversations again.
 struct Launcher {
     machine: String,
+    agent: Option<&'static str>,
     flow: LaunchFlow,
     /// Whether `session.history` also reads the folders inside the one given.
     subfolders: bool,
@@ -263,6 +265,7 @@ impl Launcher {
     fn new(machine: &str) -> Self {
         Self {
             machine: machine.into(),
+            agent: None,
             flow: LaunchFlow::Idle,
             subfolders: true,
             reading: None,
@@ -276,6 +279,17 @@ impl Launcher {
             made: vec![],
             made_notice: None,
         }
+    }
+
+    fn effective_agent<'a>(&self, machine: &MachineInfo, live: &'a Live) -> &'a str {
+        launch_agent(
+            machine,
+            self.agent,
+            live.machines
+                .server
+                .as_ref()
+                .and_then(|server| server.default_agent.as_deref()),
+        )
     }
 
     /// Whether a launch, a resume or a tool waits for its answer: the dialog stays open to show it.
@@ -2775,6 +2789,14 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
+        if !live.open_session().is_some_and(|(_, session)| {
+            session
+                .permission_requests
+                .iter()
+                .any(|request| request.id == permission_id && request.unanswerable_reason().is_none())
+        }) {
+            return;
+        }
         if detail.answering.iter().any(|(p, _)| p == permission_id) {
             return;
         }
@@ -3695,8 +3717,13 @@ impl Root {
 
     /// Picks another machine in the open launcher.
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_some_and(|l| !l.busy() && l.machine != machine) {
-            self.open_launcher(machine, "", cx);
+        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let agent = launcher.agent;
+        self.open_launcher(machine, "", cx);
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.agent = agent;
         }
     }
 
@@ -3759,12 +3786,20 @@ impl Root {
     }
 
     fn launch(&mut self, cx: &mut Context<Self>) {
-        if self
-            .launcher_mut()
-            .is_none_or(|l| l.flow != LaunchFlow::Idle || l.busy())
-        {
+        let Screen::Connected(live) = &self.screen else {
             return;
-        }
+        };
+        let Some(launcher) = live
+            .launcher
+            .as_ref()
+            .filter(|l| l.flow == LaunchFlow::Idle && !l.busy())
+        else {
+            return;
+        };
+        let Some(machine) = launcher::selected_machine(live, launcher) else {
+            return;
+        };
+        let agent = Some(launcher.effective_agent(machine, live).to_owned());
         let Some(cwd) = self.launch_folder(cx) else {
             return;
         };
@@ -3777,6 +3812,7 @@ impl Root {
                     machine: launcher.machine.clone(),
                     cwd,
                     name,
+                    agent,
                 };
                 let message = made.message(request_id, false);
                 launch = Some(made);
@@ -4030,7 +4066,12 @@ impl Root {
             Some((_, session)) => session
                 .permission_requests
                 .iter()
-                .filter(|r| r.questions.as_ref().is_some_and(|q| !q.is_empty()) || r.plan.is_some())
+                .filter(|r| {
+                    matches!(
+                        permission_card(r),
+                        PermissionCard::Questions(_) | PermissionCard::Plan(_)
+                    )
+                })
                 .cloned()
                 .collect(),
             None => vec![],
@@ -4045,8 +4086,8 @@ impl Root {
             if detail.forms.iter().any(|f| f.permission_id == request.id) {
                 continue;
             }
-            let form = match &request.questions {
-                Some(questions) if !questions.is_empty() => PermissionForm {
+            let form = match permission_card(&request) {
+                PermissionCard::Questions(questions) => PermissionForm {
                     permission_id: request.id.clone(),
                     draft: QuestionDraft::new(questions),
                     fields: questions
@@ -4054,7 +4095,7 @@ impl Root {
                         .map(|_| cx.new(|cx| TextInput::new(false, "", "その他（自分の言葉で答える）", cx)))
                         .collect(),
                 },
-                _ => PermissionForm {
+                PermissionCard::Plan(_) => PermissionForm {
                     permission_id: request.id.clone(),
                     draft: QuestionDraft::default(),
                     fields: vec![cx.new(|cx| {
@@ -4066,6 +4107,7 @@ impl Root {
                         )
                     })],
                 },
+                PermissionCard::Terminal(_) | PermissionCard::Permission => continue,
             };
             detail.forms.push(form);
         }
@@ -4314,6 +4356,7 @@ impl Root {
             machine: machine.clone(),
             cwd: cwd.clone(),
             name: None,
+            agent: None,
         }
         .message(&request_id, false);
         match live.send(&message) {
@@ -4787,6 +4830,95 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
         }
+    }
+
+    #[test]
+    fn only_the_answerable_question_opens_a_form_and_sends_a_reply() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                sent_tx.send(wire).unwrap();
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let question =
+                    json!({"question": "どの方式にしますか？", "options": [{"label": "A 案"}, {"label": "B 案"}]});
+                let machine: MachineInfo = serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true,
+                    "sessions": [{
+                        "sessionId": "s1", "cwd": "/repo", "status": "waiting", "permissionRequests": [
+                            {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [question],
+                             "unanswerable": "expired", "answerAsMessage": true},
+                            {"id": "p2", "toolName": "AskUserQuestion", "input": "", "unanswerable": "undelivered",
+                             "summary": "どの方式にしますか？"},
+                            {"id": "p3", "toolName": "AskUserQuestion", "input": "{}", "questions": [question]}
+                        ]
+                    }]
+                }))
+                .unwrap();
+                let requests = &machine.sessions[0].permission_requests;
+                assert!(matches!(
+                    permission_card(&requests[0]),
+                    PermissionCard::Terminal("expired")
+                ));
+                assert!(matches!(
+                    permission_card(&requests[1]),
+                    PermissionCard::Terminal("undelivered")
+                ));
+                assert!(matches!(permission_card(&requests[2]), PermissionCard::Questions(_)));
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.list = vec![machine];
+                root.sync_forms(cx);
+
+                assert!(root.form("p1").is_none());
+                assert!(root.form("p2").is_none());
+                root.answer("p1", PermissionDecision::Deny, cx);
+                root.answer("p2", PermissionDecision::Allow, cx);
+                root.toggle_option("p3", 0, 1, cx);
+                root.answer_questions("p3", cx);
+
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["type"], "permission.answer");
+                assert_eq!(wire["sessionId"], "s1");
+                assert_eq!(wire["permissionId"], "p3");
+                assert_eq!(wire["decision"], "allow");
+                assert_eq!(wire["answers"], json!([{"picked": [1]}]));
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]

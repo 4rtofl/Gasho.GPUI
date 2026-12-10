@@ -2,7 +2,11 @@
 //! screen is drawn with: neutral grounds, white text, a white primary button, and amber, emerald, sky and violet only
 //! for the states of sessions.
 
-use gpui::{ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    ClipboardItem, ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled, div, prelude::*, px, rgb, rgba,
+};
+
+use super::icons::icon;
 
 /// oklch(0.145 0 0)
 pub const BACKGROUND: u32 = 0x0a0a0a;
@@ -108,6 +112,32 @@ fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui
         .text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
         .child(label.into())
+}
+
+pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(border())
+        .cursor_pointer()
+        .hover(|b| b.border_color(border_hover()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(MONO)
+                .text_size(px(11.))
+                .child(command.clone()),
+        )
+        .child(icon("copy", 14., rgb(MUTED_FG)))
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
 }
 
 /// The primary button: white, with black text.

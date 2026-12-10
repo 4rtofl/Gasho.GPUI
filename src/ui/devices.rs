@@ -10,8 +10,8 @@ use gasho_gpui::{
     usage::{db_write_warning, now_ms, relative_time},
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, ElementId, Entity, Focusable, FontWeight, PromptButton, PromptLevel,
-    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, PromptButton, PromptLevel, SharedString,
+    Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::{
@@ -20,7 +20,7 @@ use super::{
     input::{InputEvent, TextInput},
     theme::{
         AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
-        SUBTLE_FG, border, border_hover, button, danger_button, edge, soft,
+        SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft,
     },
 };
 
@@ -685,30 +685,6 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
                     .child(command_line("pairing-command", command)),
             )
         })
-}
-
-fn command_line(id: impl Into<ElementId>, command: String) -> Stateful<Div> {
-    row()
-        .id(id)
-        .gap_2()
-        .w_full()
-        .px_2()
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(border())
-        .cursor_pointer()
-        .hover(|b| b.border_color(border_hover()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_family(MONO)
-                .text_size(px(11.))
-                .child(command.clone()),
-        )
-        .child(icon("copy", 14., rgb(MUTED_FG)))
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
 }
 
 fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {

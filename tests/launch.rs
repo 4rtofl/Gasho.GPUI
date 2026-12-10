@@ -1,11 +1,13 @@
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, ago};
-use gasho_gpui::state::{ClientToHub, CommandResult};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, agent_choices, ago, launch_agent, offers_agent_choice};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
+use serde_json::json;
 
 fn web() -> Launch {
     Launch {
         machine: "m1".into(),
         cwd: "/a/web".into(),
         name: Some("web".into()),
+        agent: None,
     }
 }
 
@@ -36,8 +38,8 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             machine: "m1".into(),
             cwd: "/a/web".into(),
             name: Some("web".into()),
-            trust: None,
             agent: None,
+            trust: None,
             model: None,
             effort: None,
             profile: None,
@@ -47,6 +49,90 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
         panic!()
     };
     assert_eq!(trust, Some(true));
+}
+
+#[test]
+fn launch_choices_follow_the_working_servers_agents() {
+    let mut machines = Machines::default();
+    for (id, name, agents) in [
+        (
+            "both",
+            "両方",
+            json!({"codex": {"canLaunch": true, "status": "available"}}),
+        ),
+        (
+            "login",
+            "未ログイン",
+            json!({"codex": {"canLaunch": true, "status": "loginRequired"}}),
+        ),
+        (
+            "unknown",
+            "状態不明",
+            json!({"codex": {"canLaunch": true, "status": "unknown"}}),
+        ),
+        ("legacy", "古いサーバー", json!({"codex": {"status": "available"}})),
+    ] {
+        let message: HubToClient = serde_json::from_value(json!({
+            "type": "machine",
+            "machine": {"id": id, "name": name, "connected": true, "canLaunch": true, "agents": agents}
+        }))
+        .unwrap();
+        machines.apply(&message);
+    }
+    let machine = |id| machines.list.iter().find(|m| m.id == id).unwrap();
+    let choices = |id| agent_choices(machine(id)).collect::<Vec<_>>();
+    assert!(offers_agent_choice(machine("both")));
+    assert_eq!(choices("both"), [(CLAUDE, None), (CODEX, None)]);
+    assert_eq!(
+        choices("login"),
+        [
+            (CLAUDE, None),
+            (CODEX, Some("未ログイン で codex login を実行すると使えます。".into()))
+        ]
+    );
+    assert_eq!(
+        choices("unknown"),
+        [
+            (CLAUDE, None),
+            (CODEX, Some("状態不明 の Codex の状態を確かめられません。".into()))
+        ]
+    );
+    assert!(!offers_agent_choice(machine("legacy")));
+    assert_eq!(choices("legacy"), [(CLAUDE, None)]);
+    assert_eq!(launch_agent(machine("login"), Some(CODEX), None), CLAUDE);
+    assert_eq!(launch_agent(machine("unknown"), None, Some(CODEX)), CLAUDE);
+    assert_eq!(launch_agent(machine("both"), Some(CODEX), None), CODEX);
+}
+
+#[test]
+fn a_launch_uses_the_shared_default_until_an_agent_is_picked() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "local", "connected": true, "canLaunch": true,
+        "agents": {
+            "codex": {"canLaunch": true, "status": "available"},
+            "antigravity": {"canLaunch": true, "status": "available"}
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        agent_choices(&machine).collect::<Vec<_>>(),
+        [(CLAUDE, None), (CODEX, None), (ANTIGRAVITY, None)]
+    );
+    let message = |picked, default| {
+        let launch = Launch {
+            agent: Some(launch_agent(&machine, picked, default).into()),
+            ..web()
+        };
+        serde_json::to_value(launch.message("r1", false)).unwrap()
+    };
+    let claude = json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web"});
+    assert_eq!(message(None, None), claude);
+    assert_eq!(message(Some(CLAUDE), Some(CODEX)), claude);
+    let mut codex = claude;
+    codex["agent"] = json!(CODEX);
+    assert_eq!(message(None, Some(CODEX)), codex);
+    assert_eq!(message(Some(CODEX), Some(ANTIGRAVITY)), codex);
+    assert_eq!(message(Some(ANTIGRAVITY), Some(CODEX))["agent"], ANTIGRAVITY);
 }
 
 #[test]
