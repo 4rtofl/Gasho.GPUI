@@ -393,6 +393,7 @@ pub enum Popover {
     History,
     Model,
     Effort,
+    SentPrompts,
     /// The usage details, over the footer.
     Usage,
 }
@@ -551,6 +552,7 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    sent_prompts_scroll: ScrollHandle,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: HashSet<String>,
@@ -618,6 +620,7 @@ impl Detail {
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
+            sent_prompts_scroll: ScrollHandle::new(),
             toggled: HashSet::new(),
             media: HashMap::new(),
             picks: Picks::default(),
@@ -4282,7 +4285,7 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort => {}
+                Popover::Model | Popover::Effort | Popover::SentPrompts => {}
             }
         }
         cx.notify();
