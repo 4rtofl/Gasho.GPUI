@@ -34,6 +34,11 @@ const ICONS: &[(&str, &str)] = &[
     ("chevrons-up-down", r#"<path d="m7 10 5-5 5 5m-10 4 5 5 5-5"/>"#),
     ("chevron-right", r#"<path d="m9 18 6-6-6-6"/>"#),
     ("chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#),
+    ("chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#),
+    (
+        "message-square",
+        r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
+    ),
     (
         "search",
         r#"<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>"#,

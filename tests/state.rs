@@ -1,9 +1,9 @@
 use gasho_gpui::state::{
-    AskedOption, AskedQuestion, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
-    QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TokenDay,
-    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeChanges, agent_of, agent_speaker,
-    display_name,
+    AgentDefaultField, AskedOption, AskedQuestion, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts,
+    HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching,
+    WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -469,8 +469,57 @@ fn writes_update_and_default_commands() {
             },
             json!({"type":"defaultModel.set","requestId":"r"}),
         ),
+        (
+            ClientToHub::AgentDefaultSet {
+                request_id: "r".into(),
+                agent: CODEX.into(),
+                field: AgentDefaultField::Model,
+                value: Some("gpt-test".into()),
+            },
+            json!({"type":"agentDefault.set","requestId":"r","agent":"codex","field":"model","value":"gpt-test"}),
+        ),
+        (
+            ClientToHub::AgentDefaultSet {
+                request_id: "r".into(),
+                agent: CODEX.into(),
+                field: AgentDefaultField::Effort,
+                value: None,
+            },
+            json!({"type":"agentDefault.set","requestId":"r","agent":"codex","field":"effort"}),
+        ),
     ] {
         assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
+fn reads_codex_defaults_from_snapshot_and_server_updates() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"server":{"version":"older"}}"#,
+    ));
+    assert!(machines.server.as_ref().unwrap().agent_defaults.is_none());
+
+    machines.apply(&read(r#"{"type":"server","server":{"agentDefaults":{}}}"#));
+    assert!(
+        machines
+            .server
+            .as_ref()
+            .unwrap()
+            .agent_defaults
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+
+    for message in [
+        r#"{"type":"snapshot","machines":[],"server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
+        r#"{"type":"server","server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
+    ] {
+        machines.apply(&read(message));
+        let saved = &machines.server.as_ref().unwrap().agent_defaults.as_ref().unwrap()[CODEX];
+        assert_eq!(saved.model.as_deref(), Some("gpt-test"));
+        assert_eq!(saved.effort.as_deref(), Some("ultra"));
     }
 }
 
@@ -731,6 +780,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 questions: None,
                 plan: None,
                 answer_as_message: false,
+                unanswerable: None,
             },
             PermissionRequestInfo {
                 id: "p2".into(),
@@ -742,6 +792,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 questions: None,
                 plan: None,
                 answer_as_message: false,
+                unanswerable: None,
             },
         ]
     );
@@ -944,6 +995,38 @@ fn reads_the_questions_of_a_permission_request() {
 }
 
 #[test]
+fn reads_the_reason_and_terminal_fields_of_read_only_questions() {
+    let session: SessionInfo = serde_json::from_value(json!({
+        "sessionId": "s1",
+        "cwd": "/repo",
+        "terminal": "gasho-repo-1234",
+        "bridgeSessionId": "session_01abc",
+        "permissionRequests": [
+            {"id": "expired", "toolName": "AskUserQuestion", "input": "{}", "unanswerable": "expired"},
+            {"id": "undelivered", "toolName": "AskUserQuestion", "input": "", "unanswerable": "undelivered",
+             "summary": "どの方式にしますか？"},
+            {"id": "new", "toolName": "AskUserQuestion", "input": "{}", "unanswerable": "future-reason"},
+            {"id": "older", "toolName": "AskUserQuestion", "input": "{}"},
+            {"id": "empty", "toolName": "AskUserQuestion", "input": "{}", "unanswerable": ""},
+        ]
+    }))
+    .unwrap();
+    assert_eq!(session.terminal.as_deref(), Some("gasho-repo-1234"));
+    assert_eq!(session.bridge_session_id.as_deref(), Some("session_01abc"));
+    assert_eq!(
+        session
+            .permission_requests
+            .iter()
+            .map(PermissionRequestInfo::unanswerable_reason)
+            .collect::<Vec<_>>(),
+        [Some("expired"), Some("undelivered"), Some("future-reason"), None, None]
+    );
+    let undelivered = &session.permission_requests[1];
+    assert_eq!(undelivered.summary.as_deref(), Some("どの方式にしますか？"));
+    assert!(undelivered.questions.is_none());
+}
+
+#[test]
 fn an_older_page_goes_before_without_duplicates() {
     let mut t = Transcript::new("m1", "s1");
     t.apply_page("m1", "s1", &[entry("c", "3"), entry("d", "4")], 2, 4, None, false);
@@ -1064,8 +1147,8 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         machine: "m1".into(),
         cwd: "/chats/a".into(),
         name: None,
-        trust: Some(true),
         agent: None,
+        trust: Some(true),
         model: None,
         effort: None,
         profile,
@@ -1247,8 +1330,8 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         machine: "m1".into(),
         cwd: "/a".into(),
         name: name.map(Into::into),
-        trust,
         agent: None,
+        trust,
         model: None,
         effort: None,
         profile: None,

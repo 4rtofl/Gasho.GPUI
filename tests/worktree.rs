@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::state::{
-    GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo, SessionParent,
-    SessionProfile, SessionStatus, SessionWorktree,
+    BackgroundTask, GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo,
+    SessionParent, SessionProfile, SessionStatus, SessionWorktree,
 };
+use gasho_gpui::worktree::grouping::{Grouping, groups};
 use gasho_gpui::worktree::{
     self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
     siblings, to_restore, worktrees,
@@ -48,6 +49,156 @@ fn launched_from(mut s: SessionInfo, cwd: &str) -> SessionInfo {
 
 fn titles(entries: &[worktree::WorktreeEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.title()).collect()
+}
+
+#[test]
+fn repo_groups_use_the_server_and_repo_folder_and_only_resolve_unambiguous_names() {
+    let named = |id, path, last| SessionInfo {
+        github: Some(GitHubRepo {
+            name: "app".into(),
+            ..Default::default()
+        }),
+        ..session(id, path, Some(last))
+    };
+    let entries = worktrees(&[
+        machine(
+            "a",
+            vec![
+                named("a1", "/name-only", 8.),
+                in_worktree(named("a2", "/main", 6.), "/main", "/r/app", None),
+                in_worktree(named("a3", "/fork", 5.), "/fork", "/other/app", None),
+                in_worktree(named("a4", "/feature", 4.), "/feature", "/r/app", None),
+                session("a5", "/outside-a", Some(3.)),
+            ],
+        ),
+        machine(
+            "b",
+            vec![
+                named("b1", "/name-only", 7.),
+                in_worktree(named("b2", "/main", 2.), "/main", "/r/app", None),
+                session("b3", "/outside-b", Some(1.)),
+            ],
+        ),
+    ]);
+    let groups = groups(Grouping::Repo, &entries, true, &[], &HashSet::new(), None);
+    let actual = groups
+        .iter()
+        .map(|g| {
+            (
+                g.id.as_str(),
+                g.rows
+                    .iter()
+                    .map(|r| entries[r.index].path.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            ("a\u{1f}\u{1f}name\u{1f}app", vec!["/name-only"]),
+            ("b\u{1f}/r/app", vec!["/name-only", "/main"]),
+            ("a\u{1f}/r/app", vec!["/main", "/feature"]),
+            ("a\u{1f}/other/app", vec!["/fork"]),
+            ("a\u{1f}\u{1f}outside", vec!["/outside-a"]),
+            ("b\u{1f}\u{1f}outside", vec!["/outside-b"]),
+        ]
+    );
+    assert_eq!(groups[0].description, "フォルダー不明 · a-name");
+    assert_eq!(groups[2].description, "/r/app · a-name");
+    assert_eq!(groups[4].title, "リポジトリの外");
+}
+
+#[test]
+fn status_groups_match_the_web_order_and_session_boundaries() {
+    let busy = SessionInfo {
+        background: vec![BackgroundTask::default()],
+        ..session("background", "/busy", Some(3.))
+    };
+    let waiting = SessionInfo {
+        status: SessionStatus::Waiting,
+        ..session("waiting", "/waiting", Some(2.))
+    };
+    let unknown = SessionInfo {
+        status: SessionStatus::Unknown,
+        ..session("unknown", "/idle-unknown", Some(4.))
+    };
+    let mut offline = machine(
+        "b",
+        vec![SessionInfo {
+            cwd: "/offline".into(),
+            ..waiting.clone()
+        }],
+    );
+    offline.connected = false;
+    let mut entries = worktrees(&[
+        machine("a", vec![busy, waiting, unknown, session("idle", "/idle", Some(1.))]),
+        offline,
+    ]);
+    let mut without_session = entries.iter().find(|entry| !entry.connected).unwrap().clone();
+    without_session.key = key("b", "/none");
+    without_session.path = "/none".into();
+    without_session.sessions.clear();
+    entries.push(without_session);
+    let groups = groups(Grouping::Status, &entries, true, &[], &HashSet::new(), None);
+    let actual = groups
+        .iter()
+        .map(|g| {
+            (
+                g.title.as_str(),
+                g.rows
+                    .iter()
+                    .map(|r| entries[r.index].path.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            ("確認待ち", vec!["/waiting"]),
+            ("作業中", vec!["/busy"]),
+            ("待機中", vec!["/idle-unknown", "/idle"]),
+            ("オフライン", vec!["/offline"]),
+            ("セッションなし", vec!["/none"]),
+        ]
+    );
+}
+
+#[test]
+fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
+    let parent = in_worktree(session("parent", "/app", Some(1.)), "/app", "/app", None);
+    let child = SessionInfo {
+        status: SessionStatus::Busy,
+        ..launched_from(
+            in_worktree(session("child", "/tool", Some(2.)), "/tool", "/tool", None),
+            "/app",
+        )
+    };
+    let entries = worktrees(&[machine("a", vec![parent, child])]);
+    let groups_for =
+        |mode, folded: &[String], parents: &HashSet<String>, open| groups(mode, &entries, false, folded, parents, open);
+    let status = groups_for(Grouping::Status, &[], &HashSet::new(), None);
+    assert!(status[1].rows.is_empty());
+    assert_eq!(status[2].rows.iter().map(|r| r.index).collect::<Vec<_>>(), [1, 0]);
+    assert_eq!(status[2].rows[1].under, Some(1));
+
+    let folded_parents = HashSet::from([key("a", "/app")]);
+    let status = groups_for(Grouping::Status, &[], &folded_parents, None);
+    assert_eq!(status[2].rows.len(), 1);
+    assert!(status[2].rows[0].folded);
+
+    let folded = ["idle".to_owned()];
+    let status = groups_for(Grouping::Status, &folded, &folded_parents, Some(&entries[0].key));
+    assert!(status[2].folded);
+    assert_eq!(status[2].rows.len(), 1);
+    assert_eq!((status[2].rows[0].index, status[2].rows[0].under), (0, None));
+
+    let narrowed = narrow(entries.clone(), &HashSet::from(["tool".to_owned()]));
+    let repo = groups(Grouping::Repo, &narrowed, false, &[], &folded_parents, None);
+    assert_eq!(repo.len(), 1);
+    assert_eq!(repo[0].title, "tool");
+    assert_eq!(repo[0].rows[0].under, None);
 }
 
 #[test]
@@ -216,6 +367,7 @@ fn the_status_is_that_of_the_most_pressing_session_and_waits_are_counted() {
         questions: None,
         plan: None,
         answer_as_message: false,
+        unanswerable: None,
     }];
     let mut busy = session("s2", "/w", Some(2.));
     busy.status = SessionStatus::Busy;

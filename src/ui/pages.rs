@@ -1,9 +1,10 @@
 //! The worktree landing page and the connection banner.
 
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 use super::icons::icon;
+use super::session_tabs::icon_button;
 use super::theme::*;
 use super::{Link, Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
@@ -130,6 +131,28 @@ pub(super) fn render_banner(live: &Live, message: Option<SharedString>) -> Optio
             })
             .text_color(rgb(FOREGROUND)),
     )
+}
+
+pub(super) fn render_notice(notice: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_6()
+        .py_2()
+        .border_b_1()
+        .border_color(rgba(0xf59e0b4d))
+        .bg(rgba(0xf59e0b1a))
+        .text_xs()
+        .text_color(rgb(AMBER))
+        .child(div().flex_1().min_w_0().child(notice))
+        .child(
+            icon_button("notice-close", "x", 24., 14.).on_click(cx.listener(|this, _, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })),
+        )
 }
 
 #[cfg(test)]
