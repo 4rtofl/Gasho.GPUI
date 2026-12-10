@@ -493,6 +493,89 @@ fn writes_update_and_default_commands() {
 }
 
 #[test]
+fn reads_the_worktree_headings_and_writes_their_commands_as_gasho_hub_has_them() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true}],"server":{"version":"older"}}"#,
+    ));
+    // An older gasho-hub keeps no headings, nor where a worktree was put.
+    assert_eq!(machines.server.as_ref().unwrap().headings, None);
+    assert!(machines.list[0].worktree_headings.is_empty());
+
+    machines.apply(&read(
+        r#"{"type":"server","server":{"headings":[{"id":"in-progress","title":"進行中"},{"id":"h2","title":"レビュー待ち"}]}}"#,
+    ));
+    machines.apply(&read(
+        r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"worktreeHeadings":{"/r/app":"h2"}}}"#,
+    ));
+    let headings = machines.server.as_ref().unwrap().headings.as_deref().unwrap();
+    assert_eq!(
+        headings
+            .iter()
+            .map(|h| (h.id.as_str(), h.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("in-progress", "進行中"), ("h2", "レビュー待ち")]
+    );
+    assert_eq!(machines.list[0].worktree_headings["/r/app"], "h2");
+    machines.apply(&read(r#"{"type":"server","server":{"headings":[]}}"#));
+    assert_eq!(machines.server.as_ref().unwrap().headings.as_deref(), Some(&[][..]));
+
+    for (command, expected) in [
+        (
+            ClientToHub::HeadingAdd {
+                request_id: "r1".into(),
+                title: "進行中".into(),
+            },
+            json!({"type":"heading.add","requestId":"r1","title":"進行中"}),
+        ),
+        (
+            ClientToHub::HeadingRename {
+                request_id: "r2".into(),
+                id: "h1".into(),
+                title: "待ち".into(),
+            },
+            json!({"type":"heading.rename","requestId":"r2","id":"h1","title":"待ち"}),
+        ),
+        (
+            ClientToHub::HeadingMove {
+                request_id: "r3".into(),
+                id: "h1".into(),
+                delta: -1,
+            },
+            json!({"type":"heading.move","requestId":"r3","id":"h1","delta":-1}),
+        ),
+        (
+            ClientToHub::HeadingRemove {
+                request_id: "r4".into(),
+                id: "h1".into(),
+            },
+            json!({"type":"heading.remove","requestId":"r4","id":"h1"}),
+        ),
+        (
+            ClientToHub::WorktreePlace {
+                request_id: "r5".into(),
+                machine: "m1".into(),
+                path: "/r/app".into(),
+                heading: Some("h2".into()),
+            },
+            json!({"type":"worktree.place","requestId":"r5","machine":"m1","path":"/r/app","heading":"h2"}),
+        ),
+        // Without a heading, it is put under none (「その他」).
+        (
+            ClientToHub::WorktreePlace {
+                request_id: "r6".into(),
+                machine: "m1".into(),
+                path: "/r/app".into(),
+                heading: None,
+            },
+            json!({"type":"worktree.place","requestId":"r6","machine":"m1","path":"/r/app"}),
+        ),
+    ] {
+        assert_eq!(sent(&command), expected);
+    }
+}
+
+#[test]
 fn reads_codex_defaults_from_snapshot_and_server_updates() {
     let mut machines = Machines::default();
     machines.apply(&read(
