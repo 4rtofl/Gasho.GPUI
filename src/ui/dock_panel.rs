@@ -9,7 +9,7 @@ use gpui::{
 
 use super::icons::icon;
 use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, border};
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, terminal};
 
 pub(super) const DEFAULT_WIDTH: f32 = 420.;
 const MIN_WIDTH: f32 = 380.;
@@ -63,6 +63,9 @@ impl Root {
             return;
         }
         if self.panel != panel {
+            if self.panel == SidePanel::Terminal {
+                self.detach_terminal();
+            }
             self.panel = panel;
             self.graph = graph_panel::GraphPanel::default();
             self.panel_file_changed(cx);
@@ -72,6 +75,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
+            self.detach_terminal();
             self.panel = SidePanel::None;
             self.panel_drag = None;
             self.graph = graph_panel::GraphPanel::default();
@@ -88,6 +92,11 @@ impl Root {
         let session_id = session_id.to_owned();
         let (message, loading, error) = match &self.panel {
             SidePanel::None => return,
+            SidePanel::Terminal => {
+                self.sync_terminal(cx);
+                cx.notify();
+                return;
+            }
             SidePanel::Graph { repo } => (
                 ClientToHub::GitGraphGet {
                     machine,
@@ -136,6 +145,7 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
+        self.terminal_disconnected();
         self.cancel_panel_loads("Gasho サーバーにつながっていません");
         self.panel_file_connection_lost(cx);
     }
@@ -255,6 +265,7 @@ impl Root {
         let detail = live.detail.as_ref()?;
         let body = match &self.panel {
             SidePanel::None => return None,
+            SidePanel::Terminal => terminal::render(self, alone, cx),
             SidePanel::Graph { repo } => {
                 if let Some((machine, session)) = live.machines.session(machine, session_id) {
                     graph_panel::render(

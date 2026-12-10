@@ -47,6 +47,23 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         turns: bool,
     },
+    #[serde(rename = "terminal.open", rename_all = "camelCase")]
+    TerminalOpen {
+        request_id: String,
+        plugin: String,
+        machine: String,
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.input")]
+    TerminalInput { terminal: String, data: String },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize { terminal: String, cols: u16, rows: u16 },
+    #[serde(rename = "terminal.close")]
+    TerminalClose { terminal: String },
+    #[serde(rename = "terminal.end")]
+    TerminalEnd { terminal: String },
     #[serde(rename = "git.graph.get", rename_all = "camelCase")]
     GitGraphGet {
         machine: String,
@@ -545,6 +562,26 @@ pub enum PermissionDecision {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum HubToClient {
+    #[serde(rename = "terminal.opened", rename_all = "camelCase")]
+    TerminalOpened {
+        request_id: String,
+        machine: String,
+        terminal: Option<String>,
+        error: Option<String>,
+    },
+    #[serde(rename = "terminal.output")]
+    TerminalOutput {
+        terminal: String,
+        data: String,
+        #[serde(default)]
+        reset: bool,
+    },
+    #[serde(rename = "terminal.exit")]
+    TerminalExit {
+        terminal: String,
+        code: Option<i32>,
+        error: Option<String>,
+    },
     #[serde(rename = "git.graph", rename_all = "camelCase")]
     GitGraph {
         machine: String,
@@ -790,6 +827,8 @@ pub struct MachineInfo {
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_end: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_terminal: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2312,6 +2351,9 @@ impl Machines {
                 }
             }
             HubToClient::Pong
+            | HubToClient::TerminalOpened { .. }
+            | HubToClient::TerminalOutput { .. }
+            | HubToClient::TerminalExit { .. }
             | HubToClient::GitGraph { .. }
             | HubToClient::Dir { .. }
             | HubToClient::File { .. }
