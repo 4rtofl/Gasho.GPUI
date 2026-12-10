@@ -4,7 +4,7 @@
 //! plugin's web part and daemon part are not run by this app (4rtofl/Gasho.GPUI#53).
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -484,4 +484,162 @@ pub fn parse_number(text: &str) -> Result<Value, &'static str> {
             .ok_or("数を入れてください。")?
     };
     Ok(value)
+}
+
+/// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that
+/// version asks for (those the installed one does not ask for apart).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateTarget {
+    pub id: String,
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    pub permissions: Vec<String>,
+    pub new_permissions: Vec<String>,
+}
+
+/// What 「すべて更新」 updates now, by name: the installed plugins with a newer catalog version this Gasho can run (as
+/// the sidebar's badge counts them).
+pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> Vec<UpdateTarget> {
+    let updates = updates_of(infos, catalog);
+    installed(infos)
+        .into_iter()
+        .filter_map(|info| {
+            let newer = updates.get(&info.id).filter(|p| api_supported(&p.api))?;
+            Some(UpdateTarget {
+                id: info.id.clone(),
+                name: info.name().to_owned(),
+                from: info.manifest.version.clone(),
+                to: newer.version.clone(),
+                permissions: newer.permissions.clone(),
+                new_permissions: newer
+                    .permissions
+                    .iter()
+                    .filter(|p| !info.manifest.permissions.contains(p))
+                    .cloned()
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// What the dialog that asks first says: a line for each of `targets` with its versions and permissions, and what the
+/// updates do.
+pub fn describe_updates(targets: &[UpdateTarget]) -> String {
+    let mut lines = Vec::new();
+    for target in targets {
+        lines.push(if target.from.is_empty() {
+            format!("・{}：{}", target.name, target.to)
+        } else {
+            format!("・{}：{} → {}", target.name, target.from, target.to)
+        });
+        if let Some(text) = permissions_text(&target.permissions) {
+            lines.push(format!("　{text}"));
+        }
+        if !target.new_permissions.is_empty() {
+            let names: Vec<&str> = target.new_permissions.iter().map(|p| permission_name(p)).collect();
+            lines.push(format!("　新しく要る権限：{}", names.join("、")));
+        }
+    }
+    lines.push(String::new());
+    lines.push(
+        "1つずつ順に、GashoPlugins の新しいバージョンを取ってきて入れ替えます。入れ替えると、開いている画面と gasho-daemon で、すぐに新しいバージョンが動きます。"
+            .into(),
+    );
+    lines.push("うまくいかなかったプラグインはそのままにして、残りを続けます。".into());
+    lines.push("この画面を離れると、そのとき更新しているプラグインのあとは更新しません。".into());
+    lines.join("\n")
+}
+
+/// A run of 「すべて更新」 of the plugins screen: what is left, the one being updated (and the request it waits for),
+/// and how each went. Each update is over when gasho-hub answers its `plugin.update`; a failure does not stop the rest.
+/// The 端末 screen's run (`bulk_update`) has the same shape, but waits for the working servers to say how theirs went.
+pub struct UpdateAll {
+    queue: VecDeque<UpdateTarget>,
+    total: usize,
+    running: Option<(UpdateTarget, Option<String>)>,
+    /// Why a plugin's update did not go, by plugin id.
+    pub failures: HashMap<String, String>,
+    /// The version each plugin updated to, by plugin id.
+    pub done: HashMap<String, String>,
+}
+
+impl UpdateAll {
+    pub fn new(targets: Vec<UpdateTarget>) -> Self {
+        Self {
+            total: targets.len(),
+            queue: targets.into(),
+            running: None,
+            failures: HashMap::new(),
+            done: HashMap::new(),
+        }
+    }
+
+    /// The one being updated: its place in the run (from 1), how many the run updates, and it.
+    pub fn progress(&self) -> Option<(usize, usize, &UpdateTarget)> {
+        let (target, _) = self.running.as_ref()?;
+        Some((self.total - self.queue.len(), self.total, target))
+    }
+
+    /// Whether nothing is left to do.
+    pub fn is_finished(&self) -> bool {
+        self.queue.is_empty() && self.running.is_none()
+    }
+
+    /// Leaves the rest: the screen was left. The one being updated goes on.
+    pub fn cancel(&mut self) {
+        self.queue.clear();
+    }
+
+    /// Forgets how a plugin went: it is updated by itself.
+    pub fn forget(&mut self, id: &str) {
+        self.failures.remove(id);
+        self.done.remove(id);
+    }
+
+    /// Takes the next target off the queue once none is being updated, to send its command; skips those that cannot
+    /// be updated any more (`still` says no: updated or removed meanwhile).
+    pub fn begin_next(&mut self, still: impl Fn(&UpdateTarget) -> bool) -> Option<UpdateTarget> {
+        if self.running.is_some() {
+            return None;
+        }
+        let target = std::iter::from_fn(|| self.queue.pop_front()).find(|t| still(t))?;
+        self.running = Some((target.clone(), None));
+        Some(target)
+    }
+
+    /// The command was sent as `request_id`.
+    pub fn sent(&mut self, request_id: String) {
+        if let Some((_, request)) = &mut self.running {
+            *request = Some(request_id);
+        }
+    }
+
+    /// The command could not be sent, for `why`.
+    pub fn send_failed(&mut self, why: &str) {
+        if let Some((target, _)) = self.running.take() {
+            self.fail(target, why);
+        }
+    }
+
+    /// The answer to the command: `ok`, or why not (if it says). `false` when it is not the one being waited for.
+    pub fn answered(&mut self, request_id: &str, ok: bool, why: Option<&str>) -> bool {
+        let Some((target, _)) = self
+            .running
+            .take_if(|(_, request)| request.as_deref() == Some(request_id))
+        else {
+            return false;
+        };
+        if ok {
+            self.done.insert(target.id, target.to);
+        } else {
+            self.fail(target, why.unwrap_or_default());
+        }
+        true
+    }
+
+    fn fail(&mut self, target: UpdateTarget, why: &str) {
+        let text = format!("{} に更新できませんでした。{why}", target.to);
+        self.failures.insert(target.id, text);
+    }
 }
