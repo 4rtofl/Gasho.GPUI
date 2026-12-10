@@ -1919,7 +1919,7 @@ impl Root {
         let focus = &mut self.dialog_focus;
         focus.lists.retain(|machine, _| lists.contains(machine));
         for machine in lists {
-            focus.lists.entry(machine.clone()).or_insert_with(ScrollHandle::new);
+            focus.lists.entry(machine.clone()).or_default();
         }
         focus.controls.retain(|control, _| controls.contains(control));
         for control in controls {
@@ -2002,7 +2002,7 @@ impl Root {
     }
 
     pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.live_mut().is_some_and(|live| !live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy()) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -2111,7 +2111,7 @@ impl Root {
     }
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.live_mut().is_some_and(|live| !live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy()) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
