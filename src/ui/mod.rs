@@ -277,7 +277,7 @@ struct Live {
     /// The session open on the right; none, and the right asks to pick one.
     detail: Option<Detail>,
     worktree_history: History,
-    /// Starting or resuming a session on a machine, shown on the right in place of the session.
+    /// The active launch form shares the same input entities in both placements.
     launcher: Option<Launcher>,
     /// The `requestId` and `(machine, session_id)` of the `session.remove` not answered yet, kept after its session
     /// is closed, for a failure that comes after the list no longer has the session (and to drop its draft on success).
@@ -301,8 +301,15 @@ enum Tool {
     Clone,
 }
 
-/// The dialog that starts a session on a machine, or opens one of its past conversations again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaunchPlacement {
+    Home,
+    Modal,
+}
+
+/// The form that starts a session on a machine, or opens one of its past conversations again.
 struct Launcher {
+    placement: LaunchPlacement,
     machine: String,
     agent: Option<&'static str>,
     /// The account picked for the agent; its default until one is.
@@ -330,8 +337,9 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn new(machine: &str) -> Self {
+    fn new(machine: &str, placement: LaunchPlacement) -> Self {
         Self {
+            placement,
             machine: machine.into(),
             agent: None,
             account: None,
@@ -361,7 +369,7 @@ impl Launcher {
         )
     }
 
-    /// Whether a launch, a resume or a tool waits for its answer: the dialog stays open to show it.
+    /// Whether a launch, a resume or a tool waits for its answer: the form stays open to show it.
     fn busy(&self) -> bool {
         self.flow.is_sending() || self.resuming.is_some() || self.working.is_some()
     }
@@ -884,6 +892,12 @@ impl Live {
         self.dialog.as_ref().is_some_and(dialogs::Dialog::busy) || self.launcher.as_ref().is_some_and(Launcher::busy)
     }
 
+    fn launcher_at(&self, placement: LaunchPlacement) -> Option<&Launcher> {
+        self.launcher
+            .as_ref()
+            .filter(|launcher| launcher.placement == placement)
+    }
+
     /// The open session as `machines` has it now: `None` once it is gone (or with no session open).
     fn open_session(&self) -> Option<(&MachineInfo, &SessionInfo)> {
         let detail = self.detail.as_ref()?;
@@ -1298,6 +1312,7 @@ pub struct Root {
     panel_width: f32,
     panel_drag: Option<(f32, f32)>,
     notifications: home::Notifications,
+    home_scroll: ScrollHandle,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
@@ -1395,6 +1410,7 @@ impl Root {
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
+            home_scroll: ScrollHandle::new(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -1822,7 +1838,7 @@ impl Root {
                     match (&result.session_id, result.ok) {
                         (Some(session_id), true) => self.open_session(&machine, session_id, cx),
                         _ if result.needs_trust => {
-                            self.open_launcher(&machine, &cwd, cx);
+                            self.open_launcher(&machine, &cwd, LaunchPlacement::Modal, cx);
                             if let Some(launcher) = self.launcher_mut() {
                                 launcher.error =
                                     Some("このフォルダーを信頼するかを確かめてから、もう一度起動してください".into());
@@ -2153,6 +2169,9 @@ impl Root {
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        if self.home_launch_busy() {
+            return;
+        }
         let ordinary = matches!(route, Route::Session { .. });
         let same = self
             .detail_ref()
@@ -3386,7 +3405,7 @@ impl Render for Root {
             )
             .into_any_element(),
             (Route::Home | Route::Session { .. }, _) => {
-                home::render_home(live, &self.notifications, main_width, cx).into_any_element()
+                home::render_home(live, self, main_width, cx).into_any_element()
             }
         };
         let dock = self.docked_panel(main_width, cx);
@@ -3446,7 +3465,7 @@ impl Render for Root {
                 }
                 (None, None) => None,
             });
-        let modal = match (&live.dialog, &live.launcher) {
+        let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
             (None, None) => None,
@@ -3754,6 +3773,9 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.home_launch_busy() {
+            return;
+        }
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.open_session(&machine, &session_id, cx);
@@ -4056,29 +4078,31 @@ impl Root {
         window_width - sidebar_width
     }
 
-    /// Starts a session: in `at` (a machine and a folder), or on the first machine that can start one.
-    fn new_session(&mut self, at: Option<(&str, &str)>, cx: &mut Context<Self>) {
+    /// Opens the launch form with the first machine that can start a session selected.
+    fn new_session(&mut self, placement: LaunchPlacement, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (machine, folder) = match at {
-            Some((machine, folder)) => (machine.to_owned(), folder.to_owned()),
-            None => {
-                let machines = &live.machines.list;
-                let Some(machine) = machines
-                    .iter()
-                    .find(|m| m.connected && m.can_launch)
-                    .or_else(|| machines.first())
-                else {
-                    self.message = Some("セッションを起動できる working server がありません".into());
-                    cx.notify();
-                    return;
-                };
-                (machine.id.clone(), String::new())
+        if placement == LaunchPlacement::Home {
+            self.home_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            if live.launcher_at(placement).is_some() {
+                cx.notify();
+                return;
             }
-        };
+        }
+        let machines = &live.machines.list;
+        let machine = machines
+            .iter()
+            .find(|m| m.connected && m.can_launch)
+            .or_else(|| machines.first());
+        if machine.is_none() && placement == LaunchPlacement::Modal {
+            self.message = Some("セッションを起動できる working server がありません".into());
+            cx.notify();
+            return;
+        }
+        let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.filter_open = false;
-        self.open_launcher(&machine, &folder, cx);
+        self.open_launcher(&machine, "", placement, cx);
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
@@ -4294,7 +4318,7 @@ impl Root {
             Command::Next => self.move_worktree(1, cx),
             Command::Previous => self.move_worktree(-1, cx),
             Command::RemoveSession => self.ask_remove_open(cx),
-            Command::Launch => self.new_session(None, cx),
+            Command::Launch => self.new_session(LaunchPlacement::Modal, cx),
             Command::Repos => self.open_repos(window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
             #[cfg(feature = "just-chat")]
@@ -4455,8 +4479,13 @@ impl Root {
     }
 }
 
-/// Starting and resuming sessions, on the right in place of the open session.
+/// Starting and resuming sessions.
 impl Root {
+    fn home_launch_busy(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live)
+            if live.launcher_at(LaunchPlacement::Home).is_some_and(Launcher::busy))
+    }
+
     fn launcher_mut(&mut self) -> Option<&mut Launcher> {
         match &mut self.screen {
             Screen::Connected(live) => live.launcher.as_mut(),
@@ -4465,7 +4494,7 @@ impl Root {
     }
 
     /// Opens the launcher for `machine`, with `folder` in its field.
-    fn open_launcher(&mut self, machine: &str, folder: &str, cx: &mut Context<Self>) {
+    fn open_launcher(&mut self, machine: &str, folder: &str, placement: LaunchPlacement, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -4483,7 +4512,7 @@ impl Root {
                 .unwrap_or_default(),
             folder => folder.to_owned(),
         };
-        live.launcher = Some(Launcher::new(machine));
+        live.launcher = Some(Launcher::new(machine, placement));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
             detail.viewer = None;
@@ -4503,7 +4532,8 @@ impl Root {
             return;
         };
         let agent = launcher.agent;
-        self.open_launcher(machine, "", cx);
+        let placement = launcher.placement;
+        self.open_launcher(machine, "", placement, cx);
         if let Some(launcher) = self.launcher_mut() {
             launcher.agent = agent;
         }
@@ -5844,6 +5874,7 @@ mod tests {
             panel_width: dock_panel::DEFAULT_WIDTH,
             panel_drag: None,
             notifications: home::Notifications::default(),
+            home_scroll: ScrollHandle::new(),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -6814,6 +6845,91 @@ mod tests {
             panic!("expected connected screen");
         };
         live.route.clone()
+    }
+
+    #[test]
+    fn closing_the_home_launcher_and_the_sidebar_dialog_uses_their_own_placement() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.new_session(LaunchPlacement::Home, cx);
+                assert_eq!(route_of(root), Route::Home);
+                assert!(!root.modal_open());
+
+                root.close_modal(cx);
+                root.launcher_machine("m2", cx);
+                let launcher = root.launcher_mut().unwrap();
+                assert!(launcher.placement == LaunchPlacement::Home);
+                assert_eq!(launcher.machine, "m2");
+                assert!(!root.modal_open());
+
+                root.close_launcher(cx);
+                assert!(root.launcher_mut().is_none());
+                assert_eq!(route_of(root), Route::Home);
+
+                root.ws_event(snapshot_of_m1(true), cx);
+                root.new_session(LaunchPlacement::Home, cx);
+                root.set_value(LAUNCH_NAME, "ホームから", cx);
+                root.new_session(LaunchPlacement::Modal, cx);
+                assert!(root.modal_open());
+                assert!(root.launcher_mut().unwrap().placement == LaunchPlacement::Modal);
+                assert!(root.value(LAUNCH_NAME, cx).is_empty());
+                root.close_modal(cx);
+                assert!(root.launcher_mut().is_none());
+                assert_eq!(route_of(root), Route::Home);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_successful_launch_opens_the_conversation_from_either_placement() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(snapshot_of_m1(true), cx);
+                for placement in [LaunchPlacement::Home, LaunchPlacement::Modal] {
+                    root.go(Route::Home, cx);
+                    root.new_session(placement, cx);
+                    root.launcher_mut().unwrap().flow.sent(
+                        Launch {
+                            machine: "m1".into(),
+                            cwd: "/repo".into(),
+                            name: None,
+                            agent: None,
+                            account: None,
+                        },
+                        "launch".into(),
+                        false,
+                    );
+
+                    root.close_launcher(cx);
+                    assert!(root.launcher_mut().unwrap().busy());
+                    if placement == LaunchPlacement::Home {
+                        root.go(Route::Devices, cx);
+                        root.open_session("m1", "s2", cx);
+                        assert_eq!(route_of(root), Route::Home);
+                    }
+                    root.ws_event(
+                        ws::Event::Message(HubToClient::CommandResult {
+                            request_id: "launch".into(),
+                            machine: "m1".into(),
+                            result: CommandResult {
+                                ok: true,
+                                session_id: Some("s1".into()),
+                                ..CommandResult::default()
+                            },
+                        }),
+                        cx,
+                    );
+                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
+                    assert!(root.launcher_mut().is_none());
+                    assert!(!root.modal_open());
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]
