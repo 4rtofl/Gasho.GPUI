@@ -4,6 +4,7 @@
 mod accounts;
 mod attached_image;
 mod auth;
+mod beta;
 #[cfg(feature = "just-chat")]
 mod builtin_plugins;
 mod composer;
@@ -51,9 +52,9 @@ use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines,
-    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo, SessionStatus,
-    SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
+    BETA_FEATURES, CLAUDE, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
+    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SentFileKind, SessionInfo,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, Watching, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -114,6 +115,7 @@ pub enum Route {
     },
     Devices,
     Plugins,
+    Beta,
     #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
@@ -268,6 +270,7 @@ struct Live {
     connected: Connected,
     link: Link,
     machines: Machines,
+    beta_changes: HashMap<String, beta::Change>,
     route: Route,
     #[cfg(feature = "just-chat")]
     chat: just_chat::ChatPage,
@@ -1605,6 +1608,7 @@ impl Root {
             connected,
             link: Link::Stopped,
             machines: Machines::default(),
+            beta_changes: HashMap::new(),
             route: Route::Home,
             #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
@@ -1668,11 +1672,13 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
+                live.machines.beta = None;
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
                     features: FEATURES.to_vec(),
+                    beta: BETA_FEATURES.to_vec(),
                 })
                 .ok();
                 // As gasho-web: connecting again with the plugins screen open reads a catalog older than 10 minutes.
@@ -1685,6 +1691,7 @@ impl Root {
             }
             ws::Event::Reconnecting { error } => {
                 live.link = Link::Reconnecting(error);
+                live.beta_disconnected();
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
                 self.clear_inflight_inputs();
@@ -1733,6 +1740,9 @@ impl Root {
                     }
                 }
                 live.machines.apply(&message);
+                if let HubToClient::ServerResult { request_id, result } = &message {
+                    live.beta_result(request_id, result);
+                }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
                 }
@@ -3374,6 +3384,7 @@ impl Render for Root {
             }
             (Route::Devices, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Plugins, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
+            (Route::Beta, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _) => just_chat::render(self, live, main_width, cx),
             (Route::Settings, _) => settings::render(
@@ -3491,7 +3502,7 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Settings => Some(None),
+        Route::Home | Route::Devices | Route::Plugins | Route::Beta | Route::Settings => Some(None),
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
     }
@@ -3754,6 +3765,11 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if route == Route::Beta
+            && !matches!(&self.screen, Screen::Connected(live) if live.machines.beta_features().is_some())
+        {
+            return;
+        }
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.open_session(&machine, &session_id, cx);
@@ -5771,6 +5787,7 @@ mod tests {
             connected,
             link: Link::Online,
             machines: Machines::default(),
+            beta_changes: HashMap::new(),
             route: Route::Session {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
