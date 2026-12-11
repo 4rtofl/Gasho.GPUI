@@ -2254,6 +2254,27 @@ mod history_tests {
         detail.transcript.start = 0;
         assert_eq!(older_error_message(&detail), None);
     }
+
+    #[test]
+    fn losing_the_connection_while_loading_older_history_shows_only_the_top_error() {
+        let mut detail = Detail::new("m1", "s1", false);
+        detail.transcript.loaded = true;
+        detail.transcript.start = 50;
+        detail.loading = Some(Loading::Older);
+
+        detail.connection_lost(false);
+
+        assert!(detail.loading.is_none());
+        assert_eq!(
+            detail.older_error.as_ref().map(SharedString::as_str),
+            Some("gasho-hub との接続が切れました")
+        );
+        assert_eq!(
+            older_error_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
+        );
+        assert!(detail.error.is_none());
+    }
 }
 
 #[cfg(test)]
