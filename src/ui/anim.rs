@@ -23,7 +23,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringRun, Tween};
+use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringMove, SpringRun, Tween};
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
@@ -309,8 +309,10 @@ pub(super) enum Timing {
     /// A framer-motion tween: set anew while it moves, it takes its whole time from where it is.
     Tween(Tween),
     /// A framer-motion spring set by its physics, run for as long as framer-motion runs it over the distance moved.
+    /// Set anew while it moves, it goes on as fast as it went.
     Spring(Spring),
-    /// A framer-motion spring set by its time and bounce.
+    /// A framer-motion spring set by its time and bounce. Set anew while it moves, it sets off from rest, as
+    /// framer-motion sets off one that is to end at its time.
     DurationSpring(DurationSpring),
 }
 
@@ -459,7 +461,10 @@ struct Run {
 enum Ride {
     Css(Tween),
     Tween(Tween),
+    /// A spring set off from rest, over the way.
     Sprung(SpringRun),
+    /// A spring set off at a speed, in the value's own units.
+    Moved(SpringMove),
 }
 
 impl Ride {
@@ -467,24 +472,19 @@ impl Ride {
         match self {
             Self::Css(tween) | Self::Tween(tween) => tween.duration,
             Self::Sprung(run) => run.duration(),
-        }
-    }
-
-    /// The part of the way come `progress` of the way through the time: past 1 where a spring bounces.
-    fn along(self, progress: f32) -> f32 {
-        match self {
-            Self::Css(tween) | Self::Tween(tween) => tween.ease.at(progress),
-            Self::Sprung(run) => run.at(progress),
+            Self::Moved(spring) => spring.duration(),
         }
     }
 }
 
 impl Run {
-    fn new(from: f32, to: f32, timing: Timing, start: Instant) -> Self {
+    /// A run from `from` to `to` by `timing`, set off at `velocity` a second where a spring of physics goes on as fast
+    /// as the value went.
+    fn new(from: f32, to: f32, timing: Timing, velocity: f32, start: Instant) -> Self {
         let ride = match timing {
             Timing::Css(tween) => Ride::Css(tween),
             Timing::Tween(tween) => Ride::Tween(tween),
-            Timing::Spring(spring) => Ride::Sprung(spring.run(to - from)),
+            Timing::Spring(spring) => Ride::Moved(spring.set_off(from, to, velocity)),
             Timing::DurationSpring(spring) => Ride::Sprung(spring.run()),
         };
         Self {
@@ -501,7 +501,21 @@ impl Run {
         if duration.is_zero() {
             return 1.;
         }
-        now.saturating_duration_since(self.start).as_secs_f32() / duration.as_secs_f32()
+        self.secs(now) / duration.as_secs_f32()
+    }
+
+    fn secs(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.start).as_secs_f32()
+    }
+
+    /// Where the value is at `now`, while the run goes on.
+    fn value(&self, to: f32, now: Instant) -> f32 {
+        let along = |part: f32| self.from + (to - self.from) * part;
+        match self.ride {
+            Ride::Css(tween) | Ride::Tween(tween) => along(tween.ease.at(self.progress(now))),
+            Ride::Sprung(run) => along(run.at(self.progress(now))),
+            Ride::Moved(spring) => spring.value(self.secs(now)),
+        }
     }
 }
 
@@ -519,6 +533,7 @@ impl Course {
         }
         let timing = timing.into();
         let from = self.value(now);
+        let velocity = self.velocity(now);
         let running = self.run.filter(|run| run.progress(now) < 1.);
         self.run = match (running, timing) {
             _ if from == to => None,
@@ -544,15 +559,29 @@ impl Course {
                     }),
                 })
             }
-            _ => Some(Run::new(from, to, timing, now)),
+            _ => Some(Run::new(from, to, timing, velocity, now)),
         };
         self.to = to;
     }
 
     fn value(&self, now: Instant) -> f32 {
         match self.run {
-            Some(run) if run.progress(now) < 1. => run.from + (self.to - run.from) * run.ride.along(run.progress(now)),
+            Some(run) if run.progress(now) < 1. => run.value(self.to, now),
             _ => self.to,
+        }
+    }
+
+    /// How fast the value goes at `now`, a second, where a spring of physics moves it: only such a spring is set off as
+    /// fast as the value goes.
+    fn velocity(&self, now: Instant) -> f32 {
+        match self.run {
+            Some(
+                run @ Run {
+                    ride: Ride::Moved(spring),
+                    ..
+                },
+            ) => spring.velocity(run.secs(now)),
+            _ => 0.,
         }
     }
 
@@ -700,6 +729,34 @@ mod tests {
         assert!((1..100).any(|i| corners.value(start + duration * i / 100) < 14.));
         assert!(corners.moving(start + duration - MS));
         assert_eq!(corners.value(start + duration), 14.);
+    }
+
+    #[test]
+    fn a_spring_of_physics_set_anew_goes_on_as_fast_as_it_went_and_one_set_by_its_time_sets_off_from_rest() {
+        let start = Instant::now();
+        let turned = start + 60 * MS;
+
+        let mut glide = Course::at(6.);
+        glide.set(44., Spring::GLIDE, start);
+        let (from, velocity) = (glide.value(turned), glide.velocity(turned));
+        assert!(velocity > 100., "{velocity}");
+        glide.set(6., Spring::GLIDE, turned);
+        let gone_on = Spring::GLIDE.set_off(from, 6., velocity);
+        assert!((glide.value(turned + 30 * MS) - gone_on.value(0.03)).abs() < 1e-3);
+        assert!(
+            glide.value(turned + 5 * MS) > from,
+            "it goes on down before it turns back"
+        );
+        assert!((glide.velocity(turned) - velocity).abs() < 1e-2);
+
+        let mut corners = Course::at(20.);
+        corners.set(14., DurationSpring::SEND_BUTTON, start);
+        let from = corners.value(turned);
+        corners.set(20., DurationSpring::SEND_BUTTON, turned);
+        let from_rest = from + (20. - from) * DurationSpring::SEND_BUTTON.run().at(0.1);
+        let at = turned + DurationSpring::SEND_BUTTON.duration().mul_f32(0.1);
+        assert!((corners.value(at) - from_rest).abs() < 1e-4, "{}", corners.value(at));
+        assert_eq!(corners.velocity(turned), 0., "it tells no speed to hand on");
     }
 
     #[test]
