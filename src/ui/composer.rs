@@ -100,6 +100,7 @@ pub fn render(
                         view.pending,
                         pages.next_number,
                         detail,
+                        view.layers.root,
                         cx,
                     ))
                     .child(render_prompt(machine, session, detail, input.clone(), view, cx))
@@ -220,6 +221,7 @@ fn render_waiting(
     pending: &[Pending],
     next_number: usize,
     detail: &Detail,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
     let rows = waiting_rows(pending, session.queued_inputs.as_deref(), next_number);
@@ -278,7 +280,12 @@ fn render_waiting(
                         b.child(
                             card_button(
                                 ("cancel-input", i),
-                                if this_cancelling { "…" } else { "取り消す" },
+                                if this_cancelling {
+                                    // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
+                                    spinning("cancel-input-spinner", "loader-circle", 14., rgb(MUTED_FG), 0.5, over)
+                                } else {
+                                    "取り消す".into_any_element()
+                                },
                                 Look::Quiet,
                                 enabled,
                             )
@@ -393,6 +400,7 @@ fn render_carded(
                     view.pending,
                     pages.next_number,
                     detail,
+                    view.layers.root,
                     cx,
                 ))
                 .child(render_requests(session, detail, &prefix, cx))
@@ -448,7 +456,7 @@ enum Look {
 
 fn card_button(
     id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     look: Look,
     enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -461,7 +469,7 @@ fn card_button(
         .rounded(px(RADIUS_LG))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .child(label.into());
+        .child(label);
     let b = match look {
         Look::Primary => b
             .bg(rgb(PRIMARY))

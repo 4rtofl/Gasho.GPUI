@@ -133,7 +133,7 @@ pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
 }
 
 /// Whether a session's dot pings: while it works or waits for an answer (gasho-web's `StatusDot`).
-fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
+pub(super) fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
     machine.connected && matches!(shown_status(session), SessionStatus::Busy | SessionStatus::Waiting)
 }
 

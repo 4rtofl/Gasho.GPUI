@@ -26,7 +26,7 @@ use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::session_tabs::session_dot;
+use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root,
@@ -196,8 +196,8 @@ pub struct WorktreeRemove {
     pub machine_name: String,
     pub path: String,
     pub branch: Option<String>,
-    /// The sessions it ends: their id, name and dot.
-    pub sessions: Vec<(String, String, u32)>,
+    /// The sessions it ends: their id, name and dot, and whether the dot pings.
+    pub sessions: Vec<(String, String, u32, Ping)>,
     pub delete_branch: bool,
     pub busy: Option<String>,
     pub error: Option<SharedString>,
@@ -791,9 +791,9 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, cx), None, cx),
+        Dialog::WorktreeRemove(d) => modal("worktree-remove", 448., render_worktree_remove(d, layer, cx), None, cx),
         Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, cx), None, cx),
-        Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, cx), None, cx),
+        Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, layer, cx), None, cx),
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), None, cx),
     }
@@ -1461,7 +1461,7 @@ fn changes_text(c: &WorktreeChanges) -> String {
     .join("、")
 }
 
-fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoElement {
+fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy.is_some();
     let n = d.sessions.len();
     let fact = |label: &'static str, value: String, mono: bool| {
@@ -1528,14 +1528,20 @@ fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoEl
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .children(d.sessions.iter().map(|(_, name, color)| {
+                    .children(d.sessions.iter().map(|(id, name, color, ping)| {
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .px_2()
                             .py(px(6.))
-                            .child(dot(*color))
+                            .child(state_dot(
+                                SharedString::from(format!("worktree-remove-ping-{id}")),
+                                *color,
+                                8.,
+                                *ping,
+                                Some(layer),
+                            ))
                             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     })),
             )
@@ -1597,7 +1603,7 @@ fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoEl
         )
 }
 
-fn render_end_outside(d: &EndOutside, cx: &Context<Root>) -> impl IntoElement {
+fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy.is_some();
     let working = d.sessions.iter().any(|s| s.working);
     let can_end = !busy && !d.sessions.is_empty();
@@ -1647,7 +1653,13 @@ fn render_end_outside(d: &EndOutside, cx: &Context<Root>) -> impl IntoElement {
                         .gap_2()
                         .px_2()
                         .py(px(6.))
-                        .child(dot(s.dot))
+                        .child(state_dot(
+                            SharedString::from(format!("end-outside-ping-{}", s.session_id)),
+                            s.dot,
+                            8.,
+                            Ping::if_working(s.working),
+                            Some(layer),
+                        ))
                         .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
                         .when_some(s.time.clone(), |b, t| {
                             b.child(
@@ -2460,6 +2472,7 @@ impl Root {
                     s.session_id.clone(),
                     gasho_gpui::dashboard::session_label(s),
                     session_dot(machine, s),
+                    Ping::if_working(pings(machine, s)),
                 )
             })
             .collect();
@@ -2846,7 +2859,7 @@ impl Root {
                 }
                 if result.ok {
                     let (machine, path) = (d.machine.clone(), d.path.clone());
-                    let mut ended: Vec<String> = d.sessions.iter().map(|(id, _, _)| id.clone()).collect();
+                    let mut ended: Vec<String> = d.sessions.iter().map(|(id, ..)| id.clone()).collect();
                     ended.extend(result.ended.iter().cloned());
                     live.dialog = None;
                     let shows = shows_removed_worktree(&live.route, &machine, &path, &ended);
@@ -2857,7 +2870,7 @@ impl Root {
                         self.go(Route::Home, cx);
                     }
                 } else {
-                    d.sessions.retain(|(id, _, _)| !result.ended.contains(id));
+                    d.sessions.retain(|(id, ..)| !result.ended.contains(id));
                     match result.changes {
                         Some(changes) => {
                             d.error = Some(

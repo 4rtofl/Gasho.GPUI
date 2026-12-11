@@ -32,8 +32,8 @@ use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::theme::{BACKGROUND, FOREGROUND};
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, sidebar,
-    terminal,
+    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
+    sidebar, terminal,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -144,6 +144,10 @@ pub(super) struct Parts {
     /// [`Self::root_motion`]: their layer is deferred as they are, and drawn after them, under the menus.
     over_modals: Entity<Layer>,
     pub(super) modal_motion: Slots,
+    /// The parts of the command palette that go on moving. [`Root`] draws the palette deferred over the menus
+    /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
+    over_palette: Entity<Layer>,
+    pub(super) palette_motion: Slots,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
     dock: Entity<Part>,
@@ -176,6 +180,7 @@ impl Parts {
         let beneath_motion = Slots::default();
         let popover_motion = Slots::default();
         let modal_motion = Slots::default();
+        let palette_motion = Slots::default();
         let dock_motion = Slots::default();
         let overlays_motion = Slots::default();
         Self {
@@ -196,6 +201,8 @@ impl Parts {
             popover_motion,
             over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
             modal_motion,
+            over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
+            palette_motion,
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
@@ -225,6 +232,7 @@ impl Parts {
         self.beneath_motion.clear();
         self.popover_motion.clear();
         self.modal_motion.clear();
+        self.palette_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -393,6 +401,7 @@ impl Render for Shell {
             .child(deferred(parts.over_popovers.clone()).with_priority(1))
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
     }
 }
 
@@ -736,7 +745,7 @@ mod tests {
 
     use super::super::dialogs::{CloneRepo, CloneStep, Dialog, Repos};
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::{INPUT, MediaEntry, Pending, SidePanel};
+    use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
     use super::*;
 
     /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
@@ -938,6 +947,7 @@ mod tests {
                 ("the layer under the window's state", parts.beneath_root.entity_id()),
                 ("the popovers' layer", parts.over_popovers.entity_id()),
                 ("the dialogs' layer", parts.over_modals.entity_id()),
+                ("the palette's layer", parts.over_palette.entity_id()),
                 ("the layer over the window", parts.over_overlays.entity_id()),
             ]
         });
@@ -1183,6 +1193,111 @@ mod tests {
             (at_80 - at_20 * 4.).abs() <= px(1.),
             "at 80%: {at_80:?} against {at_20:?} at 20%"
         );
+    }
+
+    #[test]
+    fn a_worktree_at_work_pings_in_the_palette_over_its_layer_deferred_after_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            root.palette = Some(0);
+        });
+        // Its row first, where the list shows it without being scrolled to.
+        root.update(cx, |root, cx| root.set_value(PALETTE, "repo", cx));
+        let over_palette = root.read_with(cx, |root, _| root.parts.over_palette.clone());
+        let laid_out = |cx: &mut VisualTestContext| over_palette.read_with(cx, |layer, _| layer.laid_out_ids());
+        assert_eq!(laid_out(cx), ["palette-ping-0"]);
+        // The palette is deferred: its layer is deferred after it, to read where it laid it out.
+        assert_eq!(drew(&over_palette, cx), 1, "drawn in the frame the palette is drawn in");
+        a_frame_draws_only(&over_palette, root.entity_id(), &root, cx);
+
+        change(&root, cx, |root| serving(root, idle()));
+        assert_eq!(laid_out(cx), Vec::<String>::new(), "at rest, it is still");
+    }
+
+    #[test]
+    fn the_sessions_a_dialog_ends_ping_over_the_dialogs_layer_while_they_work() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let session = |id: &str, status: &str, managed: bool| {
+            json!({
+                "sessionId": id, "cwd": "/repo-wt", "managed": managed, "status": status, "pid": 100,
+                "worktree": {"path": "/repo-wt", "repo": "/repo", "branch": "feat"}
+            })
+        };
+        change(&root, cx, |root| {
+            live(root).machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "canRemoveWorktree": true, "canEnd": true,
+                    "sessions": [
+                        session("w1", "busy", true),
+                        session("w2", "idle", true),
+                        session("o1", "waiting", false),
+                        session("o2", "idle", false),
+                    ]
+                }))
+                .unwrap(),
+            ]
+            .into();
+        });
+        let over_modals = root.read_with(cx, |root, _| root.parts.over_modals.clone());
+        let laid_out = |cx: &mut VisualTestContext| over_modals.read_with(cx, |layer, _| layer.laid_out_ids());
+
+        root.update(cx, |root, cx| {
+            root.open_worktree_remove(&gasho_gpui::worktree::key("m1", "/repo-wt"), cx);
+        });
+        assert_eq!(laid_out(cx), ["worktree-remove-ping-w1", "worktree-remove-ping-o1"]);
+        assert_eq!(drew(&over_modals, cx), 2, "drawn in the frame the dialog is drawn in");
+
+        change(&root, cx, |root| live(root).dialog = None);
+        root.update(cx, |root, cx| root.ask_end_outside("m1", "/repo-wt", cx));
+        assert_eq!(laid_out(cx), ["end-outside-ping-o1"]);
+        assert_eq!(drew(&over_modals, cx), 1, "drawn in the frame the dialog is drawn in");
+    }
+
+    #[test]
+    fn an_input_being_taken_back_turns_a_loader_in_its_button_over_the_window_s_state() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            let live = live(root);
+            // The inputs sent show over the message box with the pages of the conversation.
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": gasho_gpui::state::SESSION_PAGING, "name": "", "description": "",
+                    "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true, "requires": {},
+                    "on": true, "chosen": false, "enabled": true, "missing": []
+                }]
+            }))
+            .unwrap();
+            live.detail.as_mut().expect("the session is open").transcript.turns = Some(vec![
+                serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
+            ]);
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "canCancelInput": true,
+                    "sessions": [{
+                        "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle",
+                        "queuedInputs": [
+                            {"id": "q1", "text": "テストも足して", "next": true},
+                            {"id": "q2", "text": "/model opus", "next": true}
+                        ]
+                    }]
+                }))
+                .unwrap(),
+            ]
+            .into();
+        });
+        assert_eq!(moving(&root, cx), (vec![], vec![]));
+        let cancelling = |root: &mut Root, input: Option<&str>| {
+            root.detail_mut().expect("the session is open").cancelling = input.map(|id| ("r1".into(), id.into()));
+        };
+
+        change(&root, cx, |root| cancelling(root, Some("q2")));
+        assert_eq!(moving(&root, cx), (vec!["cancel-input-spinner".to_owned()], vec![]));
+
+        change(&root, cx, |root| cancelling(root, None));
+        assert_eq!(moving(&root, cx), (vec![], vec![]), "taken back, nothing moves");
     }
 
     #[test]
