@@ -1905,7 +1905,7 @@ impl Root {
         live.ws = Some((client, task));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn ws_event(&mut self, event: ws::Event, cx: &mut Context<Self>) {
         self.ws_events(vec![event], cx);
     }
