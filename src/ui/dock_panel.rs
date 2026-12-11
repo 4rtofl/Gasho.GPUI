@@ -273,6 +273,12 @@ impl Root {
             return None;
         };
         let detail = live.detail.as_ref()?;
+        // Alone, the panel is drawn in `Root`; beside the conversation, in a view of its own.
+        let layer = if alone {
+            &self.parts.root_motion
+        } else {
+            &self.parts.dock_motion
+        };
         let body = match &self.panel {
             SidePanel::None => return None,
             SidePanel::Terminal => AnyView::from(self.parts.terminal.clone()).into_any_element(),
@@ -285,6 +291,7 @@ impl Root {
                         &self.graph,
                         width,
                         alone,
+                        layer,
                         cx,
                     )
                     .into_any_element()
@@ -305,7 +312,7 @@ impl Root {
                         .into_any_element()
                 }
             }
-            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, alone, cx),
+            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, alone, layer, cx),
         };
         Some(body)
     }

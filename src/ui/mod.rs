@@ -3828,7 +3828,9 @@ impl Render for Root {
             (Route::Devices, _, _) => {
                 devices::render(live, &self.devices, idle, main_width, &self.parts.root_motion, cx).into_any_element()
             }
-            (Route::Plugins, _, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
+            (Route::Plugins, _, _) => {
+                plugins::render(live, &self.plugins, &self.parts.root_motion, cx).into_any_element()
+            }
             (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, main_width, cx),
@@ -3877,8 +3879,21 @@ impl Render for Root {
             )
         });
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
-            (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, &self.dialog_focus, cx)),
-            (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
+            (Some(dialog), _) => Some(dialogs::render(
+                live,
+                dialog,
+                &self.inputs,
+                &self.dialog_focus,
+                &self.parts.modal_motion,
+                cx,
+            )),
+            (None, Some(launcher)) => Some(launcher::render(
+                live,
+                launcher,
+                &self.inputs,
+                &self.parts.modal_motion,
+                cx,
+            )),
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));

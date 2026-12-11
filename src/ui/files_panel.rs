@@ -29,6 +29,7 @@ use gpui::{
 
 use super::{
     Detail, Link, Root, Screen, SidePanel,
+    anim::{self, Slots},
     detail::markdown_body,
     dock_panel::back_to_session,
     fonts::{cjk_in_sans, mono_text},
@@ -845,7 +846,7 @@ impl Root {
     }
 }
 
-pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
@@ -860,12 +861,12 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Roo
     let (title, actions, contents) = match &root.panel {
         SidePanel::Folder { path } => (
             "ファイル",
-            folder_actions(root, online, cx),
+            folder_actions(root, online, layer, cx),
             render_folder(&root.files, path, name, online, cx),
         ),
         SidePanel::File { path } => (
             base_name(path),
-            file_actions(&root.files, online, cx),
+            file_actions(&root.files, online, layer, cx),
             render_file(&root.files, detail, path, name, online, cx),
         ),
         _ => return div().into_any_element(),
@@ -963,7 +964,7 @@ fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
         .when(!enabled, |b| b.opacity(0.5))
 }
 
-fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
+fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let can_create = online && root.files.create.is_none();
     div()
         .flex_none()
@@ -978,11 +979,11 @@ fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
                     b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
                 }),
         )
-        .child(reload_button(online && !root.files.loading, cx))
+        .child(reload_button(online, root.files.loading, layer, cx))
         .into_any_element()
 }
 
-fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
+fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let writable = files
         .file
         .as_ref()
@@ -1029,15 +1030,23 @@ fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
                     }),
             )
         })
-        .child(reload_button(online && !files.loading, cx))
+        .child(reload_button(online, files.loading, layer, cx))
         .into_any_element()
 }
 
-fn reload_button(enabled: bool, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+/// Reads the folder or the file again: its arrows turn while it is read (`animate-spin`).
+fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+    let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
         .w(px(28.))
         .px_0()
-        .child(icon("refresh-cw", 14., rgb(MUTED_FG)))
+        .child(if loading {
+            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+                .over(layer)
+                .into_any_element()
+        } else {
+            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+        })
         .when(enabled, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
         })

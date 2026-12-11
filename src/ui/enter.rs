@@ -1,6 +1,7 @@
 //! How gasho-web's dialogs, menus and palettes come onto the screen: `animate-in fade-in-0 zoom-in-95` (tw-animate-css,
-//! `dialog-styles.ts`), over [`Tween::ANIMATE_IN`]. They go at once, as on gasho-web, which animates nothing as they
-//! close. An entrance runs once each time what enters is drawn anew, as gasho-web's runs each time Radix mounts it.
+//! `dialog-styles.ts`), over [`Tween::ANIMATE_IN`]; its image viewers, by `fade-in-0` alone. They go at once, as on
+//! gasho-web, which animates nothing as they close. An entrance runs once each time what enters is drawn anew, as
+//! gasho-web's runs each time Radix mounts it.
 //!
 //! gpui cannot scale a div. What enters is drawn as a face (its background, border, corners and shadow) behind what it
 //! holds: the face is drawn in from each side by the part of its size the zoom takes off, which puts its edges where
@@ -52,6 +53,16 @@ where
     let color = color.into();
     backdrop.with_animation(id, Tween::ANIMATE_IN.animation(), move |backdrop, delta| {
         backdrop.bg(color.opacity(Entrance::at(delta).opacity))
+    })
+}
+
+/// What a viewer over the whole window shows, coming in: `fade-in-0`, without a dialog's zoom.
+pub(super) fn fade_in<E>(id: impl Into<ElementId>, shown: E) -> impl IntoElement
+where
+    E: Styled + IntoElement + 'static,
+{
+    shown.with_animation(id, Tween::ANIMATE_IN.animation(), |shown, delta| {
+        shown.opacity(Entrance::at(delta).opacity)
     })
 }
 

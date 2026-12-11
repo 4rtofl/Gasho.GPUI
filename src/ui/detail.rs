@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
+use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -832,18 +833,25 @@ fn render_sent_prompts(
             let mut overlay = div().w(width).flex().flex_col().items_center().gap_1p5().child(pill);
             if let Some(active) = active.filter(|_| open) {
                 let dismiss_root = root.clone();
-                overlay = overlay.child(
+                // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
+                let face = div()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgb(SURFACE))
+                    .shadow_lg();
+                overlay = overlay.child(enter::panel(
+                    "sent-prompts-menu-enter",
+                    div().w(width.min(px(576.))).flex().flex_col(),
+                    face,
                     div()
                         .id("sent-prompts-menu")
-                        .w(width.min(px(576.)))
                         .flex()
                         .flex_col()
                         .p_1p5()
-                        .rounded(px(RADIUS_XL))
+                        // The face draws the border: this keeps its place.
                         .border_1()
-                        .border_color(border())
-                        .bg(rgb(SURFACE))
-                        .shadow_lg()
+                        .border_color(gpui::transparent_black())
                         .text_size(chat_px(12., scale))
                         .occlude()
                         .on_mouse_down_out(move |_, _, cx| {
@@ -887,7 +895,7 @@ fn render_sent_prompts(
                                         }))
                                 })),
                         ),
-                );
+                ));
             }
             let mut overlay = overlay.into_any_element();
             overlay.layout_as_root(
@@ -2557,7 +2565,8 @@ fn render_image(
     }
 }
 
-/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
+/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes. It comes
+/// in as gasho-web's (`sent-files.tsx`): its backdrop and what it shows each fade in.
 pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let image = match detail.media.get(&path) {
@@ -2577,15 +2586,11 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .hover(|b| b.bg(rgba(0xffffff1a)))
             .child(icon(name, 20., rgba(0xffffffd9)))
     };
-    div()
-        .id("viewer")
-        .absolute()
-        .inset_0()
-        .occlude()
+    let shown = div()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
-        .bg(rgba(0x000000e6))
-        .text_color(rgb(0xffffff))
         .child(
             div()
                 .flex_none()
@@ -2669,7 +2674,20 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             ),
                     )
                 }),
-        )
+        );
+    enter::backdrop(
+        "viewer-backdrop",
+        div()
+            .id("viewer")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .flex_col()
+            .text_color(rgb(0xffffff))
+            .child(enter::fade_in("viewer-enter", shown)),
+        rgba(0x000000e6),
+    )
 }
 
 #[cfg(test)]

@@ -10,7 +10,10 @@ use gpui::{
     div, fill, point, prelude::*, px, rgb, size,
 };
 
+use gasho_gpui::motion::Tween;
+
 use super::Root;
+use super::anim::{self, Slots, Turn};
 use super::dock_panel::back_to_session;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -78,6 +81,7 @@ impl Root {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     session: &SessionInfo,
     connected: bool,
@@ -85,6 +89,7 @@ pub(super) fn render(
     panel: &GraphPanel,
     panel_width: f32,
     alone: bool,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let columns = has_columns(panel_width);
@@ -147,7 +152,13 @@ pub(super) fn render(
                 })
                 .child(
                     header_button("graph-reload", can_reload)
-                        .child(icon("refresh-cw", 14., rgb(MUTED_FG)))
+                        .child(if panel.loading {
+                            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+                                .over(layer)
+                                .into_any_element()
+                        } else {
+                            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+                        })
                         .child(if panel.loading {
                             "読み込み中…"
                         } else {
@@ -335,10 +346,13 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                 .gap_1()
                 .text_sm()
                 .cursor_pointer()
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
+                .child(anim::chevron(
+                    "graph-branches-chevron",
+                    Turn::Quarter,
+                    open,
                     14.,
                     rgb(MUTED_FG),
+                    Tween::TRANSITION,
                 ))
                 .child(format!("ブランチ（{}）", branches.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_graph_branches(cx))),

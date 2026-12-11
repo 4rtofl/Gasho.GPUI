@@ -7,10 +7,11 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::account_usage_line;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription,
+    Window, div, prelude::*, px, rgb,
 };
 
+use super::anim::{self, Slots};
 use super::input::{InputEvent, TextInput};
 use super::theme::{
     DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, border, command_line, quiet_button,
@@ -465,6 +466,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
     let height = px(576.).min((window_size.height - px(68.)).max(px(0.)));
     let mut machines: Vec<_> = live.machines.list.iter().collect();
     machines.sort_by_key(|m| !m.connected);
+    let layer = &root.parts.overlays_motion;
     div()
         .id("accounts-overlay")
         .absolute()
@@ -546,6 +548,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                         agent,
                                         root.accounts.machines.get(&m.id).and_then(|agents| agents.get(agent)),
                                         m.connected && m.can_manage_accounts && matches!(live.link, Link::Online),
+                                        layer,
                                         cx,
                                     )
                                 }))
@@ -569,6 +572,7 @@ fn render_agent(
     agent: &'static str,
     ui: Option<&AgentUi>,
     online: bool,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let known = machine.agent_accounts(agent);
@@ -576,6 +580,7 @@ fn render_agent(
     accounts.sort_by_key(|a| !a.is_default);
     let login = ui.and_then(|row| row.login.as_ref()).map(|l| &l.info);
     let pending = ui.and_then(|row| row.pending.as_ref());
+    let doing = |what: fn(&Operation) -> bool| pending.is_some_and(|(_, op)| what(op));
     let confirm = ui.and_then(|row| row.confirm.as_ref());
     let enabled = online && pending.is_none();
     let can_edit = enabled && login.is_none() && confirm.is_none() && ui.is_none_or(|row| row.finished_login.is_none());
@@ -611,6 +616,9 @@ fn render_agent(
                         };
                         b.child(
                             quiet_button("start", label, can_edit)
+                                .when(doing(|op| matches!(op, Operation::Start(_))), |b| {
+                                    spinning(b, "start-spin", layer)
+                                })
                                 .when(can_edit, |b| b.on_click(send(Operation::Start(accounts.len())))),
                         )
                     },
@@ -665,7 +673,10 @@ fn render_agent(
                         .children(usage.map(|usage| div().text_xs().text_color(rgb(MUTED_FG)).child(usage))),
                 )
                 .when(!a.is_default && a.status == "available", |b| {
-                    b.child(quiet_button("default", "既定にする", can_edit).when(can_edit, |b| {
+                    let switching = pending.is_some_and(|(_, op)| matches!(op, Operation::Switch(id) if *id == a.id));
+                    let button = quiet_button("default", "既定にする", can_edit)
+                        .when(switching, |b| spinning(b, "default-spin", layer));
+                    b.child(button.when(can_edit, |b| {
                         if codex_turns(machine, agent) > 0 {
                             b.on_click(ask(switch))
                         } else {
@@ -742,12 +753,25 @@ fn render_agent(
                                     .child(div().flex_1().min_w_0().child(field))
                                     .child(
                                         quiet_button("send-code", "送る", enabled)
+                                            .when(doing(|op| matches!(op, Operation::Code(_))), |b| {
+                                                spinning(b, "send-code-spin", layer)
+                                            })
                                             .when(enabled, |b| b.on_click(send(Operation::Code(l.login_id.clone())))),
                                     ),
                             )
                     })
                     .when(!l.needs_code && l.error.is_none(), |b| {
-                        b.child(div().text_xs().child("ログインが終わるのを待っています…"))
+                        b.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_xs()
+                                .child(
+                                    anim::spinner("waiting-spin", "loader-circle", 12., rgb(FOREGROUND)).over(layer),
+                                )
+                                .child("ログインが終わるのを待っています…"),
+                        )
                     })
                     .when(l.error.is_some() && ui.is_none_or(|r| r.notice.is_none()), |b| {
                         b.child(
@@ -760,6 +784,9 @@ fn render_agent(
                     .child(
                         div().flex().justify_end().child(
                             quiet_button("cancel-login", "取り消す", enabled)
+                                .when(doing(|op| matches!(op, Operation::Cancel(_))), |b| {
+                                    spinning(b, "cancel-login-spin", layer)
+                                })
                                 .when(enabled, |b| b.on_click(send(Operation::Cancel(l.login_id.clone())))),
                         ),
                     ),
@@ -834,6 +861,14 @@ fn render_agent(
             };
             b.child(div().text_xs().text_color(rgb(color)).child(text.clone()))
         })
+}
+
+/// `button`, disabled while what it does goes on, with a `LoaderCircle` turning before what it says (`size-3
+/// animate-spin`).
+fn spinning(button: Stateful<Div>, id: impl Into<ElementId>, layer: &Slots) -> Stateful<Div> {
+    button
+        .flex_row_reverse()
+        .child(anim::spinner(id, "loader-circle", 12., anim::dimmed(FOREGROUND)).over(layer))
 }
 
 #[cfg(test)]
