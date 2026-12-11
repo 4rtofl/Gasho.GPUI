@@ -797,6 +797,10 @@ struct Detail {
     stopping: Option<(String, Option<String>)>,
     /// Whether the background tasks are listed over the message box.
     background_open: bool,
+    /// The pointer is over the send button (framer-motion's `whileHover`).
+    send_hovered: bool,
+    /// The send button is held down (framer-motion's `whileTap`).
+    send_pressed: bool,
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
     /// The code block copied last, by its key.
@@ -873,6 +877,8 @@ impl Detail {
             forking: None,
             stopping: None,
             background_open: true,
+            send_hovered: false,
+            send_pressed: false,
             waking: None,
             copied: None,
             open_next: None,
