@@ -1805,10 +1805,10 @@ mod tests {
     fn the_home_kinds_are_saved_on_gasho_hub_and_leave_the_desktop_notifications_alone() {
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        use gasho_gpui::ws;
-        use serde_json::Value;
+        use gasho_gpui::{state::GashoNotification, ws};
+        use serde_json::{Value, json};
 
-        use super::super::tests::root_for_test;
+        use super::super::{Route, tests::root_for_test};
 
         gpui::Application::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1818,34 +1818,61 @@ mod tests {
                 let (stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut socket = tungstenite::accept(stream).unwrap();
-                for _ in 0..2 {
-                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-                    sent_tx.send(wire).unwrap();
+                let watch: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(watch["type"], "transcript.watch");
+                let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                sent_tx.send(wire.clone()).unwrap();
+                for reply in [
+                    json!({"type": "server", "server": {"homeNotificationKinds": wire["kinds"]}}),
+                    json!({"type": "server.result", "requestId": wire["requestId"], "result": {"ok": true}}),
+                    json!({"type": "server", "server": {"homeNotificationKinds": ["permission", "idle"]}}),
+                ] {
+                    socket
+                        .send(tungstenite::Message::Text(reply.to_string().into()))
+                        .unwrap();
                 }
+                let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                sent_tx.send(wire).unwrap();
             });
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
+                root.go(Route::Home, cx);
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
-                live.machines.server = Some(
-                    serde_json::from_value(serde_json::json!({"homeNotificationKinds": ["done", "error"]})).unwrap(),
-                );
-                let (connected_tx, connected_rx) = mpsc::channel();
+                live.machines.server =
+                    Some(serde_json::from_value(json!({"homeNotificationKinds": ["done", "error"]})).unwrap());
+                live.machines.notifications = ["done", "permission", "idle", "error"]
+                    .map(|kind| GashoNotification {
+                        id: kind.into(),
+                        kind: kind.into(),
+                        ..Default::default()
+                    })
+                    .into();
+                let (events_tx, events_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
                     &live.connected.device,
                     ws::Options::default(),
                     move |event| {
-                        if event == ws::Event::Connected {
-                            let _ = connected_tx.send(());
-                        }
+                        let _ = events_tx.send(event);
                     },
                 )
                 .unwrap();
-                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let next_event = || events_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(next_event(), ws::Event::Connecting);
+                assert_eq!(next_event(), ws::Event::Connected);
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.sync_watch();
                 let desktop = root.notify.clone();
+                let check_home = |root: &Root, expected: &[&str]| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let kinds: Vec<_> = live.machines.home_notifications().map(|n| n.kind.as_str()).collect();
+                    assert_eq!(kinds, expected);
+                    assert_eq!(live.machines.unread(), expected.len());
+                };
 
                 root.set_home_kind("permission", true, cx);
                 let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1853,7 +1880,7 @@ mod tests {
                     (&wire["type"], &wire["kinds"]),
                     (
                         &"homeNotificationKinds.set".into(),
-                        &serde_json::json!(["done", "permission", "error"])
+                        &json!(["done", "permission", "error"])
                     )
                 );
                 // A second change waits for the answer to the first.
@@ -1862,16 +1889,18 @@ mod tests {
                     root.settings.home.pending.as_ref().map(|p| p.request_id.as_str()),
                     wire["requestId"].as_str()
                 );
-                let ok = CommandResult {
-                    ok: true,
-                    ..Default::default()
-                };
-                root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
+                root.ws_event(next_event(), cx);
+                check_home(root, &["done", "permission", "error"]);
+                assert!(root.settings.home.pending.is_some());
+                root.ws_event(next_event(), cx);
                 assert!(root.settings.home.pending.is_none());
 
-                root.set_home_kind("done", false, cx);
+                // The Hub sends an update from another client without a result for this client.
+                root.ws_event(next_event(), cx);
+                check_home(root, &["permission", "idle"]);
+                root.set_home_kind("error", true, cx);
                 let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(wire["kinds"], serde_json::json!(["error"]));
+                assert_eq!(wire["kinds"], json!(["permission", "idle", "error"]));
                 assert_eq!(root.notify, desktop);
 
                 if let Screen::Connected(live) = &mut root.screen
