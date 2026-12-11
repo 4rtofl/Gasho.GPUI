@@ -242,6 +242,14 @@ fn remove_session_key(keystroke: &Keystroke) -> bool {
     keystroke.key == "w" && m.secondary() && m.alt && m.number_of_modifiers() == 2
 }
 
+fn alt_shortcut(key: &str) -> SharedString {
+    if cfg!(target_os = "macos") {
+        format!("⌥⌘{key}").into()
+    } else {
+        format!("Ctrl+Alt+{key}").into()
+    }
+}
+
 /// What a row of the command palette does.
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
@@ -4612,13 +4620,6 @@ impl Root {
                 keys: None,
                 unavailable: None,
             };
-        let alt_keys = |key: &str| {
-            SharedString::from(if cfg!(target_os = "macos") {
-                format!("⌥⌘{key}")
-            } else {
-                format!("Ctrl+Alt+{key}")
-            })
-        };
         let sidebar = match (self.sidebar.narrow, self.sidebar.drawer, self.sidebar.collapsed) {
             (true, true, _) => "サイドバーを閉じる",
             (true, false, _) | (false, _, true) => "サイドバーを開く",
@@ -4631,7 +4632,7 @@ impl Root {
                 ..entry("操作", sidebar, String::new(), "panel-left", Command::Sidebar)
             },
             PaletteEntry {
-                keys: Some(alt_keys("↓")),
+                keys: Some(alt_shortcut("↓")),
                 ..entry(
                     "操作",
                     "1 つ下の worktree へ移る",
@@ -4641,7 +4642,7 @@ impl Root {
                 )
             },
             PaletteEntry {
-                keys: Some(alt_keys("↑")),
+                keys: Some(alt_shortcut("↑")),
                 ..entry(
                     "操作",
                     "1 つ上の worktree へ移る",
@@ -4651,7 +4652,7 @@ impl Root {
                 )
             },
             PaletteEntry {
-                keys: Some(alt_keys("W")),
+                keys: Some(alt_shortcut("W")),
                 unavailable: live.remove_unavailable(),
                 ..entry(
                     "操作",
@@ -6033,6 +6034,39 @@ fn default_download_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+#[cfg(test)]
+mod shortcut_tests {
+    use super::{Keystroke, alt_shortcut, remove_session_key};
+
+    #[test]
+    fn remove_shortcut_requires_alt_and_the_platform_modifier() {
+        let mac = cfg!(target_os = "macos");
+        for (key, matches) in [
+            ("cmd-alt-w", mac),
+            ("ctrl-alt-w", !mac),
+            ("cmd-w", false),
+            ("ctrl-w", false),
+            ("cmd-alt-shift-w", false),
+            ("ctrl-alt-shift-w", false),
+            ("ctrl-cmd-alt-w", false),
+            ("cmd-alt-q", false),
+            ("ctrl-alt-q", false),
+        ] {
+            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
+        }
+    }
+
+    #[test]
+    fn remove_shortcut_label_uses_the_platform_modifiers() {
+        let expected = if cfg!(target_os = "macos") {
+            "⌥⌘W"
+        } else {
+            "Ctrl+Alt+W"
+        };
+        assert_eq!(alt_shortcut("W").as_ref(), expected);
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -7009,20 +7043,6 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
-    }
-
-    #[test]
-    fn remove_shortcut_requires_alt_and_the_platform_modifier() {
-        for (key, matches) in [
-            ("ctrl-alt-w", true),
-            ("ctrl-w", false),
-            ("cmd-alt-w", false),
-            ("ctrl-alt-shift-w", false),
-            ("ctrl-cmd-alt-w", false),
-            ("ctrl-alt-q", false),
-        ] {
-            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
-        }
     }
 
     #[test]
