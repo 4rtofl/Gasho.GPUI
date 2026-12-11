@@ -10,7 +10,6 @@ use gasho_gpui::state::{
     CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
     TranscriptEntry, TranscriptTurn,
 };
-use gasho_gpui::transcript_group;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
@@ -592,7 +591,7 @@ fn page_view(
             )
         });
     let mut page = div().flex().flex_col().text_size(chat_px(16., scale)).child(header);
-    let (Some(entries), Some(parts)) = (entries, parts) else {
+    let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
         let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
         return page
@@ -638,7 +637,9 @@ fn page_view(
     };
     // The entries' items, by their place in the whole transcript, but for those of the page's own parts.
     let items = |shown: &dyn Fn(usize) -> bool| -> Vec<AnyElement> {
-        transcript_group::group(entries)
+        detail
+            .transcript_cache
+            .page_items(transcript, range.clone())
             .iter()
             .filter(|item| shown(item.entry()))
             .map(|item| {

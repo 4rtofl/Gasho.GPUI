@@ -6,7 +6,8 @@ use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
@@ -53,10 +54,45 @@ impl Files {
 }
 
 /// What the conversation keeps from one frame to the next: the window is drawn again for a hover, a key or a tick, and
-/// the text that did not change is not parsed again.
+/// the entries that did not change are not parsed nor grouped again.
 #[derive(Default)]
 pub(super) struct TranscriptCache {
     markdown: RefCell<MarkdownCache>,
+    /// The items of the whole transcript, with the instructions sent among them.
+    rows: RefCell<Option<(Version, Rc<Rows>)>>,
+    /// The items of the entries of the page shown, while the conversation shows a turn at a time.
+    page: RefCell<Option<PageItems>>,
+}
+
+/// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Version {
+    revision: u64,
+    start: u64,
+    len: usize,
+}
+
+impl Version {
+    fn of(transcript: &Transcript) -> Self {
+        Self {
+            revision: transcript.revision,
+            start: transcript.start,
+            len: transcript.entries.len(),
+        }
+    }
+}
+
+/// The items of a page's entries, by their index among those.
+struct PageItems {
+    of: Version,
+    range: Range<usize>,
+    items: Rc<[Item]>,
+}
+
+/// The items of the transcript, and the instructions the person sent among them.
+struct Rows {
+    items: Vec<Item>,
+    sent: Rc<[SentPrompt]>,
 }
 
 /// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
@@ -106,6 +142,39 @@ impl TranscriptCache {
             .borrow_mut()
             .parsed
             .retain(|_, parsed| std::mem::replace(&mut parsed.drawn_since_sweep, false));
+    }
+
+    fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
+        let version = Version::of(transcript);
+        let mut rows = self.rows.borrow_mut();
+        match &*rows {
+            Some((of, kept)) if *of == version => kept.clone(),
+            _ => {
+                let items = transcript_group::group(&transcript.entries);
+                let sent = sent_prompts(&items, &transcript.entries).into();
+                let kept = Rc::new(Rows { items, sent });
+                *rows = Some((version, kept.clone()));
+                kept
+            }
+        }
+    }
+
+    /// The items of the entries in `range` (a page's), by their index among those.
+    pub(super) fn page_items(&self, transcript: &Transcript, range: Range<usize>) -> Rc<[Item]> {
+        let version = Version::of(transcript);
+        let mut page = self.page.borrow_mut();
+        match &*page {
+            Some(kept) if kept.of == version && kept.range == range => kept.items.clone(),
+            _ => {
+                let items: Rc<[Item]> = transcript_group::group(&transcript.entries[range.clone()]).into();
+                *page = Some(PageItems {
+                    of: version,
+                    range,
+                    items: items.clone(),
+                });
+                items
+            }
+        }
     }
 }
 
@@ -346,7 +415,8 @@ fn render_transcript(
         div()
     };
     let entries = &transcript.entries;
-    let items = transcript_group::group(entries);
+    let grouped = detail.transcript_cache.rows(transcript);
+    let items = &grouped.items;
     let now = now_ms();
     let rows = div()
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
@@ -439,7 +509,8 @@ fn render_transcript(
         .flex_col()
         .child(rows)
         .child(render_sent_prompts(
-            sent_prompts(&items, entries, now),
+            grouped.sent.clone(),
+            now,
             detail,
             popover == Some(Popover::SentPrompts),
             scale,
@@ -453,10 +524,11 @@ const SENT_GAP: Pixels = px(16.);
 struct SentPrompt {
     row: usize,
     label: SharedString,
-    time: Option<String>,
+    /// When it was recorded.
+    at: Option<f64>,
 }
 
-fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<SentPrompt> {
+fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
     items
         .iter()
         .enumerate()
@@ -484,7 +556,7 @@ fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<Se
             (!label.is_empty()).then(|| SentPrompt {
                 row: index + 1, // The loading row is the first child of the scroll box.
                 label: label.into(),
-                time: time_of(entry, now),
+                at: entry.ts.as_deref().and_then(parse_iso),
             })
         })
         .collect()
@@ -506,7 +578,8 @@ fn reading_prompt(
 }
 
 fn render_sent_prompts(
-    sent: Vec<SentPrompt>,
+    sent: Rc<[SentPrompt]>,
+    now: f64,
     detail: &Detail,
     open: bool,
     scale: f32,
@@ -601,11 +674,12 @@ fn render_sent_prompts(
                                 .max_h(list_height)
                                 .overflow_y_scroll()
                                 .track_scroll(&list)
-                                .children(sent.into_iter().enumerate().rev().map(|(index, item)| {
+                                .children(sent.iter().enumerate().rev().map(|(index, item)| {
                                     let root = root.clone();
                                     let transcript = transcript.clone();
+                                    let row = item.row;
                                     div()
-                                        .id(("sent-prompt", item.row))
+                                        .id(("sent-prompt", row))
                                         .h(row_height)
                                         .flex()
                                         .items_center()
@@ -616,17 +690,19 @@ fn render_sent_prompts(
                                         .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
                                         .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                                         .on_click(move |_, _, cx| {
-                                            if let Some(row) = transcript.bounds_for_item(item.row) {
+                                            if let Some(row) = transcript.bounds_for_item(row) {
                                                 let offset = transcript.bounds().top() + SENT_GAP - row.top();
                                                 transcript.set_offset(point(px(0.), offset));
                                             }
                                             let _ = root.update(cx, |this, cx| this.close_popover(cx));
                                         })
-                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label))
-                                        .children(
-                                            item.time
-                                                .map(|time| div().flex_none().text_color(rgb(MUTED_FG)).child(time)),
-                                        )
+                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                                        .children(item.at.map(|at| {
+                                            div()
+                                                .flex_none()
+                                                .text_color(rgb(MUTED_FG))
+                                                .child(relative_time(at, now))
+                                        }))
                                 })),
                         ),
                 );
@@ -2399,7 +2475,7 @@ mod tests {
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let sent = sent_prompts(&items, &entries, 0.);
+        let sent = sent_prompts(&items, &entries);
         assert_eq!(
             sent.iter()
                 .rev()
@@ -2414,7 +2490,7 @@ mod tests {
         let sent = [1, 4].map(|row| SentPrompt {
             row,
             label: "".into(),
-            time: None,
+            at: None,
         });
         let edges = |row| match row {
             1 => (px(150.), px(200.)),
@@ -2467,8 +2543,6 @@ mod tests {
 
 #[cfg(test)]
 mod cache_tests {
-    use gasho_gpui::state::Transcript;
-
     use super::*;
 
     fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
@@ -2490,6 +2564,10 @@ mod cache_tests {
             TranscriptBlock::Text { text } => text,
             _ => panic!("expected a text block"),
         }
+    }
+
+    fn sent(rows: &Rows) -> Vec<(usize, &str)> {
+        rows.sent.iter().map(|s| (s.row, s.label.as_ref())).collect()
     }
 
     #[test]
@@ -2545,6 +2623,91 @@ mod cache_tests {
         cache.sweep();
         cache.sweep();
         assert_eq!(kept(&cache), 0);
+    }
+
+    #[test]
+    fn the_items_and_the_instructions_sent_are_made_again_only_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            &[
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+            ],
+            1,
+            3,
+            None,
+            false,
+        );
+        let rows = cache.rows(&t);
+        assert_eq!(rows.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&rows), [(1, "最初")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        // Entries seen already add nothing: the rows stay.
+        t.apply_append("m1", "s1", &[said("a1", TranscriptRole::Assistant, "答え")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        t.apply_append("m1", "s1", &[said("u2", TranscriptRole::User, "次")]);
+        let added = cache.rows(&t);
+        assert!(!Rc::ptr_eq(&rows, &added));
+        assert_eq!(added.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
+
+        // An older page before them: in order, the rows after it moved down.
+        t.apply_page("m1", "s1", &[said("u0", TranscriptRole::User, "前")], 0, 4, None, true);
+        let older = cache.rows(&t);
+        assert_eq!(older.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
+
+        // The latest page read again, as long as it was, with an instruction written differently.
+        t.apply_page(
+            "m1",
+            "s1",
+            &[
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "次の指示"),
+            ],
+            1,
+            4,
+            None,
+            false,
+        );
+        assert_eq!(t.entries.len(), 4);
+        assert_eq!(sent(&cache.rows(&t)), [(1, "前"), (2, "最初"), (4, "次の指示")]);
+    }
+
+    #[test]
+    fn a_page_s_items_are_grouped_again_for_another_page_or_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            &[
+                said("u1", TranscriptRole::User, "一つめ"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "二つめ"),
+                said("a2", TranscriptRole::Assistant, "答え"),
+            ],
+            0,
+            4,
+            None,
+            false,
+        );
+        let first = cache.page_items(&t, 0..2);
+        assert_eq!(*first, *transcript_group::group(&t.entries[0..2]));
+        assert!(Rc::ptr_eq(&first, &cache.page_items(&t, 0..2)));
+
+        let second = cache.page_items(&t, 2..4);
+        assert_eq!(*second, *transcript_group::group(&t.entries[2..4]));
+
+        t.apply_append("m1", "s1", &[said("a3", TranscriptRole::Assistant, "続き")]);
+        let grown = cache.page_items(&t, 2..5);
+        assert_eq!(*grown, *transcript_group::group(&t.entries[2..5]));
     }
 }
 
