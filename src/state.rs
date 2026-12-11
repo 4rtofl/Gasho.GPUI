@@ -2597,6 +2597,7 @@ pub fn display_name(session: &SessionInfo) -> String {
 pub struct Transcript {
     pub machine: String,
     pub session_id: String,
+    /// Changed only by the `apply_` methods, which keep [`Self::shows`] in step with it.
     pub entries: Vec<TranscriptEntry>,
     /// The index of `entries[0]` among all entries: above 0, there are older ones to ask for.
     pub start: u64,
