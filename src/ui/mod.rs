@@ -469,6 +469,8 @@ struct QuestionControls {
     scroll: ScrollHandle,
 }
 
+type QuestionFocus<'a> = (&'a ScrollFocus, Option<&'a ScrollHandle>);
+
 #[derive(Clone)]
 struct ScrollFocus {
     handle: FocusHandle,
@@ -2192,7 +2194,7 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
-    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = (&ScrollFocus, Option<&ScrollHandle>)> {
+    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = QuestionFocus<'_>> {
         let session = match &self.screen {
             Screen::Connected(live)
                 if self.palette.is_none() && !self.modal_open() && matches!(live.route, Route::Session { .. }) =>
@@ -2224,11 +2226,14 @@ impl Root {
         })
     }
 
-    fn tab_questions(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+    fn question_tab_target(
+        &self,
+        back: bool,
+        focused: Option<&FocusHandle>,
+        cx: &App,
+    ) -> Option<(FocusHandle, Option<QuestionFocus<'_>>)> {
         let mut questions = self.question_focus_order(cx).peekable();
-        if questions.peek().is_none() {
-            return false;
-        }
+        questions.peek()?;
         let visible = self.visible_fields(cx);
         let fields = visible.iter().map(|&i| (self.focus(i, cx), None));
         let at_prompt = visible.iter().position(|&i| i == INPUT).unwrap_or(visible.len());
@@ -2238,21 +2243,28 @@ impl Root {
             .chain(questions.map(|(focus, scroll)| (focus.handle.clone(), Some((focus, scroll)))))
             .chain(fields.skip(at_prompt))
             .collect();
-        let at = targets.iter().position(|(handle, _)| handle.is_focused(window));
+        let at = targets.iter().position(|(handle, _)| Some(handle) == focused);
         let next = match (at, back) {
             (Some(at), false) => (at + 1) % targets.len(),
             (Some(at), true) => (at + targets.len() - 1) % targets.len(),
-            (None, true) if self.focus.is_focused(window) => targets.len() - 1,
-            (None, false) if self.focus.is_focused(window) => 0,
-            _ => return false,
+            (None, true) if Some(&self.focus) == focused => targets.len() - 1,
+            (None, false) if Some(&self.focus) == focused => 0,
+            _ => return None,
         };
-        let (handle, question) = &targets[next];
+        targets.into_iter().nth(next)
+    }
+
+    fn tab_questions(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+        let focused = window.focused(cx);
+        let Some((handle, question)) = self.question_tab_target(back, focused.as_ref(), cx) else {
+            return false;
+        };
         if let Some((focus, scroll)) = question
             && let Some(detail) = self.detail_ref()
         {
-            focus.focus(*scroll, &detail.permission_scroll, window);
+            focus.focus(scroll, &detail.permission_scroll, window);
         } else {
-            window.focus(handle);
+            window.focus(&handle);
         }
         true
     }
@@ -5329,7 +5341,7 @@ impl Root {
         permission_id: &str,
         (question, option, multi): (usize, usize, bool),
         event: &KeyDownEvent,
-        window: &mut Window,
+        focus_option: impl FnOnce(&ScrollFocus, &ScrollHandle, &ScrollHandle),
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.modifiers.modified() {
@@ -5358,12 +5370,22 @@ impl Root {
             _ => return,
         };
         if selected != option {
-            options[selected].focus(Some(&controls.scroll), &detail.permission_scroll, window);
+            focus_option(&options[selected], &controls.scroll, &detail.permission_scroll);
         }
         if multi || !form.draft.is_picked(question, selected) {
             self.toggle_option(permission_id, question, selected, cx);
         }
         cx.stop_propagation();
+    }
+
+    fn question_answer_key(&mut self, permission_id: &str, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !event.is_held
+            && !event.keystroke.modifiers.modified()
+            && matches!(event.keystroke.key.as_str(), "space" | "enter")
+        {
+            self.answer_questions(permission_id, cx);
+            cx.stop_propagation();
+        }
     }
 
     fn answer_questions(&mut self, permission_id: &str, cx: &mut Context<Self>) {
@@ -6729,8 +6751,145 @@ mod tests {
         });
     }
 
+    fn question_key(key: &str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+        }
+    }
+
+    fn question_session(requests: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": "m1", "name": "box", "connected": true,
+            "sessions": [{
+                "sessionId": "s1", "cwd": "/repo", "status": "waiting", "managed": true,
+                "permissionRequests": requests
+            }]
+        }))
+        .unwrap()
+    }
+
     #[test]
-    fn only_the_answerable_question_opens_a_form_and_sends_a_reply() {
+    fn question_keys_select_one_radio_option_and_toggle_checkboxes() {
+        use serde_json::json;
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![question_session(json!([
+                    {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]},
+                        {"question": "どれ？", "multiSelect": true, "options": [{"label": "C"}, {"label": "D"}]}
+                    ]}
+                ]))];
+                root.sync_forms(cx);
+
+                let option_focus = root.form("p1").unwrap().question.as_ref().unwrap().options.clone();
+                for (key, current, picked, moved) in [
+                    ("space", 0, 0, None),
+                    ("space", 0, 0, None),
+                    ("space", 1, 1, None),
+                    ("right", 1, 0, Some(0)),
+                    ("up", 0, 1, Some(1)),
+                    ("down", 1, 0, Some(0)),
+                    ("left", 0, 1, Some(1)),
+                ] {
+                    let mut new_focus = None;
+                    root.question_option_key(
+                        "p1",
+                        (0, current, false),
+                        &question_key(key),
+                        |focus, _, _| new_focus = Some(focus.handle.clone()),
+                        cx,
+                    );
+                    assert_eq!(root.form("p1").unwrap().draft.picked(0), &[picked], "{key}");
+                    assert_eq!(
+                        new_focus,
+                        moved.map(|index| option_focus[0][index].handle.clone()),
+                        "{key}"
+                    );
+                }
+                for (key, option, picked) in [
+                    ("space", 0, &[0][..]),
+                    ("space", 1, &[0, 1][..]),
+                    ("left", 1, &[0, 1][..]),
+                    ("space", 1, &[0][..]),
+                    ("space", 0, &[][..]),
+                ] {
+                    root.question_option_key(
+                        "p1",
+                        (1, option, true),
+                        &question_key(key),
+                        |_, _, _| panic!("checkbox keys should leave focus in place"),
+                        cx,
+                    );
+                    assert_eq!(root.form("p1").unwrap().draft.picked(1), picked, "{key}");
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn question_tab_cycles_in_both_directions_and_leaves_other_tabs_alone() {
+        use serde_json::json;
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![question_session(json!([
+                    {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                    ]}
+                ]))];
+                root.header_open = true;
+                root.detail_mut().unwrap().editing_name = true;
+                root.sync_forms(cx);
+                root.toggle_option("p1", 0, 0, cx);
+
+                let rename = root.focus(RENAME, cx);
+                let prompt = root.focus(INPUT, cx);
+                let controls = root.form("p1").unwrap().question.as_ref().unwrap();
+                let targets = [
+                    &rename,
+                    &controls.options[0][0].handle,
+                    &controls.options[0][1].handle,
+                    &controls.text[0].handle,
+                    &controls.answer.handle,
+                    &prompt,
+                ];
+                for (from, to) in targets.into_iter().zip(targets.into_iter().cycle().skip(1)) {
+                    assert_eq!(&root.question_tab_target(false, Some(from), cx).unwrap().0, to);
+                    assert_eq!(&root.question_tab_target(true, Some(to), cx).unwrap().0, from);
+                }
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![question_session(json!([]))];
+                root.sync_forms(cx);
+                assert_eq!(root.visible_fields(cx), &[RENAME, INPUT]);
+                assert!(root.question_tab_target(false, Some(&rename), cx).is_none());
+                assert!(root.question_tab_target(true, Some(&prompt), cx).is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn only_the_answerable_question_sends_a_reply_by_enter_or_space() {
+        for key in ["enter", "space"] {
+            check_question_answer_key(key);
+        }
+    }
+
+    fn check_question_answer_key(key: &'static str) {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
@@ -6818,7 +6977,18 @@ mod tests {
                     root.question_focus_order(cx).last().map(|(focus, _)| &focus.handle),
                     Some(&controls.answer.handle)
                 );
-                root.answer_questions("p3", cx);
+                for event in [
+                    question_key("tab"),
+                    question_key("shift-enter"),
+                    KeyDownEvent {
+                        is_held: true,
+                        ..question_key(key)
+                    },
+                ] {
+                    root.question_answer_key("p3", &event, cx);
+                    assert!(root.detail_ref().unwrap().answering.is_empty());
+                }
+                root.question_answer_key("p3", &question_key(key), cx);
 
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["type"], "permission.answer");

@@ -840,14 +840,8 @@ fn render_questions(
                             b.track_focus(&controls.answer.handle)
                                 .focus(|b| b.border_color(rgb(SKY_400)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&send_id, cx)))
-                                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                                    if !event.is_held
-                                        && !event.keystroke.modifiers.modified()
-                                        && matches!(event.keystroke.key.as_str(), "space" | "enter")
-                                    {
-                                        this.answer_questions(&keyboard_id, cx);
-                                        cx.stop_propagation();
-                                    }
+                                .on_key_down(cx.listener(move |this, event, _, cx| {
+                                    this.question_answer_key(&keyboard_id, event, cx);
                                 }))
                         }),
                 )
@@ -948,7 +942,13 @@ fn render_question(
                                     .track_scroll(&focus.layout)
                                     .focus(|b| b.border_color(rgb(SKY_400)))
                                     .on_key_down(cx.listener(move |this, event, window, cx| {
-                                        this.question_option_key(&keyboard_id, (q, o, multi), event, window, cx);
+                                        this.question_option_key(
+                                            &keyboard_id,
+                                            (q, o, multi),
+                                            event,
+                                            |focus, inner, outer| focus.focus(Some(inner), outer, window),
+                                            cx,
+                                        );
                                     }))
                             },
                         )
