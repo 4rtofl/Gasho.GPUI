@@ -13,7 +13,7 @@ use gasho_gpui::state::{
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, PromptButton, PromptLevel, SharedString,
-    Stateful, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::composer::EFFORTS;
@@ -466,12 +466,21 @@ impl Root {
             ],
             cx,
         );
+        self.stable_once_confirmed(answer, cx).detach();
+    }
+
+    /// Puts gasho-hub on Stable once `answer` is 0 (「Off にする」); a cancel, or a dialog closed unanswered, sends
+    /// nothing. Apart from the prompt, which needs a window, for the tests.
+    fn stable_once_confirmed<E>(
+        &mut self,
+        answer: impl Future<Output = Result<usize, E>> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
+            if matches!(answer.await, Ok(0)) {
                 this.update(cx, |this, cx| this.set_release_channel(STABLE, cx)).ok();
             }
         })
-        .detach();
     }
 
     /// Puts gasho-hub on the release channel `to`, for every client, unless it is on it already or knows none.
@@ -2038,6 +2047,95 @@ mod tests {
             });
             server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn beta_is_turned_off_only_once_off_is_chosen_in_the_dialog() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        use gasho_gpui::ws;
+        use serde_json::Value;
+
+        use super::super::tests::root_for_test;
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                // Everything sent, until the client goes.
+                while let Ok(tungstenite::Message::Text(text)) = socket.read() {
+                    sent_tx.send(serde_json::from_str::<Value>(&text).unwrap()).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.server = Some(
+                    serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": BETA})).unwrap(),
+                );
+            });
+            cx.spawn(async move |cx| {
+                let confirm = |answer: Result<usize, ()>, cx: &mut gpui::AsyncApp| {
+                    root.update(cx, |root, cx| root.stable_once_confirmed(async move { answer }, cx))
+                        .unwrap()
+                };
+                // 「キャンセル」, and the dialog closed unanswered: nothing is sent.
+                for answer in [Ok(1), Err(())] {
+                    confirm(answer, cx).await;
+                    root.read_with(cx, |root, _| {
+                        assert!(root.settings.channel.pending.is_none(), "{answer:?}")
+                    })
+                    .unwrap();
+                }
+                // 「Off にする」: Stable.
+                confirm(Ok(0), cx).await;
+                let request_id = root
+                    .read_with(cx, |root, _| {
+                        root.settings.channel.pending.as_ref().map(|p| p.request_id.clone())
+                    })
+                    .unwrap()
+                    .expect("Stable is sent once Off is chosen");
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(
+                    (&wire["type"], &wire["channel"], &wire["requestId"]),
+                    (&"server.channel.set".into(), &"stable".into(), &request_id.into())
+                );
+
+                root.update(cx, |root, _| {
+                    if let Screen::Connected(live) = &mut root.screen
+                        && let Some((client, _)) = live.ws.take()
+                    {
+                        client.join();
+                    }
+                })
+                .unwrap();
+                server.join().unwrap();
+                assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
+                cx.update(|cx| cx.quit()).unwrap();
+            })
+            .detach();
         });
     }
 
