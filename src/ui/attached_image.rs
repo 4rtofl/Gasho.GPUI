@@ -17,7 +17,7 @@ const OFFLINE: &str = "working server がオフラインのため、画像を読
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
     pub(super) path: String,
-    name: String,
+    pub(super) name: String,
     /// Where the image is, once zoomed or moved; until then, it is fitted whole to the stage.
     view: Option<View>,
     /// The stage's bounds in the window, as last drawn.
