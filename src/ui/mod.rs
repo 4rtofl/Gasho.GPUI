@@ -39,6 +39,8 @@ mod terminal;
 mod test_hub;
 mod theme;
 
+pub use parts::Shell;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -78,13 +80,12 @@ use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
-    ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
-use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -757,8 +758,11 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
-    /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`]).
+    /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
+    /// [`Self::glide_to_end`]).
     scrolled: u64,
+    /// The transcript scrolling smoothly to its end, while it does.
+    glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
     sent_prompts_scroll: ScrollHandle,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
@@ -848,6 +852,7 @@ impl Detail {
             error: None,
             scroll: ScrollHandle::new(),
             scrolled: 0,
+            glide: Rc::default(),
             working_rows: 0,
             sent_prompts_scroll: ScrollHandle::new(),
             toggled: Versioned::default(),
@@ -885,6 +890,14 @@ impl Detail {
     /// Scrolls the transcript to its end, as it is laid out next.
     fn scroll_to_bottom(&mut self) {
         self.scroll.scroll_to_bottom();
+        self.scrolled += 1;
+    }
+
+    /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`.
+    fn glide_to_end(&mut self, now: Instant) {
+        let from = self.scroll.offset().y;
+        let to = -self.scroll.max_offset().height;
+        self.glide.set(Some(detail::Glide::new(from, to, now)));
         self.scrolled += 1;
     }
 
@@ -3157,7 +3170,13 @@ impl Root {
             }
             detail.working_rows = rows;
         }
-        if working.as_ref().is_some_and(|work| work.started_at.is_some()) {
+        self.tick_each_second(timed(working.as_ref()), cx);
+        working
+    }
+
+    /// Waits for the next second of the work going on, while it says how long it has been going on (`timed`).
+    fn tick_each_second(&mut self, timed: bool, cx: &mut Context<Self>) {
+        if timed {
             self.working_tick.get_or_insert_with(|| {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -3167,7 +3186,6 @@ impl Root {
         } else {
             self.working_tick = None;
         }
-        working
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -3701,6 +3719,9 @@ fn default_name() -> String {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        parts::drawn::count(cx.entity_id());
+        self.parts.root_drawn();
         self.release_images(cx);
         self.working = self.sync_working(cx);
         self.sync_dialog_focus(cx);
@@ -3760,35 +3781,7 @@ impl Render for Root {
                 *active = 0;
             }
         }
-        let page = div()
-            .id("root")
-            .key_context("Gasho")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.resize_to(event, cx);
-                this.resize_panel(event, window, cx);
-                this.drag_panel_image(event, cx);
-                this.drag_attached_image(event, cx);
-                this.drag_notification(event, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.stop_resize(cx);
-                    this.panel_drag = None;
-                    this.stop_panel_image_drag(cx);
-                    this.stop_attached_image_drag(cx);
-                    this.release_notification(cx);
-                }),
-            )
-            .relative()
-            .size_full()
-            .flex()
-            .bg(rgb(BACKGROUND))
-            .font_family(fonts::sans())
-            .text_color(rgb(FOREGROUND))
-            .text_sm();
+        let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
@@ -3819,7 +3812,7 @@ impl Render for Root {
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                 };
-                let transcript = self.parts.transcript(self.working.is_some());
+                let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
@@ -3842,7 +3835,9 @@ impl Render for Root {
         if !home::home_shown(live) {
             self.notifications.forget();
         }
-        let dock = self.docked_panel(main_width, cx);
+        let dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = div()
             .flex_1()
             .min_w_0()
@@ -3876,69 +3871,38 @@ impl Render for Root {
                 cx,
             )
         });
-        let list = sidebar::List {
-            entries: &lists.entries,
-            rows: &lists.rows,
-            groups: &lists.groups,
-            grouping: self.shown_grouping(live),
-            manual_offered: headings(live).is_some(),
-            open: lists.open.as_deref(),
-            repos: &lists.repos,
-            selection: &self.sidebar.selection,
-        };
-        let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
-        let viewer = live
-            .detail
-            .as_ref()
-            .filter(|_| !self.modal_open())
-            .and_then(|d| match (&d.viewer, &d.attached) {
-                (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
-                (None, Some(a)) => {
-                    Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
-                }
-                (None, None) => None,
-            });
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, &self.dialog_focus, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
+        // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
             page.child(sidebar::render(
                 live,
                 &self.sidebar,
-                list,
+                self.shown_list(live, &lists),
                 None,
                 self.accounts.open,
                 settings,
                 cx,
             ))
             .child(main)
-        } else if self.sidebar.drawer || self.sidebar.motion.drawer() != (0., 0.) {
-            let width = sidebar::drawer_width(window_width);
-            page.child(main).child(sidebar::render_drawer(
-                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, None, cx)
-                    .into_any_element(),
-                width,
-                self.sidebar.motion.drawer(),
-                cx,
-            ))
         } else {
             page.child(main)
         };
         if self.sidebar.motion.moving() {
             window.request_animation_frame();
         }
-        page.children(viewer)
-            .when(self.accounts.open, |b| {
-                b.child(accounts::render(self, live, window, cx))
-            })
-            .children(modal)
-            .children(menu)
-            .children(palette)
+        page.children(modal).children(menu).children(palette)
     }
+}
+
+/// Whether the work going on says how long it has been going on: what it says changes each second.
+fn timed(working: Option<&Working>) -> bool {
+    working.is_some_and(|work| work.started_at.is_some())
 }
 
 /// The key of the worktree whose page or session is open, when the sidebar lists it.
@@ -4174,6 +4138,20 @@ impl Root {
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    /// The sidebar's rows, from `lists`.
+    fn shown_list<'a>(&'a self, live: &'a Live, lists: &'a Lists) -> sidebar::List<'a> {
+        sidebar::List {
+            entries: &lists.entries,
+            rows: &lists.rows,
+            groups: &lists.groups,
+            grouping: self.shown_grouping(live),
+            manual_offered: headings(live).is_some(),
+            open: lists.open.as_deref(),
+            repos: &lists.repos,
+            selection: &self.sidebar.selection,
+        }
     }
 
     /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
@@ -6168,7 +6146,7 @@ impl Root {
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.scroll_to_bottom();
+            detail.glide_to_end(Instant::now());
         }
         cx.notify();
     }

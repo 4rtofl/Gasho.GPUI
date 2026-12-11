@@ -11,6 +11,11 @@
 //! without being drawn ([`Motion::over`]), and a [`Layer`], a view drawn over the cached view and not in it, draws it
 //! moving where it was laid out: its frames draw the layer again, and not the cached view. A transition stays in the
 //! view it is drawn in, which it draws again for its few frames only.
+//!
+//! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
+//! `.over(&root.parts.root_motion)`, and one in the conversation over the conversation's slots. The panel beside the
+//! conversation and what lies over the window (the drawer, the viewers, the accounts) are views of their own, drawn
+//! over `Root` and its layer: a part there is a child, and its frames draw that view again, and not `Root`.
 #![cfg_attr(
     not(test),
     expect(
@@ -189,7 +194,9 @@ impl Layer {
 }
 
 impl Render for Layer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        super::parts::drawn::count(_cx.entity_id());
         let slots = self.slots.clone();
         canvas(
             move |_, window, cx| {
@@ -262,11 +269,30 @@ fn ping_grown(size: f32, delta: f32) -> (f32, f32) {
     (size * ping.scale, PING_OPACITY * ping.opacity)
 }
 
-/// `animate-pulse`: what `draw` draws, dimming to half and back every two seconds.
-pub(super) fn pulse<E: Styled + IntoElement>(id: impl Into<ElementId>, draw: impl Fn() -> E + 'static) -> Motion {
+/// `animate-pulse`: what `draw` draws, of an `opacity` of its own, dimming to half and back every two seconds.
+pub(super) fn pulse<E: Styled + IntoElement>(
+    id: impl Into<ElementId>,
+    opacity: f32,
+    draw: impl Fn() -> E + 'static,
+) -> Motion {
     Motion::new(id, motion::pulse(), move |delta| {
-        draw().opacity(motion::pulse_opacity(delta)).into_any_element()
+        draw().opacity(pulsed(opacity, delta)).into_any_element()
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Layer {
+    /// How many moving parts the view under it laid out for it.
+    pub(super) fn laid_out(&self) -> usize {
+        self.slots.0.borrow().len()
+    }
+}
+
+/// The opacity of an element of `opacity` of its own, `delta` of the way through a round of `animate-pulse`: its
+/// keyframes set only the middle, at half, and CSS takes their start and end from the element's own opacity.
+fn pulsed(opacity: f32, delta: f32) -> f32 {
+    let dimmed = 2. * (1. - motion::pulse_opacity(delta));
+    opacity + (0.5 - opacity) * dimmed
 }
 
 /// How a value moves to where it is set: as a CSS transition, or as framer-motion moves a value it animates.
@@ -695,7 +721,7 @@ mod tests {
         for (part, secs) in [
             (spinner("spin", "loader-circle", 16., gpui::white()), 1),
             (pinging_dot("ping", 0xf59e0b, 8.), 1),
-            (pulse("pulse", div), 2),
+            (pulse("pulse", 1., div), 2),
         ] {
             assert!(!part.animation.oneshot, "{:?}", part.id);
             assert_eq!(part.animation.duration, Duration::from_secs(secs), "{:?}", part.id);
@@ -711,6 +737,23 @@ mod tests {
         for delta in [0.75, 0.9, 1.] {
             assert_eq!(ping_grown(8., delta), (16., 0.), "{delta}");
         }
+    }
+
+    #[test]
+    fn a_pulse_dims_an_element_from_its_own_opacity_to_half_and_back() {
+        for delta in [0., 0.2, 0.5, 0.8, 1.] {
+            assert!(
+                (pulsed(1., delta) - motion::pulse_opacity(delta)).abs() < 1e-6,
+                "{delta}"
+            );
+        }
+        // A tick of a turn not shown is at 70%: it pulses from there, and not from opaque.
+        assert!((pulsed(0.7, 0.) - 0.7).abs() < 1e-6);
+        assert!((pulsed(0.7, 0.5) - 0.5).abs() < 1e-6);
+        assert!((pulsed(0.7, 1.) - 0.7).abs() < 1e-6);
+        let quarter = (motion::pulse_opacity(0.25) - 1.) / -0.5;
+        assert!((pulsed(0.7, 0.25) - (0.7 - 0.2 * quarter)).abs() < 1e-6);
+        assert!((pulsed(0.7, 0.25) - pulsed(0.7, 0.75)).abs() < 1e-6);
     }
 
     /// A part over a cached view, laid out by it at `bounds` and cut to `clip`, as its prepaint records it.

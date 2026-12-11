@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use super::anim::{Listeners, TransitionExt as _, Turn, chevron, fit_height, part_height, presence, presence_list};
-use super::detail::{COLUMN, View, render_markdown};
+use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -115,37 +115,64 @@ pub fn render(
             .max_w(px(COLUMN))
             .flex()
             .flex_col()
-            .when(!near_end, |b| {
-                b.child(
-                    div()
-                        .absolute()
-                        .bottom_full()
-                        .left_0()
-                        .right_0()
-                        .mb_3()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .id("to-latest")
-                                .size(px(40.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(rgba(0x262626b3))
-                                .border_1()
-                                .border_color(rgba(0xffffff26))
-                                .shadow_lg()
-                                .cursor_pointer()
-                                .hover(|b| b.bg(rgba(0x404040cc)))
-                                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
-                                .child(icon("arrow-down", 20., rgb(0xf5f5f5))),
-                        ),
-                )
-            })
+            .child(to_latest(!near_end, cx))
             .child(body),
     )
+}
+
+/// The way to the latest message (最新の発言へ), over the message box while the conversation is not scrolled to its
+/// end: it comes in growing from 80% and rising 6px, and goes so (`transcript.tsx`). gpui scales no div: the button and
+/// its arrow grow about their middle. Drawn while it is hidden as well, for it to come in from there: it takes no
+/// pointer then.
+fn to_latest(shown: bool, cx: &Context<Root>) -> impl IntoElement {
+    let risen = if shown { 1. } else { 0. };
+    let arrow =
+        icon("arrow-down", 20., rgb(0xf5f5f5)).with_transition("to-latest-arrow", risen, RISE, |arrow, risen| {
+            arrow.size(px(20. * to_latest_risen(risen).0))
+        });
+    let button = div()
+        .id("to-latest")
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgba(0x262626b3))
+        .border_1()
+        .border_color(rgba(0xffffff26))
+        .shadow_lg()
+        .when(shown, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgba(0x404040cc)))
+                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
+        })
+        .child(arrow)
+        .with_transition("to-latest-rise", risen, RISE, |button, risen| {
+            let (scale, below) = to_latest_risen(risen);
+            button.size(px(40. * scale)).relative().top(px(below))
+        });
+    div()
+        .absolute()
+        .bottom_full()
+        .left_0()
+        .right_0()
+        .mb_3()
+        .flex()
+        .justify_center()
+        .child(
+            // The button's place, for it to grow about its middle.
+            div()
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(button)
+                .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
+        )
+}
+
+/// How large the way to the latest is, of its size, `risen` of the way in (eased), and how far below its place.
+fn to_latest_risen(risen: f32) -> (f32, f32) {
+    (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
 /// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
@@ -2322,4 +2349,20 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .child(icon("x", 14., rgb(NEUTRAL_500))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_to_the_latest_comes_in_from_80_percent_and_6px_below() {
+        assert_eq!(to_latest_risen(0.), (0.8, 6.));
+        let (scale, below) = to_latest_risen(0.5);
+        assert!(
+            (scale - 0.9).abs() < 1e-6 && (below - 3.).abs() < 1e-6,
+            "{scale} {below}"
+        );
+        assert_eq!(to_latest_risen(1.), (1., 0.));
+    }
 }
