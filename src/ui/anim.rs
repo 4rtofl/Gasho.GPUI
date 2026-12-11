@@ -11,16 +11,11 @@
 //! view it is drawn in, which it draws again for its few frames only.
 //!
 //! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
-//! `.over(&root.parts.root_motion)`, and one in the conversation over the conversation's slots. The panel beside the
-//! conversation and what lies over the window (the drawer, the viewers, the accounts) are views of their own, drawn
-//! over `Root` and its layer: a part there is a child, and its frames draw that view again, and not `Root`.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the screens take the parts up in the later works of 4rtofl/Gasho.Epic#588"
-    )
-)]
+//! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
+//! `root.parts.popover_motion`, whose layer is deferred after it, and one in the conversation over the conversation's
+//! slots. The panel beside the conversation and what lies over the window (the drawer, the viewers, the accounts) are
+//! views of their own, drawn over `Root` and its layer: a part there is a child, and its frames draw that view again,
+//! and not `Root`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -277,6 +272,16 @@ impl Layer {
     /// How many moving parts the view under it laid out for it.
     pub(super) fn laid_out(&self) -> usize {
         self.slots.0.borrow().len()
+    }
+
+    /// The ids of the moving parts the view under it laid out for it, in the order it laid them out.
+    pub(super) fn laid_out_ids(&self) -> Vec<String> {
+        self.slots
+            .0
+            .borrow()
+            .iter()
+            .map(|slot| slot.motion.id.to_string())
+            .collect()
     }
 }
 

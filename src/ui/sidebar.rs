@@ -10,10 +10,14 @@ use gpui::{
     Window, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use gasho_gpui::motion::Tween;
+
+use super::anim::{self, Slots, Turn};
+use super::enter;
 use super::icons::icon;
 use super::theme::{
-    AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG,
-    dot, kbd, shortcut,
+    AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER,
+    SUBTLE_FG, dot, kbd, shortcut, state_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -107,6 +111,44 @@ pub fn drawer_width(window_width: f32) -> f32 {
     DRAWER_WIDTH.min(window_width * 0.85)
 }
 
+/// Where the sidebar is drawn, which says where its parts that go on moving are laid out.
+#[derive(Clone, Copy)]
+pub enum Place<'a> {
+    /// Beside the page, in [`Root`]: they are laid out `over` [`Root`]'s layer.
+    Beside { over: &'a Slots },
+    /// Opened over the page, `width` wide, unfolded and without the edge to drag, in a view of its own: they move
+    /// where they are, or are laid out `over` that view's layer.
+    Drawer { width: f32, over: Option<&'a Slots> },
+}
+
+impl<'a> Place<'a> {
+    fn drawer(self) -> Option<f32> {
+        match self {
+            Self::Beside { .. } => None,
+            Self::Drawer { width, .. } => Some(width),
+        }
+    }
+
+    fn over(self) -> Option<&'a Slots> {
+        match self {
+            Self::Beside { over } => Some(over),
+            Self::Drawer { over, .. } => over,
+        }
+    }
+}
+
+/// A group's or a nest's chevron turning as it folds and unfolds (`transition-transform duration-200`).
+fn fold_chevron(folded: bool) -> impl IntoElement {
+    anim::chevron(
+        "chevron",
+        Turn::Quarter,
+        !folded,
+        12.,
+        rgb(SUBTLE_FG),
+        Tween::TRANSITION.lasting(200),
+    )
+}
+
 /// How the rows of the list are drawn in this frame.
 #[derive(Clone, Copy)]
 struct Look<'a> {
@@ -114,6 +156,8 @@ struct Look<'a> {
     /// The labels' opacity: they fade out as the sidebar folds, and in as it unfolds.
     labels: f32,
     motion: &'a Motion,
+    /// The layer the rows' parts that go on moving are laid out over, if any ([`Place::over`]).
+    over: Option<&'a Slots>,
 }
 
 impl Look<'_> {
@@ -135,6 +179,7 @@ fn render_list(
         collapsed,
         labels,
         motion,
+        ..
     } = look;
     let labelled = look.labelled();
     let header = div()
@@ -309,11 +354,7 @@ fn render_list(
                                     .py_1()
                                     .gap_2()
                                     .text_xs()
-                                    .child(icon(
-                                        if group.folded { "chevron-right" } else { "chevron-down" },
-                                        12.,
-                                        rgb(SUBTLE_FG),
-                                    ))
+                                    .child(fold_chevron(group.folded))
                                     .child(
                                         div()
                                             .flex_1()
@@ -364,17 +405,18 @@ fn render_list(
     )
 }
 
-/// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
-/// `settings`, while the settings are open in categories, takes the place of the logo, the pages and the worktrees.
+/// The sidebar, drawn at `place`. `settings`, while the settings are open in categories, takes the place of the logo,
+/// the pages and the worktrees.
 pub fn render(
     live: &Live,
     state: &SidebarState,
     list: List,
-    drawer: Option<f32>,
+    place: Place,
     accounts_open: bool,
     settings: Option<AnyElement>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let drawer = place.drawer();
     let collapsed = state.collapsed && drawer.is_none();
     let (width, labels) = match drawer {
         Some(width) => (width, 1.),
@@ -390,6 +432,7 @@ pub fn render(
                 collapsed,
                 labels,
                 motion: &state.motion,
+                over: place.over(),
             };
             render_list(live, state, list, look, cx).into_any_element()
         }
@@ -650,6 +693,18 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
     }
 }
 
+/// A worktree's dot, which pings while its most pressing session works or waits (gasho-web's `StatusDot`).
+fn status_dot(entry: &WorktreeEntry, over: Option<&Slots>) -> AnyElement {
+    let status = entry.status();
+    state_dot(
+        SharedString::from(format!("sidebar-ping-{}", entry.key)),
+        status_color(status),
+        8.,
+        Ping::if_working(matches!(status, WorktreeStatus::Busy | WorktreeStatus::Waiting)),
+        over,
+    )
+}
+
 fn render_row(
     list: &List,
     row: &Row,
@@ -747,7 +802,7 @@ fn render_row(
                     .border_color(rgba(SELECTED_RING)),
             )
         })
-        .child(slot(dot(status_color(entry.status()))))
+        .child(slot(status_dot(entry, look.over)))
         .when(look.labelled(), |b| {
             b.child(
                 div()
@@ -801,11 +856,7 @@ fn render_row(
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .child(icon(
-                if row.folded { "chevron-right" } else { "chevron-down" },
-                12.,
-                rgb(SUBTLE_FG),
-            ))
+            .child(fold_chevron(row.folded))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_fold_worktree(&key, cx);
                 cx.stop_propagation();
@@ -856,90 +907,99 @@ fn render_filter(
             .child(div().flex_1().min_w_0().truncate().child(label))
     };
     let check = |checked: bool| checked.then_some(("check", FOREGROUND));
+    let body = div()
+        .id("repo-filter-menu")
+        .occlude()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_1()
+        // The face draws the border: this keeps its place.
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .flex()
+        .flex_col()
+        .text_sm()
+        .text_color(rgb(FOREGROUND))
+        .child(
+            div()
+                .px_2()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(SUBTLE_FG))
+                .child("worktree の分け方"),
+        )
+        .children(
+            [
+                (Grouping::Flat, "group-flat", "分けない"),
+                (Grouping::Repo, "group-repo", "リポジトリ別"),
+                (Grouping::Status, "group-status", "作業状態別"),
+                (Grouping::Manual, "group-manual", "手で決めた状態"),
+            ]
+            .into_iter()
+            // Not offered with an older gasho-hub, which keeps no headings, unless it is the one picked.
+            .filter(|(grouping, ..)| *grouping != Grouping::Manual || manual_offered || state.grouping == *grouping)
+            .map(|(grouping, id, label)| {
+                item(id.into(), label.into(), check(state.grouping == grouping))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
+            }),
+        )
+        .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
+        .child(
+            div()
+                .px_2()
+                .py_1()
+                .text_xs()
+                .text_color(rgb(SUBTLE_FG))
+                .child("リポジトリで絞り込む"),
+        )
+        .child(
+            item("repo-all".into(), "すべて".into(), check(state.repos.is_empty()))
+                .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
+        )
+        .when(repos.is_empty(), |b| {
+            b.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child("リポジトリの worktree はありません"),
+            )
+        })
+        .children(repos.iter().map(|repo| {
+            let picked = repo.clone();
+            item(
+                SharedString::from(format!("repo-{repo}")),
+                repo.clone(),
+                check(state.repos.contains(repo)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
+        }))
+        .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
+        .child(
+            item(
+                "repo-manage".into(),
+                "リポジトリを登録・解除…".into(),
+                Some(("folder-git-2", SUBTLE_FG)),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx))),
+        );
     deferred(
-        div()
-            .id("repo-filter-menu")
-            .occlude()
-            .absolute()
-            .top(px(40.))
-            .right(px(8.))
-            .w(px((state.width - 16.).min(224.)))
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(rgb(SIDEBAR_BORDER))
-            .bg(rgb(super::theme::POPOVER))
-            .shadow_lg()
-            .text_sm()
-            .text_color(rgb(FOREGROUND))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("worktree の分け方"),
-            )
-            .children(
-                [
-                    (Grouping::Flat, "group-flat", "分けない"),
-                    (Grouping::Repo, "group-repo", "リポジトリ別"),
-                    (Grouping::Status, "group-status", "作業状態別"),
-                    (Grouping::Manual, "group-manual", "手で決めた状態"),
-                ]
-                .into_iter()
-                // Not offered with an older gasho-hub, which keeps no headings, unless it is the one picked.
-                .filter(|(grouping, ..)| *grouping != Grouping::Manual || manual_offered || state.grouping == *grouping)
-                .map(|(grouping, id, label)| {
-                    item(id.into(), label.into(), check(state.grouping == grouping))
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
-                }),
-            )
-            .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("リポジトリで絞り込む"),
-            )
-            .child(
-                item("repo-all".into(), "すべて".into(), check(state.repos.is_empty()))
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
-            )
-            .when(repos.is_empty(), |b| {
-                b.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(rgb(SUBTLE_FG))
-                        .child("リポジトリの worktree はありません"),
-                )
-            })
-            .children(repos.iter().map(|repo| {
-                let picked = repo.clone();
-                item(
-                    SharedString::from(format!("repo-{repo}")),
-                    repo.clone(),
-                    check(state.repos.contains(repo)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
-            }))
-            .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
-            .child(
-                item(
-                    "repo-manage".into(),
-                    "リポジトリを登録・解除…".into(),
-                    Some(("folder-git-2", SUBTLE_FG)),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx))),
-            ),
+        div().absolute().top(px(40.)).right(px(8.)).child(enter::panel(
+            "repo-filter-enter",
+            div()
+                .w(px((state.width - 16.).min(224.)))
+                .max_h(px(320.))
+                .flex()
+                .flex_col(),
+            div()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(rgb(SIDEBAR_BORDER))
+                .bg(rgb(super::theme::POPOVER))
+                .shadow_lg(),
+            body,
+        )),
     )
     .with_priority(1)
 }

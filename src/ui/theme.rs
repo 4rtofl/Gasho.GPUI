@@ -3,9 +3,11 @@
 //! for the states of sessions.
 
 use gpui::{
-    ClipboardItem, ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled, div, prelude::*, px, rgb, rgba,
+    AnyElement, ClipboardItem, ElementId, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, div,
+    prelude::*, px, rgb, rgba,
 };
 
+use super::anim::{self, Slots};
 use super::fonts::mono_text;
 use super::icons::icon;
 
@@ -178,6 +180,56 @@ pub fn danger_button(
 /// A small round mark of a state.
 pub fn dot(color: u32) -> impl IntoElement {
     div().flex_none().size(px(8.)).rounded_full().bg(rgb(color))
+}
+
+/// Whether the dot of a state pings: while the state is one of work (gasho-web's `StatusDot` while busy or waiting,
+/// `Badge`'s `pulse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ping {
+    Still,
+    Pinging,
+}
+
+impl Ping {
+    pub(super) fn if_working(working: bool) -> Self {
+        if working { Self::Pinging } else { Self::Still }
+    }
+}
+
+/// The round mark of a state, `size` across, pinging or still. A pinging one is laid out `over` the layer of the cached
+/// view it is drawn in, where there is one, as [`anim::Motion::over`]; `id` names its ping there among the layer's.
+pub(super) fn state_dot(
+    id: impl Into<ElementId>,
+    color: u32,
+    size: f32,
+    ping: Ping,
+    over: Option<&Slots>,
+) -> AnyElement {
+    match (ping, over) {
+        (Ping::Still, _) => div()
+            .flex_none()
+            .size(px(size))
+            .rounded_full()
+            .bg(rgb(color))
+            .into_any_element(),
+        (Ping::Pinging, Some(layer)) => anim::pinging_dot(id, color, size).over(layer).into_any_element(),
+        (Ping::Pinging, None) => anim::pinging_dot(id, color, size).into_any_element(),
+    }
+}
+
+/// `animate-spin` on the Lucide icon `name`, `size` across, in what is drawn at `opacity`. It is laid out `over` the
+/// layer of the cached view it is drawn in, which draws it apart from what it is in: the opacity is put in its color.
+pub(super) fn spinning(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    size: f32,
+    color: impl Into<Hsla>,
+    opacity: f32,
+    over: &Slots,
+) -> AnyElement {
+    anim::spinner(id, name, size, color.into().opacity(opacity))
+        .over(over)
+        .into_any_element()
 }
 
 /// A key of a shortcut, as a keycap.
