@@ -2320,8 +2320,9 @@ impl Root {
                 DEVICE_NAME => self.save_device_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 PAGE_QUERY => {
-                    self.pick_listed(cx);
-                    window.focus(&self.focus(INPUT, cx));
+                    if self.pick_listed(cx) {
+                        window.focus(&self.focus(INPUT, cx));
+                    }
                 }
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
@@ -6524,13 +6525,33 @@ mod tests {
                 assert_eq!(live.shown_turns().map(<[_]>::len), Some(4));
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 0);
 
-                // The list narrows to the typed words, and Enter opens the first.
+                // Enter with nothing listed leaves the page and the list as they are.
+                live.detail.as_mut().unwrap().paging.list_open = true;
+                root.set_value(PAGE_QUERY, "どこにもない", cx);
+                assert!(!root.pick_listed(cx));
+                assert!(root.turn_list_open());
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 0);
+
+                // The list narrows to the typed words, and Enter opens the first and closes the list.
                 root.set_value(PAGE_QUERY, "途中", cx);
-                root.pick_listed(cx);
+                assert!(root.pick_listed(cx));
+                assert!(!root.turn_list_open());
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 1);
+
+                // A row clicked in the list opens its page and closes the list.
+                live.detail.as_mut().unwrap().paging.list_open = true;
+                root.go_page(2, cx);
+                assert!(!root.turn_list_open());
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 2);
 
                 // Sent an instruction, the latest page is shown, and follows what comes.
                 live.detail.as_mut().unwrap().paging.show_latest();

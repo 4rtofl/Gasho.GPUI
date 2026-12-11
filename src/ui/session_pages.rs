@@ -39,7 +39,7 @@ const MOVED: Duration = Duration::from_millis(500);
 pub(super) struct Paging {
     /// The page shown: `None` follows the latest turn.
     at: Option<usize>,
-    list_open: bool,
+    pub(super) list_open: bool,
     steps_open: bool,
     /// The latest turn and its state when the person left it for an earlier page: the pill says when it has ended
     /// since.
@@ -261,18 +261,20 @@ impl Root {
             && live.detail.as_ref().is_some_and(|d| d.paging.list_open))
     }
 
-    /// Enter in the list's field: the first turn listed.
-    pub(super) fn pick_listed(&mut self, cx: &mut Context<Self>) {
+    /// Enter in the list's field: the first turn listed. `false` when none is, the list staying open.
+    pub(super) fn pick_listed(&mut self, cx: &mut Context<Self>) -> bool {
         let query = self.inputs[PAGE_QUERY].read(cx).text().to_owned();
         let Screen::Connected(live) = &self.screen else {
-            return;
+            return false;
         };
-        if let Some(first) = live
+        let Some(first) = live
             .shown_turns()
             .and_then(|t| turns::listed(t, &query).first().copied())
-        {
-            self.go_page(first, cx);
-        }
+        else {
+            return false;
+        };
+        self.go_page(first, cx);
+        true
     }
 
     /// Esc closes the list, then goes to the latest page; only then does it stop Claude. `true` when it did either.
