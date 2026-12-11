@@ -6201,7 +6201,7 @@ impl Root {
             self.slash_query = query;
             if let Some(detail) = self.detail_mut() {
                 detail.slash_active = 0;
-                detail.slash_scroll.scroll_to_item(0);
+                composer::scroll_to_suggestion(&detail.slash_scroll, 0);
             }
         }
         self.sync_emoji(cx);
@@ -6242,7 +6242,7 @@ impl Root {
         if typed != self.emoji_typed {
             if let Some(detail) = self.detail_mut() {
                 detail.emoji_active = 0;
-                detail.emoji_scroll.scroll_to_item(0);
+                composer::scroll_to_suggestion(&detail.emoji_scroll, 0);
                 if typed.is_none() {
                     detail.emoji_closed = None;
                 }
@@ -6265,7 +6265,7 @@ impl Root {
             Nav::Up | Nav::Down => {
                 let step = if nav == Nav::Up { len - 1 } else { 1 };
                 detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
-                detail.emoji_scroll.scroll_to_item(detail.emoji_active);
+                composer::scroll_to_suggestion(&detail.emoji_scroll, detail.emoji_active);
             }
             Nav::Pick => {
                 let at = detail.emoji_active.min(len - 1);
@@ -6315,7 +6315,7 @@ impl Root {
             Nav::Up | Nav::Down if len > 0 => {
                 let step = if nav == Nav::Up { len - 1 } else { 1 };
                 detail.slash_active = (detail.slash_active.min(len - 1) + step) % len;
-                detail.slash_scroll.scroll_to_item(detail.slash_active);
+                composer::scroll_to_suggestion(&detail.slash_scroll, detail.slash_active);
             }
             Nav::Pick => {
                 let at = detail.slash_active.min(len.saturating_sub(1));

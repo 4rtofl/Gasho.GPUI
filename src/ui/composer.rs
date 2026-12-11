@@ -3,9 +3,12 @@
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
 //! model and effort pickers, and the line of hints under it.
 
+use std::sync::Arc;
+
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::model;
+use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
     PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
@@ -13,10 +16,11 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FontWeight, HighlightStyle, ObjectFit, SharedString, StyledText,
-    UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, ObjectFit, RenderImage, ScrollHandle, SharedString,
+    StyledText, Transformation, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba, size,
 };
 
+use super::anim::{Listeners, TransitionExt as _, Turn, chevron, fit_height, part_height, presence, presence_list};
 use super::detail::{COLUMN, View, render_markdown};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -26,6 +30,10 @@ use super::theme::*;
 use super::{
     Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, QuestionControls, Root, over_limit,
 };
+
+mod motion;
+
+use motion::{DropTarget, Origin, scaled_face};
 
 const AMBER_300: u32 = 0xfcd34d;
 const AMBER_400: u32 = 0xfbbf24;
@@ -446,15 +454,16 @@ fn card_button(
 
 /// A card of what waits for an answer, in the color of its kind.
 fn card(edge_color: u32) -> gpui::Div {
+    card_face(edge_color).flex().flex_col().rounded(px(RADIUS_XL)).text_sm()
+}
+
+/// The background, border and shadow of a card.
+fn card_face(edge_color: u32) -> gpui::Div {
     div()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(edge(edge_color))
         .bg(rgba(0x171717e6))
         .shadow_lg()
-        .text_sm()
 }
 
 fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<SharedString>) -> impl IntoElement {
@@ -680,10 +689,13 @@ fn render_permission(
                         .cursor_pointer()
                         .hover(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&input_key, cx)))
-                        .child(icon(
-                            if input_open { "chevron-down" } else { "chevron-right" },
+                        .child(chevron(
+                            SharedString::from(format!("perm-input-chevron-{}", request.id)),
+                            Turn::Quarter,
+                            input_open,
                             14.,
                             rgb(MUTED_FG),
+                            Tween::TRANSITION,
                         ))
                         .child("入力"),
                 )
@@ -787,7 +799,9 @@ fn render_questions(
     let speaker = agent_speaker(agent).to_owned();
     let can_deny = idle && !composing;
     let (send_id, deny_id) = (request.id.clone(), request.id.clone());
-    card(SKY)
+    let body = div()
+        .flex()
+        .flex_col()
         .child(card_title(
             "message-circle-question",
             SKY_400,
@@ -856,7 +870,14 @@ fn render_questions(
                         },
                     ),
                 ),
-        )
+        );
+    motion::panel(
+        SharedString::from(format!("questions-panel-{}", request.id)),
+        div().flex().flex_col().p(px(1.)).text_sm(),
+        card_face(SKY),
+        RADIUS_XL,
+        body,
+    )
 }
 
 fn render_question(
@@ -1162,15 +1183,9 @@ fn render_background(
             .when(!enabled, |b| b.opacity(0.4))
             .child(label)
     };
-    div()
-        .mb_2()
+    let body = div()
         .flex()
         .flex_col()
-        .rounded(px(16.))
-        .bg(rgb(CARD))
-        .border_1()
-        .border_color(border())
-        .shadow_lg()
         .child(
             div()
                 .min_h(px(40.))
@@ -1287,7 +1302,14 @@ fn render_background(
                             }),
                         )
                 })),
-        )
+        );
+    motion::panel(
+        "background-panel",
+        div().mb_2().flex().flex_col().p(px(1.)),
+        div().bg(rgb(CARD)).border_1().border_color(border()).shadow_lg(),
+        16.,
+        body,
+    )
 }
 
 fn task_icon(task: &BackgroundTask) -> &'static str {
@@ -1459,279 +1481,336 @@ fn render_prompt(
             .rounded_full()
             .bg(rgb(AMBER_400))
     };
-    let slash = view.slash.clone();
-    let emoji = view.emoji.clone();
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .p_2()
-        .rounded(px(RADIUS_COMPOSER))
-        .bg(rgb(SURFACE))
-        .border_1()
-        .border_color(if shell { rgba(0xfbbf2466) } else { rgba(0xffffff17) })
-        .when(managed && machine.connected && allow_attachments && !shell, |b| {
-            b.drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(rgba(0xffffff66)).bg(rgb(SURFACE_RAISED)))
-        })
-        .shadow_lg()
-        .when(!managed, |b| b.opacity(0.6))
-        .when_some(slash, |b, skills| b.child(render_slash(skills, detail, cx)))
-        .when_some(emoji, |b, (found, typed)| {
-            b.child(render_emoji(found, typed, detail, cx))
-        })
-        .when(!detail.attachments.is_empty(), |b| {
-            b.child(render_attachments(detail, cx))
-        })
-        .child(if managed {
-            div().min_h(px(40.)).child(input).into_any_element()
-        } else {
-            div()
-                .min_h(px(40.))
-                .px_3()
-                .py_2()
-                .text_size(px(15.))
-                .text_color(rgb(NEUTRAL_500))
-                .child("Gasho からは入力できません")
+    let on = Listeners::of(cx);
+    let slash = view.slash.clone().map(|skills| SlashList {
+        active: detail.slash_active.min(skills.len().saturating_sub(1)),
+        loading: detail.skills.is_none(),
+        skills,
+    });
+    let emoji = view.emoji.clone().map(|(found, typed)| EmojiList {
+        active: detail.emoji_active.min(found.len().saturating_sub(1)),
+        found,
+        typed,
+    });
+    let model_open = view.popover == Some(Popover::Model);
+    let droppable = managed && machine.connected && allow_attachments && !shell;
+    let send_color = rgb(if ready { 0x171717 } else { NEUTRAL_500 });
+    let message_box =
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .p_2()
+            .rounded(px(RADIUS_COMPOSER))
+            .bg(rgb(SURFACE))
+            .border_1()
+            .border_color(if shell { rgba(0xfbbf2466) } else { rgba(0xffffff17) })
+            .shadow_lg()
+            .when(!managed, |b| b.opacity(0.6))
+            .child(render_slash(slash, detail.slash_scroll.clone(), &on))
+            .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
+            .child(render_attachments(detail, &on))
+            .child(if managed {
+                fit_height(
+                    "prompt-height",
+                    DurationSpring::COMPOSER_HEIGHT,
+                    div().min_h(px(40.)).child(input),
+                )
                 .into_any_element()
-        })
-        .child(
-            div()
-                .mt_1()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .when(shell, |b| {
-                            b.child(
+            } else {
+                div()
+                    .min_h(px(40.))
+                    .px_3()
+                    .py_2()
+                    .text_size(px(15.))
+                    .text_color(rgb(NEUTRAL_500))
+                    .child("Gasho からは入力できません")
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .when(shell, |b| {
+                                b.child(
+                                    div()
+                                        .flex_none()
+                                        .h(px(32.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .px(px(10.))
+                                        .rounded(px(RADIUS_LG))
+                                        .bg(rgba(0xf59e0b26))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(AMBER_300))
+                                        .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
+                                        .child("シェル"),
+                                )
+                            })
+                            .when(allow_attachments, |b| {
+                                b.child(
+                                    div()
+                                        .id("attach-files")
+                                        .flex_none()
+                                        .size(px(36.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(12.))
+                                        .when(can_attach, |b| {
+                                            b.cursor_pointer()
+                                                .hover(|b| b.bg(rgba(0xffffff12)))
+                                                .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
+                                        })
+                                        .when(!can_attach, |b| b.opacity(0.4))
+                                        .child(icon(
+                                            "paperclip",
+                                            18.,
+                                            rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
+                                        )),
+                                )
+                            })
+                            .when(offers_model, |b| {
+                                b.child(
+                                    div()
+                                        .relative()
+                                        .child(
+                                            tool("pick-model", can_model)
+                                                .child(
+                                                    div()
+                                                        .max_w(px(152.))
+                                                        .truncate()
+                                                        .child(model_name.unwrap_or_else(|| "モデル".into())),
+                                                )
+                                                .child(chevron(
+                                                    "model-chevron",
+                                                    Turn::Half,
+                                                    model_open,
+                                                    14.,
+                                                    rgb(NEUTRAL_500),
+                                                    Tween::TRANSITION.lasting(200),
+                                                ))
+                                                .when(model_pending, |b| b.child(pending_dot()))
+                                                .when(can_model, |b| {
+                                                    b.on_click(cx.listener(|this, _, _, cx| {
+                                                        this.toggle_popover(Popover::Model, cx)
+                                                    }))
+                                                }),
+                                        )
+                                        .child(render_models(
+                                            model_open.then(|| model_rows(machine, session, detail)),
+                                            &on,
+                                        )),
+                                )
+                            })
+                            .when(offers_effort, |b| {
+                                b.child(
+                                    div()
+                                        .relative()
+                                        .child(
+                                            tool("pick-effort", can_effort)
+                                                .child(icon("gauge", 16., rgb(NEUTRAL_500)))
+                                                .child(effort_name.unwrap_or("Effort"))
+                                                .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
+                                                .when(effort_pending, |b| b.child(pending_dot()))
+                                                .when(can_effort, |b| {
+                                                    b.on_click(cx.listener(|this, _, _, cx| {
+                                                        this.toggle_popover(Popover::Effort, cx)
+                                                    }))
+                                                }),
+                                        )
+                                        .when(view.popover == Some(Popover::Effort), |b| {
+                                            b.child(render_efforts(machine, session, detail, cx))
+                                        }),
+                                )
+                            })
+                            .when(
+                                managed && machine.can_do(agent, "background") && !session.background.is_empty(),
+                                |b| {
+                                    b.child(
+                                        tool("toggle-background", true)
+                                            .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                            .child(format!("{}", session.background.len()))
+                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                                    )
+                                },
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("send")
+                            .relative()
+                            .flex_none()
+                            .size(px(40.))
+                            .overflow_hidden()
+                            .map(|b| {
+                                if stop || ready {
+                                    b.bg(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .hover(|b| b.bg(rgb(0xe5e5e5)))
+                                        .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
+                                } else {
+                                    b.bg(rgba(0xffffff14))
+                                }
+                            })
+                            .child(
                                 div()
-                                    .flex_none()
-                                    .h(px(32.))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px(px(10.))
-                                    .rounded(px(RADIUS_LG))
-                                    .bg(rgba(0xf59e0b26))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(AMBER_300))
-                                    .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
-                                    .child("シェル"),
-                            )
-                        })
-                        .when(allow_attachments, |b| {
-                            b.child(
-                                div()
-                                    .id("attach-files")
-                                    .flex_none()
-                                    .size(px(36.))
+                                    .absolute()
+                                    .left_0()
+                                    .size_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(12.))
-                                    .when(can_attach, |b| {
-                                        b.cursor_pointer()
-                                            .hover(|b| b.bg(rgba(0xffffff12)))
-                                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
-                                    })
-                                    .when(!can_attach, |b| b.opacity(0.4))
-                                    .child(icon(
-                                        "paperclip",
-                                        18.,
-                                        rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                    )),
-                            )
-                        })
-                        .when(offers_model, |b| {
-                            b.child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        tool("pick-model", can_model)
-                                            .child(
-                                                div()
-                                                    .max_w(px(152.))
-                                                    .truncate()
-                                                    .child(model_name.unwrap_or_else(|| "モデル".into())),
+                                    .with_transition(
+                                        "send-arrow",
+                                        if stop { 0. } else { 1. },
+                                        DurationSpring::SEND_ARROW,
+                                        move |b, shown| {
+                                            let (opacity, scale, down) = motion::arrow_at(shown);
+                                            b.top(px(down)).opacity(opacity).child(
+                                                icon("arrow-up", 18., send_color)
+                                                    .with_transformation(Transformation::scale(size(scale, scale))),
                                             )
-                                            .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
-                                            .when(model_pending, |b| b.child(pending_dot()))
-                                            .when(can_model, |b| {
-                                                b.on_click(
-                                                    cx.listener(|this, _, _, cx| {
-                                                        this.toggle_popover(Popover::Model, cx)
-                                                    }),
-                                                )
-                                            }),
-                                    )
-                                    .when(view.popover == Some(Popover::Model), |b| {
-                                        b.child(render_models(machine, session, detail, cx))
-                                    }),
+                                        },
+                                    ),
                             )
-                        })
-                        .when(offers_effort, |b| {
-                            b.child(
+                            .child(
                                 div()
-                                    .relative()
-                                    .child(
-                                        tool("pick-effort", can_effort)
-                                            .child(icon("gauge", 16., rgb(NEUTRAL_500)))
-                                            .child(effort_name.unwrap_or("Effort"))
-                                            .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
-                                            .when(effort_pending, |b| b.child(pending_dot()))
-                                            .when(can_effort, |b| {
-                                                b.on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_popover(Popover::Effort, cx)
-                                                }))
-                                            }),
-                                    )
-                                    .when(view.popover == Some(Popover::Effort), |b| {
-                                        b.child(render_efforts(machine, session, detail, cx))
-                                    }),
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .with_transition(
+                                        "stop-square",
+                                        if stop { 1. } else { 0. },
+                                        DurationSpring::STOP_SQUARE,
+                                        |b, shown| {
+                                            let (opacity, scale) = motion::square_at(shown);
+                                            b.opacity(opacity).child(
+                                                div().size(px(12. * scale)).rounded(px(3. * scale)).bg(rgb(0x171717)),
+                                            )
+                                        },
+                                    ),
                             )
-                        })
-                        .when(
-                            managed && machine.can_do(agent, "background") && !session.background.is_empty(),
-                            |b| {
-                                b.child(
-                                    tool("toggle-background", true)
-                                        .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
-                                        .child(format!("{}", session.background.len()))
-                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
-                                )
-                            },
-                        ),
-                )
-                .child(
-                    div()
-                        .id("send")
-                        .flex_none()
-                        .size(px(40.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(if stop { 14. } else { 20. }))
-                        .map(|b| {
-                            if stop || ready {
-                                b.bg(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .hover(|b| b.bg(rgb(0xe5e5e5)))
-                                    .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
-                            } else {
-                                b.bg(rgba(0xffffff14))
-                            }
-                        })
-                        .child(if stop {
-                            div().size(px(12.)).rounded(px(3.)).bg(rgb(0x171717)).into_any_element()
-                        } else {
-                            icon("arrow-up", 18., rgb(if ready { 0x171717 } else { NEUTRAL_500 })).into_any_element()
-                        }),
-                ),
-        )
+                            .with_transition(
+                                "send-corners",
+                                if stop { 14. } else { 20. },
+                                DurationSpring::SEND_BUTTON,
+                                |b, radius| b.rounded(px(radius)),
+                            ),
+                    ),
+            );
+    if droppable {
+        DropTarget::new("drop-files", message_box, RADIUS_COMPOSER).into_any_element()
+    } else {
+        message_box.into_any_element()
+    }
+}
+
+/// How tall a row of the "/" and ":" lists is.
+const SUGGESTION_ROW: f32 = 38.;
+/// The room around the rows of the "/" and ":" lists.
+const SUGGESTION_PAD: f32 = 6.;
+
+/// The skills the "/" list shows, and which of them is picked.
+#[derive(Clone, Debug, PartialEq)]
+struct SlashList {
+    skills: Vec<SkillInfo>,
+    active: usize,
+    /// The skills are yet to be read.
+    loading: bool,
+}
+
+/// The emoji the ":" list shows, how long the name typed is, and which of them is picked.
+#[derive(Clone, Debug, PartialEq)]
+struct EmojiList {
+    found: Vec<emoji::Match>,
+    typed: usize,
+    active: usize,
+}
+
+/// Scrolls a "/" or ":" list to its row `row`. The highlight that glides to the picked row comes before the rows.
+pub(super) fn scroll_to_suggestion(scroll: &ScrollHandle, row: usize) {
+    scroll.scroll_to_item(row + 1);
 }
 
 /// The skills the "/" written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc closes.
-fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let active = detail.slash_active.min(skills.len().saturating_sub(1));
-    // The rows are the scroll box's own children, so that ↑↓ scroll to the one they pick.
-    let rows: Vec<AnyElement> = if detail.skills.is_none() {
-        vec![
-            div()
-                .px_3()
-                .py_2()
-                .text_size(px(12.5))
-                .text_color(rgb(NEUTRAL_500))
-                .child("スキルを読み込んでいます…")
-                .into_any_element(),
-        ]
-    } else {
-        skills
-            .into_iter()
-            .enumerate()
-            .map(|(i, skill)| {
-                let picked = skill.clone();
+fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let on = on.clone();
+    presence("slash", list, motion::SUGGESTIONS, move |list, look| {
+        let rows = if list.loading {
+            vec![
                 div()
-                    .id(("slash", i))
-                    .min_h(px(38.))
-                    .flex()
-                    .items_center()
-                    .gap_3()
                     .px_3()
-                    .py(px(6.))
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .when(i == active, |b| b.bg(rgba(0xffffff12)))
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_skill(&picked, cx)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(gpui::relative(0.6))
-                            .truncate()
-                            .font_family(MONO)
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0xf5f5f5))
-                            .child(mono_text(format!("/{}", skill.name))),
-                    )
-                    .when_some(skill.description, |b, description| {
-                        b.child(
+                    .py_2()
+                    .text_size(px(12.5))
+                    .text_color(rgb(NEUTRAL_500))
+                    .child("スキルを読み込んでいます…")
+                    .into_any_element(),
+            ]
+        } else {
+            list.skills
+                .iter()
+                .enumerate()
+                .map(|(i, skill)| {
+                    let picked = skill.clone();
+                    suggestion(("slash", i))
+                        .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
+                        .on_click(on.listener(move |this, _, _, cx| this.pick_skill(&picked, cx)))
+                        .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .flex_none()
+                                .max_w(gpui::relative(0.6))
                                 .truncate()
-                                .text_size(px(12.5))
-                                .text_color(rgb(NEUTRAL_500))
-                                .child(description),
+                                .font_family(MONO)
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xf5f5f5))
+                                .child(mono_text(format!("/{}", skill.name))),
                         )
-                    })
-                    .into_any_element()
-            })
-            .collect()
-    };
-    deferred(
-        div()
-            .id("slash-list")
-            .track_scroll(&detail.slash_scroll)
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .right_0()
-            .mb_2()
-            .max_h(px(256.))
-            .overflow_y_scroll()
-            .occlude()
-            .rounded(px(16.))
-            .bg(rgb(CARD))
-            .border_1()
-            .border_color(border())
-            .shadow_lg()
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .children(rows),
-    )
-    .with_priority(1)
+                        .when_some(skill.description.clone(), |b, description| {
+                            b.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(NEUTRAL_500))
+                                    .child(description),
+                            )
+                        })
+                        .into_any_element()
+                })
+                .collect()
+        };
+        suggestions(
+            "slash-list",
+            &scroll,
+            look,
+            (!list.loading).then_some(list.active),
+            rows,
+        )
+    })
 }
 
 /// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
 /// closes. Each by the name it was found by, with the part typed underlined, as gasho-web's `prompt-input.tsx` lists them.
-fn render_emoji(
-    found: Vec<emoji::Match>,
-    typed: usize,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let active = detail.emoji_active.min(found.len().saturating_sub(1));
-    let rows = found.into_iter().enumerate().map(|(i, m)| {
-        let typed_at = 1 + m.at..1 + m.at + typed;
+fn render_emoji(list: Option<EmojiList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let on = on.clone();
+    presence("emoji", list, motion::SUGGESTIONS, move |list, look| {
         let underline = HighlightStyle {
             underline: Some(UnderlineStyle {
                 thickness: px(1.),
@@ -1740,50 +1819,89 @@ fn render_emoji(
             }),
             ..HighlightStyle::default()
         };
-        div()
-            .id(("emoji", i))
-            .min_h(px(38.))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py(px(6.))
+        let rows = list
+            .found
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let typed_at = 1 + m.at..1 + m.at + list.typed;
+                let picked = m.emoji;
+                suggestion(("emoji", i))
+                    .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
+                    .on_click(on.listener(move |this, _, _, cx| this.pick_emoji(picked, cx)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(24.))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(18.))
+                            .line_height(px(18.))
+                            .child(m.emoji),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(0xf5f5f5))
+                            .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        suggestions("emoji-list", &scroll, look, Some(list.active), rows)
+    })
+}
+
+/// A row of the "/" or ":" list.
+fn suggestion(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(SUGGESTION_ROW))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py(px(6.))
+        .rounded(px(12.))
+        .cursor_pointer()
+}
+
+/// The "/" or ":" list over the message box, at its opacity and as far below its place as `look` has them, with one
+/// highlight that glides to the picked row (`active`). The rows are the scroll box's own children, after the
+/// highlight, so that ↑↓ scroll to the one they pick ([`scroll_to_suggestion`]).
+fn suggestions(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    [opacity, below]: [f32; 2],
+    active: Option<usize>,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
+    let highlight = match active {
+        Some(row) => div()
+            .absolute()
+            .left(px(SUGGESTION_PAD))
+            .right(px(SUGGESTION_PAD))
+            .h(px(SUGGESTION_ROW))
             .rounded(px(12.))
-            .cursor_pointer()
-            .when(i == active, |b| b.bg(rgba(0xffffff12)))
-            .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(m.emoji, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(24.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(18.))
-                    .line_height(px(18.))
-                    .child(m.emoji),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(MONO)
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(0xf5f5f5))
-                    .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
-            )
-    });
+            .bg(rgba(0xffffff12))
+            .with_transition("glide", glide_top(row), Spring::GLIDE, |b, top| b.top(px(top)))
+            .into_any_element(),
+        None => div().absolute().into_any_element(),
+    };
     deferred(
         div()
-            .id("emoji-list")
-            .track_scroll(&detail.emoji_scroll)
+            .id(id)
+            .track_scroll(scroll)
             .absolute()
             .bottom_full()
             .left_0()
             .right_0()
-            .mb_2()
+            .mb(px(8. - below))
             .max_h(px(256.))
             .overflow_y_scroll()
             .occlude()
@@ -1792,17 +1910,25 @@ fn render_emoji(
             .border_1()
             .border_color(border())
             .shadow_lg()
-            .p(px(6.))
+            .p(px(SUGGESTION_PAD))
             .flex()
             .flex_col()
+            .opacity(opacity)
+            .child(highlight)
             .children(rows),
     )
     .with_priority(1)
+    .into_any_element()
+}
+
+/// Where the highlight of a "/" or ":" list is over its row `row`, from the top of the list's room for its rows.
+fn glide_top(row: usize) -> f32 {
+    SUGGESTION_PAD + SUGGESTION_ROW * row as f32
 }
 
 /// A popover over a button of the message box's toolbar.
 fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
-    div()
+    picker_face()
         .id(id)
         .absolute()
         .bottom_full()
@@ -1813,12 +1939,13 @@ fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
         .flex()
         .flex_col()
         .rounded(px(16.))
-        .bg(rgb(CARD))
-        .border_1()
-        .border_color(border())
-        .shadow_lg()
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+}
+
+/// The background, border and shadow of a popover.
+fn picker_face() -> gpui::Div {
+    div().bg(rgb(CARD)).border_1().border_color(border()).shadow_lg()
 }
 
 fn picker_row(
@@ -1858,27 +1985,71 @@ fn picker_row(
         .when(on, |b| b.child(icon("check", 16., rgb(0xf5f5f5))))
 }
 
-fn render_models(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let current = detail.picks.model.clone();
+/// A model of the model list, as it is drawn.
+#[derive(Clone, Debug, PartialEq)]
+struct ModelRow {
+    id: String,
+    name: String,
+    /// The model picked, or used now.
+    on: bool,
+}
+
+fn model_rows(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Vec<ModelRow> {
+    let current = detail.picks.model.as_ref();
     let now = model::current(&machine.models, session.model.as_deref());
-    deferred(
-        picker("model-picker", cx).children(machine.models.iter().enumerate().map(|(i, m)| {
-            let on = match &current {
+    machine
+        .models
+        .iter()
+        .map(|m| ModelRow {
+            id: m.id.clone(),
+            name: model_label(m),
+            on: match current {
                 Some(id) => *id == m.id,
                 None => now == Some(model::Current::Model(m.id.clone())),
-            };
-            let id = m.id.clone();
-            let name = model_label(m);
-            picker_row(("model", i), name, None, on)
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_model(&id, cx)))
-        })),
+            },
+        })
+        .collect()
+}
+
+/// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes.
+fn render_models(rows: Option<Vec<ModelRow>>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let on = on.clone();
+    presence(
+        "model-list",
+        rows,
+        motion::MODEL_LIST,
+        move |rows, [opacity, scale, below]| {
+            deferred(
+                div()
+                    .id("model-picker")
+                    .absolute()
+                    .bottom_full()
+                    .left_0()
+                    .mb(px(8. - below))
+                    .w(px(288.))
+                    .p(px(1.))
+                    .flex()
+                    .flex_col()
+                    .occlude()
+                    .on_mouse_down_out(on.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+                    .opacity(opacity)
+                    .child(scaled_face(picker_face(), scale, Origin::BottomLeft, 16.))
+                    .child(
+                        div()
+                            .p(px(6.))
+                            .flex()
+                            .flex_col()
+                            .children(rows.iter().enumerate().map(|(i, row)| {
+                                let id = row.id.clone();
+                                picker_row(("model", i), row.name.clone(), None, row.on)
+                                    .on_click(on.listener(move |this, _, _, cx| this.pick_model(&id, cx)))
+                            })),
+                    ),
+            )
+            .with_priority(1)
+            .into_any_element()
+        },
     )
-    .with_priority(1)
 }
 
 /// A model of the picker by its name: the default with the model it is now ("既定（Sonnet 5.5）"), as on gasho-web.
@@ -2024,84 +2195,131 @@ fn render_hints(
         })
 }
 
-/// Preview chips for files attached to the composer, matching gasho-web's `PromptInput`.
-fn render_attachments(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// A file attached to the message box, as its chip draws it.
+#[derive(Clone)]
+struct Chip {
+    id: u64,
+    name: String,
+    size: String,
+    icon: &'static str,
+    thumb: Option<Arc<RenderImage>>,
+}
+
+/// Preview chips for files attached to the composer, matching gasho-web's `PromptInput`: the row opens and closes,
+/// and each chip comes and goes, the rest moving to where they are laid out anew.
+fn render_attachments(detail: &Detail, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let chips: Vec<(usize, Chip)> = detail
+        .attachments
+        .items()
+        .iter()
+        .map(|file| {
+            let chip = Chip {
+                id: file.id,
+                name: file.name.clone(),
+                size: attachment::format_bytes(file.size),
+                icon: attachment::kind_of(&file.name, file.mime.as_deref()).icon_name(),
+                thumb: detail.attachment_thumbs.get(&file.id).cloned(),
+            };
+            (file.id as usize, chip)
+        })
+        .collect();
+    let on = on.clone();
+    presence(
+        "attachments",
+        (!chips.is_empty()).then_some(chips),
+        motion::ATTACHMENTS,
+        move |chips, [part, opacity]| {
+            let on = on.clone();
+            let row = presence_list(
+                "attachment-chips",
+                div().flex().flex_wrap().gap_2().px_1().pb_2(),
+                chips.clone(),
+                motion::ATTACHMENT,
+                move |chip, [opacity, scale]| render_chip(chip, opacity, scale, &on),
+            )
+            .still_at_first()
+            .sliding(DurationSpring::ATTACHMENT);
+            div()
+                .flex()
+                .flex_col()
+                .opacity(opacity)
+                .child(part_height("attachments-height", part, row))
+                .into_any_element()
+        },
+    )
+    .still_at_first()
+}
+
+fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> AnyElement {
+    let id = chip.id;
     div()
+        .flex_none()
+        .h(px(48.))
+        .max_w_full()
         .flex()
-        .flex_wrap()
-        .gap_2()
-        .px_1()
-        .pb_2()
-        .children(detail.attachments.items().iter().map(|file| {
-            let id = file.id;
-            let kind = attachment::kind_of(&file.name, file.mime.as_deref());
-            let thumb = detail.attachment_thumbs.get(&id).cloned();
-            let size_label = attachment::format_bytes(file.size);
+        .items_center()
+        .gap(px(10.))
+        .py(px(7.))
+        .pl(px(7.))
+        .pr(px(5.))
+        .opacity(opacity)
+        .child(scaled_face(
+            div().bg(rgba(0xffffff0d)).border_1().border_color(rgba(0xffffff0f)),
+            scale,
+            Origin::Center,
+            12.,
+        ))
+        .child(
             div()
                 .flex_none()
-                .h(px(48.))
-                .max_w_full()
+                .size(px(36.))
+                .rounded(px(RADIUS_LG))
+                .bg(rgba(0xffffff12))
+                .overflow_hidden()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .py(px(6.))
-                .pl(px(6.))
+                .justify_center()
+                .map(|b| match chip.thumb.clone() {
+                    Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+                    None => b.child(icon(chip.icon, 18., rgb(0xa3a3a3))),
+                }),
+        )
+        .child(
+            div()
+                .min_w_0()
                 .pr_1()
-                .rounded(px(12.))
-                .bg(rgba(0xffffff0d))
-                .border_1()
-                .border_color(rgba(0xffffff0f))
+                .flex()
+                .flex_col()
                 .child(
                     div()
-                        .flex_none()
-                        .size(px(36.))
-                        .rounded(px(RADIUS_LG))
-                        .bg(rgba(0xffffff12))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .map(|b| match thumb {
-                            Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                            None => b.child(icon(kind.icon_name(), 18., rgb(0xa3a3a3))),
-                        }),
+                        .max_w(px(208.))
+                        .truncate()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xe5e5e5))
+                        .child(chip.name.clone()),
                 )
                 .child(
                     div()
-                        .min_w_0()
-                        .pr_1()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .max_w(px(208.))
-                                .truncate()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xe5e5e5))
-                                .child(file.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(11.5))
-                                .text_color(rgb(NEUTRAL_500))
-                                .child(size_label),
-                        ),
-                )
-                .child(
-                    div()
-                        .id(("remove-attachment", id as usize))
-                        .flex_none()
-                        .size(px(32.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS_LG))
-                        .cursor_pointer()
-                        .hover(|b| b.bg(rgba(0xffffff14)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
-                        .child(icon("x", 14., rgb(NEUTRAL_500))),
-                )
-        }))
+                        .whitespace_nowrap()
+                        .text_size(px(11.5))
+                        .text_color(rgb(NEUTRAL_500))
+                        .child(chip.size.clone()),
+                ),
+        )
+        .child(
+            div()
+                .id(("remove-attachment", id as usize))
+                .flex_none()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_LG))
+                .cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff14)))
+                .on_click(on.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
+                .child(icon("x", 14., rgb(NEUTRAL_500))),
+        )
+        .into_any_element()
 }
