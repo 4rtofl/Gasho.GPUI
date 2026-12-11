@@ -4,8 +4,8 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::{
     LimitKind, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning,
-    elapsed_time, footer_rows, limit_rows, memory_amount, memory_percent, parse_iso, relative_time, reset_label,
-    session_limit_rows, short_tokens, span_name, tone,
+    elapsed_time, elapsed_time_changes, footer_rows, limit_rows, memory_amount, memory_percent, parse_iso,
+    relative_time, relative_time_changes, reset_label, session_limit_rows, short_tokens, span_name, tone,
 };
 
 #[test]
@@ -313,4 +313,25 @@ fn an_account_s_usage_is_one_line_of_its_limits() {
     );
     assert_eq!(account_usage_line(Some(&codex), "claude"), None);
     assert_eq!(account_usage_line(None, "claude"), None);
+}
+
+#[test]
+fn a_time_reads_the_same_until_it_is_said_to_change() {
+    let at = 1_000_000.;
+    let mut now = at - 5_000.;
+    while now < at + 3. * 86_400_000. {
+        for (label, changes) in [
+            (
+                relative_time as fn(f64, f64) -> String,
+                relative_time_changes as fn(f64, f64) -> f64,
+            ),
+            (elapsed_time, elapsed_time_changes),
+        ] {
+            let change = changes(at, now);
+            assert!(change > now);
+            assert_eq!(label(at, change - 1.), label(at, now), "{now} until {change}");
+            assert_ne!(label(at, change), label(at, now), "{now} at {change}");
+        }
+        now += 7_919.;
+    }
 }
