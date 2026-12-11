@@ -15,10 +15,11 @@
 //! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
 //! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
 //! `root.parts.popover_motion`, whose layer is deferred after it, one in a dialog `Root` draws
-//! `.over(&root.parts.modal_motion)`, and one in the conversation over the conversation's slots. The panel beside the
-//! conversation and what lies over the window (the drawer, the viewers, the accounts) are cached views of their own,
-//! with layers of their own: a part there is laid out `.over(&root.parts.dock_motion)` or
-//! `.over(&root.parts.overlays_motion)`.
+//! `.over(&root.parts.modal_motion)`, one that `Root` draws over (the glow under the message box) over
+//! `root.parts.beneath_motion`, whose layer is drawn under `Root` and over the conversation, and one in the
+//! conversation over the conversation's slots. The panel beside the conversation and what lies over the window (the
+//! drawer, the viewers, the accounts) are cached views of their own, with layers of their own: a part there is laid
+//! out `.over(&root.parts.dock_motion)` or `.over(&root.parts.overlays_motion)`.
 //!
 //! A layer draws a part out of the element it is laid out in, which does not dim it: a part in a disabled button
 //! (`disabled:opacity-50`) is drawn in a [`dimmed`] color.
@@ -27,7 +28,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringRun, Tween};
+use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringMove, SpringRun, Tween};
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
@@ -334,8 +335,10 @@ pub(super) enum Timing {
     /// A framer-motion tween: set anew while it moves, it takes its whole time from where it is.
     Tween(Tween),
     /// A framer-motion spring set by its physics, run for as long as framer-motion runs it over the distance moved.
+    /// Set anew while it moves, it goes on as fast as it went.
     Spring(Spring),
-    /// A framer-motion spring set by its time and bounce.
+    /// A framer-motion spring set by its time and bounce. Set anew while it moves, it sets off from rest, as
+    /// framer-motion sets off one that is to end at its time.
     DurationSpring(DurationSpring),
 }
 
@@ -369,10 +372,23 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
         timing: impl Into<Timing>,
         animator: impl Fn(Self, f32) -> Self + 'static,
     ) -> Transition<Self> {
+        self.with_transitions(id, [to], [timing.into()], move |element, [value]| {
+            animator(element, value)
+        })
+    }
+
+    /// As [`Self::with_transition`], for values that each go to their `to` by their `timing`.
+    fn with_transitions<const N: usize>(
+        self,
+        id: impl Into<ElementId>,
+        to: [f32; N],
+        timing: [Timing; N],
+        animator: impl Fn(Self, [f32; N]) -> Self + 'static,
+    ) -> Transition<Self, N> {
         Transition {
             id: id.into(),
             to,
-            timing: timing.into(),
+            timing,
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -381,16 +397,16 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
 
 impl<E: IntoElement + 'static> TransitionExt for E {}
 
-/// An element drawn at a value that moves to where it is set ([`TransitionExt::with_transition`]).
-pub(super) struct Transition<E> {
+/// An element drawn at values that move to where they are set ([`TransitionExt::with_transition`]).
+pub(super) struct Transition<E, const N: usize = 1> {
     id: ElementId,
-    to: f32,
-    timing: Timing,
+    to: [f32; N],
+    timing: [Timing; N],
     element: Option<E>,
-    animator: Box<dyn Fn(E, f32) -> E>,
+    animator: Box<dyn Fn(E, [f32; N]) -> E>,
 }
 
-impl<E: IntoElement + 'static> IntoElement for Transition<E> {
+impl<E: IntoElement + 'static, const N: usize> IntoElement for Transition<E, N> {
     type Element = Self;
 
     fn into_element(self) -> Self {
@@ -398,7 +414,7 @@ impl<E: IntoElement + 'static> IntoElement for Transition<E> {
     }
 }
 
-impl<E: IntoElement + 'static> Element for Transition<E> {
+impl<E: IntoElement + 'static, const N: usize> Element for Transition<E, N> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
@@ -419,16 +435,19 @@ impl<E: IntoElement + 'static> Element for Transition<E> {
     ) -> (LayoutId, AnyElement) {
         let now = Instant::now();
         let id = id.expect("a transition has an id");
-        let (value, moving) = window.with_element_state(id, |course: Option<Course>, _| {
-            let mut course = course.unwrap_or_else(|| Course::at(self.to));
-            course.set(self.to, self.timing, now);
-            ((course.value(now), course.moving(now)), course)
+        let (values, moving) = window.with_element_state(id, |courses: Option<[Course; N]>, _| {
+            let mut courses = courses.unwrap_or_else(|| self.to.map(Course::at));
+            for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(self.timing) {
+                course.set(to, timing, now);
+            }
+            let moving = courses.iter().any(|course| course.moving(now));
+            ((courses.map(|course| course.value(now)), moving), courses)
         });
         if moving {
             window.request_animation_frame();
         }
         let element = self.element.take().expect("an element is laid out once");
-        let mut element = (self.animator)(element, value).into_any_element();
+        let mut element = (self.animator)(element, values).into_any_element();
         (element.request_layout(window, cx), element)
     }
 
@@ -484,7 +503,10 @@ struct Run {
 enum Ride {
     Css(Tween),
     Tween(Tween),
+    /// A spring set off from rest, over the way.
     Sprung(SpringRun),
+    /// A spring set off at a speed, in the value's own units.
+    Moved(SpringMove),
 }
 
 impl Ride {
@@ -492,24 +514,19 @@ impl Ride {
         match self {
             Self::Css(tween) | Self::Tween(tween) => tween.duration,
             Self::Sprung(run) => run.duration(),
-        }
-    }
-
-    /// The part of the way come `progress` of the way through the time: past 1 where a spring bounces.
-    fn along(self, progress: f32) -> f32 {
-        match self {
-            Self::Css(tween) | Self::Tween(tween) => tween.ease.at(progress),
-            Self::Sprung(run) => run.at(progress),
+            Self::Moved(spring) => spring.duration(),
         }
     }
 }
 
 impl Run {
-    fn new(from: f32, to: f32, timing: Timing, start: Instant) -> Self {
+    /// A run from `from` to `to` by `timing`, set off at `velocity` a second where a spring of physics goes on as fast
+    /// as the value went.
+    fn new(from: f32, to: f32, timing: Timing, velocity: f32, start: Instant) -> Self {
         let ride = match timing {
             Timing::Css(tween) => Ride::Css(tween),
             Timing::Tween(tween) => Ride::Tween(tween),
-            Timing::Spring(spring) => Ride::Sprung(spring.run(to - from)),
+            Timing::Spring(spring) => Ride::Moved(spring.set_off(from, to, velocity)),
             Timing::DurationSpring(spring) => Ride::Sprung(spring.run()),
         };
         Self {
@@ -526,7 +543,21 @@ impl Run {
         if duration.is_zero() {
             return 1.;
         }
-        now.saturating_duration_since(self.start).as_secs_f32() / duration.as_secs_f32()
+        self.secs(now) / duration.as_secs_f32()
+    }
+
+    fn secs(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.start).as_secs_f32()
+    }
+
+    /// Where the value is at `now`, while the run goes on.
+    fn value(&self, to: f32, now: Instant) -> f32 {
+        let along = |part: f32| self.from + (to - self.from) * part;
+        match self.ride {
+            Ride::Css(tween) | Ride::Tween(tween) => along(tween.ease.at(self.progress(now))),
+            Ride::Sprung(run) => along(run.at(self.progress(now))),
+            Ride::Moved(spring) => spring.value(self.secs(now)),
+        }
     }
 }
 
@@ -544,6 +575,7 @@ impl Course {
         }
         let timing = timing.into();
         let from = self.value(now);
+        let velocity = self.velocity(now);
         let running = self.run.filter(|run| run.progress(now) < 1.);
         self.run = match (running, timing) {
             _ if from == to => None,
@@ -569,15 +601,29 @@ impl Course {
                     }),
                 })
             }
-            _ => Some(Run::new(from, to, timing, now)),
+            _ => Some(Run::new(from, to, timing, velocity, now)),
         };
         self.to = to;
     }
 
     fn value(&self, now: Instant) -> f32 {
         match self.run {
-            Some(run) if run.progress(now) < 1. => run.from + (self.to - run.from) * run.ride.along(run.progress(now)),
+            Some(run) if run.progress(now) < 1. => run.value(self.to, now),
             _ => self.to,
+        }
+    }
+
+    /// How fast the value goes at `now`, a second, where a spring of physics moves it: only such a spring is set off as
+    /// fast as the value goes.
+    fn velocity(&self, now: Instant) -> f32 {
+        match self.run {
+            Some(
+                run @ Run {
+                    ride: Ride::Moved(spring),
+                    ..
+                },
+            ) => spring.velocity(run.secs(now)),
+            _ => 0.,
         }
     }
 
@@ -728,17 +774,45 @@ mod tests {
     }
 
     #[test]
+    fn a_spring_of_physics_set_anew_goes_on_as_fast_as_it_went_and_one_set_by_its_time_sets_off_from_rest() {
+        let start = Instant::now();
+        let turned = start + 60 * MS;
+
+        let mut glide = Course::at(6.);
+        glide.set(44., Spring::GLIDE, start);
+        let (from, velocity) = (glide.value(turned), glide.velocity(turned));
+        assert!(velocity > 100., "{velocity}");
+        glide.set(6., Spring::GLIDE, turned);
+        let gone_on = Spring::GLIDE.set_off(from, 6., velocity);
+        assert!((glide.value(turned + 30 * MS) - gone_on.value(0.03)).abs() < 1e-3);
+        assert!(
+            glide.value(turned + 5 * MS) > from,
+            "it goes on down before it turns back"
+        );
+        assert!((glide.velocity(turned) - velocity).abs() < 1e-2);
+
+        let mut corners = Course::at(20.);
+        corners.set(14., DurationSpring::SEND_BUTTON, start);
+        let from = corners.value(turned);
+        corners.set(20., DurationSpring::SEND_BUTTON, turned);
+        let from_rest = from + (20. - from) * DurationSpring::SEND_BUTTON.run().at(0.1);
+        let at = turned + DurationSpring::SEND_BUTTON.duration().mul_f32(0.1);
+        assert!((corners.value(at) - from_rest).abs() < 1e-4, "{}", corners.value(at));
+        assert_eq!(corners.velocity(turned), 0., "it tells no speed to hand on");
+    }
+
+    #[test]
     fn a_chevron_turns_a_quarter_or_a_half_of_a_turn_open() {
         let white = gpui::white();
         let quarter = chevron("fold", Turn::Quarter, true, 14., white, Tween::TRANSITION);
-        assert_eq!((quarter.to, quarter.timing), (0.25, Timing::Css(Tween::TRANSITION)));
+        assert_eq!((quarter.to, quarter.timing), ([0.25], [Timing::Css(Tween::TRANSITION)]));
         let half = chevron("menu", Turn::Half, true, 14., white, Tween::TRANSITION.lasting(200));
         assert_eq!(
             (half.to, half.timing),
-            (0.5, Timing::Css(Tween::TRANSITION.lasting(200)))
+            ([0.5], [Timing::Css(Tween::TRANSITION.lasting(200))])
         );
         for turn in [Turn::Quarter, Turn::Half] {
-            assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, 0.);
+            assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, [0.]);
         }
         assert_eq!(
             (Turn::Quarter.icon(), Turn::Half.icon()),

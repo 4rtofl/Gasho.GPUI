@@ -16,11 +16,14 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, ObjectFit, RenderImage, ScrollHandle, SharedString,
-    StyledText, Transformation, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba, size,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, MouseButton, ObjectFit, RenderImage, ScrollHandle,
+    SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
-use super::anim::{Listeners, TransitionExt as _, Turn, chevron, fit_height, part_height, presence, presence_list};
+use super::anim::{
+    Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height, pinging_dot, presence,
+    presence_list, spinner,
+};
 use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -85,7 +88,7 @@ pub fn render(
             })
             .when(
                 session.managed && detail.background_open && !session.background.is_empty(),
-                |b| b.child(render_background(machine, session, detail, cx)),
+                |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
             )
             .children(render_hibernation(machine, session, detail, cx))
             .map(|b| match pages {
@@ -1188,6 +1191,7 @@ fn render_background(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let tasks = &session.background;
@@ -1222,7 +1226,7 @@ fn render_background(
                 .py_1()
                 .pl(px(14.))
                 .pr(px(6.))
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                .child(pinging_dot("background-ping", SKY_400, 8.).over(layer))
                 .child(
                     div()
                         .flex_none()
@@ -1446,6 +1450,8 @@ fn render_prompt(
     let busy = session.status == SessionStatus::Busy;
     let attachments_len = detail.attachments.len();
     let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
+    // gasho-web tells the message box of a session it did not start nothing of its work.
+    let streaming = managed && busy;
     let allow_attachments = attachment::allows_attachments(machine, session);
     let ready = managed
         && !sending
@@ -1521,7 +1527,6 @@ fn render_prompt(
     });
     let model_open = view.popover == Some(Popover::Model);
     let droppable = managed && machine.connected && allow_attachments && !shell;
-    let send_color = rgb(if ready { 0x171717 } else { NEUTRAL_500 });
     let message_box =
         div()
             .relative()
@@ -1668,82 +1673,129 @@ fn render_prompt(
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
-                                            .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                            .child(
+                                                spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                                    .over(view.layers.root),
+                                            )
                                             .child(format!("{}", session.background.len()))
                                             .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                     )
                                 },
                             ),
                     )
-                    .child(
-                        div()
-                            .id("send")
-                            .relative()
-                            .flex_none()
-                            .size(px(40.))
-                            .overflow_hidden()
-                            .map(|b| {
-                                if stop || ready {
-                                    b.bg(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .hover(|b| b.bg(rgb(0xe5e5e5)))
-                                        .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
-                                } else {
-                                    b.bg(rgba(0xffffff14))
-                                }
-                            })
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .with_transition(
-                                        "send-arrow",
-                                        if stop { 0. } else { 1. },
-                                        DurationSpring::SEND_ARROW,
-                                        move |b, shown| {
-                                            let (opacity, scale, down) = motion::arrow_at(shown);
-                                            b.top(px(down)).opacity(opacity).child(
-                                                icon("arrow-up", 18., send_color)
-                                                    .with_transformation(Transformation::scale(size(scale, scale))),
-                                            )
-                                        },
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .with_transition(
-                                        "stop-square",
-                                        if stop { 1. } else { 0. },
-                                        DurationSpring::STOP_SQUARE,
-                                        |b, shown| {
-                                            let (opacity, scale) = motion::square_at(shown);
-                                            b.opacity(opacity).child(
-                                                div().size(px(12. * scale)).rounded(px(3. * scale)).bg(rgb(0x171717)),
-                                            )
-                                        },
-                                    ),
-                            )
-                            .with_transition(
-                                "send-corners",
-                                if stop { 14. } else { 20. },
-                                DurationSpring::SEND_BUTTON,
-                                |b, radius| b.rounded(px(radius)),
-                            ),
-                    ),
+                    .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
             );
-    if droppable {
-        DropTarget::new("drop-files", message_box, RADIUS_COMPOSER).into_any_element()
-    } else {
-        message_box.into_any_element()
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(motion::Glow::new(streaming, view.layers.beneath))
+        .map(|b| {
+            if droppable {
+                b.child(DropTarget::new("drop-files", message_box, RADIUS_COMPOSER))
+            } else {
+                b.child(message_box)
+            }
+        })
+}
+
+/// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then
+/// (`prompt-input.tsx`): it grows under the pointer while it stops (`whileHover`), and shrinks while held down
+/// (`whileTap`). While the ring turns, the window's layer draws it with the button's face over it.
+fn send_button(
+    stop: bool,
+    ready: bool,
+    streaming: bool,
+    detail: &Detail,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let lit = stop || ready;
+    let hovered = stop && detail.send_hovered;
+    let pressed = lit && detail.send_pressed;
+    let layer = layer.clone();
+    let colors = Timing::from(Tween::TRANSITION.lasting(200));
+    div()
+        .id("send")
+        .relative()
+        .flex_none()
+        .size(px(40.))
+        .when(lit, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
+        })
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            point_at_send(this, |detail| &mut detail.send_hovered, *hovered, cx)
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, true, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, false, cx)),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, false, cx)),
+        )
+        .with_transitions(
+            "send-look",
+            [
+                if hovered { 1.08 } else { 1. },
+                if pressed { 0.92 } else { 1. },
+                if stop { 14. } else { 20. },
+                if lit { 1. } else { 0. },
+                if hovered { 1. } else { 0. },
+                if stop { 0. } else { 1. },
+                if stop { 1. } else { 0. },
+                if streaming { 1. } else { 0. },
+                if streaming { 1. } else { 0.85 },
+            ],
+            [
+                Spring::SNAPPY.into(),
+                DurationSpring::SEND_BUTTON.into(),
+                DurationSpring::SEND_BUTTON.into(),
+                colors,
+                colors,
+                DurationSpring::SEND_ARROW.into(),
+                DurationSpring::STOP_SQUARE.into(),
+                motion::fade(200),
+                motion::shift(200),
+            ],
+            move |b, [hover, tap, radius, lit, hot, arrow, square, ring_opacity, ring_scale]| {
+                let look = motion::SendLook {
+                    scale: hover * tap,
+                    radius,
+                    lit,
+                    hot,
+                    arrow,
+                    square,
+                };
+                let ring = (ring_opacity, ring_scale * hover);
+                let place = div().absolute().left(px(-motion::RING_OUT)).top(px(-motion::RING_OUT));
+                if streaming {
+                    b.child(place.child(motion::turning_ring("send-ring", ring, look).over(&layer)))
+                } else {
+                    b.when(ring_opacity > 0., |b| {
+                        b.child(place.child(motion::send_ring(ring.0, ring.1, 0.)))
+                    })
+                    .child(motion::send_face(look))
+                }
+            },
+        )
+}
+
+/// Sets what the pointer does to the send button (`state`, of the open session's screen) to `to`, drawing the window's
+/// state again only where that changes it: a button let go anywhere in the window lets it go.
+fn point_at_send(root: &mut Root, state: impl FnOnce(&mut Detail) -> &mut bool, to: bool, cx: &mut Context<Root>) {
+    let Some(detail) = root.detail_mut() else {
+        return;
+    };
+    let state = state(detail);
+    if *state != to {
+        *state = to;
+        cx.notify();
     }
 }
 
@@ -2364,5 +2416,37 @@ mod tests {
             "{scale} {below}"
         );
         assert_eq!(to_latest_risen(1.), (1., 0.));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod send_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    #[test]
+    fn a_button_let_go_draws_the_window_s_state_again_only_where_it_held_the_send_button_down() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let notified = Rc::new(Cell::new(0));
+            let _counting = cx.observe(&root, {
+                let notified = notified.clone();
+                move |_, _| notified.set(notified.get() + 1)
+            });
+            let press = |pressed: bool, cx: &mut gpui::App| {
+                root.update(cx, |root, cx| {
+                    point_at_send(root, |detail| &mut detail.send_pressed, pressed, cx)
+                });
+            };
+            press(false, cx);
+            assert_eq!(notified.get(), 0, "let go elsewhere");
+            press(true, cx);
+            press(false, cx);
+            assert_eq!(notified.get(), 2);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 }
