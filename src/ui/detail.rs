@@ -213,12 +213,16 @@ pub struct View<'a> {
     pub page_query: Option<Entity<TextInput>>,
 }
 
+/// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
+/// not draw the transcript again.
+pub(super) type WorkingSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 /// What the transcript shows that the open session's state does not hold.
 pub struct TranscriptView<'a> {
     pub popover: Option<Popover>,
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
-    pub working: Option<&'a Working>,
+    pub working: Option<(&'a Working, WorkingSlot)>,
     /// As [`View::page_query`].
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
@@ -523,8 +527,8 @@ fn render_transcript(
             }
         }))
         .children(pending.iter().map(|p| column(render_pending(p, scale))))
-        .when_some(view.working, |b, work| {
-            b.child(column(render_working(work, clock.now, scale)).flex_none())
+        .when_some(view.working.clone(), |b, (work, slot)| {
+            b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
         .child(div().flex_none().h(px(32.)))
         .into_any_element();
@@ -766,7 +770,19 @@ fn render_sent_prompts(
     .inset_0()
 }
 
-fn render_working(work: &Working, now: f64, scale: f32) -> impl IntoElement {
+/// The work going on, laid out and not drawn: what is drawn over it takes the bounds it is laid out at.
+fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl IntoElement {
+    div()
+        .relative()
+        .child(render_working(work, now, scale).invisible())
+        .child(
+            gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+}
+
+pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div {
     div()
         .flex()
         .flex_col()

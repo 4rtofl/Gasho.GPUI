@@ -2,15 +2,21 @@
 //! again. [`Root`] keeps the state, and each part draws from it. GPUI draws a view again when it is notified, and its
 //! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its
 //! clock) and, through [`Root::parts_changed`], once what it is drawn from in [`Root`] changes.
+//!
+//! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second: the transcript
+//! lays it out without drawing it, and a view of its own is drawn over where it was laid out.
 
 use std::ops::Deref;
 use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
-use gpui::{AnyElement, Context, Empty, Entity, Render, SharedString, Task, WeakEntity, Window, div, prelude::*};
+use gpui::{
+    AnyElement, AnyView, ContentMask, Context, Empty, Entity, Render, SharedString, StyleRefinement, Task, WeakEntity,
+    Window, canvas, div, prelude::*,
+};
 
 use super::clock::Clock;
-use super::detail::{self, Files};
+use super::detail::{self, Files, WorkingSlot};
 use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen};
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -62,6 +68,9 @@ pub(super) struct Parts {
     conversation_key: Option<ConversationKey>,
     /// Draws the conversation again once a time it shows reads otherwise.
     clock: Option<Task<()>>,
+    /// The work going on, drawn over [`Self::working_slot`].
+    pub(super) working: Entity<Part>,
+    working_slot: WorkingSlot,
 }
 
 impl Parts {
@@ -69,12 +78,54 @@ impl Parts {
         let root = cx.weak_entity();
         Self {
             conversation: cx.new(|_| Part {
-                root,
+                root: root.clone(),
                 draw: draw_conversation,
             }),
             conversation_key: None,
             clock: None,
+            working: cx.new(|_| Part {
+                root,
+                draw: draw_working,
+            }),
+            working_slot: WorkingSlot::default(),
         }
+    }
+
+    /// The conversation, and the work going on drawn over it while there is some.
+    pub(super) fn transcript(&self, working: bool) -> AnyElement {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(AnyView::from(self.conversation.clone()).cached(StyleRefinement::default().flex_1().min_h_0()))
+            .when(working, |b| b.child(self.working_over()))
+            .into_any_element()
+    }
+
+    /// The work going on, where the conversation laid it out, cut to the conversation.
+    fn working_over(&self) -> impl IntoElement + use<> {
+        let slot = self.working_slot.clone();
+        let working = self.working.clone();
+        canvas(
+            move |bounds, window, cx| {
+                let at = slot.get()?;
+                let mut row = AnyView::from(working).into_any_element();
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    row.layout_as_root(at.size.into(), window, cx);
+                    row.prepaint_at(at.origin, window, cx);
+                });
+                Some(row)
+            },
+            |bounds, row, window, cx| {
+                if let Some(mut row) = row {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| row.paint(window, cx));
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 }
 
@@ -99,8 +150,9 @@ struct ConversationKey {
     chat_text_size: u16,
     sent_prompts: bool,
     files: Files,
-    /// The work going on, as it reads now, and its tool.
-    working: Option<(Option<String>, Option<String>)>,
+    /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
+    /// tokens it wrote, and whether it says its tool. What it says is drawn over it.
+    working: Option<(bool, bool)>,
     /// The turns are shown a page at a time: drawn from much of the session's state, the page is drawn again each time
     /// [`Root`] is.
     pages: bool,
@@ -125,7 +177,6 @@ impl Root {
                     .map(|p| (p.request_id.clone(), p.state, p.while_working))
                     .collect()
             });
-        let now = now_ms();
         Some(ConversationKey {
             detail: detail.id,
             revision: transcript.revision,
@@ -143,7 +194,9 @@ impl Root {
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             files: Files::of(live),
-            working: self.shown_working().map(|work| (work.meta(now), work.tool)),
+            working: self
+                .shown_working()
+                .map(|work| (work.started_at.is_some() || work.tokens.is_some(), work.tool.is_some())),
             pages: live.shown_turns().is_some(),
         })
     }
@@ -182,12 +235,16 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
         return Empty.into_any_element();
     };
     detail.transcript_cache.hold();
+    root.parts.working_slot.set(None);
     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::TranscriptView {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
         pending: root.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
-        working: root.working.as_ref(),
+        working: root
+            .working
+            .as_ref()
+            .map(|work| (work, root.parts.working_slot.clone())),
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         narrow: root.sidebar.narrow,
     };
@@ -195,6 +252,23 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
     root.parts.redraw_conversation_at(clock.changes.get(), cx);
     div().size_full().flex().flex_col().child(area).into_any_element()
+}
+
+fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyElement {
+    match &root.working {
+        Some(work) => {
+            detail::render_working(work, now_ms(), detail::chat_scale(root.chat_text_size)).into_any_element()
+        }
+        None => Empty.into_any_element(),
+    }
+}
+
+impl Root {
+    /// A second of the work going on has passed: what it says is drawn again, and the transcript is not.
+    pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
+        self.working_tick = None;
+        self.parts.working.update(cx, |_, cx| cx.notify());
+    }
 }
 
 #[cfg(test)]
@@ -296,6 +370,34 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(busy, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
             assert!(!drawn_again(&root, &drawn, cx, |_, _| {}));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_second_of_the_work_going_on_draws_what_it_says_and_not_the_conversation() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let counter = |entity: &Entity<Part>, cx: &mut App| {
+                let count = Rc::new(Cell::new(0));
+                let counting = cx.observe(entity, {
+                    let count = count.clone();
+                    move |_, _| count.set(count.get() + 1)
+                });
+                (count, counting)
+            };
+            let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
+            let (working, _counting) = counter(&root.read(cx).parts.working.clone(), cx);
+            let parts_changed = Rc::new(Cell::new(0));
+            let _counting = cx.observe(&root, {
+                let parts_changed = parts_changed.clone();
+                move |_, _| parts_changed.set(parts_changed.get() + 1)
+            });
+
+            root.update(cx, |root, cx| root.tick_working(cx));
+            assert_eq!(working.get(), 1);
+            assert_eq!(conversation.get(), 0);
+            assert_eq!(parts_changed.get(), 0, "the window's state is not looked over");
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }

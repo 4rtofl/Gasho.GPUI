@@ -74,8 +74,8 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent,
-    Pixels, ScrollHandle, SharedString, StyleRefinement, Task, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
+    ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use composer::{PermissionCard, permission_card};
@@ -3137,11 +3137,7 @@ impl Root {
             self.working_tick.get_or_insert_with(|| {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
-                    this.update(cx, |this, cx| {
-                        this.working_tick = None;
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |this, cx| this.tick_working(cx)).ok();
                 })
             });
         } else {
@@ -3797,9 +3793,7 @@ impl Render for Root {
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                 };
-                let transcript = AnyView::from(self.parts.conversation.clone())
-                    .cached(StyleRefinement::default().flex_1().min_h_0())
-                    .into_any_element();
+                let transcript = self.parts.transcript(self.working.is_some());
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
