@@ -990,7 +990,7 @@ fn attachment_thumbnail(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let (path, name) = (path.to_owned(), name.to_owned());
+    let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
         .flex_none()
@@ -1010,14 +1010,21 @@ fn attachment_thumbnail(
             },
             |b, image| b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_attached_image(path.clone(), name.clone(), cx)))
+        .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         .into_any_element()
+}
+
+/// What a click on an image the user sent does, from its picture or its chip: it opens over the whole window. Apart
+/// from the click, which needs a window, so that a test can do what a click does.
+fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Root>) + 'static {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    move |root, cx| root.open_attached_image(path.clone(), name.clone(), cx)
 }
 
 /// A file the user sent, by its name. An image opens over the whole window, to be zoomed; the other files do nothing.
 fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
     let image = is_attached_image(name);
-    let (path, name) = (path.to_owned(), name.to_owned());
+    let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
         .flex()
@@ -1031,11 +1038,11 @@ fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Ro
         .bg(rgba(0xffffff0f))
         .text_size(chat_px(12., scale))
         .child(icon("paperclip", 14., rgb(FOREGROUND)))
-        .child(div().min_w_0().truncate().child(name.clone()))
+        .child(div().min_w_0().truncate().child(name.to_owned()))
         .when(image, |b| {
             b.cursor_pointer()
                 .hover(|b| b.bg(rgba(0xffffff1a)))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_attached_image(path.clone(), name.clone(), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         })
 }
 
@@ -2366,6 +2373,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod attachment_tests {
+    use gasho_gpui::attachment::SentAttachment;
     use gpui::{Image, ImageFormat};
 
     use super::super::{
@@ -2485,6 +2493,81 @@ mod attachment_tests {
                 set(root, false, "beta", true);
                 root.fetch_media(cx);
                 assert!(asked(root).is_empty(), "nothing is asked of a server away");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_picture_sent_opens_that_image_by_its_path_and_name() {
+        const DIAGRAM: &str = "/home/me/gasho/attachments/s1/20261210T123456-3-diagram.png";
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1", "name": "box", "connected": true,
+                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                    }))
+                    .unwrap(),
+                ];
+                let files = Files {
+                    online: true,
+                    thumbnails: true,
+                };
+                let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
+                    .to_image_data(cx.svg_renderer())
+                    .unwrap();
+                live.detail
+                    .as_mut()
+                    .unwrap()
+                    .media
+                    .insert(IMAGE.into(), MediaEntry::Loaded(image));
+
+                let text = format!("見て\n@{IMAGE}\n@{DIAGRAM}");
+                let parts = message_parts(&text);
+                let [_, MessagePart::Files(sent)] = parts.as_slice() else {
+                    panic!("expected the text and then the files: {parts:?}");
+                };
+                let [shot, diagram] = [&sent[0], &sent[1]];
+                let media = |root: &Root, path: &str| match root.detail_ref().unwrap().media.get(path) {
+                    Some(MediaEntry::Loaded(_)) => "loaded",
+                    Some(MediaEntry::Loading(_)) => "loading",
+                    Some(_) => "failed",
+                    None => "none",
+                };
+                let shown = |root: &Root, file: &SentAttachment| match attachment_shown(
+                    file.name,
+                    root.detail_ref().unwrap().media.get(file.path),
+                    files,
+                ) {
+                    AttachmentShown::Chip => "chip",
+                    AttachmentShown::Reading => "reading",
+                    AttachmentShown::Picture(_) => "picture",
+                };
+                let opened = |root: &Root| {
+                    root.detail_ref()
+                        .unwrap()
+                        .attached
+                        .as_ref()
+                        .map(|v| (v.path.clone(), v.name.clone()))
+                };
+
+                // The image read is its picture, and a click on it opens it without reading it again.
+                assert_eq!(shown(root, shot), "picture");
+                open_attachment(shot.path, shot.name)(root, cx);
+                assert_eq!(opened(root), Some((IMAGE.into(), "shot.png".into())));
+                assert_eq!(media(root, IMAGE), "loaded");
+                root.close_viewer(cx);
+
+                // The one after it, not read yet, is the box of its picture; a click opens that one and reads it.
+                assert_eq!(shown(root, diagram), "reading");
+                open_attachment(diagram.path, diagram.name)(root, cx);
+                assert_eq!(opened(root), Some((DIAGRAM.into(), "diagram.png".into())));
+                assert_eq!(media(root, DIAGRAM), "loading");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
