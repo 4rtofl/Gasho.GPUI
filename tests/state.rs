@@ -649,6 +649,14 @@ fn reads_the_worktree_headings_and_writes_their_commands_as_gasho_hub_has_them()
             json!({"type":"heading.move","requestId":"r3","id":"h1","delta":-1}),
         ),
         (
+            ClientToHub::HeadingMove {
+                request_id: "r3".into(),
+                id: "h1".into(),
+                delta: 1,
+            },
+            json!({"type":"heading.move","requestId":"r3","id":"h1","delta":1}),
+        ),
+        (
             ClientToHub::HeadingRemove {
                 request_id: "r4".into(),
                 id: "h1".into(),
