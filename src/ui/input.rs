@@ -1,15 +1,15 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Image,
-    KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
-    Point, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
-    div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, GlobalElementId,
+    Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
@@ -51,6 +51,8 @@ pub struct TextInput {
     placeholder: SharedString,
     /// The text as last painted, to find a place in it by the mouse or for the IME.
     layout: Option<Layout>,
+    /// The text as shaped for painting, kept until it is to be painted otherwise.
+    shapes: RefCell<Shapes>,
     /// Font and bounds from the most recent paint, used to re-shape on demand if a key/IME/pointer event arrives
     /// after text changed and invalidated `layout` before the next paint.
     last_paint: Option<PaintMetrics>,
@@ -107,6 +109,23 @@ impl LayoutLine {
             Self::Painted(line) => line.wrap_boundaries().len() + 1,
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { boundaries, .. } => boundaries.len() + 1,
+        }
+    }
+
+    /// How wide the line is, unwrapped.
+    fn width(&self) -> Pixels {
+        match self {
+            Self::Painted(line) => line.width(),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { stops, .. } => stops.last().map_or(px(0.), |&(_, x)| x),
+        }
+    }
+
+    fn painted(&self) -> Option<&WrappedLine> {
+        match self {
+            Self::Painted(line) => Some(line),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TestWrapped { .. } => None,
         }
     }
 
@@ -214,7 +233,7 @@ struct PaintMetrics {
 
 /// The lines of a field as painted: one for each line of its text, wrapped to the field's width.
 struct Layout {
-    lines: Vec<LayoutLine>,
+    lines: Rc<[LayoutLine]>,
     origin: Point<Pixels>,
     line_height: Pixels,
     /// Whether the placeholder was painted in place of the empty text.
@@ -231,6 +250,21 @@ impl Layout {
             return 1;
         }
         self.lines.iter().map(LayoutLine::row_count).sum::<usize>().max(1)
+    }
+
+    /// The lines that are between `from` and `to` when the first is painted at `top`, with where each is painted.
+    fn lines_between(&self, top: Pixels, from: Pixels, to: Pixels) -> impl Iterator<Item = (Pixels, &LayoutLine)> {
+        let mut bottom = top;
+        self.lines
+            .iter()
+            .map(move |line| {
+                let at = bottom;
+                bottom += self.height(line);
+                (at, bottom, line)
+            })
+            .skip_while(move |&(_, bottom, _)| bottom <= from)
+            .take_while(move |&(at, _, _)| at < to)
+            .map(|(at, _, line)| (at, line))
     }
 
     fn wrap_boundary_offset(line: &LayoutLine, boundary_ix: usize) -> Option<usize> {
@@ -254,7 +288,7 @@ impl Layout {
         let mut start = 0;
         let mut base_row = 0;
         let mut y = px(0.);
-        for line in &self.lines {
+        for line in self.lines.iter() {
             let rows = line.row_count();
             let end = start + line.len();
             if offset <= end {
@@ -330,6 +364,36 @@ impl Layout {
     }
 }
 
+/// What a field's text was shaped from, and the lines shaped at each width it was laid out at: the layout and the
+/// painting of each frame take them as they are while none of it changes.
+#[derive(Default)]
+struct Shapes {
+    /// The text as of the buffer's version, copied once for each change rather than each time it is shaped.
+    text: Option<(u64, SharedString)>,
+    from: Option<ShapedFrom>,
+    /// By the width they are wrapped to: the layout may measure the field at another width than it is painted at.
+    lines: Vec<(Option<Pixels>, Shaped)>,
+}
+
+#[derive(Clone, PartialEq)]
+struct ShapedFrom {
+    version: u64,
+    /// What the runs differ by: the selection (none while nothing is selected) and the text being composed.
+    selected: Range<usize>,
+    marked: Option<Range<usize>>,
+    font: Font,
+    font_size: Pixels,
+}
+
+#[derive(Clone)]
+struct Shaped {
+    lines: Rc<[LayoutLine]>,
+    /// The rows the lines take, wrapped.
+    rows: usize,
+    /// The widest line, unwrapped.
+    width: Pixels,
+}
+
 impl EventEmitter<InputEvent> for TextInput {}
 
 impl Focusable for TextInput {
@@ -348,6 +412,7 @@ impl TextInput {
             buffer,
             placeholder: placeholder.into(),
             layout: None,
+            shapes: RefCell::default(),
             last_paint: None,
             visual_line: None,
             selecting: false,
@@ -416,6 +481,11 @@ impl TextInput {
         self.buffer.text()
     }
 
+    /// The same as before while [`Self::text`] is the same.
+    pub fn version(&self) -> u64 {
+        self.buffer.version()
+    }
+
     /// The selection, as byte offsets in [`Self::text`]: empty at the cursor when nothing is selected.
     pub fn selected_range(&self) -> Range<usize> {
         self.buffer.selected_range()
@@ -468,14 +538,57 @@ impl TextInput {
         if wrap && metrics.width <= px(0.) {
             return;
         }
-        let (text, runs, placeholder) = self.runs_with_font(metrics.font);
-        let lines = shape(text, metrics.font_size, &runs, wrap.then_some(metrics.width));
+        let shaped = self.shaped_with(metrics.font, metrics.font_size, wrap.then_some(metrics.width), shape);
         self.layout = Some(Layout {
-            lines,
+            lines: shaped.lines,
             origin: metrics.origin,
             line_height: metrics.line_height,
-            placeholder,
+            placeholder: self.buffer.text().is_empty(),
         });
+    }
+
+    /// The text shaped as it is painted, wrapped to `wrap_width`: shaped again by `shape` only once the text, the
+    /// selection, the text being composed or the font has changed since.
+    fn shaped_with(
+        &self,
+        font: Font,
+        font_size: Pixels,
+        wrap_width: Option<Pixels>,
+        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+    ) -> Shaped {
+        let selected = self.buffer.selected_range();
+        let from = ShapedFrom {
+            version: self.buffer.version(),
+            selected: if selected.is_empty() { 0..0 } else { selected },
+            marked: self.buffer.marked_range(),
+            font,
+            font_size,
+        };
+        let mut shapes = self.shapes.borrow_mut();
+        if shapes.from.as_ref() != Some(&from) {
+            shapes.lines.clear();
+        } else if let Some((_, shaped)) = shapes.lines.iter().find(|(width, _)| *width == wrap_width) {
+            return shaped.clone();
+        }
+        let (text, runs, _) = self.runs_with_font(&mut shapes, &from.font);
+        let lines = shape(text, font_size, &runs, wrap_width);
+        let shaped = Shaped {
+            rows: lines.iter().map(LayoutLine::row_count).sum(),
+            width: lines.iter().map(LayoutLine::width).max().unwrap_or_default(),
+            lines: lines.into(),
+        };
+        if shapes.lines.len() == 2 {
+            shapes.lines.remove(0);
+        }
+        shapes.lines.push((wrap_width, shaped.clone()));
+        shapes.from = Some(from);
+        shaped
+    }
+
+    fn shaped(&self, window: &mut Window, font: Font, font_size: Pixels, wrap_width: Option<Pixels>) -> Shaped {
+        self.shaped_with(font, font_size, wrap_width, |text, font_size, runs, wrap_width| {
+            Self::shape_window_lines(window, text, font_size, runs, wrap_width)
+        })
     }
 
     fn ensure_layout(&mut self, window: &mut Window) {
@@ -536,35 +649,19 @@ impl TextInput {
         }
         let cursor_before = self.buffer.cursor();
         let selection_before = self.buffer.selected_range();
-        let mut edited = false;
+        let version_before = self.buffer.version();
         let mut keep_visual_line = false;
         match keystroke.key.as_str() {
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if self.buffer.is_composing() => {}
             // Holding the key that confirmed a conversion must not submit the answer.
             "enter" if self.question && secondary && event.is_held => {}
-            "enter" if editor && !secondary => {
-                let before = self.buffer.text().to_owned();
-                self.buffer.insert("\n");
-                edited = self.buffer.text() != before;
-            }
-            "enter" if shift && self.buffer.is_multiline() => {
-                let before = self.buffer.text().to_owned();
-                self.buffer.insert("\n");
-                edited = self.buffer.text() != before;
-            }
+            "enter" if editor && !secondary => self.buffer.insert("\n"),
+            "enter" if shift && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
-            "enter" if self.send_with_modifier && self.buffer.is_multiline() => {
-                let before = self.buffer.text().to_owned();
-                self.buffer.insert("\n");
-                edited = self.buffer.text() != before;
-            }
+            "enter" if self.send_with_modifier && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" => cx.emit(InputEvent::Submit),
-            "tab" if editor && plain => {
-                let before = self.buffer.text().to_owned();
-                self.buffer.insert("\t");
-                edited = self.buffer.text() != before;
-            }
+            "tab" if editor && plain => self.buffer.insert("\t"),
             "tab" if self.question => return,
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
@@ -612,17 +709,8 @@ impl TextInput {
             }
             "home" => self.buffer.move_home(shift),
             "end" => self.buffer.move_end(shift),
-            "backspace" => {
-                let will_change = !self.buffer.selected_range().is_empty() || self.buffer.cursor() > 0;
-                self.buffer.backspace();
-                edited = will_change;
-            }
-            "delete" => {
-                let will_change =
-                    !self.buffer.selected_range().is_empty() || self.buffer.cursor() < self.buffer.text().len();
-                self.buffer.delete();
-                edited = will_change;
-            }
+            "backspace" => self.buffer.backspace(),
+            "delete" => self.buffer.delete(),
             "a" if secondary => self.buffer.select_all(),
             "c" if secondary => {
                 if let Some(text) = self.buffer.selected_text() {
@@ -632,7 +720,6 @@ impl TextInput {
             "x" if secondary => {
                 if let Some(text) = self.buffer.cut() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    edited = true;
                 }
             }
             "v" if secondary => {
@@ -653,15 +740,14 @@ impl TextInput {
                         }
                     }
                     if let Some(text) = item.text() {
-                        let before = self.buffer.text().to_owned();
                         self.buffer.paste(&text);
-                        edited = self.buffer.text() != before;
                     }
                 }
             }
             // A character typed: the platform gives it to the IME, or to `replace_text_in_range`.
             _ => return,
         }
+        let edited = self.buffer.version() != version_before;
         if !keep_visual_line
             && (edited || self.buffer.cursor() != cursor_before || self.buffer.selected_range() != selection_before)
         {
@@ -740,11 +826,7 @@ impl TextInput {
 
     /// The text to paint, and how each part of it looks: the selection on the accent's ground, the IME's text being
     /// composed underlined.
-    fn runs(&self, window: &Window) -> (SharedString, Vec<TextRun>, bool) {
-        self.runs_with_font(window.text_style().font())
-    }
-
-    fn runs_with_font(&self, font: gpui::Font) -> (SharedString, Vec<TextRun>, bool) {
+    fn runs_with_font(&self, shapes: &mut Shapes, font: &Font) -> (SharedString, Vec<TextRun>, bool) {
         let run = |len: usize, color: u32| TextRun {
             len,
             font: font.clone(),
@@ -783,12 +865,17 @@ impl TextInput {
                 run
             })
             .collect();
-        (text.to_owned().into(), runs, false)
+        let version = self.buffer.version();
+        let text = match &shapes.text {
+            Some((known, text)) if *known == version => text.clone(),
+            _ => shapes.text.insert((version, text.to_owned().into())).1.clone(),
+        };
+        (text, runs, false)
     }
     fn apply_replace_text(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
-        let before = self.buffer.text().to_owned();
+        let before = self.buffer.version();
         self.buffer.replace_text_in_range(range_utf16, text);
-        if self.buffer.text() != before {
+        if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
             cx.emit(InputEvent::Edited);
@@ -803,10 +890,10 @@ impl TextInput {
         new_selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        let before = self.buffer.text().to_owned();
+        let before = self.buffer.version();
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
-        if self.buffer.text() != before {
+        if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
             cx.emit(InputEvent::Edited);
@@ -975,7 +1062,7 @@ struct TextElement {
 }
 
 struct Prepaint {
-    lines: Vec<WrappedLine>,
+    lines: Rc<[LayoutLine]>,
     cursor: Option<PaintQuad>,
 }
 
@@ -1006,31 +1093,30 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let input = self.input.read(cx);
-        let (text, runs, _) = input.runs(window);
-        let wrap = input.editor_wrap != Some(false);
-        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let wrap = self.input.read(cx).editor_wrap != Some(false);
+        let text_style = window.text_style();
+        let font = text_style.font();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut style = Style::default();
         if wrap {
             style.size.width = relative(1.).into();
         }
-        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+        let input = self.input.clone();
+        let layout = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let lines = window
-                .text_system()
-                .shape_text(text.clone(), font_size, &runs, width.filter(|_| wrap), None)
-                .unwrap_or_default();
-            let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
+            let shaped = input
+                .read(cx)
+                .shaped(window, font.clone(), font_size, width.filter(|_| wrap));
             let content_width = if wrap {
                 width.unwrap_or_default()
             } else {
-                lines.iter().map(|line| line.width()).max().unwrap_or_default() + px(2.)
+                shaped.width + px(2.)
             };
-            size(content_width, line_height * rows.max(1) as f32)
+            size(content_width, line_height * shaped.rows.max(1) as f32)
         });
         (layout, ())
     }
@@ -1045,29 +1131,16 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let (text, runs, placeholder) = input.runs(window);
-        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let text_style = window.text_style();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
-        let lines = window
-            .text_system()
-            .shape_text(
-                text,
-                font_size,
-                &runs,
-                (input.editor_wrap != Some(false)).then_some(bounds.size.width),
-                None,
-            )
-            .map(|lines| lines.into_vec())
-            .unwrap_or_default();
+        let wrap_width = (input.editor_wrap != Some(false)).then_some(bounds.size.width);
+        let shaped = input.shaped(window, text_style.font(), font_size, wrap_width);
         let layout = Layout {
-            lines: lines
-                .iter()
-                .cloned()
-                .map(|l| LayoutLine::Painted(Box::new(l)))
-                .collect(),
+            lines: shaped.lines,
             origin: bounds.origin,
             line_height,
-            placeholder,
+            placeholder: input.buffer.text().is_empty(),
         };
         let cursor = input.buffer.selected_range().is_empty().then(|| {
             let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
@@ -1076,7 +1149,10 @@ impl Element for TextElement {
                 rgb(FOREGROUND),
             )
         });
-        Prepaint { lines, cursor }
+        Prepaint {
+            lines: layout.lines,
+            cursor,
+        }
     }
 
     fn paint(
@@ -1092,29 +1168,28 @@ impl Element for TextElement {
         let focus = self.input.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let line_height = window.line_height();
-        let mut y = bounds.origin.y;
-        for line in &prepaint.lines {
+        let placeholder = self.input.read(cx).buffer.text().is_empty();
+        let layout = Layout {
+            lines: prepaint.lines.clone(),
+            origin: bounds.origin,
+            line_height,
+            placeholder,
+        };
+        let view = window.content_mask().bounds;
+        for (y, line) in layout.lines_between(bounds.origin.y, view.top(), view.bottom()) {
+            let Some(line) = line.painted() else {
+                continue;
+            };
             let origin = point(bounds.origin.x, y);
             line.paint_background(origin, line_height, TextAlign::Left, None, window, cx)
                 .ok();
             line.paint(origin, line_height, TextAlign::Left, None, window, cx).ok();
-            y += line_height * (line.wrap_boundaries().len() + 1) as f32;
         }
         if focus.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
         }
-        let placeholder = self.input.read(cx).buffer.text().is_empty();
-        let layout = Layout {
-            lines: std::mem::take(&mut prepaint.lines)
-                .into_iter()
-                .map(|l| LayoutLine::Painted(Box::new(l)))
-                .collect(),
-            origin: bounds.origin,
-            line_height,
-            placeholder,
-        };
         let style = window.text_style();
         let metrics = PaintMetrics {
             origin: bounds.origin,
@@ -1209,6 +1284,113 @@ mod tests {
             assert_eq!(submits.get(), 1);
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    /// One unwrapped line for each line of `text`, each character 10 wide.
+    fn unwrapped(text: &str) -> Vec<LayoutLine> {
+        text.split('\n')
+            .map(|line| LayoutLine::TestWrapped {
+                len: line.len(),
+                stops: line
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .chain([line.len()])
+                    .enumerate()
+                    .map(|(i, at)| (at, px(10. * i as f32)))
+                    .collect(),
+                boundaries: Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_text_is_shaped_again_only_once_what_it_is_painted_from_changes() {
+        Application::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "ab\nc", "", cx));
+            field.update(cx, |field, cx| {
+                let shaped = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, usize)>::new()));
+                let shape = |field: &TextInput, size: f32, width: Option<f32>| {
+                    let log = shaped.clone();
+                    field.shaped_with(
+                        gpui::font("monospace"),
+                        px(size),
+                        width.map(px),
+                        move |text, _, _, _| {
+                            log.borrow_mut().push((text.to_string(), text.as_ptr() as usize));
+                            unwrapped(&text)
+                        },
+                    )
+                };
+                let count = || shaped.borrow().len();
+
+                let first = shape(field, 14., Some(200.));
+                assert_eq!((first.rows, first.width), (2, px(20.)));
+                shape(field, 14., Some(200.));
+                assert_eq!(count(), 1, "the same, as each frame measures and paints it");
+                // Measured at another width than it is painted at, each is kept.
+                shape(field, 14., None);
+                shape(field, 14., Some(200.));
+                shape(field, 14., None);
+                assert_eq!(count(), 2);
+
+                field.key_down(&key("left"), cx);
+                field.key_down(&key("home"), cx);
+                shape(field, 14., Some(200.));
+                assert_eq!(count(), 2, "the cursor moved, nothing selected");
+
+                field.key_down(&key("shift-right"), cx);
+                shape(field, 14., Some(200.));
+                assert_eq!(count(), 3, "selected");
+                let copied = shaped.borrow()[0].1;
+                assert_eq!(
+                    shaped.borrow()[2],
+                    ("ab\nc".into(), copied),
+                    "the text copied once, until it changes"
+                );
+
+                field.apply_replace_and_mark_text(None, "に", None, cx);
+                shape(field, 14., Some(200.));
+                field.apply_replace_text(None, "日", cx);
+                shape(field, 14., Some(200.));
+                assert_eq!(count(), 5);
+                assert_eq!(shaped.borrow()[4].0, "ab\n日");
+
+                shape(field, 16., Some(200.));
+                assert_eq!(count(), 6, "another font size");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn only_the_lines_in_view_are_painted() {
+        let mut lines = unwrapped("a\nb\nc\nd");
+        lines[1] = LayoutLine::TestWrapped {
+            len: 1,
+            stops: vec![(0, px(0.)), (1, px(10.))],
+            boundaries: vec![0, 0],
+        };
+        let layout = Layout {
+            lines: lines.into(),
+            origin: point(px(0.), px(0.)),
+            line_height: px(20.),
+            placeholder: false,
+        };
+        // Rows: a at 100, b (three rows) at 120, c at 180, d at 200.
+        let painted = |from: f32, to: f32| {
+            layout
+                .lines_between(px(100.), px(from), px(to))
+                .map(|(at, line)| (f32::from(at), line.len(), line.row_count()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            painted(0., 1000.),
+            [(100., 1, 1), (120., 1, 3), (180., 1, 1), (200., 1, 1)]
+        );
+        assert_eq!(painted(130., 185.), [(120., 1, 3), (180., 1, 1)]);
+        assert_eq!(painted(120., 180.), [(120., 1, 3)]);
+        assert!(painted(0., 100.).is_empty());
+        assert!(painted(220., 400.).is_empty());
     }
 
     fn with_prompt(
@@ -1387,7 +1569,7 @@ mod tests {
             prompt.update(cx, |p, cx| {
                 p.set_text_at(text, 0, cx);
                 p.layout = Some(Layout {
-                    lines: vec![wrapped],
+                    lines: vec![wrapped].into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
                     placeholder: false,
@@ -1492,7 +1674,7 @@ mod tests {
             events.borrow_mut().clear();
             prompt.update(cx, |p, cx| {
                 p.layout = Some(Layout {
-                    lines: vec![],
+                    lines: Vec::new().into(),
                     origin: point(px(0.), px(0.)),
                     line_height,
                     placeholder: true,

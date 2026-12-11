@@ -1,5 +1,5 @@
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     ops::Range,
     rc::Rc,
@@ -55,6 +55,8 @@ struct Draft {
     conflict: bool,
     error: Option<String>,
     saved: bool,
+    /// The lines of the text being edited, by its version.
+    lines: Cell<Option<(u64, usize)>>,
 }
 
 impl Draft {
@@ -63,7 +65,15 @@ impl Draft {
     }
 
     fn line_count(&self, cx: &App) -> usize {
-        line_count(self.input.read(cx).text())
+        let input = self.input.read(cx);
+        match self.lines.get() {
+            Some((version, lines)) if version == input.version() => lines,
+            _ => {
+                let lines = line_count(input.text());
+                self.lines.set(Some((input.version(), lines)));
+                lines
+            }
+        }
     }
 }
 
@@ -682,6 +692,7 @@ impl Root {
                 conflict: false,
                 error: None,
                 saved: false,
+                lines: Cell::new(None),
             },
         );
         self.files.focus_editor = true;
@@ -1856,8 +1867,17 @@ mod tests {
                 let lines = shown.lines();
                 assert_eq!(lines.lines, ["# 見出し", "", "本文"]);
 
-                // Saved, the text written is shown.
                 root.edit_panel_file(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.line_count(cx), 3);
+                draft.input.update(cx, |input, cx| input.set_text("1\n2\n3\n4", cx));
+                assert_eq!(
+                    root.files.draft().unwrap().line_count(cx),
+                    4,
+                    "counted again once edited"
+                );
+
+                // Saved, the text written is shown.
                 let key = root.files.key(false).unwrap().clone();
                 root.files.writes.insert(
                     "save".into(),
