@@ -66,7 +66,7 @@ pub fn groups(
     open: Option<&str>,
     manual: Manual,
 ) -> Vec<Group> {
-    if entries.is_empty() {
+    if entries.is_empty() && grouping != Grouping::Manual {
         return Vec::new();
     }
     let (mut groups, mut category) = match grouping {
