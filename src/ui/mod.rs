@@ -768,6 +768,7 @@ struct Detail {
     paging: session_pages::Paging,
     /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
     cancelling: Option<(String, String)>,
+    transcript_cache: detail::TranscriptCache,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -834,6 +835,7 @@ impl Detail {
             open_next: None,
             paging: session_pages::Paging::default(),
             cancelling: None,
+            transcript_cache: detail::TranscriptCache::default(),
         }
     }
 
