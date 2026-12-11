@@ -339,7 +339,8 @@ pub(super) fn render_transcript_area(
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.clone().zip(live.shown_turns()) {
         Some((query, turns)) => {
-            session_pages::render(live, detail, turns, query, view.narrow, scale, clock, cx).into_any_element()
+            session_pages::render(live, detail, turns, query, view.narrow, view.layer, scale, clock, cx)
+                .into_any_element()
         }
         None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
     }
