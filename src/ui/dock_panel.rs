@@ -176,7 +176,7 @@ impl Root {
             {
                 self.graph.loading = false;
                 if let Some(graph) = graph {
-                    self.graph.graph = Some(graph);
+                    self.graph.show(graph);
                     self.graph.error = None;
                 } else {
                     self.graph.error = Some(error.unwrap_or_else(|| "Git グラフを読み込めませんでした".into()));
