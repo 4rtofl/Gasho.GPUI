@@ -1066,6 +1066,14 @@ impl Live {
         }
     }
 
+    /// Sends what `build` makes, made on the connection's thread ([`ws::Client::send_with`]).
+    fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
+        match &self.ws {
+            Some((client, _)) => client.send_with(build),
+            None => Err(Error::Other("gasho-hub に接続していません".into())),
+        }
+    }
+
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
     /// given), for the account list and the launch's account picker.
     fn read_account_usage(&mut self, machine: Option<&str>) {
@@ -2731,22 +2739,24 @@ impl Root {
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
-        let files = (!detail.attachments.is_empty()).then(|| detail.attachments.to_input_files());
+        let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
-        let message = ClientToHub::SessionInput {
-            request_id: request_id.clone(),
-            machine: key.0.clone(),
-            session_id: key.1.clone(),
-            text: text.clone(),
+        let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
+        let input_request = request_id.clone();
+        // Up to 10 MB of files, encoded where the screen does not wait for them.
+        let sent = live.send_with(move || ClientToHub::SessionInput {
+            request_id: input_request,
+            machine: machine_id,
+            session_id,
+            text: input,
             model,
             effort,
             ultracode,
-            files,
-        };
-        let sent = live.send(&message);
+            files: attachments.map(|a| a.to_input_files()),
+        });
         if let Some(detail) = &mut live.detail {
             detail.notice = None;
             match sent {

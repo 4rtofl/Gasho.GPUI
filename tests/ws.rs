@@ -39,6 +39,7 @@ fn options() -> Options {
         max_backoff: Duration::from_millis(100),
         connect_timeout: Duration::from_secs(2),
         poll: Duration::from_millis(10),
+        read: Duration::from_millis(10),
     }
 }
 
@@ -556,6 +557,42 @@ fn takes_transcript_pages_appends_and_command_results() {
 }
 
 #[test]
+fn what_is_sent_goes_out_without_waiting_for_a_message_or_the_poll() {
+    let (url, conns) = hub();
+    let (client, events) = start(
+        &url,
+        Options {
+            poll: Duration::from_secs(5),
+            ..options()
+        },
+    );
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    // gasho-hub tells nothing meanwhile.
+    let at = Instant::now();
+    client.send(&input("r1", "now")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "r1");
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    client.join();
+}
+
+#[test]
+fn a_message_made_on_the_thread_is_sent_in_its_turn() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("r1", "first")).unwrap();
+    client.send_with(|| input("r2", "second")).unwrap();
+    client.send(&input("r3", "third")).unwrap();
+    let sent: Vec<_> = (0..3).map(|_| json_of(&conn.text())["requestId"].clone()).collect();
+    assert_eq!(sent, ["r1", "r2", "r3"]);
+    client.stop();
+    assert!(client.send_with(|| input("r4", "late")).is_err());
+    client.join();
+}
+
+#[test]
 fn sending_after_stopping_fails() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
@@ -573,7 +610,7 @@ fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
     let lost = Options {
         heartbeat: Duration::from_millis(10),
         pong_timeout: Duration::from_millis(50),
-        poll: Duration::from_millis(400),
+        read: Duration::from_millis(400),
         ..options()
     };
     let (client, events) = start(&url, lost);
