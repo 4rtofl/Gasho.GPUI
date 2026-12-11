@@ -35,6 +35,11 @@ const MODELS: [(&str, &str); 4] = [
     ("fable", "Fable"),
 ];
 
+fn trim_heading_title(title: &str) -> &str {
+    // Match JavaScript's trim(), which gasho-web and gasho-hub use for heading names.
+    title.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
+}
+
 #[derive(Clone, Copy)]
 enum Section {
     Text,
@@ -370,24 +375,23 @@ impl Root {
         self.settings.headings.pending.is_some()
     }
 
-    /// A heading's name as typed, without spaces before and after; `None` (and why, for a long one) when it cannot be one.
-    fn heading_title(&mut self, field: usize, cx: &mut Context<Self>) -> Option<String> {
-        if self.composing(&[field], cx) {
-            return None;
-        }
-        let title = self.value(field, cx);
-        if title.chars().count() > MAX_HEADING_TITLE {
+    fn heading_title_fits(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
+        if title.encode_utf16().count() > MAX_HEADING_TITLE {
             self.settings.headings.error = Some(format!("見出しの名前は {MAX_HEADING_TITLE} 文字までです。").into());
             cx.notify();
-            return None;
+            return false;
         }
-        Some(title).filter(|t| !t.is_empty())
+        true
     }
 
     pub(super) fn add_heading(&mut self, cx: &mut Context<Self>) {
-        let Some(title) = self.heading_title(HEADING_NEW, cx) else {
+        if self.composing(&[HEADING_NEW], cx) {
             return;
-        };
+        }
+        let title = trim_heading_title(self.inputs[HEADING_NEW].read(cx).text()).to_owned();
+        if title.is_empty() || !self.heading_title_fits(&title, cx) {
+            return;
+        }
         if self.send_heading(|request_id| ClientToHub::HeadingAdd { request_id, title }, cx) {
             self.set_value(HEADING_NEW, "", cx);
         }
@@ -422,13 +426,13 @@ impl Root {
         let Some(current) = current else {
             return self.cancel_heading_rename(cx);
         };
-        let typed = self.value(HEADING_TITLE, cx);
-        if typed.is_empty() || typed == current {
+        let title = trim_heading_title(self.inputs[HEADING_TITLE].read(cx).text()).to_owned();
+        if title.is_empty() || title == current {
             return self.cancel_heading_rename(cx);
         }
-        let Some(title) = self.heading_title(HEADING_TITLE, cx) else {
+        if !self.heading_title_fits(&title, cx) {
             return;
-        };
+        }
         if self.send_heading(|request_id| ClientToHub::HeadingRename { request_id, id, title }, cx) {
             self.cancel_heading_rename(cx);
         }
@@ -858,7 +862,7 @@ fn heading_list(
     let count = headings.len();
     let typed = |field: usize| {
         let input = inputs[field].read(cx);
-        !input.text().trim().is_empty() && !input.is_composing()
+        !trim_heading_title(input.text()).is_empty() && !input.is_composing()
     };
     let row = |(i, heading): (usize, &WorktreeHeading)| {
         let editing = settings.renaming.as_deref() == Some(heading.id.as_str());
@@ -1744,8 +1748,9 @@ mod tests {
                     wire
                 };
 
-                // Too long a name is not sent.
-                root.set_value(HEADING_NEW, &"あ".repeat(MAX_HEADING_TITLE + 1), cx);
+                let title_at_limit = "😀".repeat(MAX_HEADING_TITLE / 2);
+                let title_over_limit = format!("{title_at_limit}あ");
+                root.set_value(HEADING_NEW, &title_over_limit, cx);
                 root.add_heading(cx);
                 assert!(root.settings.headings.pending.is_none());
                 assert_eq!(
@@ -1753,12 +1758,12 @@ mod tests {
                     Some("見出しの名前は 80 文字までです。")
                 );
 
-                root.set_value(HEADING_NEW, "  レビュー待ち ", cx);
+                root.set_value(HEADING_NEW, &format!("\u{feff}{title_at_limit}　"), cx);
                 root.add_heading(cx);
                 let wire = next(root, cx);
                 assert_eq!(
                     (&wire["type"], &wire["title"]),
-                    (&"heading.add".into(), &"レビュー待ち".into())
+                    (&"heading.add".into(), &title_at_limit.into())
                 );
                 assert_eq!(root.value(HEADING_NEW, cx), "");
                 assert_eq!(root.settings.headings.error, None);
@@ -1769,7 +1774,11 @@ mod tests {
                 root.save_heading_title(cx);
                 assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_none());
                 root.settings.renaming = Some("h1".into());
-                root.set_value(HEADING_TITLE, "作業中", cx);
+                root.set_value(HEADING_TITLE, &title_over_limit, cx);
+                root.save_heading_title(cx);
+                assert_eq!(root.settings.renaming.as_deref(), Some("h1"));
+                assert!(root.settings.headings.pending.is_none());
+                root.set_value(HEADING_TITLE, " 作業中 ", cx);
                 root.save_heading_title(cx);
                 let wire = next(root, cx);
                 assert_eq!(

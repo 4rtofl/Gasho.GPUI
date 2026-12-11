@@ -1591,7 +1591,7 @@ pub struct WorktreeHeading {
     pub title: String,
 }
 
-/// How long a heading's name may be, as gasho-hub takes it.
+/// How long a heading's name may be, in UTF-16 units as gasho-hub counts it.
 pub const MAX_HEADING_TITLE: usize = 80;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
