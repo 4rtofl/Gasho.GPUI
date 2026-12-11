@@ -824,7 +824,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use gasho_gpui::config;
-    use gasho_gpui::state::{CommandResult, MachineInfo};
+    use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
     use gpui::{Keystroke, MouseMoveEvent, point};
@@ -833,7 +833,7 @@ mod tests {
 
     use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
     use super::super::tests::root_for_test;
-    use super::super::{NAMES_SEARCH, Screen, WorktreeKey, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, SidePanel, WorktreeKey, worktree_key};
     use super::*;
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
@@ -1662,6 +1662,45 @@ mod tests {
                 root.pick_page(Route::Settings, cx);
                 assert!(!root.sidebar.drawer);
                 assert_eq!(route(root), Route::Settings);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn esc_closes_the_drawer_after_stopping_the_work_and_before_the_panel() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let sb = &mut live.machines.list[0].sessions[1];
+                sb.managed = true;
+                sb.status = SessionStatus::Busy;
+                root.sidebar.fit(700.);
+                root.open_drawer(cx);
+                root.panel = SidePanel::Graph { repo: None };
+
+                // In the message box of the session at work, Esc stops it (here, failing with no gasho-hub).
+                assert!(root.escape_last(true, cx));
+                assert!(root.sidebar.drawer);
+                let error = root.detail_ref().and_then(|d| d.error.clone()).unwrap_or_default();
+                assert!(error.starts_with("中断できませんでした"), "{error}");
+
+                // Once the session stopped, Esc closes the drawer, even from the message box, and the panel stays.
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list[0].sessions[1].status = SessionStatus::Idle;
+                assert!(root.escape_last(true, cx));
+                assert!(!root.sidebar.drawer);
+                assert!(root.panel == SidePanel::Graph { repo: None });
+                // Only out of the message box, the next one closes the panel.
+                assert!(!root.escape_last(true, cx));
+                assert!(root.escape_last(false, cx));
+                assert!(root.panel == SidePanel::None);
+                assert!(!root.escape_last(false, cx));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
