@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::composer::EFFORTS;
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
@@ -1562,7 +1563,7 @@ fn stable_versions(live: &Live) -> Div {
                                         .font_family(MONO)
                                         .text_xs()
                                         .text_color(rgb(MUTED_FG))
-                                        .child(version.unwrap_or("まだ公開されていません").to_owned()),
+                                        .child(mono_text(version.unwrap_or("まだ公開されていません").to_owned())),
                                 ),
                         )
                         .when(ahead, |b| {

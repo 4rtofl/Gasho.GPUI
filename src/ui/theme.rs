@@ -6,6 +6,7 @@ use gpui::{
     ClipboardItem, ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled, div, prelude::*, px, rgb, rgba,
 };
 
+use super::fonts::mono_text;
 use super::icons::icon;
 
 /// oklch(0.145 0 0)
@@ -134,7 +135,7 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::S
                 .min_w_0()
                 .font_family(MONO)
                 .text_size(px(11.))
-                .child(command.clone()),
+                .child(mono_text(command.clone())),
         )
         .child(icon("copy", 14., rgb(MUTED_FG)))
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))

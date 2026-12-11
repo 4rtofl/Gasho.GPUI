@@ -2,15 +2,15 @@
 //
 //   - manifest.json has the version in Cargo.toml, and an archive for each of RELEASE_TARGETS
 //   - each archive is there, with the name, size and SHA-256 manifest.json says
-//   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top, and nothing
-//     else; a .zip has each entry's CRC-32 checked too
+//   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
+//     of pack.ts's LICENSES, and nothing else; a .zip has each entry's CRC-32 checked too
 //
 //   node scripts/check-release.ts [dir]      dir: dist/release by default
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { binaryName, RELEASE_TARGETS, ROOT } from "./native.ts";
-import { archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
+import { RELEASE_TARGETS, ROOT } from "./native.ts";
+import { archiveEntries, archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
 
 /** What is wrong with the release in `dir`, against the source in `root`: nothing when it is empty. */
 export function check(dir: string, root = ROOT): string[] {
@@ -48,8 +48,8 @@ export function check(dir: string, root = ROOT): string[] {
       problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
       continue;
     }
-    const name = binaryName(platform);
-    if (names.join(" ") !== name) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${name} alone`);
+    const want = archiveEntries(platform);
+    if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
   }
   return problems;

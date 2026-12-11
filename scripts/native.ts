@@ -22,7 +22,7 @@ export const RELEASE_TARGETS: Record<string, string> = {
   "windows-x64": "x86_64-pc-windows-msvc",
 };
 /** What the program is built from. */
-const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src", "plugins"];
+const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src", "plugins", "assets"];
 
 export function binaryName(platform: string): string {
   return platform.startsWith("windows-") ? "gasho-gpui.exe" : "gasho-gpui";

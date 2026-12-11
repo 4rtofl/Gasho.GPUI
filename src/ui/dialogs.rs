@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use super::devices::{self, DeviceDialog};
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_tabs::session_dot;
@@ -825,7 +826,7 @@ fn render_repos(
                                                 .font_family(MONO)
                                                 .text_xs()
                                                 .text_color(rgb(MUTED_FG))
-                                                .child(r.path.clone()),
+                                                .child(mono_text(r.path.clone())),
                                         )
                                         .when_some(r.error.clone(), |b, e| {
                                             b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
@@ -914,7 +915,7 @@ fn render_repos(
                                             .font_family(MONO)
                                             .text_xs()
                                             .text_color(rgb(MUTED_FG))
-                                            .child(r.path.clone()),
+                                            .child(mono_text(r.path.clone())),
                                     ),
                             )
                             .child(
@@ -1025,7 +1026,7 @@ fn render_clone(
                             .child(div().flex_1().min_w_0().child(what.clone())),
                     )
                     .when(!path.is_empty(), |b| {
-                        b.child(div().font_family(MONO).text_xs().child(path.clone()))
+                        b.child(div().font_family(MONO).text_xs().child(mono_text(path.clone())))
                     })
                     .child(div().text_xs().child(reason.clone())),
             )
@@ -1110,7 +1111,7 @@ fn render_clone(
                             .text_xs()
                             .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
                             .when(!busy, |b| b.cursor_pointer().hover(|b| b.text_color(rgb(FOREGROUND))))
-                            .child(clip(f, 80)),
+                            .child(mono_text(clip(f, 80))),
                         focus.get(&Control::Folder(f.clone())),
                         !busy,
                         cx,
@@ -1134,7 +1135,7 @@ fn render_clone(
                     .rounded(px(RADIUS_LG))
                     .bg(rgba(0x0a0a0a66))
                     .child(div().text_xs().text_color(rgb(MUTED_FG)).child("clone される場所"))
-                    .child(div().font_family(MONO).text_xs().child(target)),
+                    .child(div().font_family(MONO).text_xs().child(mono_text(target))),
             )
         })
         .when_some(d.running.as_ref().map(|(s, _)| *s), |b, step| {
@@ -1198,7 +1199,7 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
                 .font_family(MONO)
                 .text_xs()
                 .text_color(rgb(MUTED_FG))
-                .child(format!("{} · {}", d.label, d.machine_name)),
+                .child(mono_text(format!("{} · {}", d.label, d.machine_name))),
         )
         .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -1388,7 +1389,7 @@ fn render_worktree_remove(d: &WorktreeRemove, cx: &Context<Root>) -> impl IntoEl
                     .min_w_0()
                     .truncate()
                     .when(mono, |b| b.font_family(MONO))
-                    .child(value),
+                    .child(mono_text(value)),
             )
     };
     div()

@@ -12,6 +12,7 @@ use gpui::{
     WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
+use super::fonts::cjk_in_sans;
 use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
 
 /// What a field asks of the screen it is on.
@@ -838,7 +839,7 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let runs = vec![run(placeholder.len(), SUBTLE_FG)];
+            let runs = cjk_in_sans(&placeholder, vec![run(placeholder.len(), SUBTLE_FG)]);
             return (placeholder, runs, true);
         }
         let selected = self.buffer.selected_range();
@@ -865,6 +866,7 @@ impl TextInput {
                 run
             })
             .collect();
+        let runs = cjk_in_sans(text, runs);
         let version = self.buffer.version();
         let text = match &shapes.text {
             Some((known, text)) if *known == version => text.clone(),

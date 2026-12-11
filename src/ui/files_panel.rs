@@ -31,6 +31,7 @@ use super::{
     Detail, Link, Root, Screen, SidePanel,
     detail::markdown_body,
     dock_panel::back_to_session,
+    fonts::{cjk_in_sans, mono_text},
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
@@ -172,7 +173,8 @@ impl Lines {
                 underline: None,
                 strikethrough: None,
             };
-            let width = window.text_system().layout_line(line, font_size, &[run], None).width;
+            let runs = cjk_in_sans(line, vec![run]);
+            let width = window.text_system().layout_line(line, font_size, &runs, None).width;
             if width > widest.0 {
                 widest = (width, i);
             }
@@ -1474,7 +1476,7 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
         .font_family(MONO)
         .line_height(px(20.));
     if !numbered && files.wrap {
-        return viewer.p_2().child(shown.text.clone()).into_any_element();
+        return viewer.p_2().child(mono_text(shown.text.clone())).into_any_element();
     }
     let lines = shown.lines();
     if files.wrap {
@@ -1500,7 +1502,7 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
                 if numbered {
                     numbered_line(first + i, line.clone(), false)
                 } else {
-                    div().min_h(px(20.)).child(line.clone()).into_any_element()
+                    div().min_h(px(20.)).child(mono_text(line.clone())).into_any_element()
                 }
             })
             .collect()
@@ -1531,7 +1533,7 @@ fn numbered_line(i: usize, line: SharedString, wrap: bool) -> AnyElement {
                 .px_2()
                 .when(wrap, |b| b.flex_1().min_w_0())
                 .when(!wrap, |b| b.flex_none())
-                .child(line),
+                .child(mono_text(line)),
         )
         .into_any_element()
 }

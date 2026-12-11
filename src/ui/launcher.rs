@@ -16,6 +16,7 @@ use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Win
 
 use super::accounts::account_name;
 use super::dialogs::{field_label, modal, notice_box};
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_tabs::agent_mark;
@@ -349,7 +350,7 @@ fn render_form(
                         .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
                 })
-                .child(clip(path, 80))
+                .child(mono_text(clip(path, 80)))
         }));
     let mut folders = field_label("フォルダー").child(inputs[FOLDER].clone()).child(chips);
     if can_make {
@@ -499,7 +500,7 @@ fn render_form(
                                 .font_family(MONO)
                                 .text_xs()
                                 .text_color(rgb(MUTED_FG))
-                                .child(path.clone()),
+                                .child(mono_text(path.clone())),
                         ),
                 )
                 .when(offer && folder != path, |b| {
@@ -571,7 +572,7 @@ fn tool_footer(target: String) -> gpui::Div {
             .font_family(MONO)
             .text_xs()
             .text_color(rgb(MUTED_FG))
-            .child(target),
+            .child(mono_text(target)),
     )
 }
 
@@ -603,7 +604,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
                         .child("このフォルダーは、まだ Claude Code に信頼されていません"),
                 ),
         )
-        .child(div().font_family(MONO).text_xs().text_color(rgb(0xfde68a)).child(cwd.to_owned()))
+        .child(div().font_family(MONO).text_xs().text_color(rgb(0xfde68a)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
         ))

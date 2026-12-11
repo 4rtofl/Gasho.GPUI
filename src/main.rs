@@ -4,6 +4,7 @@ use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOption
 
 fn main() {
     Application::new().with_assets(ui::icons::Icons).run(|cx: &mut App| {
+        ui::fonts::load(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.open_window(
             WindowOptions {

@@ -1,0 +1,253 @@
+//! The fonts of gasho-web (`--font-sans` and `--font-mono` of `packages/plugin-sdk/theme.css`): the UI in Gen Interface
+//! JP (Inter with Noto Sans JP; SIL OFL 1.1, `assets/licenses/gen-interface-jp-OFL.txt`), shipped in the program in the
+//! weights the UI uses, and code in [`MONO`](super::theme::MONO) with its Japanese in Gen Interface JP.
+//!
+//! The fonts are `GenInterfaceJP-{Regular,Medium,SemiBold}.ttf` of the release v0.8.0 of
+//! <https://github.com/yamatoiizuka/gen-interface-jp>, the version of the npm package `gen-interface-jp` gasho-web uses.
+
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
+use gpui::{
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, SharedString,
+    StyledText, TextRun, Window,
+};
+
+const GEN_INTERFACE_JP: &str = "Gen Interface JP";
+
+/// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
+const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+    include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
+    include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
+    include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
+];
+
+/// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
+const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];
+
+/// GPUI's name for the platform's own UI font.
+const SYSTEM_UI: &str = ".SystemUIFont";
+
+static SANS: OnceLock<&'static str> = OnceLock::new();
+
+/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added.
+pub fn load(cx: &App) {
+    let files = GEN_INTERFACE_JP_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
+    let family = match cx.text_system().add_fonts(files) {
+        Ok(()) => GEN_INTERFACE_JP,
+        Err(e) => {
+            eprintln!("Gen Interface JP を読み込めませんでした: {e:#}");
+            stand_in(&cx.text_system().all_font_names())
+        }
+    };
+    SANS.get_or_init(|| family);
+}
+
+/// The family of the UI's text: Gen Interface JP once [`load`] added it.
+pub fn sans() -> &'static str {
+    SANS.get().copied().unwrap_or(GEN_INTERFACE_JP)
+}
+
+fn stand_in(installed: &[String]) -> &'static str {
+    STAND_INS
+        .into_iter()
+        .find(|family| installed.iter().any(|name| name == family))
+        .unwrap_or(SYSTEM_UI)
+}
+
+/// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
+/// Interface JP. GPUI's fallback fonts cannot name a font added to the app, so a run has to be given it.
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2E80}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FFEF}'
+            | '\u{20000}'..='\u{3FFFF}'
+    )
+}
+
+/// `runs` of `text` with each stretch of CJK in them set in [`sans`], the rest as it was.
+pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
+    if text.is_ascii() {
+        return runs;
+    }
+    let family = sans();
+    let mut split = Vec::with_capacity(runs.len());
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len;
+        if run.font.family.as_ref() == family {
+            split.push(run);
+            start = end;
+            continue;
+        }
+        let mut piece = start;
+        let mut cjk = false;
+        let mut push = |from: usize, to: usize, cjk: bool| {
+            if to > from {
+                let mut part = TextRun {
+                    len: to - from,
+                    ..run.clone()
+                };
+                if cjk {
+                    part.font.family = family.into();
+                }
+                split.push(part);
+            }
+        };
+        for (i, c) in text[start..end].char_indices() {
+            let at = start + i;
+            if is_cjk(c) != cjk {
+                push(piece, at, cjk);
+                piece = at;
+                cjk = !cjk;
+            }
+        }
+        push(piece, end, cjk);
+        start = end;
+    }
+    split
+}
+
+/// Text in the window's font, with its CJK in [`sans`]: for the text of an element in [`MONO`](super::theme::MONO).
+pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
+    let text = text.into();
+    MonoText {
+        styled: StyledText::new(text.clone()),
+        text,
+    }
+}
+
+pub struct MonoText {
+    text: SharedString,
+    styled: StyledText,
+}
+
+impl Element for MonoText {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        if !self.text.is_ascii() {
+            let runs = cjk_in_sans(&self.text, vec![window.text_style().to_run(self.text.len())]);
+            self.styled = StyledText::new(self.text.clone()).with_runs(runs);
+        }
+        self.styled.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.styled
+            .prepaint(id, inspector_id, bounds, request_layout, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut (),
+        prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.styled
+            .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
+    }
+}
+
+impl IntoElement for MonoText {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Hsla, font};
+
+    use super::*;
+
+    fn run(len: usize, family: &'static str) -> TextRun {
+        TextRun {
+            len,
+            font: font(family),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+
+    fn parts(runs: &[TextRun]) -> Vec<(usize, &str)> {
+        runs.iter().map(|r| (r.len, r.font.family.as_ref())).collect()
+    }
+
+    #[test]
+    fn cjk_goes_to_sans_and_the_rest_stays() {
+        let text = "cat 日本語.txt「ａ」";
+        let runs = cjk_in_sans(text, vec![run(text.len(), "Menlo")]);
+        assert_eq!(
+            parts(&runs),
+            [(4, "Menlo"), (9, GEN_INTERFACE_JP), (4, "Menlo"), (9, GEN_INTERFACE_JP)]
+        );
+    }
+
+    #[test]
+    fn the_runs_given_keep_their_bounds() {
+        let text = "a日b本";
+        let runs = cjk_in_sans(text, vec![run(4, "Menlo"), run(4, "Menlo")]);
+        assert_eq!(
+            parts(&runs),
+            [(1, "Menlo"), (3, GEN_INTERFACE_JP), (1, "Menlo"), (3, GEN_INTERFACE_JP)]
+        );
+    }
+
+    #[test]
+    fn a_run_in_sans_stays_whole() {
+        let text = "a日本b";
+        let runs = cjk_in_sans(text, vec![run(text.len(), GEN_INTERFACE_JP)]);
+        assert_eq!(parts(&runs), [(text.len(), GEN_INTERFACE_JP)]);
+    }
+
+    #[test]
+    fn ascii_and_other_scripts_stay_in_the_font() {
+        let text = "─ é → x";
+        assert_eq!(
+            parts(&cjk_in_sans(text, vec![run(text.len(), "Menlo")])),
+            [(text.len(), "Menlo")]
+        );
+    }
+
+    #[test]
+    fn a_stand_in_is_the_first_of_gasho_webs_order_installed() {
+        let installed = ["Arial".to_owned(), "Yu Gothic UI".to_owned(), "Noto Sans JP".to_owned()];
+        assert_eq!(stand_in(&installed), "Noto Sans JP");
+        assert_eq!(stand_in(&["Arial".to_owned()]), SYSTEM_UI);
+    }
+}

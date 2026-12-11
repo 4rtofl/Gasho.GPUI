@@ -26,6 +26,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::clock::Clock;
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
@@ -1366,7 +1367,7 @@ fn shell_card(
                                 .text_color(rgb(0xfbbf24))
                                 .child("!"),
                         )
-                        .child(div().flex_1().min_w_0().child(command)),
+                        .child(div().flex_1().min_w_0().child(mono_text(command))),
                 )
             })
             .when_some(output, |b, output| {
@@ -1384,10 +1385,10 @@ fn shell_card(
                         .text_size(chat_px(12., scale))
                         .text_color(rgba(0xfafafacc))
                         .when(!output.stdout.is_empty(), |b| {
-                            b.child(div().child(output.stdout.clone()))
+                            b.child(div().child(mono_text(output.stdout.clone())))
                         })
                         .when(!output.stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(0xfca5a5)).child(output.stderr.clone()))
+                            b.child(div().text_color(rgb(0xfca5a5)).child(mono_text(output.stderr.clone())))
                         })
                         .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
@@ -1504,7 +1505,7 @@ fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
                 .child(name.to_owned()),
         )
         .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
-            b.child(div().flex_1().min_w_0().truncate().child(summary))
+            b.child(div().flex_1().min_w_0().truncate().child(mono_text(summary)))
         })
 }
 
@@ -1702,7 +1703,7 @@ fn fold_box(
                             .text_size(chat_px(11., scale))
                             .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
                             // A very long output would take long to lay out; the start of it says what it was.
-                            .child(clip(text, 20_000)),
+                            .child(mono_text(clip(text, 20_000))),
                     )
             }))
         })
@@ -1802,7 +1803,7 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
                         .text_size(px(12. * scale))
                         .line_height(px(18. * scale))
                         .text_color(rgb(FOREGROUND))
-                        .child(code.clone()),
+                        .child(mono_text(code.clone())),
                 )
                 .into_any_element()
         }

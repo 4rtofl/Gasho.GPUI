@@ -12,6 +12,7 @@ use gpui::{
 
 use super::Root;
 use super::dock_panel::back_to_session;
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
 use super::theme::{
@@ -401,7 +402,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                 .truncate()
                 .font_family(MONO)
                 .text_color(rgb(color))
-                .child(branch.name.clone()),
+                .child(mono_text(branch.name.clone())),
         )
         .when(head, |row| row.child(badge("チェックアウト中".into(), "local", false)))
         .when(!branch.remote, |row| row.child(upstream_state(branch)))
@@ -664,7 +665,7 @@ fn badge(label: String, tone: &str, on_remote: bool) -> Div {
         .text_color(rgb(color))
         .when(tone == "head", |pill| pill.bg(rgb(EMERALD)).text_color(rgb(0x022c22)))
         .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(color))))
-        .child(div().whitespace_nowrap().font_family(MONO).child(label))
+        .child(div().whitespace_nowrap().font_family(MONO).child(mono_text(label)))
         .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(color))))
 }
 
