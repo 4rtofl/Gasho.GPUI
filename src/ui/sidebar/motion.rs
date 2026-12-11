@@ -9,7 +9,7 @@ use std::mem;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gasho_gpui::motion::{Spring, SpringRun, Tween, ease};
+use gasho_gpui::motion::{Spring, SpringMove, Tween, ease};
 use gpui::{Bounds, ElementId, IntoElement, Pixels, Point, Styled, canvas, fill, point, px, rgb, size};
 
 use super::super::theme::{RADIUS_MD, SECONDARY};
@@ -47,22 +47,20 @@ struct Leg {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Curve {
-    Spring(SpringRun),
+    /// The spring, moving `units` of the moved value's own for each of the glide's (1 for pixels, the drawer's width
+    /// for the part of it in): the move is in the moved value's own units, for framer-motion's measure of rest.
+    Spring {
+        run: SpringMove,
+        units: f32,
+    },
     Tween(Tween),
 }
 
 impl Curve {
     fn duration(self) -> Duration {
         match self {
-            Self::Spring(run) => run.duration(),
+            Self::Spring { run, .. } => run.duration(),
             Self::Tween(tween) => tween.duration,
-        }
-    }
-
-    fn at(self, delta: f32) -> f32 {
-        match self {
-            Self::Spring(run) => run.at(delta),
-            Self::Tween(tween) => tween.ease.at(delta),
         }
     }
 }
@@ -83,7 +81,25 @@ impl Glide {
         if gone >= duration {
             return self.to;
         }
-        leg.from + (self.to - leg.from) * leg.curve.at(gone.as_secs_f32() / duration.as_secs_f32())
+        match leg.curve {
+            Curve::Spring { run, units } => run.value(gone.as_secs_f32()) / units,
+            Curve::Tween(tween) => {
+                leg.from + (self.to - leg.from) * tween.ease.at(gone.as_secs_f32() / duration.as_secs_f32())
+            }
+        }
+    }
+
+    /// How fast it goes at `now`, in its own units a second, by its spring: framer-motion hands it on to the next move.
+    /// 0 by a tween or at rest.
+    fn velocity(&self, now: Instant) -> f32 {
+        match self.leg {
+            Some(Leg {
+                since,
+                curve: Curve::Spring { run, units },
+                ..
+            }) => run.velocity(now.saturating_duration_since(since).as_secs_f32()) / units,
+            _ => 0.,
+        }
     }
 
     /// Whether it is still on its way at `now`.
@@ -93,11 +109,13 @@ impl Glide {
     }
 
     /// Sends it to `to` by the sidebar's spring, which comes to rest as over `units` of the moved value's own for each
-    /// of this one's (1 for pixels, the drawer's width for the part of it in).
+    /// of this one's (1 for pixels, the drawer's width for the part of it in). It sets off as fast as it went, as
+    /// framer-motion's does.
     pub(in crate::ui) fn spring(&mut self, to: f32, units: f32, now: Instant) {
         if to != self.to {
             let from = self.value(now);
-            self.set_off(to, from, Curve::Spring(SPRING.run((to - from).abs() * units)), now);
+            let run = SPRING.set_off(from * units, to * units, self.velocity(now) * units);
+            self.set_off(to, from, Curve::Spring { run, units }, now);
         }
     }
 
@@ -548,23 +566,62 @@ mod tests {
     }
 
     #[test]
-    fn sent_elsewhere_on_its_way_a_glide_sets_off_from_where_it_is() {
+    fn sent_elsewhere_on_its_way_a_glide_sets_off_from_where_it_is_as_fast_as_it_went() {
         let t0 = Instant::now();
         let mut glide = Glide::at(248.);
         glide.spring(56., 1., t0);
         let t1 = t0 + ms(100);
-        let here = glide.value(t1);
+        let (here, speed) = (glide.value(t1), glide.velocity(t1));
         assert!(56. < here && here < 248., "{here}");
+        assert!(speed < 0., "on its way down: {speed}");
         glide.spring(248., 1., t1);
         assert_eq!(glide.value(t1), here);
-        let rest = SPRING.settle_time(248. - here);
-        assert!(glide.moving(t1 + rest - ms(1)));
-        assert_eq!(glide.value(t1 + rest), 248.);
+        assert!(
+            (glide.velocity(t1) - speed).abs() < 1e-2,
+            "{} for {speed}",
+            glide.velocity(t1)
+        );
+        // It goes on down a little, then turns back up.
+        assert!(glide.value(t1 + ms(16)) < here);
+        let back = SPRING.set_off(here, 248., speed);
+        for millis in (50..back.duration().as_millis() as u64).step_by(50) {
+            let at = t1 + ms(millis);
+            let want = back.value(millis as f32 / 1000.);
+            assert!(
+                near(glide.value(at), want),
+                "{millis}ms: {} for {want}",
+                glide.value(at)
+            );
+        }
+        assert!(glide.moving(t1 + back.duration() - ms(1)));
+        assert_eq!(glide.value(t1 + back.duration()), 248.);
+        assert_eq!(glide.velocity(t1 + back.duration()), 0.);
 
         // Sent again where it goes, it keeps on its way.
         let mut again = glide;
         again.spring(248., 1., t1 + ms(50));
         assert_eq!(again, glide);
+    }
+
+    #[test]
+    fn a_glide_of_parts_of_a_width_hands_on_its_speed_in_its_own_parts() {
+        let t0 = Instant::now();
+        let mut drawer = Glide::at(0.);
+        drawer.spring(1., 272., t0);
+        let t1 = t0 + ms(80);
+        let (here, speed) = (drawer.value(t1), drawer.velocity(t1));
+        assert!(0. < here && here < 1. && speed > 0., "{here} {speed}");
+        // As fast as the drawer's edge went, in pixels: the part of its width a second.
+        let pixels = SPRING.set_off(0., 272., 0.);
+        assert!((speed - pixels.velocity(0.08) / 272.).abs() < 1e-4, "{speed}");
+
+        drawer.spring(0., 272., t1);
+        assert_eq!(drawer.value(t1), here);
+        assert!((drawer.velocity(t1) - speed).abs() < 1e-4, "{}", drawer.velocity(t1));
+        let shut = SPRING.set_off(here * 272., 0., speed * 272.);
+        assert!(near(drawer.value(t1 + ms(100)), shut.value(0.1) / 272.));
+        assert!(drawer.moving(t1 + shut.duration() - ms(1)));
+        assert!(!drawer.moving(t1 + shut.duration()));
     }
 
     #[test]

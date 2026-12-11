@@ -13,10 +13,12 @@ use gpui::{
 };
 
 use super::accounts::account_name;
+use super::anim::Slots;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
+use super::parts::RootLayers;
 use super::theme::*;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root};
 
@@ -95,6 +97,11 @@ pub fn icon_button(
     box_px: f32,
     icon_px: f32,
 ) -> gpui::Stateful<gpui::Div> {
+    icon_box(id, box_px).child(icon(name, icon_px, rgb(MUTED_FG)))
+}
+
+/// [`icon_button`] without its icon.
+fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_none()
@@ -106,7 +113,11 @@ pub fn icon_button(
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
         .hover(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
-        .child(icon(name, icon_px, rgb(MUTED_FG)))
+}
+
+/// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
+fn loader(id: impl Into<gpui::ElementId>, size: f32, color: u32, opacity: f32, over: &Slots) -> AnyElement {
+    spinning(id, "loader-circle", size, rgb(color), opacity, over)
 }
 
 /// The color of a session's dot.
@@ -121,11 +132,17 @@ pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
     }
 }
 
+/// Whether a session's dot pings: while it works or waits for an answer (gasho-web's `StatusDot`).
+fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    machine.connected && matches!(shown_status(session), SessionStatus::Busy | SessionStatus::Waiting)
+}
+
 pub fn render_tabs(
     live: &Live,
     detail: &Detail,
     header_open: bool,
     popover: Option<Popover>,
+    layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -163,7 +180,14 @@ pub fn render_tabs(
         .overflow_x_scroll()
         .children(tabs.into_iter().filter_map(|s| {
             let m = machine?;
-            Some(render_tab(m, s, s.session_id == detail.transcript.session_id, live, cx))
+            Some(render_tab(
+                m,
+                s,
+                s.session_id == detail.transcript.session_id,
+                live,
+                layers.root,
+                cx,
+            ))
         }));
     tab_bar(
         live,
@@ -171,6 +195,7 @@ pub fn render_tabs(
         &detail.history,
         popover,
         Some(sessions.into_any_element()),
+        layers,
         cx,
     )
     .child(
@@ -195,9 +220,10 @@ pub(super) fn render_worktree_tabs(
     live: &Live,
     machine: &MachineInfo,
     popover: Option<Popover>,
+    layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    tab_bar(live, Some(machine), &live.worktree_history, popover, None, cx)
+    tab_bar(live, Some(machine), &live.worktree_history, popover, None, layers, cx)
 }
 
 fn tab_bar(
@@ -206,9 +232,11 @@ fn tab_bar(
     history: &History,
     popover: Option<Popover>,
     sessions: Option<AnyElement>,
+    layers: RootLayers,
     cx: &Context<Root>,
 ) -> gpui::Div {
-    let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
+    let launching = live.tab_launch.is_some();
+    let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
     let marks = live.machines.shows_agents();
     div()
@@ -239,12 +267,17 @@ fn tab_bar(
                                 }),
                         )
                         .when(popover == Some(Popover::History), |b| {
-                            b.child(render_history(history, marks, cx))
+                            b.child(render_history(history, marks, layers.popovers, cx))
                         }),
                 )
                 .children(sessions)
                 .child(
-                    icon_button("tabs-launch", "plus", 36., 16.)
+                    icon_box("tabs-launch", 36.)
+                        .child(if launching {
+                            loader("tabs-launching", 16., MUTED_FG, 0.4, layers.root)
+                        } else {
+                            icon("plus", 16., rgb(MUTED_FG)).into_any_element()
+                        })
                         .when(!can_launch, |b| b.opacity(0.4))
                         .when(can_launch, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
@@ -258,13 +291,21 @@ fn render_tab(
     session: &SessionInfo,
     active: bool,
     live: &Live,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let closing = live.removing.is_some();
+    // Removed at once, it spins until it is gone, as bright as it was.
+    let removing = live
+        .removing
+        .as_ref()
+        .is_some_and(|(_, m, s)| *m == machine.id && *s == session.session_id);
     let can_close = session.managed && machine.connected && !closing;
+    let close_opacity = if can_close || removing { 0.6 } else { 0.25 };
+    let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
         .relative()
@@ -305,7 +346,13 @@ fn render_tab(
                         this.open_session(&open_m, &open_s, cx);
                     }
                 }))
-                .child(dot(session_dot(machine, session)))
+                .child(state_dot(
+                    SharedString::from(format!("tab-ping-{id}")),
+                    session_dot(machine, session),
+                    8.,
+                    Ping::if_working(pings(machine, session)),
+                    Some(over),
+                ))
                 .children(
                     live.machines
                         .shows_agents()
@@ -313,8 +360,15 @@ fn render_tab(
                         .flatten(),
                 )
                 .child(div().min_w_0().truncate().child(display_name(session)))
+                // Work Claude started that runs on in the background: sky-400.
                 .when(machine.connected && !session.background.is_empty(), |b| {
-                    b.child(icon("refresh-cw", 12., rgb(0x38bdf8)))
+                    b.child(loader(
+                        SharedString::from(format!("tab-background-{id}")),
+                        12.,
+                        0x38bdf8,
+                        1.,
+                        over,
+                    ))
                 }),
         )
         .child(
@@ -327,13 +381,23 @@ fn render_tab(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .opacity(if can_close { 0.6 } else { 0.25 })
+                .opacity(close_opacity)
                 .when(can_close, |b| {
                     b.cursor_pointer()
                         .hover(|b| b.opacity(1.).bg(rgba(0xffffff26)))
                         .on_click(cx.listener(move |this, _, _, cx| this.close_tab(&close_m, &close_s, cx)))
                 })
-                .child(icon("x", 12., rgb(FOREGROUND))),
+                .child(if removing {
+                    loader(
+                        SharedString::from(format!("tab-removing-{id}")),
+                        12.,
+                        FOREGROUND,
+                        close_opacity,
+                        over,
+                    )
+                } else {
+                    icon("x", 12., rgb(FOREGROUND)).into_any_element()
+                }),
         )
         .when(active, |b| {
             b.child(
@@ -378,13 +442,17 @@ fn agent_color(agent: &str) -> Option<u32> {
     }
 }
 
-fn render_history(history: &History, marks: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let resuming = history.resuming.is_some();
+fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let resuming = history.resuming.as_ref().map(|(_, session_id)| session_id.as_str());
     let body = if history.reading.is_some() {
         div()
+            .flex()
+            .items_center()
+            .gap_2()
             .px_2()
             .py(px(6.))
             .text_color(rgb(MUTED_FG))
+            .child(loader("history-reading", 16., MUTED_FG, 1., over))
             .child("読み込んでいます…")
             .into_any_element()
     } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
@@ -400,33 +468,50 @@ fn render_history(history: &History, marks: bool, cx: &Context<Root>) -> impl In
                 div()
                     .id(SharedString::from(format!("history-{}", c.session_id)))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap_2()
                     .px_2()
                     .py(px(6.))
                     .rounded(px(RADIUS_MD))
-                    .when(!resuming, |b| {
+                    .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
                             .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(marks.then(|| agent_mark(agent_of(c.agent.as_deref()))).flatten())
+                            .flex_col()
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
-                            ),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .children(marks.then(|| agent_mark(agent_of(c.agent.as_deref()))).flatten())
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
+                                    ),
+                            )
+                            .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                                "{} · {}",
+                                relative_time(c.last_activity_at, now),
+                                c.cwd
+                            ))),
                     )
-                    .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(format!(
-                        "{} · {}",
-                        relative_time(c.last_activity_at, now),
-                        c.cwd
-                    )))
+                    .when(resuming == Some(c.session_id.as_str()), |b| {
+                        b.child(loader(
+                            SharedString::from(format!("history-resuming-{}", c.session_id)),
+                            16.,
+                            MUTED_FG,
+                            1.,
+                            over,
+                        ))
+                    })
             }))
             .into_any_element()
     } else if history.list.is_some() {
@@ -485,6 +570,7 @@ pub fn render_header(
     live: &Live,
     detail: &Detail,
     rename: Entity<TextInput>,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -580,7 +666,7 @@ pub fn render_header(
                                     cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
                                 ))
                             })
-                            .child(status_badge(machine, session)),
+                            .child(status_badge(machine, session, over)),
                     )
                 }),
         )
@@ -591,8 +677,9 @@ pub fn render_header(
         })
 }
 
-/// The state of the session: working and idle by their dot alone, waiting and the rest with their words.
-fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
+/// The state of the session: working and idle by their dot alone, waiting and the rest with their words. Its dot
+/// pings while it works, waits or comes back (gasho-web's `StatusBadge`).
+fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -602,7 +689,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
             .child("オフライン")
             .into_any_element();
     }
-    let pill = |label: &'static str, color: u32| {
+    let pill = |label: &'static str, color: u32, ping: Ping| {
         div()
             .flex_none()
             .whitespace_nowrap()
@@ -616,22 +703,31 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo) -> AnyElement {
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(color))
-            .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+            .child(state_dot("header-ping", color, 6., ping, Some(over)))
             .child(label)
             .into_any_element()
     };
     if session.hibernation.as_deref() == Some("resuming") {
-        return pill("再開中", MUTED_FG);
+        return pill("再開中", MUTED_FG, Ping::Pinging);
     }
     match shown_status(session) {
-        SessionStatus::Waiting => pill("確認待ち", AMBER),
-        SessionStatus::Unknown => pill("不明", MUTED_FG),
-        status => div()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .child(dot(if status == SessionStatus::Busy { AMBER } else { EMERALD }))
-            .into_any_element(),
+        SessionStatus::Waiting => pill("確認待ち", AMBER, Ping::Pinging),
+        SessionStatus::Unknown => pill("不明", MUTED_FG, Ping::Still),
+        status => {
+            let busy = status == SessionStatus::Busy;
+            div()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .child(state_dot(
+                    "header-ping",
+                    if busy { AMBER } else { EMERALD },
+                    8.,
+                    Ping::if_working(busy),
+                    Some(over),
+                ))
+                .into_any_element()
+        }
     }
 }
 

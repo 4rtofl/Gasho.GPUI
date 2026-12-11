@@ -24,7 +24,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString, Size, Style,
-    StyleRefinement, Task, WeakEntity, Window, canvas, div, prelude::*, rgb,
+    StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, prelude::*, rgb,
 };
 
 use super::anim::{Layer, Slots};
@@ -131,6 +131,10 @@ pub(super) struct Parts {
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
+    /// The parts that go on moving in what [`Root`] draws deferred at priority 1 (the popovers), drawn after them, over
+    /// them: [`Self::over_root`] is drawn before anything deferred, under it.
+    over_popovers: Entity<Layer>,
+    pub(super) popover_motion: Slots,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
     dock: Entity<Part>,
@@ -153,6 +157,7 @@ impl Parts {
         };
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
+        let popover_motion = Slots::default();
         Self {
             conversation: part(draw_conversation, cx),
             conversation_spot: Spot::default(),
@@ -165,10 +170,20 @@ impl Parts {
             terminal: part(draw_terminal, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
+            over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
+            popover_motion,
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
             overlays: part(draw_overlays, cx),
+        }
+    }
+
+    /// The layers the parts of [`Root`] that go on moving are laid out over.
+    pub(super) fn layers(&self) -> RootLayers<'_> {
+        RootLayers {
+            root: &self.root_motion,
+            popovers: &self.popover_motion,
         }
     }
 
@@ -178,6 +193,7 @@ impl Parts {
         self.conversation_spot.0.set(None);
         self.dock_spot.0.set(None);
         self.root_motion.clear();
+        self.popover_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -240,6 +256,13 @@ impl Parts {
             Some((view.into_any_element(), place.bounds, place.mask))
         })
     }
+}
+
+/// The layers that draw the parts of [`Root`] that go on moving: those laid out in [`Root`], and those in its popovers.
+#[derive(Clone, Copy)]
+pub(super) struct RootLayers<'a> {
+    pub(super) root: &'a Slots,
+    pub(super) popovers: &'a Slots,
 }
 
 /// What `part` gives, laid out at its bounds and cut to its mask, over what is drawn before it. It is read as the
@@ -320,6 +343,8 @@ impl Render for Shell {
             .child(parts.over_root.clone())
             .child(parts.dock_over_root())
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
+            .child(deferred(parts.over_popovers.clone()).with_priority(1))
     }
 }
 
@@ -563,7 +588,16 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
         let list = root.shown_list(live, &lists);
         sidebar::render_drawer(
-            sidebar::render(live, &root.sidebar, list, Some(width), root.accounts.open, None, cx).into_any_element(),
+            sidebar::render(
+                live,
+                &root.sidebar,
+                list,
+                sidebar::Place::Drawer { width, over: None },
+                root.accounts.open,
+                None,
+                cx,
+            )
+            .into_any_element(),
             width,
             root.sidebar.motion.drawer(),
             cx,
@@ -641,6 +675,7 @@ mod tests {
 
     use gpui::App;
 
+    use gasho_gpui::state::MachineMemory;
     use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
@@ -845,6 +880,7 @@ mod tests {
                 ("the work going on", parts.working.entity_id()),
                 ("the conversation's layer", parts.over_conversation.entity_id()),
                 ("the window's layer", parts.over_root.entity_id()),
+                ("the popovers' layer", parts.over_popovers.entity_id()),
             ]
         });
         assert!(drawn::times(moving[0].1) > 0, "the work going on is shown");
@@ -857,6 +893,169 @@ mod tests {
             assert_eq!(drawn::times(view), before + 1, "{name}");
             assert_eq!(drawn_times(&root, cx), still, "{name}");
         }
+    }
+
+    /// The ids of the parts the window's state laid out to move over its layer, and over the layer of its popovers.
+    fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
+        root.read_with(cx, |root, cx| {
+            (
+                root.parts.over_root.read(cx).laid_out_ids(),
+                root.parts.over_popovers.read(cx).laid_out_ids(),
+            )
+        })
+    }
+
+    #[test]
+    fn a_session_at_work_pings_over_the_window_s_layer_and_one_at_rest_is_still() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+        let (over_root, over_popovers) = moving(&root, cx);
+        // Its row in the sidebar, its tab and the header over the conversation.
+        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
+        for id in [row.as_str(), "tab-ping-s1", "header-ping"] {
+            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        }
+        assert_eq!(over_popovers, Vec::<String>::new());
+
+        root.update(cx, |root, cx| {
+            serving(root, idle());
+            cx.notify();
+        });
+        assert_eq!(moving(&root, cx), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_header_pings_a_session_that_works_waits_or_comes_back_and_not_one_at_rest_or_unknown() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let session = |status: &str, hibernation: Option<&str>| {
+            json!({
+                "sessionId": "s1", "cwd": "/repo", "managed": true, "status": status, "hibernation": hibernation
+            })
+        };
+        for (status, hibernation, pings) in [
+            ("busy", None, true),
+            ("waiting", None, true),
+            ("idle", Some("resuming"), true),
+            ("idle", None, false),
+            ("unknown", None, false),
+        ] {
+            root.update(cx, |root, cx| {
+                serving(root, session(status, hibernation));
+                cx.notify();
+            });
+            let (over_root, _) = moving(&root, cx);
+            assert_eq!(
+                over_root.iter().any(|laid| laid == "header-ping"),
+                pings,
+                "{status} {hibernation:?}: {over_root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tabs_turn_a_loader_for_the_work_in_the_background_the_tab_closing_and_the_tab_opening() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(
+                root,
+                json!({
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle",
+                    "background": [{"id": "b1", "kind": "shell"}]
+                }),
+            );
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.removing = Some(("r1".into(), "m1".into(), "s1".into()));
+            live.tab_launch = Some(("r2".into(), "m1".into(), "/repo".into()));
+        });
+        let (over_root, _) = moving(&root, cx);
+        for id in ["tab-background-s1", "tab-removing-s1", "tabs-launching"] {
+            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        }
+    }
+
+    #[test]
+    fn a_spinner_in_a_popover_turns_over_the_popovers_layer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.popover = Some(Popover::History);
+            root.detail_mut().expect("the session is open").history.reading = Some("r1".into());
+        });
+        assert_eq!(moving(&root, cx), (vec![], vec!["history-reading".to_owned()]));
+    }
+
+    /// The home of a window serving `session`, with m1's memory `used` of 100.
+    fn home(app: &mut TestAppContext, session: Value, used: f64) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window(app, 1400., |root| {
+            serving(root, session);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines
+                .memory
+                .insert("m1".into(), MachineMemory { total: 100., used });
+            live.route = Route::Home;
+            live.detail = None;
+        });
+        cx.simulate_resize(size(px(1400.), px(3000.)));
+        (root, cx)
+    }
+
+    #[test]
+    fn the_home_pings_a_session_at_work_over_the_window_s_layer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, working(), 20.);
+        let (over_root, _) = moving(&root, cx);
+        assert!(over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+
+        root.update(cx, |root, cx| {
+            serving(root, idle());
+            cx.notify();
+        });
+        let (over_root, _) = moving(&root, cx);
+        assert!(!over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+    }
+
+    #[test]
+    fn a_memory_meter_moves_to_its_new_share_over_500ms() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, idle(), 20.);
+        let fill = |cx: &mut VisualTestContext| cx.debug_bounds("memory-m1").expect("the meter is drawn").size.width;
+        let at_20 = fill(cx);
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines
+                .memory
+                .insert("m1".into(), MachineMemory { total: 100., used: 80. });
+            cx.notify();
+        });
+        // Drawn at once, it is at most a few frames of its way from where it was: the bounds leave room for a
+        // machine slowed down by the other tests, as the time is the clock's.
+        let set_off = fill(cx);
+        assert!(set_off < at_20 * 2., "it sets off from where it was: {set_off:?}");
+
+        std::thread::sleep(Duration::from_millis(100));
+        root.update(cx, |_, cx| cx.notify());
+        let on_its_way = fill(cx);
+        assert!(
+            on_its_way > set_off && on_its_way < at_20 * 4. - px(1.),
+            "{on_its_way:?} after 100ms"
+        );
+
+        std::thread::sleep(Duration::from_millis(400));
+        root.update(cx, |_, cx| cx.notify());
+        // Four times as wide, but for the half pixels the widths are rounded to.
+        let at_80 = fill(cx);
+        assert!(
+            (at_80 - at_20 * 4.).abs() <= px(1.),
+            "at 80%: {at_80:?} against {at_20:?} at 20%"
+        );
     }
 
     #[test]
