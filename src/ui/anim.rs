@@ -14,13 +14,6 @@
 //! `.over(&root.parts.root_motion)`, and one in the conversation over the conversation's slots. The panel beside the
 //! conversation and what lies over the window (the drawer, the viewers, the accounts) are views of their own, drawn
 //! over `Root` and its layer: a part there is a child, and its frames draw that view again, and not `Root`.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the screens take the parts up in the later works of 4rtofl/Gasho.Epic#588"
-    )
-)]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -3884,7 +3884,9 @@ impl Render for Root {
                 live,
                 &self.sidebar,
                 self.shown_list(live, &lists),
-                None,
+                sidebar::Place::Beside {
+                    over: &self.parts.root_motion,
+                },
                 self.accounts.open,
                 settings,
                 cx,

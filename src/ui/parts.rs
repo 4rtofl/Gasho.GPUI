@@ -563,7 +563,16 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
         let list = root.shown_list(live, &lists);
         sidebar::render_drawer(
-            sidebar::render(live, &root.sidebar, list, Some(width), root.accounts.open, None, cx).into_any_element(),
+            sidebar::render(
+                live,
+                &root.sidebar,
+                list,
+                sidebar::Place::Drawer { width, over: None },
+                root.accounts.open,
+                None,
+                cx,
+            )
+            .into_any_element(),
             width,
             root.sidebar.motion.drawer(),
             cx,
