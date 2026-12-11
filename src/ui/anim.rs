@@ -1,6 +1,8 @@
 //! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
-//! they are drawn ([`Motion`]), and a value that moves to where it is set, as a CSS transition or framer-motion moves
-//! it ([`TransitionExt::with_transition`]), which turns the chevrons.
+//! they are drawn ([`Motion`]); a value that moves to where it is set, as a CSS transition or framer-motion moves it
+//! ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and goes as framer-motion's
+//! `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid out changes
+//! ([`fit_height`], framer-motion's `layout`).
 //!
 //! gpui 0.2.2 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
@@ -29,6 +31,12 @@ use gpui::{
 };
 
 use super::icons::icon;
+
+mod layout;
+mod presence;
+
+pub(super) use layout::{fit_height, part_height};
+pub(super) use presence::{Listeners, Way, presence, presence_list};
 
 /// A part that moves for as long as it is drawn, as a CSS animation that repeats. Drawn as an element where nothing
 /// around it is cached; in a cached view, [`Self::over`] it.
