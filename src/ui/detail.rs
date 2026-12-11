@@ -783,7 +783,7 @@ pub(super) fn render_item(
                                 .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
                                 .child(if *is_error { "エラー" } else { "ツールの結果" }),
                         ),
-                    vec![(if *is_error { "エラー" } else { "結果" }, content.clone(), *is_error)],
+                    vec![(if *is_error { "エラー" } else { "結果" }, content.as_str(), *is_error)],
                     scale,
                     cx,
                 )
@@ -1324,14 +1324,10 @@ fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str>
 }
 
 /// The labelled parts a tool call opens on: its input and its result.
-fn call_body(call: &Call, input: &str, entries: &[TranscriptEntry]) -> Vec<(&'static str, String, bool)> {
-    let mut parts = vec![("入力", input.to_owned(), false)];
+fn call_body<'a>(call: &Call, input: &'a str, entries: &'a [TranscriptEntry]) -> Vec<(&'static str, &'a str, bool)> {
+    let mut parts = vec![("入力", input, false)];
     if let Some(content) = result_of(call, entries) {
-        parts.push((
-            if call.is_error { "エラー" } else { "結果" },
-            content.to_owned(),
-            call.is_error,
-        ));
+        parts.push((if call.is_error { "エラー" } else { "結果" }, content, call.is_error));
     }
     parts
 }
@@ -1441,7 +1437,7 @@ fn fold_box(
     open: bool,
     nested: bool,
     title: gpui::Div,
-    parts: Vec<(&'static str, String, bool)>,
+    parts: Vec<(&'static str, &str, bool)>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1504,7 +1500,7 @@ fn fold_box(
                             .text_size(chat_px(11., scale))
                             .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
                             // A very long output would take long to lay out; the start of it says what it was.
-                            .child(clip(&text, 20_000)),
+                            .child(clip(text, 20_000)),
                     )
             }))
         })
@@ -2368,6 +2364,38 @@ mod tests {
         assert_eq!(reading_prompt(&sent, px(450.), false, edges), None);
         assert_eq!(reading_prompt(&sent, px(450.), true, edges), Some(1));
         assert_eq!(reading_prompt(&sent, px(561.), false, edges), Some(1));
+    }
+
+    #[test]
+    fn a_tool_call_s_parts_are_the_text_of_its_entries_not_copies() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\"}"}
+            ]},
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "# README"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::SingleTool(call)] = items.as_slice() else {
+            panic!("expected one tool call: {items:?}");
+        };
+        let (_, _, input) = call_parts(call, &entries).unwrap();
+        let parts = call_body(call, input, &entries);
+
+        assert_eq!(
+            parts,
+            [
+                ("入力", "{\"path\":\"/repo/README.md\"}", false),
+                ("結果", "# README", false)
+            ]
+        );
+        let (TranscriptBlock::ToolUse { input, .. }, TranscriptBlock::ToolResult { content, .. }) =
+            (&entries[0].blocks[0], &entries[1].blocks[0])
+        else {
+            unreachable!();
+        };
+        assert!(std::ptr::eq(parts[0].1, input.as_str()));
+        assert!(std::ptr::eq(parts[1].1, content.as_str()));
     }
 }
 
