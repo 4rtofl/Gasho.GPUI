@@ -17,14 +17,15 @@ use gpui::{
 
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
-    anim::Slots,
+    anim::{self, Slots},
     clock::Clock,
     dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
     icons::icon,
     input::TextInput,
     theme::{
-        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
-        SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft, spinning,
+        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_2XL, RADIUS_MD,
+        RADIUS_XL, SUBTLE_FG, border, border_hover, button, button_marked, command_line, danger_button, edge, soft,
+        spinning,
     },
 };
 
@@ -974,14 +975,20 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                         .justify_end()
                         .gap_2()
                         .when(all_shown, |b| {
-                            b.child(button("devices-update-all", all_label, all_enabled).text_xs().when(
-                                all_enabled,
-                                |b| {
-                                    b.on_click(cx.listener(move |this, _, window, cx| {
-                                        this.confirm_device_action(Confirm::UpdateAll(targets.clone()), window, cx)
-                                    }))
-                                },
-                            ))
+                            let mark = all.is_some().then(|| {
+                                anim::spinner("devices-updating-all", "loader-circle", 14., anim::dimmed(PRIMARY_FG))
+                                    .over(over)
+                                    .into_any_element()
+                            });
+                            b.child(
+                                button_marked("devices-update-all", all_label, mark, all_enabled)
+                                    .text_xs()
+                                    .when(all_enabled, |b| {
+                                        b.on_click(cx.listener(move |this, _, window, cx| {
+                                            this.confirm_device_action(Confirm::UpdateAll(targets.clone()), window, cx)
+                                        }))
+                                    }),
+                            )
                         })
                         .child(
                             small_button_marked(
@@ -1684,6 +1691,42 @@ mod dialog_tests {
                 };
                 live.machines.latest = Some(LatestVersions::default());
                 live.machines.list[0].update = None;
+                assert_eq!(moving(root, cx), Vec::<String>::new());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_update_of_all_turns_a_loader_on_its_button_until_it_is_done() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let moving = |root: &Root, cx: &Context<Root>| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let over = Slots::default();
+                    let _ = render(live, &root.devices, true, 800., &over, cx);
+                    Layer::new(over).laid_out_ids()
+                };
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!();
+                };
+                let mut all = UpdateAll::new(vec![UpdateTarget {
+                    machine: None,
+                    name: "Gasho サーバー".into(),
+                    version: "1.61.0".into(),
+                    back: false,
+                }]);
+                assert!(all.begin_next(&live.machines, Instant::now()).is_some());
+                all.sent("r1".into());
+                root.devices.all = Some(all);
+                assert_eq!(moving(root, cx), ["devices-updating-all"]);
+
+                // gasho-hub restarts once it is told to: nothing more to wait for.
+                let all = root.devices.all.as_mut().expect("the run goes on");
+                assert!(all.answered("r1", true, None));
                 assert_eq!(moving(root, cx), Vec::<String>::new());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
