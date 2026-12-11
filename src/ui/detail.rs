@@ -2796,7 +2796,8 @@ mod attachment_tests {
                             "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
                         }))
                         .unwrap(),
-                    ];
+                    ]
+                    .into();
                     live.machines.beta = Some(
                         serde_json::from_value(serde_json::json!({
                             "channel": channel,
@@ -2861,7 +2862,8 @@ mod attachment_tests {
                         "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
                     }))
                     .unwrap(),
-                ];
+                ]
+                .into();
                 let files = Files {
                     online: true,
                     thumbnails: true,

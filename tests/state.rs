@@ -3300,3 +3300,40 @@ fn keeps_the_usage_of_each_account_apart() {
     machines.apply(read(r#"{"type":"machine.removed","id":"m1"}"#));
     assert!(machines.account_usage.is_empty());
 }
+
+#[test]
+fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
+    let paths =
+        |machines: &Machines| -> Vec<String> { machines.list.worktrees().iter().map(|w| w.path.clone()).collect() };
+    let mut machines = Machines::default();
+    let empty = machines.list.version();
+    machines.apply(snapshot(vec![MachineInfo {
+        sessions: vec![session("/a")],
+        ..machine("m1", "desk")
+    }]));
+    let taken = machines.list.version();
+    assert_ne!(taken, empty);
+    assert_eq!(paths(&machines), ["/a"]);
+
+    // Read, copied, or told what is not of the list: the same version, and the worktrees made once.
+    assert_eq!(machines.list.len(), 1);
+    assert_eq!(machines.list.clone().version(), taken);
+    machines.apply(read(r#"{"type":"notification.read","ids":[]}"#));
+    assert_eq!(machines.list.version(), taken);
+    assert!(std::ptr::eq(machines.list.worktrees(), machines.list.worktrees()));
+
+    // Told of the machine's sessions, or changed in place: a new version, and the worktrees as they are now.
+    machines.apply(read(
+        r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"sessions":[
+        {"sessionId":"s1","cwd":"/a","status":"idle"},{"sessionId":"s2","cwd":"/b","status":"idle"}]}}"#,
+    ));
+    let told = machines.list.version();
+    assert_ne!(told, taken);
+    assert_eq!(paths(&machines), ["/a", "/b"]);
+    machines.list[0].connected = false;
+    assert_ne!(machines.list.version(), told);
+    assert!(machines.list.worktrees().iter().all(|w| !w.connected));
+
+    machines.list = vec![machine("m2", "laptop")].into();
+    assert!(paths(&machines).is_empty());
+}

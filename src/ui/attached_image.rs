@@ -370,7 +370,7 @@ mod tests {
         let Screen::Connected(live) = &mut root.screen else {
             panic!("expected connected screen");
         };
-        live.machines.list = vec![machine];
+        live.machines.list = vec![machine].into();
     }
 
     fn viewer(root: &Root) -> Option<&AttachedViewer> {

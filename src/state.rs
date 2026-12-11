@@ -3,6 +3,9 @@
 //! transcript the screen shows from it.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +13,7 @@ use serde_json::Value;
 
 use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
+use crate::worktree::{self, WorktreeEntry};
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2171,7 +2175,7 @@ pub enum SessionStatus {
 /// The machines as the messages so far leave them, with what gasho-hub tells besides them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machines {
-    pub list: Vec<MachineInfo>,
+    pub list: MachineList,
     pub beta: Option<BetaInfo>,
     /// Whether a `snapshot` has come: until then, no machines says nothing yet.
     pub received: bool,
@@ -2206,6 +2210,99 @@ pub struct Machines {
     pub plugins: Vec<PluginInfo>,
     /// The catalog of plugins, as gasho-hub last read it.
     pub catalog: Option<PluginCatalog>,
+}
+
+/// The working servers, with a version that is new each time they may have changed (each time they are reached to be
+/// changed), so that what is worked out of them can be kept until then.
+#[derive(Debug)]
+pub struct MachineList {
+    machines: Vec<MachineInfo>,
+    version: u64,
+    worktrees: OnceLock<Vec<WorktreeEntry>>,
+}
+
+/// One for all the lists: a list put in the place of another never takes its version.
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+
+impl MachineList {
+    /// The same while the list stays as it is: two lists with the same version hold the same.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// [`worktree::worktrees`] of the list, worked out once for each version.
+    pub fn worktrees(&self) -> &[WorktreeEntry] {
+        self.worktrees.get_or_init(|| worktree::worktrees(&self.machines))
+    }
+}
+
+impl<'de> Deserialize<'de> for MachineList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::deserialize(deserializer).map(Self::from)
+    }
+}
+
+impl From<Vec<MachineInfo>> for MachineList {
+    fn from(machines: Vec<MachineInfo>) -> Self {
+        Self {
+            machines,
+            version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+            worktrees: OnceLock::new(),
+        }
+    }
+}
+
+impl Default for MachineList {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl Clone for MachineList {
+    fn clone(&self) -> Self {
+        Self {
+            machines: self.machines.clone(),
+            version: self.version,
+            worktrees: self.worktrees.clone(),
+        }
+    }
+}
+
+impl PartialEq for MachineList {
+    fn eq(&self, other: &Self) -> bool {
+        self.machines == other.machines
+    }
+}
+
+impl PartialEq<Vec<MachineInfo>> for MachineList {
+    fn eq(&self, other: &Vec<MachineInfo>) -> bool {
+        self.machines == *other
+    }
+}
+
+impl Deref for MachineList {
+    type Target = Vec<MachineInfo>;
+
+    fn deref(&self) -> &Vec<MachineInfo> {
+        &self.machines
+    }
+}
+
+impl DerefMut for MachineList {
+    fn deref_mut(&mut self) -> &mut Vec<MachineInfo> {
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+        self.worktrees = OnceLock::new();
+        &mut self.machines
+    }
+}
+
+impl<'a> IntoIterator for &'a MachineList {
+    type Item = &'a MachineInfo;
+    type IntoIter = std::slice::Iter<'a, MachineInfo>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.machines.iter()
+    }
 }
 
 /// The most operations kept, as gasho-web keeps them.
