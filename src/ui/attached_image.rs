@@ -9,7 +9,7 @@ use gpui::{
     ScrollWheelEvent, SharedString, canvas, div, img, prelude::*, px, rgba,
 };
 
-use super::{MediaEntry, Root, Screen, icons::icon, theme::quiet_button};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, theme::quiet_button};
 
 /// What is said while the working server is away and the image was not read before.
 const OFFLINE: &str = "working server がオフラインのため、画像を読み込めません。つながると読み込めます。";
@@ -192,7 +192,7 @@ impl Root {
 }
 
 /// The image over the whole window: its name and the close button above it, its size and how large it is shown below.
-/// Esc closes it too.
+/// Esc closes it too. It comes in as gasho-web's (`attachments.tsx`): its backdrop and what it shows each fade in.
 pub(super) fn render(
     entry: Option<&MediaEntry>,
     viewer: &AttachedViewer,
@@ -289,18 +289,14 @@ pub(super) fn render(
                 })
         }
     };
-    div()
-        .id("attached-viewer")
-        .absolute()
-        .inset_0()
-        .occlude()
+    let shown = div()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap_2()
         .pb_3()
         .px_3()
-        .bg(rgba(0x000000e6))
-        .text_color(rgba(0xffffffff))
         .child(
             div()
                 .flex_none()
@@ -348,7 +344,20 @@ pub(super) fn render(
                     quiet_button("attached-viewer-fit", "全体を表示", true)
                         .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
                 )
-        }))
+        }));
+    enter::backdrop(
+        "attached-viewer-backdrop",
+        div()
+            .id("attached-viewer")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .flex_col()
+            .text_color(rgba(0xffffffff))
+            .child(enter::fade_in("attached-viewer-enter", shown)),
+        rgba(0x000000e6),
+    )
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -17,11 +17,13 @@ use gpui::{
 };
 use serde_json::Value;
 
+use super::anim::{self, Slots};
 use super::devices::{card, note, row, small_button};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::theme::{
-    AMBER, DESTRUCTIVE, EMERALD, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, border, button, quiet_button,
+    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, border,
+    button, quiet_button,
 };
 use super::{Link, Live, Root, Route, Screen};
 
@@ -514,7 +516,7 @@ pub(super) fn update_count(live: &Live) -> usize {
         .count()
 }
 
-pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
     let machines = &live.machines;
     let online = matches!(live.link, Link::Online);
     let catalog = machines.catalog.as_ref();
@@ -566,18 +568,30 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                 .justify_end()
                                 .gap_2()
                                 .when(all_shown, |b| {
-                                    b.child(button("plugins-update-all", all_label, all_enabled).text_xs().when(
-                                        all_enabled,
-                                        |b| {
-                                            b.on_click(cx.listener(move |this, _, window, cx| {
-                                                this.confirm_plugin_action(
-                                                    Confirm::UpdateAll(targets.clone()),
-                                                    window,
-                                                    cx,
+                                    b.child(
+                                        button("plugins-update-all", all_label, all_enabled)
+                                            .text_xs()
+                                            .when(progress.is_some(), |b| {
+                                                b.flex_row_reverse().gap(px(6.)).child(
+                                                    anim::spinner(
+                                                        "plugins-update-all-spin",
+                                                        "loader-circle",
+                                                        14.,
+                                                        anim::dimmed(PRIMARY_FG),
+                                                    )
+                                                    .over(layer),
                                                 )
-                                            }))
-                                        },
-                                    ))
+                                            })
+                                            .when(all_enabled, |b| {
+                                                b.on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.confirm_plugin_action(
+                                                        Confirm::UpdateAll(targets.clone()),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                }))
+                                            }),
+                                    )
                                 })
                                 .when_some(catalog, |b, catalog| {
                                     let enabled = online && !catalog.loading;
@@ -585,10 +599,21 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                         small_button(
                                             "plugins-reload",
                                             "再読み込み",
-                                            Some("refresh-cw"),
+                                            (!catalog.loading).then_some("refresh-cw"),
                                             false,
                                             enabled,
                                         )
+                                        .when(catalog.loading, |b| {
+                                            b.flex_row_reverse().child(
+                                                anim::spinner(
+                                                    "plugins-reload-spin",
+                                                    "refresh-cw",
+                                                    14.,
+                                                    anim::dimmed(FOREGROUND),
+                                                )
+                                                .over(layer),
+                                            )
+                                        })
                                         .when(enabled, |b| {
                                             b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
                                         }),
@@ -614,6 +639,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                 &machines.list,
                                 plugins,
                                 online,
+                                layer,
                                 cx,
                             )
                         }))
@@ -784,6 +810,7 @@ fn installed_card(
     machines: &[MachineInfo],
     plugins: &Plugins,
     online: bool,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> Div {
     let pending = plugins.pending.get(&info.id).map(|p| p.op);
@@ -854,10 +881,21 @@ fn installed_card(
                                 small_button(
                                     button_id("update"),
                                     "更新",
-                                    Some("circle-arrow-up"),
+                                    (pending != Some(Op::Update)).then_some("circle-arrow-up"),
                                     false,
                                     update_enabled,
                                 )
+                                .when(pending == Some(Op::Update), |b| {
+                                    b.flex_row_reverse().child(
+                                        anim::spinner(
+                                            button_id("update-spin"),
+                                            "loader-circle",
+                                            14.,
+                                            anim::dimmed(FOREGROUND),
+                                        )
+                                        .over(layer),
+                                    )
+                                })
                                 .when(update_enabled, |b| {
                                     let id = id.clone();
                                     b.on_click(cx.listener(move |this, _, _, cx| this.update_plugin(&id, cx)))

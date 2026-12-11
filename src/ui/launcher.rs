@@ -15,6 +15,7 @@ use gasho_gpui::usage::account_usage_line;
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
+use super::anim::{self, Slots};
 use super::dialogs::{field_label, modal, notice_box};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -63,14 +64,23 @@ pub(super) fn visible_fields(
     &[FOLDER, LAUNCH_NAME]
 }
 
-pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
-    modal("launcher", 576., content(live, launcher, inputs, cx), None, cx)
+/// The form as a dialog: what moves in it is laid out over `layer`, the dialogs' layer.
+pub fn render(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
+    modal("launcher", 576., content(live, launcher, inputs, layer, cx), None, cx)
 }
 
+/// The form on the home: what moves in it is laid out over `layer`, `Root`'s layer.
 pub(super) fn render_home(
     live: &Live,
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     div()
@@ -81,10 +91,16 @@ pub(super) fn render_home(
         .border_color(border())
         .bg(rgba((SURFACE << 8) | 0x80))
         .text_sm()
-        .child(content(live, launcher, inputs, cx))
+        .child(content(live, launcher, inputs, layer, cx))
 }
 
-fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> gpui::Div {
+fn content(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> gpui::Div {
     let busy = launcher.busy();
     let candidates = candidates(live);
     let header = div()
@@ -142,6 +158,7 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
             launcher,
             inputs,
             launcher.effective_agent(machine, live),
+            layer,
             cx,
         ),
     };
@@ -286,6 +303,7 @@ fn account_picker(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_form(
     machines: &Machines,
     machine: &MachineInfo,
@@ -293,6 +311,7 @@ fn render_form(
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
     agent: &str,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let busy = launcher.busy();
@@ -459,6 +478,17 @@ fn render_form(
                                     },
                                     ready,
                                 )
+                                .when(working == Some(Tool::Clone), |b| {
+                                    b.flex_row_reverse().gap(px(6.)).child(
+                                        anim::spinner(
+                                            "clone-here-spin",
+                                            "loader-circle",
+                                            14.,
+                                            anim::dimmed(FOREGROUND),
+                                        )
+                                        .over(layer),
+                                    )
+                                })
                                 .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.clone_in_launcher(cx)))),
                             ),
                         )
