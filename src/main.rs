@@ -20,7 +20,7 @@ fn main() {
             |window, cx| {
                 // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
                 window.set_window_title("Gasho");
-                cx.new(|cx| ui::Root::new(window, cx))
+                cx.new(|cx| ui::Shell::new(window, cx))
             },
         )
         .expect("open the window");

@@ -12,14 +12,15 @@ use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, ContentMask, Context, Empty, Entity, Render, SharedString, StyleRefinement, Task, WeakEntity,
-    Window, canvas, div, prelude::*,
+    AnyElement, AnyView, ContentMask, Context, Empty, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Render,
+    SharedString, StyleRefinement, Task, WeakEntity, Window, canvas, div, prelude::*, rgb,
 };
 
 use super::anim::{Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
-use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, terminal};
+use super::theme::{BACKGROUND, FOREGROUND};
+use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, fonts, terminal};
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
 #[derive(Default)]
@@ -78,6 +79,56 @@ pub(super) struct Parts {
     working_slot: WorkingSlot,
     /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
     pub(super) terminal: Entity<Part>,
+}
+
+/// The window's view: [`Root`], drawn from gpui's cache until it is notified. It takes the window's keys, focus and
+/// mouse for [`Root`], for them to reach what is drawn beside [`Root`] as well as in it.
+pub struct Shell {
+    root: Entity<Root>,
+}
+
+impl Shell {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            root: cx.new(|cx| Root::new(window, cx)),
+        }
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = self.root.read(cx);
+        div()
+            .key_context("Gasho")
+            .track_focus(&root.focus)
+            .on_key_down(window.listener_for(&self.root, Root::key_down))
+            .on_mouse_move(
+                window.listener_for(&self.root, |this, event: &MouseMoveEvent, window, cx| {
+                    this.resize_to(event, cx);
+                    this.resize_panel(event, window, cx);
+                    this.drag_panel_image(event, cx);
+                    this.drag_attached_image(event, cx);
+                    this.drag_notification(event, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                window.listener_for(&self.root, |this, _: &MouseUpEvent, _, cx| {
+                    this.stop_resize(cx);
+                    this.panel_drag = None;
+                    this.stop_panel_image_drag(cx);
+                    this.stop_attached_image_drag(cx);
+                    this.release_notification(cx);
+                }),
+            )
+            .relative()
+            .size_full()
+            .bg(rgb(BACKGROUND))
+            .font_family(fonts::sans())
+            .text_color(rgb(FOREGROUND))
+            .text_sm()
+            .child(AnyView::from(self.root.clone()).cached(StyleRefinement::default().size_full()))
+    }
 }
 
 impl Parts {

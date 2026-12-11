@@ -39,6 +39,8 @@ mod terminal;
 mod test_hub;
 mod theme;
 
+pub use parts::Shell;
+
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -78,13 +80,12 @@ use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
-    ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
-use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -3777,35 +3778,7 @@ impl Render for Root {
                 *active = 0;
             }
         }
-        let page = div()
-            .id("root")
-            .key_context("Gasho")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.resize_to(event, cx);
-                this.resize_panel(event, window, cx);
-                this.drag_panel_image(event, cx);
-                this.drag_attached_image(event, cx);
-                this.drag_notification(event, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.stop_resize(cx);
-                    this.panel_drag = None;
-                    this.stop_panel_image_drag(cx);
-                    this.stop_attached_image_drag(cx);
-                    this.release_notification(cx);
-                }),
-            )
-            .relative()
-            .size_full()
-            .flex()
-            .bg(rgb(BACKGROUND))
-            .font_family(fonts::sans())
-            .text_color(rgb(FOREGROUND))
-            .text_sm();
+        let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
