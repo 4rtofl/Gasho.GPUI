@@ -166,12 +166,7 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
     .filter_map(|(part, version)| version.map(|version| format!("{part} {version} 以上")))
     .collect::<Vec<_>>()
     .join("、");
-    let (effective, color) = match (feature.enabled, feature.on, feature.missing.is_empty()) {
-        (true, _, _) => ("有効", EMERALD),
-        (_, false, _) => ("オフ", MUTED_FG),
-        (_, true, false) => ("部品不足で無効", AMBER),
-        _ => ("無効", MUTED_FG),
-    };
+    let (effective, color) = effective(feature);
 
     card()
         .id(SharedString::from(feature.id.clone()))
@@ -239,6 +234,15 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
         })
 }
 
+fn effective(feature: &BetaFeature) -> (&'static str, u32) {
+    match (feature.enabled, feature.on, feature.missing.is_empty()) {
+        (true, _, _) => ("有効", EMERALD),
+        (_, false, _) => ("オフ", MUTED_FG),
+        (_, true, false) => ("部品不足で無効", AMBER),
+        _ => ("無効", MUTED_FG),
+    }
+}
+
 fn missing_text(missing: &BetaMissing) -> String {
     let part = match missing.part.as_str() {
         "web" => "gasho-web",
@@ -285,6 +289,133 @@ fn issue_url(issue: &str) -> Option<String> {
         && !number.is_empty()
         && number.bytes().all(|b| b.is_ascii_digit()))
     .then(|| format!("https://github.com/{repo}/issues/{number}"))
+}
+
+#[cfg(test)]
+mod view_tests {
+    use gasho_gpui::state::BetaRequirements;
+
+    use super::*;
+
+    fn missing(part: &str, reason: &str, have: Option<&str>, machine: Option<&str>, name: Option<&str>) -> BetaMissing {
+        BetaMissing {
+            part: part.into(),
+            need: if part == "web" { "1.43.0" } else { "1.30.0" }.into(),
+            reason: reason.into(),
+            have: have.map(Into::into),
+            machine: machine.map(Into::into),
+            name: name.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn missing_text_names_the_part_and_why_it_falls_short() {
+        for (missing, text) in [
+            (
+                missing("daemon", "version", Some("1.29.0"), Some("m1"), Some("ノート")),
+                "ノート の gasho-daemon の更新が必要です（1.30.0 以上。現在は 1.29.0）。",
+            ),
+            (
+                missing("daemon", "version", None, Some("m1"), None),
+                "m1 の gasho-daemon の更新が必要です（1.30.0 以上。現在は 版は不明）。",
+            ),
+            (
+                missing("daemon", "undeclared", Some("1.30.0"), None, None),
+                "gasho-daemon（1.30.0）はこの機能に対応していません。",
+            ),
+            (
+                missing("daemon", "undeclared", None, Some("m1"), None),
+                "m1 の gasho-daemon（版は不明）はこの機能に対応していません。",
+            ),
+            (
+                missing("daemon", "offline", None, Some("m1"), Some("ノート")),
+                "ノート の gasho-daemon（1.30.0 以上）がつながっていません。",
+            ),
+            (
+                missing("daemon", "offline", None, None, None),
+                "gasho-daemon（1.30.0 以上）がつながっていません。",
+            ),
+            (
+                missing("daemon", "later", None, None, None),
+                "gasho-daemon（1.30.0 以上）が必要です。",
+            ),
+            (
+                missing("web", "version", Some("1.42.0"), None, None),
+                "この接続は gasho-web の要件（1.43.0 以上と機能の申告）を満たしていません。",
+            ),
+            (
+                missing("web", "undeclared", Some("1.43.0"), None, None),
+                "この接続は gasho-web の要件（1.43.0 以上と機能の申告）を満たしていません。",
+            ),
+            (
+                missing("web", "offline", None, None, None),
+                "gasho-web（1.43.0 以上）がつながっていません。",
+            ),
+        ] {
+            assert_eq!(missing_text(&missing), text, "{missing:?}");
+        }
+    }
+
+    #[test]
+    fn issue_url_links_only_owner_repo_and_number() {
+        assert_eq!(
+            issue_url("4rtofl/Gasho.Epic#262").as_deref(),
+            Some("https://github.com/4rtofl/Gasho.Epic/issues/262")
+        );
+        assert_eq!(
+            issue_url("a_b/c-d.e#10").as_deref(),
+            Some("https://github.com/a_b/c-d.e/issues/10")
+        );
+        for issue in [
+            "not an issue",
+            "",
+            "#262",
+            "4rtofl#262",
+            "4rtofl/Gasho.Epic",
+            "4rtofl/Gasho.Epic#",
+            "4rtofl/Gasho.Epic#0",
+            "4rtofl/Gasho.Epic#0262",
+            "4rtofl/Gasho.Epic#26a",
+            "4rtofl/Gasho.Epic#-1",
+            "4rtofl/Gasho.Epic#1#2",
+            "/Gasho.Epic#262",
+            "4rtofl/#262",
+            "4rtofl/Gasho/Epic#262",
+            "4rtofl/Gasho Epic#262",
+            "4rtofl/Gasho.Epic?#262",
+        ] {
+            assert_eq!(issue_url(issue), None, "{issue}");
+        }
+    }
+
+    #[test]
+    fn effective_follows_the_hub_then_the_setting_then_the_missing_parts() {
+        let feature = |enabled, on, missing: Vec<BetaMissing>| BetaFeature {
+            id: "sample".into(),
+            name: "サンプル".into(),
+            description: "説明".into(),
+            epic: "4rtofl/Gasho.Epic#1".into(),
+            judge: None,
+            status: "trial".into(),
+            default: false,
+            on,
+            chosen: false,
+            enabled,
+            requires: BetaRequirements::default(),
+            missing,
+        };
+        let short = || vec![missing("daemon", "offline", None, None, None)];
+        for (feature, expected) in [
+            (feature(true, true, vec![]), ("有効", EMERALD)),
+            (feature(true, false, short()), ("有効", EMERALD)),
+            (feature(false, false, vec![]), ("オフ", MUTED_FG)),
+            (feature(false, false, short()), ("オフ", MUTED_FG)),
+            (feature(false, true, short()), ("部品不足で無効", AMBER)),
+            (feature(false, true, vec![]), ("無効", MUTED_FG)),
+        ] {
+            assert_eq!(effective(&feature), expected, "{feature:?}");
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
