@@ -10,7 +10,8 @@ use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div,
 
 use super::super::icons::icon;
 use super::super::input::TextInput;
-use super::super::sidebar::{nav_row, slot};
+use super::super::sidebar::motion::{Drawn, Motion, Part};
+use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::theme::{
     FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SECONDARY, SUBTLE_FG, SURFACE_RAISED, border,
 };
@@ -454,14 +455,17 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
 }
 
 /// The sidebar's content while the settings are open on a wide window with the Beta feature: 「戻る」 at its top, the
-/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for.
-pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -> AnyElement {
+/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for, which move as
+/// the sidebar's rows do.
+pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: &Context<Root>) -> AnyElement {
+    motion.draw(Drawn::Settings);
+    let labels = motion.labels();
     let rows = categories(page.live, page.size, page.notify);
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
     let shown = page.settings.nav.shown(&rows, false).map(|row| row.id);
     let header = div().h(px(56.)).flex_none().flex().items_center().px_2().child(
-        nav_row("settings-back", false, collapsed)
+        button_row("settings-back", false)
             .flex_1()
             .child(slot(icon("chevron-left", 18., rgb(MUTED_FG))))
             .when(!collapsed, |b| b.child("戻る"))
@@ -470,12 +474,13 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
     let item = |row: &Row| {
         let id = row.id;
         let active = shown == Some(id);
-        nav_row(("settings-category", id as usize), active, collapsed)
+        item_row(("settings-category", id as usize), Part::List, active, motion, cx)
             .py(px(6.))
-            .child(tile(row, 28., 16.))
-            .when(!collapsed, |b| {
+            // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
+            .child(tile(row, 28., 16.).mx(px(-4.)))
+            .when(!collapsed || labels > 0., |b| {
                 b.child(
-                    div().flex_1().min_w_0().child(name(row)).child(
+                    div().flex_1().min_w_0().opacity(labels).child(name(row)).child(
                         div()
                             .truncate()
                             .text_xs()
@@ -514,8 +519,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
             )
         })
         .child(
-            div()
-                .id("settings-categories")
+            list_area("settings-categories", cx)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -524,6 +528,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
                 .gap_3()
                 .px_2()
                 .pb_2()
+                .child(motion.marks(Part::List))
                 .children(
                     groups(&found, !query.trim().is_empty())
                         .into_iter()
@@ -774,7 +779,7 @@ mod tests {
                     };
                     let page = root.settings_page(live);
                     render_page(&page, cx);
-                    sidebar(&page, false, cx).is_some()
+                    sidebar(&page, &root.sidebar, cx).is_some()
                 };
 
                 root.set_value(SETTINGS_QUERY, "前に探したもの", cx);
