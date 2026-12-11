@@ -3,13 +3,19 @@
 
 use gpui::{Context, Entity, MouseButton, ScrollHandle, SharedString, deferred, div, prelude::*, px, rgb, rgba};
 
+use super::anim::Slots;
 use super::dialogs::BACKDROP;
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
-use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut};
+use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut, state_dot};
 use super::{PaletteEntry, Root};
 
+/// The priority the palette is deferred at: over the menus, and over the dialogs.
+pub(super) const PRIORITY: usize = 4;
+
+/// The palette, its rows' moving parts laid out `over` the layer deferred after it.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     entries: &[PaletteEntry],
     shown: &[usize],
@@ -17,6 +23,7 @@ pub fn render(
     input: Entity<TextInput>,
     scroll: &ScrollHandle,
     follow: bool,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let mut list = div()
@@ -52,7 +59,7 @@ pub fn render(
         }
         children += 1;
         let mark = match entry.dot {
-            Some(color) => div().size(px(8.)).rounded_full().bg(rgb(color)).into_any_element(),
+            Some((color, ping)) => state_dot(("palette-ping", row), color, 8., ping, Some(over)),
             None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
         };
         let description = entry.unavailable.as_ref().unwrap_or(&entry.item.description);
@@ -205,7 +212,7 @@ pub fn render(
                 .shadow_2xl(),
             card,
         ));
-    deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(4)
+    deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(PRIORITY)
 }
 
 fn keycap(label: SharedString) -> impl IntoElement {

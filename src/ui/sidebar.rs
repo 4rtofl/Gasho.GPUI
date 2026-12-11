@@ -693,14 +693,19 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
     }
 }
 
-/// A worktree's dot, which pings while its most pressing session works or waits (gasho-web's `StatusDot`).
+/// Whether a worktree's dot pings: while its most pressing session works or waits (gasho-web's `StatusDot`).
+pub(super) fn status_ping(status: WorktreeStatus) -> Ping {
+    Ping::if_working(matches!(status, WorktreeStatus::Busy | WorktreeStatus::Waiting))
+}
+
+/// A worktree's dot, which pings while its most pressing session works or waits.
 fn status_dot(entry: &WorktreeEntry, over: Option<&Slots>) -> AnyElement {
     let status = entry.status();
     state_dot(
         SharedString::from(format!("sidebar-ping-{}", entry.key)),
         status_color(status),
         8.,
-        Ping::if_working(matches!(status, WorktreeStatus::Busy | WorktreeStatus::Waiting)),
+        status_ping(status),
         over,
     )
 }

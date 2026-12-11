@@ -15,11 +15,11 @@
 //! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
 //! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
 //! `root.parts.popover_motion`, whose layer is deferred after it, one in a dialog `Root` draws
-//! `.over(&root.parts.modal_motion)`, one that `Root` draws over (the glow under the message box) over
-//! `root.parts.beneath_motion`, whose layer is drawn under `Root` and over the conversation, and one in the
-//! conversation over the conversation's slots. The panel beside the conversation and what lies over the window (the
-//! drawer, the viewers, the accounts) are cached views of their own, with layers of their own: a part there is laid
-//! out `.over(&root.parts.dock_motion)` or `.over(&root.parts.overlays_motion)`.
+//! `.over(&root.parts.modal_motion)`, one in the command palette over `root.parts.palette_motion`, one that `Root`
+//! draws over (the glow under the message box) over `root.parts.beneath_motion`, whose layer is drawn under `Root` and
+//! over the conversation, and one in the conversation over the conversation's slots. The panel beside the conversation
+//! and what lies over the window (the drawer, the viewers, the accounts) are cached views of their own, with layers of
+//! their own: a part there is laid out `.over(&root.parts.dock_motion)` or `.over(&root.parts.overlays_motion)`.
 //!
 //! A layer draws a part out of the element it is laid out in, which does not dim it: a part in a disabled button
 //! (`disabled:opacity-50`) is drawn in a [`dimmed`] color.

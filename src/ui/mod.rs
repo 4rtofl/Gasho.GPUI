@@ -86,6 +86,7 @@ use gpui::{
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
+use theme::Ping;
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -308,8 +309,8 @@ pub struct PaletteEntry {
     item: PaletteItem,
     command: Command,
     icon: &'static str,
-    /// In place of the icon: a worktree's state.
-    dot: Option<u32>,
+    /// In place of the icon: a worktree's state, which pings while one of its sessions works or waits.
+    dot: Option<(u32, Ping)>,
     /// The keys of its shortcut.
     keys: Option<SharedString>,
     unavailable: Option<String>,
@@ -3881,6 +3882,7 @@ impl Render for Root {
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
                 follow,
+                &self.parts.palette_motion,
                 cx,
             )
         });
@@ -5133,7 +5135,7 @@ impl Root {
             .collect::<Vec<_>>()
             .join(" · ");
             items.push(PaletteEntry {
-                dot: Some(sidebar::status_color(w.status())),
+                dot: Some((sidebar::status_color(w.status()), sidebar::status_ping(w.status()))),
                 ..entry(
                     "worktree",
                     w.title(),
