@@ -8,7 +8,7 @@ use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
     state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
-    usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time, relative_time_changes},
+    usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful, Task,
@@ -17,6 +17,7 @@ use gpui::{
 
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
+    clock::Clock,
     dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
     icons::icon,
     input::TextInput,
@@ -562,29 +563,7 @@ enum Confirm {
     UpdateAll(Vec<UpdateTarget>),
 }
 
-/// The time the screen is drawn at, and when the first of the times it shows reads otherwise.
-struct Clock {
-    now: f64,
-    changes: Cell<f64>,
-}
-
 impl Clock {
-    fn new(now: f64) -> Self {
-        Self {
-            now,
-            changes: Cell::new(f64::INFINITY),
-        }
-    }
-
-    fn changes_at(&self, at: f64) {
-        self.changes.set(self.changes.get().min(at));
-    }
-
-    fn relative(&self, at: f64) -> String {
-        self.changes_at(relative_time_changes(at, self.now));
-        relative_time(at, self.now)
-    }
-
     fn db_write_warning(&self, failure: &DbWriteFailure) -> String {
         self.changes_at(elapsed_time_changes(failure.since, self.now));
         self.changes_at(relative_time_changes(failure.at, self.now));

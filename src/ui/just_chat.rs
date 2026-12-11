@@ -1112,16 +1112,23 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             emoji: root
                 .emoji_matches()
                 .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
-            chat_text_size: root.chat_text_size,
             pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
             sending: root.sending_inputs.contains_key(&detail_key),
             outside_banner: None,
+            page_query: None,
+        };
+        let transcript = detail::TranscriptView {
+            popover: root.popover,
+            chat_text_size: root.chat_text_size,
+            pending: view.pending,
             working: None,
             page_query: None,
             narrow: false,
         };
+        let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
         view::Body::Session(
-            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, cx).into_any_element(),
+            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx)
+                .into_any_element(),
         )
     } else {
         let fresh = state

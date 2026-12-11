@@ -1,0 +1,302 @@
+//! The parts of the window drawn as views of their own, so that what changes in one part does not lay out the others
+//! again. [`Root`] keeps the state, and each part draws from it. GPUI draws a view again when it is notified, and its
+//! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its
+//! clock) and, through [`Root::parts_changed`], once what it is drawn from in [`Root`] changes.
+
+use std::ops::Deref;
+use std::time::Duration;
+
+use gasho_gpui::usage::now_ms;
+use gpui::{AnyElement, Context, Empty, Entity, Render, SharedString, Task, WeakEntity, Window, div, prelude::*};
+
+use super::clock::Clock;
+use super::detail::{self, Files};
+use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen};
+
+/// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
+#[derive(Default)]
+pub(super) struct Versioned<T> {
+    value: T,
+    version: u64,
+}
+
+impl<T> Versioned<T> {
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The value to change: counted as changed, whether it is or not.
+    pub(super) fn make_mut(&mut self) -> &mut T {
+        self.version += 1;
+        &mut self.value
+    }
+}
+
+impl<T> Deref for Versioned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+/// A part of the window, drawn from [`Root`] as a view of its own.
+pub(super) struct Part {
+    root: WeakEntity<Root>,
+    draw: fn(&mut Root, &mut Window, &mut Context<Root>) -> AnyElement,
+}
+
+impl Render for Part {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let draw = self.draw;
+        self.root
+            .update(cx, |root, cx| draw(root, window, cx))
+            .unwrap_or_else(|_| Empty.into_any_element())
+    }
+}
+
+pub(super) struct Parts {
+    /// The open session's transcript, or the page of its turns.
+    pub(super) conversation: Entity<Part>,
+    /// What the conversation was last told to be drawn from.
+    conversation_key: Option<ConversationKey>,
+    /// Draws the conversation again once a time it shows reads otherwise.
+    clock: Option<Task<()>>,
+}
+
+impl Parts {
+    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+        let root = cx.weak_entity();
+        Self {
+            conversation: cx.new(|_| Part {
+                root,
+                draw: draw_conversation,
+            }),
+            conversation_key: None,
+            clock: None,
+        }
+    }
+}
+
+/// What the conversation is drawn from, besides the times it shows: once it changes, the conversation is drawn again.
+#[derive(PartialEq)]
+struct ConversationKey {
+    detail: u64,
+    revision: u64,
+    start: u64,
+    entries: usize,
+    loaded: bool,
+    loading: Option<Loading>,
+    older_error: Option<SharedString>,
+    toggled: u64,
+    media: u64,
+    copied: Option<String>,
+    saving: Option<String>,
+    scrolled: u64,
+    /// Of each input sent and not in the transcript yet: its `requestId`, its state, and whether it was typed in
+    /// while the session worked.
+    pending: Vec<(String, PendingState, bool)>,
+    chat_text_size: u16,
+    sent_prompts: bool,
+    files: Files,
+    /// The work going on, as it reads now, and its tool.
+    working: Option<(Option<String>, Option<String>)>,
+    /// The turns are shown a page at a time: drawn from much of the session's state, the page is drawn again each time
+    /// [`Root`] is.
+    pages: bool,
+}
+
+impl Root {
+    fn conversation_key(&self) -> Option<ConversationKey> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let detail = live
+            .detail
+            .as_ref()
+            .filter(|_| matches!(live.route, Route::Session { .. }))?;
+        let transcript = &detail.transcript;
+        let pending = self
+            .pending_inputs
+            .iter()
+            .find(|((machine, session_id), _)| transcript.is_for(machine, session_id))
+            .map_or_else(Vec::new, |(_, list)| {
+                list.iter()
+                    .map(|p| (p.request_id.clone(), p.state, p.while_working))
+                    .collect()
+            });
+        let now = now_ms();
+        Some(ConversationKey {
+            detail: detail.id,
+            revision: transcript.revision,
+            start: transcript.start,
+            entries: transcript.entries.len(),
+            loaded: transcript.loaded,
+            loading: detail.loading,
+            older_error: detail.older_error.clone(),
+            toggled: detail.toggled.version(),
+            media: detail.media.version(),
+            copied: detail.copied.clone(),
+            saving: detail.saving_file.as_ref().map(|(_, path)| path.clone()),
+            scrolled: detail.scrolled,
+            pending,
+            chat_text_size: self.chat_text_size,
+            sent_prompts: self.popover == Some(Popover::SentPrompts),
+            files: Files::of(live),
+            working: self.shown_working().map(|work| (work.meta(now), work.tool)),
+            pages: live.shown_turns().is_some(),
+        })
+    }
+
+    /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
+    pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
+        let key = self.conversation_key();
+        if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
+            self.parts.conversation_key = key;
+            self.parts.conversation.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
+impl Parts {
+    /// Draws the conversation again at `at` (in ms since the epoch), once a time it shows reads otherwise.
+    fn redraw_conversation_at(&mut self, at: f64, cx: &mut Context<Root>) {
+        if !at.is_finite() {
+            self.clock = None;
+            return;
+        }
+        let wait = Duration::from_millis((at - now_ms()).max(0.) as u64);
+        self.clock = Some(cx.spawn(async move |root, cx| {
+            cx.background_executor().timer(wait).await;
+            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()))
+                .ok();
+        }));
+    }
+}
+
+fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    let Screen::Connected(live) = &root.screen else {
+        return Empty.into_any_element();
+    };
+    let Some(detail) = &live.detail else {
+        return Empty.into_any_element();
+    };
+    detail.transcript_cache.hold();
+    let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+    let view = detail::TranscriptView {
+        popover: root.popover,
+        chat_text_size: root.chat_text_size,
+        pending: root.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
+        working: root.working.as_ref(),
+        page_query: Some(root.inputs[PAGE_QUERY].clone()),
+        narrow: root.sidebar.narrow,
+    };
+    let clock = Clock::new(now_ms());
+    let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
+    root.parts.redraw_conversation_at(clock.changes.get(), cx);
+    div().size_full().flex().flex_col().child(area).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::App;
+
+    use super::super::tests::{hub_event, root_for_test};
+    use super::super::{MediaEntry, Pending};
+    use super::*;
+
+    /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
+    /// conversation was told to be drawn again.
+    fn drawn_again(
+        root: &Entity<Root>,
+        drawn: &Cell<usize>,
+        cx: &mut App,
+        change: impl FnOnce(&mut Root, &mut Context<Root>),
+    ) -> bool {
+        let before = drawn.get();
+        root.update(cx, |root, cx| {
+            change(root, cx);
+            cx.notify();
+        });
+        drawn.get() > before
+    }
+
+    #[test]
+    fn the_conversation_is_drawn_again_only_once_what_it_is_drawn_from_changes() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let drawn = Rc::new(Cell::new(0));
+            let _counted = cx.observe(&root.read(cx).parts.conversation.clone(), {
+                let drawn = drawn.clone();
+                move |_, _| drawn.set(drawn.get() + 1)
+            });
+            let snapshot = hub_event(serde_json::json!({
+                "type": "snapshot",
+                "machines": [{
+                    "id": "m1", "name": "box", "connected": true, "sessionsSeq": 1,
+                    "sessions": [
+                        {"sessionId": "s1", "cwd": "/repo", "status": "idle"},
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle"}
+                    ]
+                }]
+            }));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(snapshot, cx)));
+
+            // A hover outside the conversation, a key typed in the message box, another session working.
+            assert!(!drawn_again(&root, &drawn, cx, |_, _| {}));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.set_value(
+                super::super::INPUT,
+                "途中",
+                cx
+            )));
+            let other = hub_event(serde_json::json!({
+                "type": "machine.sessions", "machine": "m1", "seq": 2, "ids": ["s1", "s2"],
+                "sessions": [{"sessionId": "s2", "cwd": "/repo", "status": "busy"}]
+            }));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(other, cx)));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.toggle_popover(Popover::Model, cx)));
+
+            let said = hub_event(serde_json::json!({
+                "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "はい"}]}]
+            }));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(said, cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.toggle_fold("0-0", cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, _| {
+                let media = &mut root.detail_mut().unwrap().media;
+                media
+                    .make_mut()
+                    .insert("/a.png".into(), MediaEntry::Failed("壊れています".into()));
+            }));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root
+                .toggle_popover(Popover::SentPrompts, cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, _| root.chat_text_size += 1));
+            assert!(drawn_again(&root, &drawn, cx, |root, _| {
+                root.pending_inputs
+                    .entry(("m1".into(), "s1".into()))
+                    .or_default()
+                    .push(Pending {
+                        text: "次へ".into(),
+                        files: vec![],
+                        state: PendingState::Sending,
+                        request_id: "r1".into(),
+                        after: 1,
+                        while_working: false,
+                        sent_at: None,
+                    });
+            }));
+            let busy = hub_event(serde_json::json!({
+                "type": "machine.sessions", "machine": "m1", "seq": 3, "ids": ["s1", "s2"],
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "busy"}]
+            }));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(busy, cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
+            assert!(!drawn_again(&root, &drawn, cx, |_, _| {}));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+}

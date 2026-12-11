@@ -11,13 +11,14 @@ use gasho_gpui::state::{
     TranscriptEntry, TranscriptTurn,
 };
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
-use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gasho_gpui::usage::parse_iso;
 use gpui::{
     AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px,
     rgb, rgba,
 };
 use std::time::{Duration, Instant};
 
+use super::clock::Clock;
 use super::composer::{PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
 use super::icons::icon;
@@ -417,6 +418,7 @@ impl Root {
 }
 
 /// The conversation a turn at a time, with the ticks, the list and the pill over the message box.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     live: &Live,
     detail: &Detail,
@@ -424,6 +426,7 @@ pub(super) fn render(
     query: Entity<TextInput>,
     narrow: bool,
     scale: f32,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let session = live.open_session().map(|(_, s)| s);
@@ -447,7 +450,7 @@ pub(super) fn render(
     let body = if turns.is_empty() {
         note("まだ会話がありません".into()).into_any_element()
     } else {
-        page_view(detail, turns, cur, &states, skills, files, scale, cx)
+        page_view(detail, turns, cur, &states, skills, files, scale, clock, cx)
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -496,14 +499,14 @@ pub(super) fn render(
                                 ),
                             )
                         })
-                        .child(controls(turns, &states, paging, query, narrow, cx)),
+                        .child(controls(turns, &states, paging, query, narrow, clock, cx)),
                 ),
             )
         })
 }
 
-fn timestamp(ts: Option<&str>, now: f64) -> Option<String> {
-    ts.and_then(parse_iso).map(|at| relative_time(at, now))
+fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
+    ts.and_then(parse_iso).map(|at| clock.relative(at))
 }
 
 fn state_badge(state: TurnState) -> impl IntoElement {
@@ -544,13 +547,13 @@ fn page_view(
     skills: Option<&[SkillInfo]>,
     files: detail::Files,
     scale: f32,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
     let transcript = &detail.transcript;
     let turn = &turns[i];
     let next = turns.get(i + 1);
     let state = states[i];
-    let now = now_ms();
     let range = turns::turn_range(turns, i, transcript.start, transcript.entries.len());
     let entries = range.clone().map(|r| &transcript.entries[r]);
     let first = transcript.start + range.as_ref().map_or(0, |r| r.start as u64);
@@ -573,7 +576,7 @@ fn page_view(
         .gap(px(10.))
         .mb_1()
         .child(div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
-            match timestamp(turn.ts.as_deref(), now) {
+            match timestamp(turn.ts.as_deref(), clock) {
                 Some(at) => format!("{} 件目 · あなた · {at}", i + 1),
                 None => format!("{} 件目 · あなた", i + 1),
             },
@@ -644,7 +647,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
-                detail::render_item(item, number, entries, first, now, detail, files, scale, cx)
+                detail::render_item(item, number, entries, first, clock, detail, files, scale, cx)
             })
             .collect()
     };
@@ -693,7 +696,7 @@ fn page_view(
                     .text_color(rgba(0xfafafab3))
                     .child(
                         div().text_size(chat_px(12., scale)).text_color(rgb(MUTED_FG)).child(
-                            match detail::time_of(&entries[at], now) {
+                            match detail::time_of(&entries[at], clock) {
                                 Some(at) => format!("追加 · {at} に届きました"),
                                 None => "追加".to_owned(),
                             },
@@ -713,7 +716,7 @@ fn page_view(
                         .gap(px(10.))
                         .mb_2()
                         .when(!state.label().is_empty(), |b| b.child(state_badge(state)))
-                        .children(timestamp(turn.end_ts.as_deref(), now).map(|end| {
+                        .children(timestamp(turn.end_ts.as_deref(), clock).map(|end| {
                             div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
                                 match turns::minutes_of(turn) {
                                     Some(minutes) => format!("{end} · {minutes} 分"),
@@ -1111,6 +1114,7 @@ fn controls(
     paging: &Paging,
     query: Entity<TextInput>,
     narrow: bool,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let count = turns.len();
@@ -1234,7 +1238,7 @@ fn controls(
         .bg(rgb(SURFACE))
         .children(preview)
         .when(paging.list_open, |b| {
-            b.child(turn_list(turns, states, paging, query, cx))
+            b.child(turn_list(turns, states, paging, query, clock, cx))
         })
         .child(
             div()
@@ -1291,12 +1295,12 @@ fn turn_list(
     states: &[TurnState],
     paging: &Paging,
     query: Entity<TextInput>,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let typed = query.read(cx).text().trim().to_owned();
     let rows = turns::listed(turns, &typed);
     let cur = paging.current(turns.len());
-    let now = now_ms();
     let count = if typed.is_empty() {
         format!("全 {} 件・新しい順", turns.len())
     } else {
@@ -1420,7 +1424,7 @@ fn turn_list(
                                     )
                                 })
                                 .children(
-                                    timestamp(turn.ts.as_deref(), now)
+                                    timestamp(turn.ts.as_deref(), clock)
                                         .map(|at| div().flex_none().text_xs().text_color(rgb(MUTED_FG)).child(at)),
                                 ),
                         )
