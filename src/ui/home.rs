@@ -1069,6 +1069,30 @@ impl Root {
         cx.notify();
     }
 
+    /// A card clicked opens its session, but not by the click that ends a drag.
+    fn click_notification(
+        &mut self,
+        event: &ClickEvent,
+        id: &str,
+        machine: &str,
+        session: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let ClickEvent::Mouse(click) = event {
+            let at = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
+            if notification_stack::moved(at(click.down.position), at(click.up.position)) {
+                return;
+            }
+        }
+        self.open_notification(id, machine, session, cx)
+    }
+
+    /// Its × reads it, and the card under it is not clicked.
+    fn dismiss_notification(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.mark_read(vec![id.to_owned()], cx);
+        cx.stop_propagation();
+    }
+
     /// The pressed card follows the pointer to the right.
     pub(super) fn drag_notification(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(drag) = self.notifications.drag.as_mut().filter(|d| !d.released) else {
@@ -1278,14 +1302,7 @@ fn render_notifications(
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                // The click that ends a drag does not open the card.
-                if let ClickEvent::Mouse(click) = event {
-                    let at = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
-                    if notification_stack::moved(at(click.down.position), at(click.up.position)) {
-                        return;
-                    }
-                }
-                this.open_notification(&id, &machine, &session, cx)
+                this.click_notification(event, &id, &machine, &session, cx)
             }))
             .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
             .child(
@@ -1336,10 +1353,7 @@ fn render_notifications(
                     .border_color(gpui::transparent_black())
                     .cursor_pointer()
                     .child(icon("x", 14., rgb(NEUTRAL_600)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.mark_read(vec![dismiss.clone()], cx);
-                        cx.stop_propagation();
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(&dismiss, cx))),
                 &Target::Dismiss(n.id.clone()),
             ))
             // A card that comes appears from a little above, as on gasho-web.
@@ -1861,7 +1875,7 @@ mod tests {
     use std::{net::TcpListener, sync::mpsc, thread};
 
     use gasho_gpui::ws;
-    use gpui::{AppContext, point};
+    use gpui::{AppContext, Entity, MouseClickEvent, MouseUpEvent, point};
     use serde_json::{Value, json};
 
     use super::super::tests::root_for_test;
@@ -1886,67 +1900,140 @@ mod tests {
         }
     }
 
+    /// The home showing `ids` of the session s1, connected to a gasho-hub, with what the app has sent it to mark read
+    /// since the last look.
+    fn home_with_notifications(ids: &[&str], cx: &mut App) -> (Entity<Root>, impl Fn() -> Vec<Value> + use<>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sent_tx, sent_rx) = mpsc::channel::<Value>();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            while let Ok(message) = socket.read() {
+                if let Ok(text) = message.to_text()
+                    && let Ok(wire) = serde_json::from_str(text)
+                {
+                    let _ = sent_tx.send(wire);
+                }
+            }
+        });
+        let read = move || -> Vec<Value> {
+            let mut read = vec![];
+            while let Ok(wire) = sent_rx.recv_timeout(Duration::from_millis(300)) {
+                if wire["type"] == "notification.read" {
+                    read.push(wire["ids"].clone());
+                }
+            }
+            read
+        };
+
+        let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let (connected_tx, connected_rx) = mpsc::channel();
+            let client = ws::Client::start(
+                &format!("http://{addr}"),
+                &live.connected.device,
+                ws::Options::default(),
+                move |event| {
+                    if event == ws::Event::Connected {
+                        let _ = connected_tx.send(());
+                    }
+                },
+            )
+            .unwrap();
+            connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            live.ws = Some((client, cx.spawn(async |_, _| {})));
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true,
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                }))
+                .unwrap(),
+            ];
+            live.machines.notifications = ids.iter().map(|id| notification(id, "s1")).collect();
+            live.route = Route::Home;
+            live.detail = None;
+        });
+        (root, read)
+    }
+
+    fn route(root: &Root) -> &Route {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!()
+        };
+        &live.route
+    }
+
+    /// A left click from `from` to `to`, as GPUI gives it to `on_click`.
+    fn click(from: Point<Pixels>, to: Point<Pixels>) -> ClickEvent {
+        ClickEvent::Mouse(MouseClickEvent {
+            down: MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            },
+            up: MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                click_count: 1,
+                ..Default::default()
+            },
+        })
+    }
+
+    #[test]
+    fn a_notification_is_opened_by_a_click_but_not_by_a_drag_and_read_by_its_x() {
+        gpui::Application::headless().run(|cx| {
+            let (root, read) = home_with_notifications(&["n1", "n2"], cx);
+            root.update(cx, |root, cx| {
+                let from = point(px(10.), px(10.));
+                // A press moved 3px before it is let go is a drag: GPUI gives the card the move, the click that ends
+                // it, then the window the release. Nothing is opened or read.
+                let moved = point(px(13.), px(10.));
+                root.press_notification("n1", from, cx);
+                root.drag_notification(&mouse_to(13., true), cx);
+                root.click_notification(&click(from, moved), "n1", "m1", "s1", cx);
+                root.release_notification(cx);
+                assert!(read().is_empty());
+                assert_eq!(route(root), &Route::Home);
+                assert!(root.notifications.drag.is_none());
+
+                // The press on the × reaches the card under it too, but the × takes the click: only that one is read,
+                // and the home stays.
+                let x = point(px(300.), px(10.));
+                root.press_notification("n1", x, cx);
+                root.dismiss_notification("n1", cx);
+                root.release_notification(cx);
+                assert_eq!(read(), [json!(["n1"])]);
+                assert_eq!(route(root), &Route::Home);
+                assert!(root.notifications.drag.is_none());
+
+                // Let go where it was pressed, the card opens its session, which is read.
+                root.press_notification("n2", from, cx);
+                root.click_notification(&click(from, from), "n2", "m1", "s1", cx);
+                root.release_notification(cx);
+                assert_eq!(read(), [json!(["n2"])]);
+                assert_eq!(
+                    route(root),
+                    &Route::Session {
+                        machine: "m1".into(),
+                        session_id: "s1".into()
+                    }
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
     #[test]
     fn notifications_are_spread_read_by_a_drag_or_their_x_and_opened_by_the_keys() {
         gpui::Application::headless().run(|cx| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let (sent_tx, sent_rx) = mpsc::channel::<Value>();
-            thread::spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
-                let mut socket = tungstenite::accept(stream).unwrap();
-                while let Ok(message) = socket.read() {
-                    if let Ok(text) = message.to_text()
-                        && let Ok(wire) = serde_json::from_str(text)
-                    {
-                        let _ = sent_tx.send(wire);
-                    }
-                }
-            });
-            // What the app sent to mark read since the last look.
-            let read = || -> Vec<Value> {
-                let mut read = vec![];
-                while let Ok(wire) = sent_rx.recv_timeout(Duration::from_millis(300)) {
-                    if wire["type"] == "notification.read" {
-                        read.push(wire["ids"].clone());
-                    }
-                }
-                read
-            };
-
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let (root, read) = home_with_notifications(&["n1", "n2", "n3", "n4"], cx);
             root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                let (connected_tx, connected_rx) = mpsc::channel();
-                let client = ws::Client::start(
-                    &format!("http://{addr}"),
-                    &live.connected.device,
-                    ws::Options::default(),
-                    move |event| {
-                        if event == ws::Event::Connected {
-                            let _ = connected_tx.send(());
-                        }
-                    },
-                )
-                .unwrap();
-                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                live.ws = Some((client, cx.spawn(async |_, _| {})));
-                live.machines.list = vec![
-                    serde_json::from_value(json!({
-                        "id": "m1", "name": "box", "connected": true,
-                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
-                    }))
-                    .unwrap(),
-                ];
-                live.machines.notifications = ["n1", "n2", "n3", "n4"]
-                    .into_iter()
-                    .map(|id| notification(id, "s1"))
-                    .collect();
-                live.route = Route::Home;
-                live.detail = None;
-
                 // Spread, then stacked again.
                 assert!(!root.notifications.expanded);
                 root.toggle_notifications(cx);
