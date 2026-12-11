@@ -10,8 +10,10 @@ use gpui::{
     div, fill, point, prelude::*, px, rgb, size,
 };
 
+use gasho_gpui::motion::Tween;
+
 use super::Root;
-use super::anim::{self, Slots};
+use super::anim::{self, Slots, Turn};
 use super::dock_panel::back_to_session;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -344,10 +346,13 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                 .gap_1()
                 .text_sm()
                 .cursor_pointer()
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
+                .child(anim::chevron(
+                    "graph-branches-chevron",
+                    Turn::Quarter,
+                    open,
                     14.,
                     rgb(MUTED_FG),
+                    Tween::TRANSITION,
                 ))
                 .child(format!("ブランチ（{}）", branches.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_graph_branches(cx))),
