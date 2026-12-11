@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use super::devices::{self, DeviceDialog};
+use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -514,6 +515,14 @@ pub struct OpenMenu {
     pub at: Point<Pixels>,
 }
 
+impl OpenMenu {
+    /// What its entrance is told by: a menu opened at another place comes in again, as gasho-web's, which Radix
+    /// mounts anew, even while one is open.
+    fn entrance(&self) -> SharedString {
+        format!("context-menu-enter-{}-{}", f32::from(self.at.x), f32::from(self.at.y)).into()
+    }
+}
+
 impl Menu {
     pub(super) fn target_exists(&self, live: &Live) -> bool {
         match self {
@@ -542,7 +551,8 @@ pub fn notice_box(color: u32) -> gpui::Div {
 }
 
 /// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
-/// which [`Root::close_modal`] tells). `scroll` follows the scrolling of its panel.
+/// which [`Root::close_modal`] tells). `scroll` follows the scrolling of its panel. It comes in as gasho-web's do
+/// ([`enter`]), each time it opens.
 pub fn modal(
     id: &'static str,
     width: f32,
@@ -550,44 +560,53 @@ pub fn modal(
     scroll: Option<&ScrollHandle>,
     cx: &Context<Root>,
 ) -> AnyElement {
-    deferred(
-        div()
-            .id(SharedString::from(format!("{id}-overlay")))
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .bg(rgba(0x00000080))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
-            .child(
-                div()
-                    .id(id)
-                    .occlude()
-                    .w(px(width))
-                    .max_w_full()
-                    .max_h_full()
-                    .overflow_y_scroll()
-                    .when_some(scroll, |b, scroll| b.track_scroll(scroll))
-                    .p_5()
-                    .rounded(px(RADIUS_2XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(rgb(SURFACE))
-                    .shadow_2xl()
-                    .text_color(rgb(FOREGROUND))
-                    .text_sm()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(panel),
-            ),
-    )
+    let overlay = div()
+        .id(SharedString::from(format!("{id}-overlay")))
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
+        .child(enter::panel(
+            SharedString::from(format!("{id}-enter")),
+            div().w(px(width)).max_w_full().max_h_full().flex().flex_col(),
+            div()
+                .rounded(px(RADIUS_2XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(SURFACE))
+                .shadow_2xl(),
+            div()
+                .id(id)
+                .occlude()
+                .min_h_0()
+                .overflow_y_scroll()
+                .when_some(scroll, |b, scroll| b.track_scroll(scroll))
+                .p_5()
+                // The face draws the border: this keeps its place.
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_color(rgb(FOREGROUND))
+                .text_sm()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(panel),
+        ));
+    deferred(enter::backdrop(
+        SharedString::from(format!("{id}-backdrop")),
+        overlay,
+        rgba(BACKDROP),
+    ))
     .with_priority(2)
     .into_any_element()
 }
+
+/// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`).
+pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
 const FOCUS_RING: u32 = 0x38bdf8;
@@ -1770,23 +1789,29 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
         }
     };
     deferred(
-        anchored().position(open.at).snap_to_window_with_margin(px(8.)).child(
-            div()
-                .id("context-menu")
-                .occlude()
-                .min_w(px(208.))
-                .max_w(px(288.))
-                .p(px(6.))
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .bg(rgb(SURFACE))
-                .shadow_xl()
-                .text_sm()
-                .text_color(rgb(FOREGROUND))
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                .child(content),
-        ),
+        anchored()
+            .position(open.at)
+            .snap_to_window_with_margin(px(8.))
+            .child(enter::panel(
+                open.entrance(),
+                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                div()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgb(SURFACE))
+                    .shadow_xl(),
+                div()
+                    .id("context-menu")
+                    .occlude()
+                    .p(px(6.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .text_sm()
+                    .text_color(rgb(FOREGROUND))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                    .child(content),
+            )),
     )
     .with_priority(3)
     .into_any_element()
@@ -2888,6 +2913,18 @@ mod tests {
         assert_eq!(next_stop(&[true], Some(0), false), Some(0));
         assert_eq!(next_stop(&[false, false], None, false), None);
         assert_eq!(next_stop(&[], None, true), None);
+    }
+
+    #[test]
+    fn a_menu_comes_in_again_once_it_opens_at_another_place() {
+        let open = |x: f32, y: f32| super::OpenMenu {
+            menu: super::Menu::Worktree("m1:/repo".into()),
+            at: gpui::point(gpui::px(x), gpui::px(y)),
+        };
+        // Drawn again where it is, it does not come in again.
+        assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());
+        assert_ne!(open(120., 48.).entrance(), open(120., 80.).entrance());
+        assert_ne!(open(120., 48.).entrance(), open(64., 48.).entrance());
     }
 }
 

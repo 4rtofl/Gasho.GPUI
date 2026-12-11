@@ -13,6 +13,7 @@ mod detail;
 mod devices;
 mod dialogs;
 mod dock_panel;
+mod enter;
 mod files_panel;
 pub mod fonts;
 mod footer;
@@ -3813,9 +3814,12 @@ impl Render for Root {
             (Route::JustChat, _, _) => just_chat::render(self, live, main_width, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Home | Route::Session { .. }, _, _) => {
-                home::render_home(live, self, main_width, cx).into_any_element()
+                home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
+        if !home::home_shown(live) {
+            self.notifications.forget();
+        }
         let dock = self.docked_panel(main_width, cx);
         let main = div()
             .flex_1()
