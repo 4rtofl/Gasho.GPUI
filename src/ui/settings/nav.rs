@@ -824,6 +824,144 @@ mod tests {
         });
     }
 
+    /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
+    /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_category_s_settings_fit_their_cards() {
+        use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, size};
+        use serde_json::json;
+
+        use super::super::super::{Screen, tests::root_for_test};
+        use super::super::Section;
+
+        fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+            let leaked: &'static str = selector.leak();
+            cx.debug_bounds(leaked)
+                .unwrap_or_else(|| panic!("{leaked} is not drawn"))
+        }
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.notify.enabled = true;
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server = Some(
+                serde_json::from_value(json!({
+                    "version": "1.0.0", "headings": [], "defaultAgent": "claude", "homeNotificationKinds": ["done"],
+                    "agentDefaults": {}, "releaseChannel": "beta"
+                }))
+                .unwrap(),
+            );
+            let models = json!([
+                {"id": "neon", "name": "Gemini 4 Neon", "efforts": ["low", "high"]},
+                {"id": "orchestrator", "name": "Orchestrator (Neon)", "efforts": ["low", "medium"]},
+                {"id": "flash", "name": "Gemini 4 Neon Flash", "efforts": []},
+                {"id": "sonnet", "name": "Claude Sonnet 5.5 (Thinking)", "efforts": []},
+                {"id": "opus", "name": "Claude Opus 5.5 (Thinking)", "efforts": []},
+                {"id": "gpt", "name": "GPT-OSS 240B (Medium)", "efforts": []}
+            ]);
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "作業用のとても長い名前のマシン", "connected": true, "agents": {
+                    "codex": {"canLaunch": true, "models": models},
+                    "antigravity": {"canLaunch": true, "models": models}
+                }
+            }]))
+            .unwrap();
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        let shown = [
+            (Category::Display, &[Section::Text][..]),
+            (Category::Notify, &[Section::Notify, Section::Home]),
+            (Category::Claude, &[Section::Agent, Section::Model, Section::Effort]),
+            (Category::Codex, &[Section::Agent, Section::Codex]),
+            (Category::Antigravity, &[Section::Antigravity]),
+            (Category::Sidebar, &[Section::Headings]),
+            (Category::About, &[Section::Versions, Section::Channel]),
+        ];
+        for width in [2464., 480.] {
+            cx.simulate_resize(size(px(width), px(1400.)));
+            for (category, sections) in shown {
+                root.update(cx, |root, cx| root.pick_settings_category(category, cx));
+                cx.run_until_parked();
+                let at = format!("{category:?} at {width}px");
+                for &section in sections {
+                    let index = section as usize;
+                    let card = bounds(cx, format!("settings-card-{index}"));
+                    let body = bounds(cx, format!("settings-body-{index}"));
+                    let action = bounds(cx, format!("settings-action-{index}"));
+                    // Also tells a card left from a wider window, which the bounds drawn keep.
+                    assert!(
+                        card.right() <= px(width),
+                        "{section:?}'s card runs out of the window in {at}"
+                    );
+                    // The card's border and padding are 1px and 16px on each side.
+                    assert_eq!(body.size.width, card.size.width - px(34.), "{section:?}'s body in {at}");
+                    assert!(
+                        action.right() <= card.right(),
+                        "{section:?}'s summary runs out of the card in {at}"
+                    );
+                }
+                let body = |cx: &mut VisualTestContext, section: Section| {
+                    bounds(cx, format!("settings-body-{}", section as usize))
+                };
+                match category {
+                    Category::Notify => {
+                        for (section, name) in [(Section::Notify, "notify-kind"), (Section::Home, "home-kind")] {
+                            let body = body(cx, section);
+                            for index in 0..gasho_gpui::notify::KINDS.len() {
+                                let kind = bounds(cx, format!("{name}-{index}"));
+                                // Beside its button, and not squeezed to a letter a line.
+                                assert!(
+                                    kind.size.width > body.size.width / 2.,
+                                    "{name}-{index} in {at}: {kind:?}"
+                                );
+                                assert!(kind.size.height < px(60.), "{name}-{index} in {at}: {kind:?}");
+                                assert!(kind.right() <= body.right(), "{name}-{index} in {at}: {kind:?}");
+                            }
+                        }
+                    }
+                    Category::Sidebar => {
+                        let new = bounds(cx, "heading-new".to_owned());
+                        let body = body(cx, Section::Headings);
+                        assert!(
+                            new.size.width > body.size.width / 2.,
+                            "the new heading's field in {at}: {new:?}"
+                        );
+                        assert!(new.right() <= body.right(), "the new heading's field in {at}: {new:?}");
+                    }
+                    Category::Codex | Category::Antigravity => {
+                        let (agent, section) = if category == Category::Codex {
+                            (CODEX, Section::Codex)
+                        } else {
+                            (ANTIGRAVITY, Section::Antigravity)
+                        };
+                        let body = body(cx, section);
+                        for group in ["model", "effort"] {
+                            let choices = bounds(cx, format!("{agent}-{group}"));
+                            assert!(
+                                choices.right() <= body.right(),
+                                "{agent}'s {group}s run out in {at}: {choices:?}"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_agent_s_row_says_its_defaults() {
         assert_eq!(defaults_text(CLAUDE, None, None), "Claude Code の既定");

@@ -40,7 +40,7 @@ fn trim_heading_title(title: &str) -> &str {
     title.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Section {
     Text,
     Agent,
@@ -848,16 +848,29 @@ fn accordion(
         .bg(rgba(0x12121266))
         .border_1()
         .border_color(border())
+        .debug_selector(move || format!("settings-card-{index}"))
         .child(
-            div()
-                .flex()
-                .items_start()
-                .gap_3()
-                .p_4()
-                .child(title)
-                .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
+            div().flex().items_start().gap_3().p_4().child(title).child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_sm()
+                    .debug_selector(move || format!("settings-action-{index}"))
+                    .child(action),
+            ),
         )
-        .when(open, |b| b.child(div().px_4().pb_4().child(body())))
+        // A column, not a block: in the app, a block gave its body the width of the body's content instead of the
+        // card's, so the rows were squeezed or ran out of the card.
+        .when(open, |b| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px_4()
+                    .pb_4()
+                    .child(body().debug_selector(move || format!("settings-body-{index}"))),
+            )
+        })
 }
 
 /// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them.
@@ -943,7 +956,13 @@ fn heading_list(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(inputs[HEADING_NEW].clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| "heading-new".into())
+                        .child(inputs[HEADING_NEW].clone()),
+                )
                 .child(
                     quiet_button("heading-add", "見出しを足す", ready)
                         .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))),
@@ -996,7 +1015,9 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
                             .gap_3()
                             .child(
                                 div()
+                                    .flex_1()
                                     .min_w_0()
+                                    .debug_selector(move || format!("notify-kind-{index}"))
                                     .child(div().text_sm().child(*label))
                                     .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
                             )
@@ -1040,7 +1061,9 @@ fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
                 .gap_3()
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
+                        .debug_selector(move || format!("home-kind-{index}"))
                         .child(div().text_sm().child(*label))
                         .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
                 )
@@ -1279,6 +1302,10 @@ fn agent_defaults(
             .flex()
             .flex_wrap()
             .gap_2()
+            .debug_selector({
+                let group = group.clone();
+                move || group.to_string()
+            })
             .children(options.into_iter().enumerate().map(|(index, (value, label))| {
                 let selected = value == current;
                 let value = value.map(str::to_owned);

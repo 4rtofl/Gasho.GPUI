@@ -19,6 +19,9 @@ ureq = "3"
 vt100 = "0.18.1"
 webpki-roots = "1"
 
+[dev-dependencies]
+gpui = { version = "0.2.2", features = ["test-support"] }
+
 [features]
 default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
