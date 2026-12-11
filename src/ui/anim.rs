@@ -186,7 +186,9 @@ impl Layer {
 }
 
 impl Render for Layer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        super::parts::drawn::count(_cx.entity_id());
         let slots = self.slots.clone();
         canvas(
             move |_, window, cx| {

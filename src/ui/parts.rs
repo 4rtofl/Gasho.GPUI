@@ -70,6 +70,8 @@ pub(super) struct Part {
 
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        drawn::count(cx.entity_id());
         let draw = self.draw;
         self.root
             .update(cx, |root, cx| draw(root, window, cx))
@@ -523,7 +525,13 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
     root.parts.redraw_conversation_at(clock.changes.get(), cx);
-    div().size_full().flex().flex_col().child(area).into_any_element()
+    div()
+        .debug_selector(|| "conversation".into())
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(area)
+        .into_any_element()
 }
 
 fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
@@ -605,6 +613,27 @@ pub(super) fn window_for_test(
     (root, cx)
 }
 
+/// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) mod drawn {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use gpui::EntityId;
+
+    thread_local! {
+        static TIMES: RefCell<HashMap<EntityId, usize>> = RefCell::default();
+    }
+
+    pub(in super::super) fn count(view: EntityId) {
+        TIMES.with_borrow_mut(|times| *times.entry(view).or_default() += 1);
+    }
+
+    pub(in super::super) fn times(view: EntityId) -> usize {
+        TIMES.with_borrow(|times| times.get(&view).copied().unwrap_or(0))
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::Cell;
@@ -612,8 +641,12 @@ mod tests {
 
     use gpui::App;
 
+    use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
+    use serde_json::{Value, json};
+
+    use super::super::dialogs::{Dialog, Repos};
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::{MediaEntry, Pending};
+    use super::super::{INPUT, MediaEntry, Pending, SidePanel};
     use super::*;
 
     /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
@@ -751,5 +784,332 @@ mod tests {
             assert_eq!(parts_changed.get(), 0, "the window's state is not looked over");
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    /// The working server m1 serving `session`.
+    fn serving(root: &mut Root, session: Value) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!()
+        };
+        live.machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0", "sessions": [session]
+            }))
+            .unwrap(),
+        ]
+        .into();
+    }
+
+    fn idle() -> Value {
+        json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"})
+    }
+
+    /// Working for 5 seconds: what it says changes each second.
+    fn working() -> Value {
+        json!({
+            "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy",
+            "work": {"startedAt": now_ms() - 5000.}
+        })
+    }
+
+    /// A window `width` wide drawing the conversation of s1 on m1 as the app does, with what `setup` puts in it, told
+    /// as each change is.
+    fn window(
+        app: &mut TestAppContext,
+        width: f32,
+        setup: impl FnOnce(&mut Root),
+    ) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            setup(&mut root);
+            root
+        });
+        cx.simulate_resize(size(px(width), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        (root, cx)
+    }
+
+    /// How many times the window's state and the conversation were drawn.
+    fn drawn_times(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
+        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        (drawn::times(root.entity_id()), drawn::times(conversation))
+    }
+
+    #[test]
+    fn frames_of_what_goes_on_moving_draw_neither_the_window_s_state_nor_the_conversation() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+        let moving = root.read_with(cx, |root, _| {
+            let parts = &root.parts;
+            [
+                ("the work going on", parts.working.entity_id()),
+                ("the conversation's layer", parts.over_conversation.entity_id()),
+                ("the window's layer", parts.over_root.entity_id()),
+            ]
+        });
+        assert!(drawn::times(moving[0].1) > 0, "the work going on is shown");
+        let still = drawn_times(&root, cx);
+
+        for (name, view) in moving {
+            let before = drawn::times(view);
+            // An animation asks for its next frame for the view it is drawn in.
+            cx.update(|_, cx| cx.notify(view));
+            assert_eq!(drawn::times(view), before + 1, "{name}");
+            assert_eq!(drawn_times(&root, cx), still, "{name}");
+        }
+    }
+
+    #[test]
+    fn each_second_of_the_work_going_on_draws_what_it_says_and_not_the_window_s_state() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+        let working = root.read_with(cx, |root, _| root.parts.working.entity_id());
+        let still = drawn_times(&root, cx);
+
+        for second in 1..=3 {
+            let before = drawn::times(working);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert_eq!(drawn::times(working), before + 1, "second {second}");
+            assert_eq!(drawn_times(&root, cx), still, "second {second}");
+        }
+    }
+
+    #[test]
+    fn the_window_s_state_drawn_again_leaves_the_conversation_as_it_was_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let (window_state, conversation) = drawn_times(&root, cx);
+
+        root.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn_times(&root, cx), (window_state + 1, conversation));
+
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx)));
+        cx.simulate_input("abc");
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
+            "abc"
+        );
+        assert_eq!(drawn_times(&root, cx).1, conversation, "typed in the message box");
+
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "はい"}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        assert_eq!(drawn_times(&root, cx).1, conversation + 1, "said in the conversation");
+    }
+
+    #[test]
+    fn the_conversation_is_drawn_where_the_window_lays_it_out() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let sidebar = root.read_with(cx, |root, _| root.sidebar.width);
+        let conversation = |cx: &mut VisualTestContext| cx.debug_bounds("conversation").expect("drawn");
+
+        let beside_sidebar = conversation(cx);
+        assert_eq!(beside_sidebar.left(), px(sidebar));
+        assert_eq!(beside_sidebar.right(), px(1400.));
+
+        // Beside the panel, it ends where the panel begins.
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx)
+        });
+        let dock = cx.debug_bounds("dock").expect("the panel is drawn");
+        assert_eq!(dock.right(), px(1400.));
+        assert_eq!(conversation(cx).right(), dock.left());
+
+        // Too narrow for both, the panel lies over it.
+        cx.simulate_resize(size(px(900.), px(900.)));
+        let dock = cx.debug_bounds("dock").expect("the panel is drawn");
+        assert_eq!(dock.right(), px(900.));
+        assert_eq!(conversation(cx).right(), px(900.));
+
+        // Narrow, across the window.
+        root.update(cx, |root, cx| root.close_panel(cx));
+        cx.simulate_resize(size(px(700.), px(900.)));
+        let across = conversation(cx);
+        assert_eq!((across.left(), across.right()), (px(0.), px(700.)));
+    }
+
+    #[test]
+    fn keys_reach_the_page_search_in_the_conversation_and_go_on_to_the_window() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": gasho_gpui::state::SESSION_PAGING, "name": "", "description": "",
+                    "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true, "requires": {},
+                    "on": true, "chosen": false, "enabled": true, "missing": []
+                }]
+            }))
+            .unwrap();
+            let detail = live.detail.as_mut().unwrap();
+            detail.transcript.turns = Some(vec![
+                serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
+            ]);
+            detail.paging.list_open = true;
+        });
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(PAGE_QUERY, cx)));
+
+        cx.simulate_input("abc");
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.inputs[PAGE_QUERY].read(cx).text().to_owned()),
+            "abc"
+        );
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(
+            root.read_with(cx, |root, _| root.palette.is_some()),
+            "the palette opened"
+        );
+    }
+
+    #[test]
+    fn keys_reach_the_question_form() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(
+                root,
+                json!({
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting",
+                    "permissionRequests": [{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                    ]}]
+                }),
+            )
+        });
+        root.update(cx, |root, cx| root.sync_forms(cx));
+        let field = root.read_with(cx, |root, _| root.form("p1").unwrap().fields[0].clone());
+        cx.update(|window, cx| window.focus(&field.read(cx).focus_handle(cx)));
+
+        cx.simulate_input("xyz");
+        assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "xyz");
+    }
+
+    /// Whether a turn of the wheel `at` scrolls the conversation.
+    fn scrolls(root: &Entity<Root>, at: Point<Pixels>, cx: &mut VisualTestContext) -> bool {
+        let offset =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.offset());
+        let before = offset(cx);
+        cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
+            ..Default::default()
+        });
+        offset(cx) != before
+    }
+
+    #[test]
+    fn what_lies_over_the_conversation_takes_the_wheel_from_it() {
+        type Change = fn(&mut Root, &mut Window, &mut Context<Root>);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": (0..120)
+                .map(|i| json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": "はい"}]}))
+                .collect::<Vec<_>>()
+        }));
+        root.update(cx, |root, cx| {
+            root.ws_event(said, cx);
+            root.detail_mut().unwrap().scroll_to_bottom();
+            cx.notify();
+        });
+        let middle = cx.debug_bounds("conversation").expect("drawn").center();
+        assert!(scrolls(&root, middle, cx), "nothing lies over it");
+
+        let over: [(&str, Change, Change); 5] = [
+            (
+                "the accounts",
+                |root, _, cx| root.toggle_accounts(cx),
+                |root, _, cx| root.close_accounts(cx),
+            ),
+            (
+                "an image",
+                |root, _, cx| root.open_viewer(vec!["/repo/a.png".into()], 0, cx),
+                |root, _, cx| root.close_viewer(cx),
+            ),
+            (
+                "an attached image",
+                |root, _, cx| root.open_attached_image("/repo/b.png".into(), "b.png".into(), cx),
+                |root, _, cx| root.close_viewer(cx),
+            ),
+            (
+                "a dialog",
+                |root, _, cx| root.open_dialog(Dialog::Repos(Repos::default()), cx),
+                |root, _, cx| root.close_modal(cx),
+            ),
+            (
+                "the palette",
+                |root, window, cx| root.toggle_palette(window, cx),
+                |root, _, cx| root.close_palette(cx),
+            ),
+        ];
+        for (name, open, close) in over {
+            cx.update(|window, cx| root.update(cx, |root, cx| open(root, window, cx)));
+            assert!(!scrolls(&root, middle, cx), "under {name}");
+            cx.update(|window, cx| root.update(cx, |root, cx| close(root, window, cx)));
+            assert!(scrolls(&root, middle, cx), "{name} closed");
+        }
+
+        // Too narrow for both, the panel lies over its right.
+        cx.simulate_resize(size(px(900.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx)
+        });
+        let dock = cx.debug_bounds("dock").expect("the panel is drawn");
+        assert!(
+            !scrolls(&root, point(dock.left() + px(20.), dock.center().y), cx),
+            "under the panel"
+        );
+        assert!(
+            scrolls(&root, point(dock.left() - px(20.), dock.center().y), cx),
+            "beside the panel"
+        );
+
+        // Narrow, the sidebar's drawer lies over it.
+        root.update(cx, |root, cx| root.close_panel(cx));
+        cx.simulate_resize(size(px(700.), px(900.)));
+        let middle = cx.debug_bounds("conversation").expect("drawn").center();
+        root.update(cx, |root, cx| root.open_drawer(cx));
+        assert!(!scrolls(&root, middle, cx), "under the drawer");
+    }
+
+    #[test]
+    fn notification_cards_move_at_each_frame_the_home_asks_for() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.notifications = vec![
+                serde_json::from_value(
+                    json!({"id": "n1", "machine": "m1", "sessionId": "s1", "at": 0, "kind": "done", "title": "n1"}),
+                )
+                .unwrap(),
+            ];
+            live.route = Route::Home;
+            live.detail = None;
+        });
+        let card = |cx: &mut VisualTestContext| cx.debug_bounds("notification-n1").expect("the card is drawn");
+        // Come in anew: they move from now on.
+        root.update(cx, |root, cx| {
+            root.notifications.forget();
+            cx.notify();
+        });
+        let came = card(cx);
+        let drawn = drawn::times(root.entity_id());
+
+        std::thread::sleep(Duration::from_millis(50));
+        // The next frame the home asked for, as it tells the view it is drawn in.
+        root.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn::times(root.entity_id()), drawn + 1);
+        assert_ne!(card(cx), came, "the card moved");
     }
 }

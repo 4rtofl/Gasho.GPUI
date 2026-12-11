@@ -3719,6 +3719,8 @@ fn default_name() -> String {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         self.release_images(cx);
         self.working = self.sync_working(cx);

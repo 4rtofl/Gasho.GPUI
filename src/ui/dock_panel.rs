@@ -324,6 +324,7 @@ impl Root {
         let body = self.panel_body(false, width, cx)?;
         Some(
             div()
+                .debug_selector(|| "dock".into())
                 .relative()
                 .when(overlay, |b| b.shadow_lg().occlude())
                 .flex()
