@@ -517,6 +517,8 @@ pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
 pub struct BetaInfo {
     pub channel: String,
     pub features: Vec<BetaFeature>,
+    #[serde(default)]
+    pub concluded: Vec<BetaConcluded>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -551,6 +553,18 @@ pub struct BetaMissing {
     pub have: Option<String>,
     pub machine: Option<String>,
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaConcluded {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub epic: String,
+    pub judge: Option<String>,
+    pub result: String,
+    pub reason: String,
+    pub plugin: Option<String>,
 }
 
 /// A file sent with an input: its name and its bytes in base64.

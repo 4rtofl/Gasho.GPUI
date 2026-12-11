@@ -1,10 +1,10 @@
 use gasho_gpui::state::{
-    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, CODEX,
-    ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent, MachineInfo,
-    Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState,
-    TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching,
-    WorktreeChanges, agent_of, agent_speaker, display_name,
+    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
+    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent,
+    MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer,
+    SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus,
+    SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -141,6 +141,47 @@ fn beta_snapshot_and_updates_replace_the_list_and_channel() {
         r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[]}}"#,
     ));
     assert_eq!(machines.beta_features(), Some([].as_slice()));
+}
+
+#[test]
+fn beta_snapshot_and_updates_keep_concluded_features() {
+    let mut machines = Machines::default();
+    machines.apply(&read(
+        r#"{"type":"snapshot","machines":[],"beta":{"channel":"beta","features":[],"concluded":[{
+            "id":"done","name":"済み","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#200",
+            "judge":"4rtofl/Gasho.Epic#201","result":"plugin","reason":"使う人が限られるため","plugin":"done-plugin"
+        }]}}"#,
+    ));
+    assert_eq!(
+        machines.beta.as_ref().unwrap().concluded,
+        [BetaConcluded {
+            id: "done".into(),
+            name: "済み".into(),
+            description: "試用を終えた機能".into(),
+            epic: "4rtofl/Gasho.Epic#200".into(),
+            judge: Some("4rtofl/Gasho.Epic#201".into()),
+            result: "plugin".into(),
+            reason: "使う人が限られるため".into(),
+            plugin: Some("done-plugin".into()),
+        }]
+    );
+    assert!(machines.beta_set("r".into(), "done", Some(true)).is_none());
+
+    machines.apply(&read(
+        r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[{
+            "id":"promoted","name":"正規版の機能","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#202",
+            "result":"ga","reason":"試用で採用を決めたため"
+        }]}}"#,
+    ));
+    let concluded = &machines.beta.as_ref().unwrap().concluded;
+    assert_eq!(concluded.len(), 1);
+    assert_eq!(concluded[0].id, "promoted");
+    assert_eq!(concluded[0].result, "ga");
+    assert_eq!(concluded[0].judge, None);
+    assert_eq!(concluded[0].plugin, None);
+
+    machines.apply(&read(r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#));
+    assert!(machines.beta.as_ref().unwrap().concluded.is_empty());
 }
 
 #[test]
