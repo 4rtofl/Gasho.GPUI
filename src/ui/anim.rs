@@ -1,6 +1,8 @@
 //! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
-//! they are drawn ([`Motion`]), and a value that moves to where it is set, as a CSS transition moves it
-//! ([`TransitionExt::with_transition`]), which turns the chevrons.
+//! they are drawn ([`Motion`]); a value that moves to where it is set, as a CSS transition or framer-motion moves it
+//! ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and goes as framer-motion's
+//! `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid out changes
+//! ([`fit_height`], framer-motion's `layout`).
 //!
 //! gpui 0.2.2 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
@@ -19,9 +21,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gasho_gpui::motion::{self, Ping, Tween};
+use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringRun, Tween};
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
@@ -29,6 +31,12 @@ use gpui::{
 };
 
 use super::icons::icon;
+
+mod layout;
+mod presence;
+
+pub(super) use layout::{fit_height, part_height};
+pub(super) use presence::{Listeners, Way, presence, presence_list};
 
 /// A part that moves for as long as it is drawn, as a CSS animation that repeats. Drawn as an element where nothing
 /// around it is cached; in a cached view, [`Self::over`] it.
@@ -292,8 +300,40 @@ fn pulsed(opacity: f32, delta: f32) -> f32 {
     opacity + (0.5 - opacity) * dimmed
 }
 
-/// An element with a value that moves to where it is set, as a CSS transition moves it: drawn first at it, and moving
-/// from where it is over the tween each time it is set elsewhere.
+/// How a value moves to where it is set: as a CSS transition, or as framer-motion moves a value it animates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Timing {
+    /// A CSS transition (a [`Tween`] is one): set back to where it set off from while it moves, it goes back in as
+    /// much of its time as it had come (CSS Transitions Level 1).
+    Css(Tween),
+    /// A framer-motion tween: set anew while it moves, it takes its whole time from where it is.
+    Tween(Tween),
+    /// A framer-motion spring set by its physics, run for as long as framer-motion runs it over the distance moved.
+    Spring(Spring),
+    /// A framer-motion spring set by its time and bounce.
+    DurationSpring(DurationSpring),
+}
+
+impl From<Tween> for Timing {
+    fn from(tween: Tween) -> Self {
+        Self::Css(tween)
+    }
+}
+
+impl From<Spring> for Timing {
+    fn from(spring: Spring) -> Self {
+        Self::Spring(spring)
+    }
+}
+
+impl From<DurationSpring> for Timing {
+    fn from(spring: DurationSpring) -> Self {
+        Self::DurationSpring(spring)
+    }
+}
+
+/// An element with a value that moves to where it is set: drawn first at it, and moving from where it is by `timing`
+/// each time it is set elsewhere.
 pub(super) trait TransitionExt: IntoElement + Sized + 'static {
     /// `animator` draws the element at the value, which goes to `to`. `id` keeps where the value is, among the
     /// element's siblings: it does not change with `to`.
@@ -301,13 +341,13 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
         self,
         id: impl Into<ElementId>,
         to: f32,
-        tween: Tween,
+        timing: impl Into<Timing>,
         animator: impl Fn(Self, f32) -> Self + 'static,
     ) -> Transition<Self> {
         Transition {
             id: id.into(),
             to,
-            tween,
+            timing: timing.into(),
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -316,11 +356,11 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
 
 impl<E: IntoElement + 'static> TransitionExt for E {}
 
-/// An element drawn at a value that moves as a CSS transition moves it ([`TransitionExt::with_transition`]).
+/// An element drawn at a value that moves to where it is set ([`TransitionExt::with_transition`]).
 pub(super) struct Transition<E> {
     id: ElementId,
     to: f32,
-    tween: Tween,
+    timing: Timing,
     element: Option<E>,
     animator: Box<dyn Fn(E, f32) -> E>,
 }
@@ -356,7 +396,7 @@ impl<E: IntoElement + 'static> Element for Transition<E> {
         let id = id.expect("a transition has an id");
         let (value, moving) = window.with_element_state(id, |course: Option<Course>, _| {
             let mut course = course.unwrap_or_else(|| Course::at(self.to));
-            course.set(self.to, self.tween, now);
+            course.set(self.to, self.timing, now);
             ((course.value(now), course.moving(now)), course)
         });
         if moving {
@@ -394,7 +434,8 @@ impl<E: IntoElement + 'static> Element for Transition<E> {
 }
 
 /// Where a transitioned value is going, and how it gets there: CSS Transitions Level 1's starting of a transition, and
-/// its shortening of one that goes back to where it set off from.
+/// its shortening of one that goes back to where it set off from; framer-motion's start of a new animation from where
+/// the value is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Course {
     to: f32,
@@ -405,20 +446,62 @@ struct Course {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
     from: f32,
-    /// Where a transition back is shortened to (the reversing-adjusted start value).
+    /// Where a CSS transition back is shortened to (the reversing-adjusted start value).
     back_to: f32,
-    /// The part of the full time a transition back takes (the reversing shortening factor).
+    /// The part of the full time a CSS transition back takes (the reversing shortening factor).
     shortening: f32,
     start: Instant,
-    tween: Tween,
+    ride: Ride,
+}
+
+/// The curve a run takes, over its time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ride {
+    Css(Tween),
+    Tween(Tween),
+    Sprung(SpringRun),
+}
+
+impl Ride {
+    fn duration(self) -> Duration {
+        match self {
+            Self::Css(tween) | Self::Tween(tween) => tween.duration,
+            Self::Sprung(run) => run.duration(),
+        }
+    }
+
+    /// The part of the way come `progress` of the way through the time: past 1 where a spring bounces.
+    fn along(self, progress: f32) -> f32 {
+        match self {
+            Self::Css(tween) | Self::Tween(tween) => tween.ease.at(progress),
+            Self::Sprung(run) => run.at(progress),
+        }
+    }
 }
 
 impl Run {
+    fn new(from: f32, to: f32, timing: Timing, start: Instant) -> Self {
+        let ride = match timing {
+            Timing::Css(tween) => Ride::Css(tween),
+            Timing::Tween(tween) => Ride::Tween(tween),
+            Timing::Spring(spring) => Ride::Sprung(spring.run(to - from)),
+            Timing::DurationSpring(spring) => Ride::Sprung(spring.run()),
+        };
+        Self {
+            from,
+            back_to: from,
+            shortening: 1.,
+            start,
+            ride,
+        }
+    }
+
     fn progress(&self, now: Instant) -> f32 {
-        if self.tween.duration.is_zero() {
+        let duration = self.ride.duration();
+        if duration.is_zero() {
             return 1.;
         }
-        now.saturating_duration_since(self.start).as_secs_f32() / self.tween.duration.as_secs_f32()
+        now.saturating_duration_since(self.start).as_secs_f32() / duration.as_secs_f32()
     }
 }
 
@@ -428,46 +511,47 @@ impl Course {
         Self { to, run: None }
     }
 
-    /// Sets the value to go to `to` at `now`, from where it is, over `tween`; back to where it set off from, over as
-    /// much of `tween` as it has come.
-    fn set(&mut self, to: f32, tween: Tween, now: Instant) {
+    /// Sets the value to go to `to` at `now`, from where it is, by `timing`. A CSS transition back to where it set off
+    /// from takes as much of its time as it had come.
+    fn set(&mut self, to: f32, timing: impl Into<Timing>, now: Instant) {
         if to == self.to {
             return;
         }
+        let timing = timing.into();
         let from = self.value(now);
         let running = self.run.filter(|run| run.progress(now) < 1.);
-        self.run = match running {
+        self.run = match (running, timing) {
             _ if from == to => None,
-            Some(old) if old.back_to == to => {
-                let come = old.tween.ease.at(old.progress(now));
+            (
+                Some(
+                    old @ Run {
+                        ride: Ride::Css(old_tween),
+                        ..
+                    },
+                ),
+                Timing::Css(tween),
+            ) if old.back_to == to => {
+                let come = old_tween.ease.at(old.progress(now));
                 let shortening = (come * old.shortening + 1. - old.shortening).abs().clamp(0., 1.);
                 Some(Run {
                     from,
                     back_to: self.to,
                     shortening,
                     start: now,
-                    tween: Tween {
+                    ride: Ride::Css(Tween {
                         duration: tween.duration.mul_f32(shortening),
                         ..tween
-                    },
+                    }),
                 })
             }
-            _ => Some(Run {
-                from,
-                back_to: from,
-                shortening: 1.,
-                start: now,
-                tween,
-            }),
+            _ => Some(Run::new(from, to, timing, now)),
         };
         self.to = to;
     }
 
     fn value(&self, now: Instant) -> f32 {
         match self.run {
-            Some(run) if run.progress(now) < 1. => {
-                run.from + (self.to - run.from) * run.tween.ease.at(run.progress(now))
-            }
+            Some(run) if run.progress(now) < 1. => run.from + (self.to - run.from) * run.ride.along(run.progress(now)),
             _ => self.to,
         }
     }
@@ -574,12 +658,60 @@ mod tests {
     }
 
     #[test]
+    fn a_framer_motion_tween_set_back_while_moving_takes_its_whole_time_from_where_it_is() {
+        let start = Instant::now();
+        let tween = Timing::Tween(Tween::TRANSITION);
+        let mut course = Course::at(0.);
+        course.set(1., tween, start);
+        let set_back = start + 60 * MS;
+        let there = course.value(set_back);
+        course.set(0., tween, set_back);
+        assert_eq!(course.value(set_back), there);
+        assert!(course.moving(set_back + 149 * MS));
+        let halfway = course.value(set_back + 75 * MS);
+        assert!(
+            (halfway - there * (1. - ease::TAILWIND.at(0.5))).abs() < 1e-6,
+            "{halfway}"
+        );
+        assert_eq!(course.value(set_back + 150 * MS), 0.);
+    }
+
+    #[test]
+    fn a_spring_runs_as_long_as_framer_motion_runs_it_over_the_distance_and_bounces() {
+        let start = Instant::now();
+        let mut course = Course::at(6.);
+        course.set(44., Spring::GLIDE, start);
+        let settle = Spring::GLIDE.settle_time(38.);
+        let at = start + settle / 3;
+        let want = 6. + 38. * Spring::GLIDE.value((settle / 3).as_secs_f32());
+        assert!(
+            (course.value(at) - want).abs() < 1e-3,
+            "{} for {want}",
+            course.value(at)
+        );
+        assert!(course.moving(start + settle - MS));
+        assert!(!course.moving(start + settle));
+        assert_eq!(course.value(start + settle), 44.);
+
+        // Set by its time, it ends then whatever the distance, and goes past where it is set on the way.
+        let mut corners = Course::at(20.);
+        corners.set(14., DurationSpring::SEND_BUTTON, start);
+        let duration = DurationSpring::SEND_BUTTON.duration();
+        assert!((1..100).any(|i| corners.value(start + duration * i / 100) < 14.));
+        assert!(corners.moving(start + duration - MS));
+        assert_eq!(corners.value(start + duration), 14.);
+    }
+
+    #[test]
     fn a_chevron_turns_a_quarter_or_a_half_of_a_turn_open() {
         let white = gpui::white();
         let quarter = chevron("fold", Turn::Quarter, true, 14., white, Tween::TRANSITION);
-        assert_eq!((quarter.to, quarter.tween), (0.25, Tween::TRANSITION));
+        assert_eq!((quarter.to, quarter.timing), (0.25, Timing::Css(Tween::TRANSITION)));
         let half = chevron("menu", Turn::Half, true, 14., white, Tween::TRANSITION.lasting(200));
-        assert_eq!((half.to, half.tween.duration), (0.5, 200 * MS));
+        assert_eq!(
+            (half.to, half.timing),
+            (0.5, Timing::Css(Tween::TRANSITION.lasting(200)))
+        );
         for turn in [Turn::Quarter, Turn::Half] {
             assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, 0.);
         }
