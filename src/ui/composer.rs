@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use super::detail::{COLUMN, View, render_markdown};
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_pages::ComposerPages;
@@ -658,7 +659,7 @@ fn render_permission(
                                             .truncate()
                                             .text_xs()
                                             .text_color(rgb(MUTED_FG))
-                                            .child(clip(&summary, 200)),
+                                            .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
                         ),
@@ -700,7 +701,7 @@ fn render_permission(
                             .font_family(MONO)
                             .text_size(px(11.))
                             .text_color(rgba(0xfafafacc))
-                            .child(clip(&request.input, 20_000)),
+                            .child(mono_text(clip(&request.input, 20_000))),
                     )
                 }),
         )
@@ -978,7 +979,7 @@ fn render_question(
                                             .font_family(MONO)
                                             .text_size(px(11.))
                                             .text_color(rgba(0xfafafacc))
-                                            .child(preview),
+                                            .child(mono_text(preview)),
                                     )
                                 }),
                         )
@@ -1678,7 +1679,7 @@ fn render_slash(skills: Vec<SkillInfo>, detail: &Detail, cx: &Context<Root>) -> 
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(0xf5f5f5))
-                            .child(format!("/{}", skill.name)),
+                            .child(mono_text(format!("/{}", skill.name))),
                     )
                     .when_some(skill.description, |b, description| {
                         b.child(

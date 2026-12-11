@@ -13,6 +13,7 @@ mod devices;
 mod dialogs;
 mod dock_panel;
 mod files_panel;
+pub mod fonts;
 mod footer;
 mod graph_panel;
 mod home;
@@ -3761,6 +3762,7 @@ impl Render for Root {
             .size_full()
             .flex()
             .bg(rgb(BACKGROUND))
+            .font_family(fonts::sans())
             .text_color(rgb(FOREGROUND))
             .text_sm();
         let follow = std::mem::take(&mut self.palette_follow);

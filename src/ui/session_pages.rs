@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use super::clock::Clock;
 use super::composer::{PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
@@ -896,7 +897,7 @@ fn skill_tag(name: &str, book: bool, scale: f32) -> impl IntoElement + use<> {
         .line_height(chat_px(20., scale))
         .text_color(rgb(0xcdbbff))
         .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
-        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .child(div().min_w_0().truncate().child(mono_text(name.to_owned())))
 }
 
 /// A page's instruction that is a skill typed after "/": its tag and arguments, and the start of what the skill does.

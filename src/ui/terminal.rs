@@ -19,6 +19,7 @@ use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
     dock_panel,
+    fonts::cjk_in_sans,
     theme::{FOREGROUND, MONO, MUTED_FG, border, quiet_button},
 };
 
@@ -672,9 +673,10 @@ fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut 
         }),
         strikethrough: None,
     };
+    let runs = cjk_in_sans(text, vec![run]);
     window
         .text_system()
-        .shape_line(text.to_owned().into(), FONT_SIZE, &[run], None)
+        .shape_line(text.to_owned().into(), FONT_SIZE, &runs, None)
         .paint(origin, ROW_HEIGHT, window, cx)
         .ok();
 }
