@@ -1674,6 +1674,7 @@ mod layer_tests {
     use serde_json::json;
 
     use super::super::Loading;
+    use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -1685,7 +1686,7 @@ mod layer_tests {
     #[test]
     fn the_spinner_and_the_pulsing_tick_of_the_pages_move_over_the_conversation_and_not_in_it() {
         let mut cx = TestAppContext::single();
-        let (root, cx) = cx.add_window_view(|_, cx| {
+        let (root, cx) = window_for_test(&mut cx, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");

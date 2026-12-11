@@ -6,21 +6,34 @@
 //! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second and its star and
 //! word move on each frame: the transcript lays it out without drawing it, and a view of its own is drawn over where it
 //! was laid out. So are the parts of the conversation that go on moving ([`super::anim::Motion::over`]).
+//!
+//! The window's view is [`Shell`], which draws [`Root`] cached, so that what goes on moving in a part does not draw
+//! [`Root`] again on each of its frames. gpui 0.2.2 draws a cached view drawn again with every cached view in it drawn
+//! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
+//! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
+//! The conversation is laid out after [`Root`], which says where it goes, and painted under it, as it was painted in
+//! it before what [`Root`] draws over it (the button to the latest); what lies over the conversation and takes the
+//! mouse (the panel beside it, the drawer, the viewers, the accounts) is drawn after the conversation, over it.
 
+use std::cell::Cell;
 use std::ops::Deref;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, ContentMask, Context, Empty, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Render,
-    SharedString, StyleRefinement, Task, WeakEntity, Window, canvas, div, prelude::*, rgb,
+    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
+    InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString, Size, Style,
+    StyleRefinement, Task, WeakEntity, Window, canvas, div, prelude::*, rgb,
 };
 
 use super::anim::{Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::theme::{BACKGROUND, FOREGROUND};
-use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, fonts, terminal};
+use super::{
+    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, fonts, sidebar, terminal,
+};
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
 #[derive(Default)]
@@ -64,9 +77,42 @@ impl Render for Part {
     }
 }
 
+/// Where [`Root`] laid out a part it does not draw: the part's bounds, and the bounds it is cut to there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    bounds: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+}
+
+/// Where [`Root`] last laid out a part that [`Shell`] draws there. It keeps it while [`Root`] is drawn from gpui's cache,
+/// which lays nothing out again.
+#[derive(Clone, Default)]
+struct Spot(Rc<Cell<Option<Place>>>);
+
+impl Spot {
+    fn get(&self) -> Option<Place> {
+        self.0.get()
+    }
+
+    /// Laid out as it is styled, and drawn empty: keeps where it is laid out, for the part to be drawn there.
+    fn hold(&self) -> Canvas<()> {
+        let spot = self.0.clone();
+        canvas(
+            move |bounds, window, _| {
+                spot.set(Some(Place {
+                    bounds,
+                    mask: window.content_mask().bounds,
+                }));
+            },
+            |_, (), _, _| {},
+        )
+    }
+}
+
 pub(super) struct Parts {
     /// The open session's transcript, or the page of its turns.
     pub(super) conversation: Entity<Part>,
+    conversation_spot: Spot,
     /// The parts of the conversation that go on moving, drawn over it: their frames draw it, and not the conversation.
     pub(super) over_conversation: Entity<Layer>,
     conversation_motion: Slots,
@@ -79,10 +125,145 @@ pub(super) struct Parts {
     working_slot: WorkingSlot,
     /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
     pub(super) terminal: Entity<Part>,
+    /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
+    /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
+    over_root: Entity<Layer>,
+    pub(super) root_motion: Slots,
+    /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
+    /// conversation, when the window leaves too little room for both.
+    dock: Entity<Part>,
+    dock_spot: Spot,
+    /// The room [`Root`] last laid the panel out in.
+    dock_room: Cell<f32>,
+    /// What lies over the whole window: the drawer of the sidebar while the window is narrow, the viewer of the
+    /// images, the accounts.
+    overlays: Entity<Part>,
 }
 
-/// The window's view: [`Root`], drawn from gpui's cache until it is notified. It takes the window's keys, focus and
-/// mouse for [`Root`], for them to reach what is drawn beside [`Root`] as well as in it.
+impl Parts {
+    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+        let root = cx.weak_entity();
+        let part = |draw, cx: &mut Context<Root>| {
+            cx.new(|_| Part {
+                root: root.clone(),
+                draw,
+            })
+        };
+        let conversation_motion = Slots::default();
+        let root_motion = Slots::default();
+        Self {
+            conversation: part(draw_conversation, cx),
+            conversation_spot: Spot::default(),
+            over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
+            conversation_motion,
+            conversation_key: None,
+            clock: None,
+            working: part(draw_working, cx),
+            working_slot: WorkingSlot::default(),
+            terminal: part(draw_terminal, cx),
+            over_root: cx.new(|_| Layer::new(root_motion.clone())),
+            root_motion,
+            dock: part(draw_dock, cx),
+            dock_spot: Spot::default(),
+            dock_room: Cell::new(0.),
+            overlays: part(draw_overlays, cx),
+        }
+    }
+
+    /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
+    /// again, which lays out again those it still has.
+    pub(super) fn root_drawn(&self) {
+        self.conversation_spot.0.set(None);
+        self.dock_spot.0.set(None);
+        self.root_motion.clear();
+    }
+
+    /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
+    pub(super) fn transcript(&self) -> AnyElement {
+        self.conversation_spot.hold().flex_1().min_h_0().into_any_element()
+    }
+
+    /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
+    pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
+        self.dock_room.set(room);
+        self.dock_spot
+            .hold()
+            .when(layout.overlay, |b| b.absolute().right_0().top_0())
+            .flex_none()
+            .min_h_0()
+            .h_full()
+            .w(gpui::px(layout.width))
+            .into_any_element()
+    }
+
+    /// The conversation where [`Root`] laid it out, what moves in it, and the work going on drawn over it.
+    fn under_root(&self) -> impl IntoElement + use<> {
+        let spot = self.conversation_spot.clone();
+        let conversation = self.conversation.clone();
+        let over_conversation = (self.conversation_spot.clone(), self.over_conversation.clone());
+        let working = (
+            self.conversation_spot.clone(),
+            self.working_slot.clone(),
+            self.working.clone(),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .child(drawn_at(move || {
+                let place = spot.get()?;
+                let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
+                Some((view.into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, layer) = over_conversation;
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, slot, working) = working;
+                let place = spot.get()?;
+                let at = slot.get()?;
+                let mask = place.mask.intersect(&place.bounds);
+                Some((AnyView::from(working).into_any_element(), at, mask))
+            }))
+    }
+
+    /// The panel beside the conversation, where [`Root`] laid it out.
+    fn dock_over_root(&self) -> impl IntoElement + use<> {
+        let spot = self.dock_spot.clone();
+        let dock = self.dock.clone();
+        drawn_at(move || {
+            let place = spot.get()?;
+            let view = AnyView::from(dock).cached(StyleRefinement::default().size_full());
+            Some((view.into_any_element(), place.bounds, place.mask))
+        })
+    }
+}
+
+/// What `part` gives, laid out at its bounds and cut to its mask, over what is drawn before it. It is read as the
+/// element is laid out, once what is drawn before it has laid out where it goes.
+fn drawn_at(part: impl FnOnce() -> Option<(AnyElement, Bounds<Pixels>, Bounds<Pixels>)> + 'static) -> impl IntoElement {
+    canvas(
+        move |_, window, cx| {
+            let (mut part, bounds, mask) = part()?;
+            window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                part.layout_as_root(bounds.size.into(), window, cx);
+                part.prepaint_at(bounds.origin, window, cx);
+            });
+            Some((part, mask))
+        },
+        |_, part, window, cx| {
+            if let Some((mut part, mask)) = part {
+                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| part.paint(window, cx));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The window's view: [`Root`], drawn from gpui's cache until it is notified, and the parts drawn where it lays them
+/// out. It takes the window's keys, focus and mouse for [`Root`], as the parts are not drawn in [`Root`].
 pub struct Shell {
     root: Entity<Root>,
 }
@@ -98,6 +279,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.root.read(cx);
+        let parts = &root.parts;
         div()
             .key_context("Gasho")
             .track_focus(&root.focus)
@@ -127,71 +309,89 @@ impl Render for Shell {
             .font_family(fonts::sans())
             .text_color(rgb(FOREGROUND))
             .text_sm()
-            .child(AnyView::from(self.root.clone()).cached(StyleRefinement::default().size_full()))
+            .child(Beneath {
+                over: AnyView::from(self.root.clone())
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element(),
+                under: parts.under_root().into_any_element(),
+            })
+            .child(parts.over_root.clone())
+            .child(parts.dock_over_root())
+            .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
     }
 }
 
-impl Parts {
-    pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let root = cx.weak_entity();
-        let conversation_motion = Slots::default();
-        Self {
-            conversation: cx.new(|_| Part {
-                root: root.clone(),
-                draw: draw_conversation,
-            }),
-            over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
-            conversation_motion,
-            conversation_key: None,
-            clock: None,
-            working: cx.new(|_| Part {
-                root: root.clone(),
-                draw: draw_working,
-            }),
-            working_slot: WorkingSlot::default(),
-            terminal: cx.new(|_| Part {
-                root,
-                draw: draw_terminal,
-            }),
-        }
+/// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted
+/// first, under `over`. The mouse finds `under` before `over`, as gpui finds hitboxes in the order they are prepainted:
+/// what [`Root`] draws over the conversation does not hold the mouse from it.
+struct Beneath {
+    over: AnyElement,
+    under: AnyElement,
+}
+
+impl IntoElement for Beneath {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Beneath {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
     }
 
-    /// The conversation, and the work going on drawn over it while there is some.
-    pub(super) fn transcript(&self, working: bool) -> AnyElement {
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(AnyView::from(self.conversation.clone()).cached(StyleRefinement::default().flex_1().min_h_0()))
-            .child(self.over_conversation.clone())
-            .when(working, |b| b.child(self.working_over()))
-            .into_any_element()
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
     }
 
-    /// The work going on, where the conversation laid it out, cut to the conversation.
-    fn working_over(&self) -> impl IntoElement + use<> {
-        let slot = self.working_slot.clone();
-        let working = self.working.clone();
-        canvas(
-            move |bounds, window, cx| {
-                let at = slot.get()?;
-                let mut row = AnyView::from(working).into_any_element();
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    row.layout_as_root(at.size.into(), window, cx);
-                    row.prepaint_at(at.origin, window, cx);
-                });
-                Some(row)
-            },
-            |bounds, row, window, cx| {
-                if let Some(mut row) = row {
-                    window.with_content_mask(Some(ContentMask { bounds }), |window| row.paint(window, cx));
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let children = [
+            self.over.request_layout(window, cx),
+            self.under.request_layout(window, cx),
+        ];
+        let style = Style {
+            size: Size::full(),
+            ..Style::default()
+        };
+        (window.request_layout(style, children, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.over.prepaint(window, cx);
+        self.under.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.under.paint(window, cx);
+        self.over.paint(window, cx);
     }
 }
 
@@ -274,6 +474,10 @@ impl Root {
             self.parts.conversation_key = key;
             self.parts.conversation.update(cx, |_, cx| cx.notify());
         }
+        // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
+        for part in [&self.parts.dock, &self.parts.overlays] {
+            part.update(cx, |_, cx| cx.notify());
+        }
     }
 }
 
@@ -336,6 +540,50 @@ fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyEl
     }
 }
 
+fn draw_dock(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    root.docked_panel(root.parts.dock_room.get(), cx)
+        .unwrap_or_else(|| Empty.into_any_element())
+}
+
+fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    let Screen::Connected(live) = &root.screen else {
+        return Empty.into_any_element();
+    };
+    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
+    let drawer = (root.sidebar.narrow && drawer_shown).then(|| {
+        let lists = root.lists(live);
+        let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
+        let list = root.shown_list(live, &lists);
+        sidebar::render_drawer(
+            sidebar::render(live, &root.sidebar, list, Some(width), root.accounts.open, None, cx).into_any_element(),
+            width,
+            root.sidebar.motion.drawer(),
+            cx,
+        )
+    });
+    let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let viewer = live
+        .detail
+        .as_ref()
+        .filter(|_| !root.modal_open())
+        .and_then(|d| match (&d.viewer, &d.attached) {
+            (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
+            (None, Some(a)) => {
+                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
+            }
+            (None, None) => None,
+        });
+    div()
+        .relative()
+        .size_full()
+        .children(drawer)
+        .children(viewer)
+        .when(root.accounts.open, |b| {
+            b.child(accounts::render(root, live, window, cx))
+        })
+        .into_any_element()
+}
+
 impl Root {
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
@@ -344,6 +592,17 @@ impl Root {
         self.tick_each_second(super::timed(self.working.as_ref()), cx);
         self.parts.working.update(cx, |_, cx| cx.notify());
     }
+}
+
+/// A window drawing the [`Root`] that `root` makes, as the app draws it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn window_for_test(
+    app: &mut gpui::TestAppContext,
+    root: impl FnOnce(&mut Context<Root>) -> Root,
+) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    let (shell, cx) = app.add_window_view(|_, cx| Shell { root: cx.new(root) });
+    let root = shell.read_with(cx, |shell, _| shell.root.clone());
+    (root, cx)
 }
 
 #[cfg(all(test, target_os = "linux"))]

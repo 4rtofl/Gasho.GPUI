@@ -16,6 +16,14 @@ const MIN_WIDTH: f32 = 380.;
 const MAX_WIDTH: f32 = 620.;
 const CONVERSATION_WIDTH: f32 = 360.;
 
+/// How the panel beside the conversation is laid out.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dock {
+    pub(super) width: f32,
+    /// Over the conversation, rather than beside it: the window leaves too little room for both.
+    pub(super) overlay: bool,
+}
+
 fn panel_is_overlay(room: f32) -> bool {
     room < CONVERSATION_WIDTH + MIN_WIDTH
 }
@@ -302,24 +310,25 @@ impl Root {
         Some(body)
     }
 
-    /// The panel beside the conversation, while the window is wide.
+    /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
+    pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
+        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
+            width: clamp_panel_width(self.panel_width, room),
+            overlay: panel_is_overlay(room),
+        })
+    }
+
+    /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
     pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.sidebar.narrow {
-            return None;
-        }
-        let overlay = panel_is_overlay(room);
-        let width = clamp_panel_width(self.panel_width, room);
+        let Dock { width, overlay } = self.dock_layout(room)?;
         let body = self.panel_body(false, width, cx)?;
         Some(
             div()
                 .relative()
-                .when(overlay, |b| b.absolute().right_0().top_0().shadow_lg().occlude())
+                .when(overlay, |b| b.shadow_lg().occlude())
                 .flex()
                 .flex_col()
-                .flex_none()
-                .min_h_0()
-                .h_full()
-                .w(px(width))
+                .size_full()
                 .border_l_1()
                 .border_color(border())
                 .bg(rgb(BACKGROUND))

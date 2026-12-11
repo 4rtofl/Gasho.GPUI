@@ -3719,6 +3719,7 @@ fn default_name() -> String {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.parts.root_drawn();
         self.release_images(cx);
         self.working = self.sync_working(cx);
         self.sync_dialog_focus(cx);
@@ -3809,7 +3810,7 @@ impl Render for Root {
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                 };
-                let transcript = self.parts.transcript(self.working.is_some());
+                let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
@@ -3832,7 +3833,9 @@ impl Render for Root {
         if !home::home_shown(live) {
             self.notifications.forget();
         }
-        let dock = self.docked_panel(main_width, cx);
+        let dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = div()
             .flex_1()
             .min_w_0()
@@ -3866,68 +3869,32 @@ impl Render for Root {
                 cx,
             )
         });
-        let list = sidebar::List {
-            entries: &lists.entries,
-            rows: &lists.rows,
-            groups: &lists.groups,
-            grouping: self.shown_grouping(live),
-            manual_offered: headings(live).is_some(),
-            open: lists.open.as_deref(),
-            repos: &lists.repos,
-            selection: &self.sidebar.selection,
-        };
-        let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
-        let viewer = live
-            .detail
-            .as_ref()
-            .filter(|_| !self.modal_open())
-            .and_then(|d| match (&d.viewer, &d.attached) {
-                (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
-                (None, Some(a)) => {
-                    Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
-                }
-                (None, None) => None,
-            });
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialog), _) => Some(dialogs::render(live, dialog, &self.inputs, &self.dialog_focus, cx)),
             (None, Some(launcher)) => Some(launcher::render(live, launcher, &self.inputs, cx)),
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
+        // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
             page.child(sidebar::render(
                 live,
                 &self.sidebar,
-                list,
+                self.shown_list(live, &lists),
                 None,
                 self.accounts.open,
                 settings,
                 cx,
             ))
             .child(main)
-        } else if self.sidebar.drawer || self.sidebar.motion.drawer() != (0., 0.) {
-            let width = sidebar::drawer_width(window_width);
-            page.child(main).child(sidebar::render_drawer(
-                sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, None, cx)
-                    .into_any_element(),
-                width,
-                self.sidebar.motion.drawer(),
-                cx,
-            ))
         } else {
             page.child(main)
         };
         if self.sidebar.motion.moving() {
             window.request_animation_frame();
         }
-        page.children(viewer)
-            .when(self.accounts.open, |b| {
-                b.child(accounts::render(self, live, window, cx))
-            })
-            .children(modal)
-            .children(menu)
-            .children(palette)
+        page.children(modal).children(menu).children(palette)
     }
 }
 
@@ -4169,6 +4136,20 @@ impl Root {
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    /// The sidebar's rows, from `lists`.
+    fn shown_list<'a>(&'a self, live: &'a Live, lists: &'a Lists) -> sidebar::List<'a> {
+        sidebar::List {
+            entries: &lists.entries,
+            rows: &lists.rows,
+            groups: &lists.groups,
+            grouping: self.shown_grouping(live),
+            manual_offered: headings(live).is_some(),
+            open: lists.open.as_deref(),
+            repos: &lists.repos,
+            selection: &self.sidebar.selection,
+        }
     }
 
     /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
