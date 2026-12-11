@@ -2,6 +2,7 @@
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
 mod accounts;
+mod anim;
 mod attached_image;
 mod auth;
 mod beta;

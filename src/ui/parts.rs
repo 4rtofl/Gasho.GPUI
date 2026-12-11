@@ -3,8 +3,9 @@
 //! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its
 //! clock) and, through [`Root::parts_changed`], once what it is drawn from in [`Root`] changes.
 //!
-//! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second: the transcript
-//! lays it out without drawing it, and a view of its own is drawn over where it was laid out.
+//! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second and its star and
+//! word move on each frame: the transcript lays it out without drawing it, and a view of its own is drawn over where it
+//! was laid out. So are the parts of the conversation that go on moving ([`super::anim::Motion::over`]).
 
 use std::ops::Deref;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use gpui::{
     Window, canvas, div, prelude::*,
 };
 
+use super::anim::{Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, terminal};
@@ -64,6 +66,9 @@ impl Render for Part {
 pub(super) struct Parts {
     /// The open session's transcript, or the page of its turns.
     pub(super) conversation: Entity<Part>,
+    /// The parts of the conversation that go on moving, drawn over it: their frames draw it, and not the conversation.
+    pub(super) over_conversation: Entity<Layer>,
+    conversation_motion: Slots,
     /// What the conversation was last told to be drawn from.
     conversation_key: Option<ConversationKey>,
     /// Draws the conversation again once a time it shows reads otherwise.
@@ -78,11 +83,14 @@ pub(super) struct Parts {
 impl Parts {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let root = cx.weak_entity();
+        let conversation_motion = Slots::default();
         Self {
             conversation: cx.new(|_| Part {
                 root: root.clone(),
                 draw: draw_conversation,
             }),
+            over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
+            conversation_motion,
             conversation_key: None,
             clock: None,
             working: cx.new(|_| Part {
@@ -106,6 +114,7 @@ impl Parts {
             .flex()
             .flex_col()
             .child(AnyView::from(self.conversation.clone()).cached(StyleRefinement::default().flex_1().min_h_0()))
+            .child(self.over_conversation.clone())
             .when(working, |b| b.child(self.working_over()))
             .into_any_element()
     }
@@ -234,6 +243,7 @@ impl Parts {
 }
 
 fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    root.parts.conversation_motion.clear();
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
@@ -267,7 +277,8 @@ fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> Any
 fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyElement {
     match &root.working {
         Some(work) => {
-            detail::render_working(work, now_ms(), detail::chat_scale(root.chat_text_size)).into_any_element()
+            let scale = detail::chat_scale(root.chat_text_size);
+            detail::render_working(work, now_ms(), scale, detail::Shown::Moving).into_any_element()
         }
         None => Empty.into_any_element(),
     }
@@ -384,25 +395,42 @@ mod tests {
         });
     }
 
+    /// How many times `entity` is notified from now on, for as long as the subscription is kept.
+    fn counter<T: 'static>(entity: &Entity<T>, cx: &mut App) -> (Rc<Cell<usize>>, gpui::Subscription) {
+        let count = Rc::new(Cell::new(0));
+        let counting = cx.observe(entity, {
+            let count = count.clone();
+            move |_, _| count.set(count.get() + 1)
+        });
+        (count, counting)
+    }
+
+    #[test]
+    fn a_frame_of_what_moves_over_the_conversation_draws_it_and_not_the_conversation() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let over = root.read(cx).parts.over_conversation.clone();
+            let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
+            let (drawn, _counting) = counter(&over, cx);
+            let (parts_changed, _counting) = counter(&root, cx);
+
+            // An animation asks for its next frame for the view it is drawn in: what moves over the conversation is
+            // drawn in the layer.
+            over.update(cx, |_, cx| cx.notify());
+            assert_eq!(drawn.get(), 1);
+            assert_eq!(conversation.get(), 0);
+            assert_eq!(parts_changed.get(), 0, "the window's state is not looked over");
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
     #[test]
     fn a_second_of_the_work_going_on_draws_what_it_says_and_not_the_conversation() {
         gpui::Application::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            let counter = |entity: &Entity<Part>, cx: &mut App| {
-                let count = Rc::new(Cell::new(0));
-                let counting = cx.observe(entity, {
-                    let count = count.clone();
-                    move |_, _| count.set(count.get() + 1)
-                });
-                (count, counting)
-            };
             let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
             let (working, _counting) = counter(&root.read(cx).parts.working.clone(), cx);
-            let parts_changed = Rc::new(Cell::new(0));
-            let _counting = cx.observe(&root, {
-                let parts_changed = parts_changed.clone();
-                move |_, _| parts_changed.set(parts_changed.get() + 1)
-            });
+            let (parts_changed, _counting) = counter(&root, cx);
 
             root.update(cx, |root, cx| root.tick_working(cx));
             assert_eq!(working.get(), 1);

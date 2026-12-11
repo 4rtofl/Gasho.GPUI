@@ -13,10 +13,10 @@ use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, ExternalPaths, FontStyle, FontWeight,
-    GlobalElementId, HighlightStyle, InspectorElementId, InteractiveText, LayoutId, MouseButton, ObjectFit, Pixels,
-    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
-    prelude::*, px, relative, rgb, rgba, size,
+    Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, ElementId, Entity,
+    ExternalPaths, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hsla, InspectorElementId, InteractiveText,
+    LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StrikethroughStyle, StyledText,
+    TextAlign, TextRun, UnderlineStyle, Window, div, img, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,7 +24,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
+use super::anim::Motion;
 use super::clock::Clock;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -775,7 +777,7 @@ fn render_sent_prompts(
 fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl IntoElement {
     div()
         .relative()
-        .child(render_working(work, now, scale).invisible())
+        .child(render_working(work, now, scale, Shown::Still).invisible())
         .child(
             gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, (), _, _| {})
                 .absolute()
@@ -783,7 +785,16 @@ fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl
         )
 }
 
-pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div {
+/// Whether the work going on is drawn moving, or still, for the transcript to lay it out by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Still,
+    Moving,
+}
+
+/// The work going on, as gasho-web's Pondering draws it: a twinkling star, a word for it with light running over it,
+/// how long it has gone on and the tokens it wrote, and the tool running now.
+pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -791,11 +802,12 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div 
         .child(
             div()
                 .flex()
+                .min_w_0()
                 .items_baseline()
                 .gap_2()
                 .text_size(chat_px(14., scale))
-                .child("✻")
-                .child(div().flex_none().child("作業中…"))
+                .child(pondering_star(shown))
+                .child(pondering_word(format!("{}…", work.phrase.text).into(), shown))
                 .when_some(work.meta(now), |b, meta| {
                     b.child(
                         div()
@@ -820,6 +832,143 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div 
                     .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
             )
         })
+}
+
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
+const PONDERING_INK: u32 = 0xd77757;
+const PONDERING_SHINE: u32 = 0xf6cbb7;
+
+/// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
+const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
+/// The star stands still as ✻, as gasho-web draws it without motion.
+const STILL_STAR: usize = 4;
+/// A round of the star's frames (`pondering-frame 1.2s linear infinite`, each frame 120ms after the last).
+const STAR_ROUND: Duration = Duration::from_millis(1200);
+
+/// The frame of the star `delta` of the way through its round: each shows for a tenth of it.
+fn star_frame(delta: f32) -> usize {
+    ((delta * STAR.len() as f32) as usize).min(STAR.len() - 1)
+}
+
+/// The star, as wide whichever frame it shows (`w-[1.25rem]`).
+fn pondering_star(shown: Shown) -> AnyElement {
+    let star = |frame: usize| {
+        div()
+            .flex_none()
+            .w(px(20.))
+            .flex()
+            .justify_center()
+            .text_color(rgb(PONDERING_INK))
+            .child(STAR[frame])
+            .into_any_element()
+    };
+    match shown {
+        Shown::Still => star(STILL_STAR),
+        Shown::Moving => Motion::new("pondering-star", Animation::new(STAR_ROUND).repeat(), move |delta| {
+            star(star_frame(delta))
+        })
+        .into_any_element(),
+    }
+}
+
+/// A round of the light over the word (`pondering-shine 2.2s linear infinite`).
+const SHINE_ROUND: Duration = Duration::from_millis(2200);
+/// How far either side of its middle the light reaches, of the word's width.
+const SHINE_REACH: f32 = 0.25;
+
+/// How lit the word is `x` of the way across it, `phase` of the way through a round of the light: 0 in ink, 1 at the
+/// light's middle. gasho-web fills the word with a gradient 2.5 times its width, ink to 40%, light at 50% and ink from
+/// 60%, which slides from its right end at the word's right to its left end at the word's left
+/// (`background-position` 100% → 0%): the light's middle goes from a quarter of the width before the word to a quarter
+/// after it, and lights a quarter of the width on either side.
+fn shine_at(phase: f32, x: f32) -> f32 {
+    (1. - (x - shine_middle(phase)).abs() / SHINE_REACH).max(0.)
+}
+
+/// Where the light's middle is, of the word's width from its left, `phase` of the way through a round.
+fn shine_middle(phase: f32) -> f32 {
+    -SHINE_REACH + (1. + 2. * SHINE_REACH) * phase
+}
+
+/// The word's color where it is `lit`, between the gradient's stops as CSS takes it: straight across sRGB.
+fn shine_color(lit: f32) -> Hsla {
+    let (ink, shine) = (rgb(PONDERING_INK), rgb(PONDERING_SHINE));
+    Rgba {
+        r: ink.r + (shine.r - ink.r) * lit,
+        g: ink.g + (shine.g - ink.g) * lit,
+        b: ink.b + (shine.b - ink.b) * lit,
+        a: 1.,
+    }
+    .into()
+}
+
+/// The word for the work, with the light running over it from left to right (`.pondering-phrase`).
+fn pondering_word(word: SharedString, shown: Shown) -> AnyElement {
+    match shown {
+        Shown::Still => div()
+            .flex_none()
+            .text_color(rgb(PONDERING_INK))
+            .child(word)
+            .into_any_element(),
+        Shown::Moving => Motion::new("pondering-shine", Animation::new(SHINE_ROUND).repeat(), move |phase| {
+            let painted = word.clone();
+            div()
+                .relative()
+                .flex_none()
+                .child(div().invisible().child(word.clone()))
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, (), window, cx| paint_shine(&painted, bounds, phase, window, cx),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element()
+        })
+        .into_any_element(),
+    }
+}
+
+/// Paints `word`, laid out at `bounds`, `phase` of the way through a round of the light. CSS fills the text with the
+/// gradient; gpui paints a run of text in one color, so the light is painted a pixel wide strip at a time, each cut to
+/// its strip and in its color, and the ink on either side of it in one strip each.
+fn paint_shine(word: &SharedString, bounds: Bounds<Pixels>, phase: f32, window: &mut Window, cx: &mut App) {
+    let style = window.text_style();
+    let rem = window.rem_size();
+    let font_size = style.font_size.to_pixels(rem);
+    let line_height = style.line_height_in_pixels(rem);
+    let clip = window.content_mask().bounds;
+    let paint = |from: Pixels, to: Pixels, color: Hsla, window: &mut Window, cx: &mut App| {
+        if to <= from {
+            return;
+        }
+        let run = TextRun {
+            color,
+            ..style.to_run(word.len())
+        };
+        let line = window.text_system().shape_line(word.clone(), font_size, &[run], None);
+        let strip = Bounds::from_corners(point(from, clip.top()), point(to, clip.bottom()));
+        window
+            .with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+                line.paint(bounds.origin, line_height, window, cx)
+            })
+            .ok();
+    };
+    let width = f32::from(bounds.size.width);
+    let middle = shine_middle(phase);
+    let across = |x: f32| bounds.left() + px(width * x.clamp(0., 1.));
+    let (lit_from, lit_to) = (across(middle - SHINE_REACH), across(middle + SHINE_REACH));
+    let ink = shine_color(0.);
+    paint(clip.left(), lit_from, ink, window, cx);
+    paint(lit_to, clip.right(), ink, window, cx);
+    let mut x = lit_from;
+    while x < lit_to {
+        let next = (x + px(1.)).min(lit_to);
+        let lit = shine_at(phase, f32::from((x + next) / 2. - bounds.left()) / width);
+        paint(x, next, shine_color(lit), window, cx);
+        x = next;
+    }
 }
 
 // The new row bounds must be available before the scroll view prepaints its children and hitboxes.
@@ -2510,6 +2659,67 @@ mod markdown_tests {
         assert_eq!(&runs.text[range.clone()], "参照");
         assert_eq!(style.font_style, Some(FontStyle::Italic));
         assert!(style.underline.is_some());
+    }
+}
+
+#[cfg(test)]
+mod pondering_tests {
+    use super::*;
+
+    #[test]
+    fn the_star_shows_each_frame_for_120ms_in_turn() {
+        let at = |ms: u64| STAR[star_frame(ms as f32 / STAR_ROUND.as_millis() as f32)];
+        assert_eq!(at(0), "·");
+        assert_eq!(at(119), "·");
+        assert_eq!(at(120), "✢");
+        assert_eq!(at(599), "✻");
+        assert_eq!(at(600), "✽");
+        assert_eq!(at(1199), "✢");
+        assert_eq!(at(1200), "✢", "a delta of 1 is the round's last frame");
+        assert_eq!(STAR[STILL_STAR], "✻");
+        assert!(STAR[1..].iter().eq(STAR[1..].iter().rev()), "there and back");
+    }
+
+    #[test]
+    fn the_light_runs_over_the_word_from_a_quarter_before_it_to_a_quarter_after_it() {
+        // The round starts and ends with the word in ink.
+        for x in [0., 0.5, 1.] {
+            assert_eq!(shine_at(0., x), 0., "{x}");
+            assert_eq!(shine_at(1., x), 0., "{x}");
+        }
+        assert_eq!(shine_at(0., -0.25), 1.);
+        assert_eq!(shine_at(1., 1.25), 1.);
+        // Halfway through, the light is at the word's middle and fades out a quarter of the width either side.
+        assert_eq!(shine_at(0.5, 0.5), 1.);
+        assert!((shine_at(0.5, 0.375) - 0.5).abs() < 1e-6);
+        assert!((shine_at(0.5, 0.625) - 0.5).abs() < 1e-6);
+        assert_eq!(shine_at(0.5, 0.25), 0.);
+        assert_eq!(shine_at(0.5, 0.8), 0.);
+        // It goes at an even pace (linear).
+        let middle = |phase: f32| shine_middle(phase);
+        assert!((middle(0.2) - middle(0.1) - (middle(0.9) - middle(0.8))).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_word_is_ink_out_of_the_light_and_lighter_in_it() {
+        let (ink, shine) = (rgb(PONDERING_INK), rgb(PONDERING_SHINE));
+        let near = |lit: f32, want: Rgba| {
+            let got = Rgba::from(shine_color(lit));
+            let off = [got.r - want.r, got.g - want.g, got.b - want.b, got.a - want.a];
+            assert!(off.iter().all(|d| d.abs() < 1e-3), "{lit}: {got:?} for {want:?}");
+        };
+        near(0., ink);
+        near(1., shine);
+        let halfway = |a: f32, b: f32| f32::midpoint(a, b);
+        near(
+            0.5,
+            Rgba {
+                r: halfway(ink.r, shine.r),
+                g: halfway(ink.g, shine.g),
+                b: halfway(ink.b, shine.b),
+                a: 1.,
+            },
+        );
     }
 }
 

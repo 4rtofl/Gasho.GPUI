@@ -1,0 +1,628 @@
+//! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
+//! they are drawn ([`Motion`]), and a value that moves to where it is set, as a CSS transition moves it
+//! ([`TransitionExt::with_transition`]), which turns the chevrons.
+//!
+//! gpui 0.2.2 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
+//! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
+//! (`Window::mark_view_dirty`). An animation that goes on in a cached view would so draw that whole view again on each
+//! frame, and so would one in a view of its own drawn in it. A [`Motion`] in a cached view is therefore laid out there
+//! without being drawn ([`Motion::over`]), and a [`Layer`], a view drawn over the cached view and not in it, draws it
+//! moving where it was laid out: its frames draw the layer again, and not the cached view. A transition stays in the
+//! view it is drawn in, which it draws again for its few frames only.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the screens take the parts up in the later works of 4rtofl/Gasho.Epic#588"
+    )
+)]
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+use gasho_gpui::motion::{self, Ping, Tween};
+use gpui::{
+    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
+    percentage, prelude::*, px, rgb,
+};
+
+use super::icons::icon;
+
+/// A part that moves for as long as it is drawn, as a CSS animation that repeats. Drawn as an element where nothing
+/// around it is cached; in a cached view, [`Self::over`] it.
+#[derive(Clone)]
+pub(super) struct Motion {
+    id: ElementId,
+    animation: Animation,
+    draw: Rc<dyn Fn(f32) -> AnyElement>,
+}
+
+impl Motion {
+    /// The part `draw` draws at each delta of `animation`.
+    pub(super) fn new(
+        id: impl Into<ElementId>,
+        animation: Animation,
+        draw: impl Fn(f32) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            animation,
+            draw: Rc::new(draw),
+        }
+    }
+
+    /// The part laid out in a cached view, still and not drawn, for `layer` to draw it moving there.
+    pub(super) fn over(self, layer: &Slots) -> impl IntoElement + use<> {
+        let at = Rc::new(Cell::new(None));
+        let still = (self.draw)(0.);
+        layer.0.borrow_mut().push(Slot {
+            motion: self,
+            at: at.clone(),
+        });
+        Held { still, at }
+    }
+}
+
+impl IntoElement for Motion {
+    type Element = AnimationElement<AnyElement>;
+
+    fn into_element(self) -> Self::Element {
+        let draw = self.draw;
+        Empty
+            .into_any_element()
+            .with_animation(self.id, self.animation, move |_, delta| draw(delta))
+    }
+}
+
+/// Where a part was laid out, and the bounds it is cut to there.
+type At = Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>>;
+
+struct Slot {
+    motion: Motion,
+    at: At,
+}
+
+/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them.
+#[derive(Clone, Default)]
+pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>);
+
+impl Slots {
+    /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
+    pub(super) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// The parts laid out where they can be seen, where they were laid out, and the bounds they are cut to.
+    fn shown(&self) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>)> {
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|slot| {
+                let (bounds, clip) = slot.at.get()?;
+                bounds.intersects(&clip).then(|| (slot.motion.clone(), bounds, clip))
+            })
+            .collect()
+    }
+}
+
+/// A part of a cached view laid out and not drawn: it is drawn by the view's [`Layer`] where it is laid out.
+struct Held {
+    still: AnyElement,
+    at: At,
+}
+
+impl IntoElement for Held {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Held {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.still.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        self.at.set(Some((bounds, window.content_mask().bounds)));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+}
+
+/// Draws the moving parts of a cached view, where the view laid them out, over it. It is drawn after the view, and
+/// out of it: as it reads where the parts are once the view has laid them out, it draws them in the same frame.
+pub(super) struct Layer {
+    slots: Slots,
+}
+
+impl Layer {
+    pub(super) fn new(slots: Slots) -> Self {
+        Self { slots }
+    }
+}
+
+impl Render for Layer {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let slots = self.slots.clone();
+        canvas(
+            move |_, window, cx| {
+                slots
+                    .shown()
+                    .into_iter()
+                    .map(|(motion, bounds, clip)| {
+                        let mut part = motion.into_any_element();
+                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                            part.layout_as_root(bounds.size.into(), window, cx);
+                            part.prepaint_at(bounds.origin, window, cx);
+                        });
+                        (part, clip)
+                    })
+                    .collect::<Vec<_>>()
+            },
+            |_, parts, window, cx| {
+                for (mut part, clip) in parts {
+                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+/// `animate-spin`: a Lucide icon turning once a second.
+pub(super) fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, color: impl Into<Hsla>) -> Motion {
+    let color = color.into();
+    Motion::new(id, motion::spin(), move |turn| {
+        icon(name, size, color)
+            .with_transformation(Transformation::rotate(percentage(turn)))
+            .into_any_element()
+    })
+}
+
+/// The opacity gasho-web starts a ping at (`opacity-60`, or a color at 60%).
+const PING_OPACITY: f32 = 0.6;
+
+/// A round dot of a state, `size` across, that pings: behind it, `animate-ping` grows a dot of its color to twice its
+/// size and fades it out, each second.
+pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Motion {
+    Motion::new(id, motion::ping(), move |delta| {
+        let (grown, opacity) = ping_grown(size, delta);
+        let from = px((size - grown) / 2.);
+        div()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .child(
+                div()
+                    .absolute()
+                    .left(from)
+                    .top(from)
+                    .size(px(grown))
+                    .rounded_full()
+                    .bg(rgb(color))
+                    .opacity(opacity),
+            )
+            .child(div().absolute().inset_0().rounded_full().bg(rgb(color)))
+            .into_any_element()
+    })
+}
+
+/// How far across the ping behind a dot `size` across is, and how opaque, `delta` of the way through its round. gpui
+/// scales no div, so the ping grows by its size about its middle.
+fn ping_grown(size: f32, delta: f32) -> (f32, f32) {
+    let ping = Ping::at(delta);
+    (size * ping.scale, PING_OPACITY * ping.opacity)
+}
+
+/// `animate-pulse`: what `draw` draws, dimming to half and back every two seconds.
+pub(super) fn pulse<E: Styled + IntoElement>(id: impl Into<ElementId>, draw: impl Fn() -> E + 'static) -> Motion {
+    Motion::new(id, motion::pulse(), move |delta| {
+        draw().opacity(motion::pulse_opacity(delta)).into_any_element()
+    })
+}
+
+/// An element with a value that moves to where it is set, as a CSS transition moves it: drawn first at it, and moving
+/// from where it is over the tween each time it is set elsewhere.
+pub(super) trait TransitionExt: IntoElement + Sized + 'static {
+    /// `animator` draws the element at the value, which goes to `to`. `id` keeps where the value is, among the
+    /// element's siblings: it does not change with `to`.
+    fn with_transition(
+        self,
+        id: impl Into<ElementId>,
+        to: f32,
+        tween: Tween,
+        animator: impl Fn(Self, f32) -> Self + 'static,
+    ) -> Transition<Self> {
+        Transition {
+            id: id.into(),
+            to,
+            tween,
+            element: Some(self),
+            animator: Box::new(animator),
+        }
+    }
+}
+
+impl<E: IntoElement + 'static> TransitionExt for E {}
+
+/// An element drawn at a value that moves as a CSS transition moves it ([`TransitionExt::with_transition`]).
+pub(super) struct Transition<E> {
+    id: ElementId,
+    to: f32,
+    tween: Tween,
+    element: Option<E>,
+    animator: Box<dyn Fn(E, f32) -> E>,
+}
+
+impl<E: IntoElement + 'static> IntoElement for Transition<E> {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<E: IntoElement + 'static> Element for Transition<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let now = Instant::now();
+        let id = id.expect("a transition has an id");
+        let (value, moving) = window.with_element_state(id, |course: Option<Course>, _| {
+            let mut course = course.unwrap_or_else(|| Course::at(self.to));
+            course.set(self.to, self.tween, now);
+            ((course.value(now), course.moving(now)), course)
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        let element = self.element.take().expect("an element is laid out once");
+        let mut element = (self.animator)(element, value).into_any_element();
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
+
+/// Where a transitioned value is going, and how it gets there: CSS Transitions Level 1's starting of a transition, and
+/// its shortening of one that goes back to where it set off from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Course {
+    to: f32,
+    run: Option<Run>,
+}
+
+/// A transition, from where the value was when it was set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Run {
+    from: f32,
+    /// Where a transition back is shortened to (the reversing-adjusted start value).
+    back_to: f32,
+    /// The part of the full time a transition back takes (the reversing shortening factor).
+    shortening: f32,
+    start: Instant,
+    tween: Tween,
+}
+
+impl Run {
+    fn progress(&self, now: Instant) -> f32 {
+        if self.tween.duration.is_zero() {
+            return 1.;
+        }
+        now.saturating_duration_since(self.start).as_secs_f32() / self.tween.duration.as_secs_f32()
+    }
+}
+
+impl Course {
+    /// The value at rest at `to`, as it is first drawn.
+    fn at(to: f32) -> Self {
+        Self { to, run: None }
+    }
+
+    /// Sets the value to go to `to` at `now`, from where it is, over `tween`; back to where it set off from, over as
+    /// much of `tween` as it has come.
+    fn set(&mut self, to: f32, tween: Tween, now: Instant) {
+        if to == self.to {
+            return;
+        }
+        let from = self.value(now);
+        let running = self.run.filter(|run| run.progress(now) < 1.);
+        self.run = match running {
+            _ if from == to => None,
+            Some(old) if old.back_to == to => {
+                let come = old.tween.ease.at(old.progress(now));
+                let shortening = (come * old.shortening + 1. - old.shortening).abs().clamp(0., 1.);
+                Some(Run {
+                    from,
+                    back_to: self.to,
+                    shortening,
+                    start: now,
+                    tween: Tween {
+                        duration: tween.duration.mul_f32(shortening),
+                        ..tween
+                    },
+                })
+            }
+            _ => Some(Run {
+                from,
+                back_to: from,
+                shortening: 1.,
+                start: now,
+                tween,
+            }),
+        };
+        self.to = to;
+    }
+
+    fn value(&self, now: Instant) -> f32 {
+        match self.run {
+            Some(run) if run.progress(now) < 1. => {
+                run.from + (self.to - run.from) * run.tween.ease.at(run.progress(now))
+            }
+            _ => self.to,
+        }
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.run.is_some_and(|run| run.progress(now) < 1.)
+    }
+}
+
+/// How far a chevron turns as what it opens opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Turn {
+    /// Lucide's chevron-right, a quarter turn down (`rotate-90`).
+    Quarter,
+    /// Lucide's chevron-down, a half turn up (`rotate-180`).
+    Half,
+}
+
+impl Turn {
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Quarter => "chevron-right",
+            Self::Half => "chevron-down",
+        }
+    }
+
+    /// The part of a turn made, open.
+    fn open(self) -> f32 {
+        match self {
+            Self::Quarter => 0.25,
+            Self::Half => 0.5,
+        }
+    }
+}
+
+/// A chevron that turns as `open` changes (`transition-transform`), over `tween`: [`Tween::TRANSITION`], or
+/// `Tween::TRANSITION.lasting(200)` for `duration-200`.
+pub(super) fn chevron(
+    id: impl Into<ElementId>,
+    turn: Turn,
+    open: bool,
+    size: f32,
+    color: impl Into<Hsla>,
+    tween: Tween,
+) -> Transition<Svg> {
+    icon(turn.icon(), size, color).with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
+        icon.with_transformation(Transformation::rotate(percentage(turned)))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gasho_gpui::motion::ease;
+    use gpui::{point, size};
+
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_value_is_drawn_first_where_it_is_set_and_moves_only_once_set_elsewhere() {
+        let start = Instant::now();
+        let mut course = Course::at(0.25);
+        assert_eq!(course.value(start), 0.25);
+        assert!(!course.moving(start));
+        course.set(0.25, Tween::TRANSITION, start + 10 * MS);
+        assert!(!course.moving(start + 10 * MS));
+
+        course.set(0., Tween::TRANSITION, start);
+        assert!(course.moving(start));
+        assert_eq!(course.value(start), 0.25);
+        let halfway = course.value(start + 75 * MS);
+        assert!(
+            (halfway - 0.25 * (1. - ease::TAILWIND.at(0.5))).abs() < 1e-6,
+            "{halfway}"
+        );
+        assert_eq!(course.value(start + 150 * MS), 0.);
+        assert!(!course.moving(start + 150 * MS));
+    }
+
+    #[test]
+    fn a_value_set_back_while_moving_goes_back_in_as_much_time_as_it_came() {
+        let start = Instant::now();
+        let mut course = Course::at(0.);
+        course.set(0.25, Tween::TRANSITION, start);
+        let set_back = start + 60 * MS;
+        let there = course.value(set_back);
+        course.set(0., Tween::TRANSITION, set_back);
+        assert_eq!(course.value(set_back), there);
+        // It had come `ease(60/150)` of the way: going back takes as much of the 150ms.
+        let back = Duration::from_secs_f32(0.15 * ease::TAILWIND.at(0.4));
+        assert!(course.moving(set_back + back - MS));
+        assert!(!course.moving(set_back + back + MS));
+        assert_eq!(course.value(set_back + back + MS), 0.);
+
+        // Set elsewhere, it takes the full time from where it is.
+        let mut course = Course::at(0.);
+        course.set(0.25, Tween::TRANSITION, start);
+        course.set(0.5, Tween::TRANSITION, start + 60 * MS);
+        assert!(course.moving(start + 200 * MS));
+        assert_eq!(course.value(start + 210 * MS), 0.5);
+    }
+
+    #[test]
+    fn a_chevron_turns_a_quarter_or_a_half_of_a_turn_open() {
+        let white = gpui::white();
+        let quarter = chevron("fold", Turn::Quarter, true, 14., white, Tween::TRANSITION);
+        assert_eq!((quarter.to, quarter.tween), (0.25, Tween::TRANSITION));
+        let half = chevron("menu", Turn::Half, true, 14., white, Tween::TRANSITION.lasting(200));
+        assert_eq!((half.to, half.tween.duration), (0.5, 200 * MS));
+        for turn in [Turn::Quarter, Turn::Half] {
+            assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, 0.);
+        }
+        assert_eq!(
+            (Turn::Quarter.icon(), Turn::Half.icon()),
+            ("chevron-right", "chevron-down")
+        );
+    }
+
+    #[test]
+    fn a_spinner_and_a_ping_go_round_each_second_and_a_pulse_each_two() {
+        for (part, secs) in [
+            (spinner("spin", "loader-circle", 16., gpui::white()), 1),
+            (pinging_dot("ping", 0xf59e0b, 8.), 1),
+            (pulse("pulse", div), 2),
+        ] {
+            assert!(!part.animation.oneshot, "{:?}", part.id);
+            assert_eq!(part.animation.duration, Duration::from_secs(secs), "{:?}", part.id);
+        }
+    }
+
+    #[test]
+    fn a_ping_grows_out_of_its_dot_to_twice_across_and_fades_from_60_percent() {
+        assert_eq!(ping_grown(8., 0.), (8., 0.6));
+        let (across, opacity) = ping_grown(8., 0.375);
+        assert!((across - 8. * Ping::at(0.375).scale).abs() < 1e-6, "{across}");
+        assert!((opacity - 0.6 * Ping::at(0.375).opacity).abs() < 1e-6, "{opacity}");
+        for delta in [0.75, 0.9, 1.] {
+            assert_eq!(ping_grown(8., delta), (16., 0.), "{delta}");
+        }
+    }
+
+    /// A part over a cached view, laid out by it at `bounds` and cut to `clip`, as its prepaint records it.
+    fn laid_out(slots: &Slots, id: &'static str, at: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {
+        let held = Motion::new(id, motion::spin(), |_| Empty.into_any_element()).over(slots);
+        drop(held);
+        let slots = slots.0.borrow();
+        slots.last().expect("the part is kept for the layer").at.set(at);
+    }
+
+    #[test]
+    fn a_layer_draws_the_parts_laid_out_where_they_can_be_seen_until_the_view_is_drawn_again() {
+        let slots = Slots::default();
+        let view = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(300.)));
+        let spot = |y: f32| Bounds::new(point(px(10.), px(y)), size(px(16.), px(16.)));
+        laid_out(&slots, "laid-out", Some((spot(20.), view)));
+        laid_out(&slots, "scrolled-away", Some((spot(320.), view)));
+        laid_out(&slots, "not-laid-out", None);
+        let shown = slots.shown();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].0.id, ElementId::from("laid-out"));
+        assert_eq!((shown[0].1, shown[0].2), (spot(20.), view));
+
+        // A cached view drawn from its last frame lays nothing out again: the layer goes on drawing what it laid out.
+        assert_eq!(slots.shown().len(), 1);
+        slots.clear();
+        assert!(
+            slots.shown().is_empty(),
+            "drawn without the part, the layer asks for no frames"
+        );
+    }
+
+    #[test]
+    fn a_part_laid_out_over_a_layer_is_drawn_still_where_it_is() {
+        let drawn = Rc::new(Cell::new(None));
+        let slots = Slots::default();
+        let part = Motion::new("spin", motion::spin(), {
+            let drawn = drawn.clone();
+            move |delta| {
+                drawn.set(Some(delta));
+                Empty.into_any_element()
+            }
+        });
+        drop(part.over(&slots));
+        assert_eq!(drawn.get(), Some(0.), "laid out at the start of its round");
+    }
+}
