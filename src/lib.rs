@@ -27,6 +27,7 @@ pub mod plugin_call;
 pub mod prompt_history;
 pub mod question;
 pub mod release_channel;
+pub mod reply_visual;
 pub mod session;
 pub mod slash;
 pub mod state;

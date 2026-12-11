@@ -69,8 +69,8 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
-    SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
+    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
@@ -3743,6 +3743,9 @@ impl Render for Root {
         {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
             detail.transcript_cache.sweep(conversation);
+            detail
+                .transcript_cache
+                .set_reply_visuals(live.machines.beta_enabled(REPLY_VISUALS));
         }
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
