@@ -1501,6 +1501,8 @@ pub struct Root {
     slash_query: Option<String>,
     /// The ":" and name typed before the cursor of the message box, found as its text changed (see `sync_emoji`).
     emoji_typed: Option<emoji::Query>,
+    /// The emoji [`Self::emoji_typed`] could be, found with it.
+    emoji_found: Vec<emoji::Match>,
     /// The message box's text, and whether the IME was converting in it, when the ":" list last looked.
     emoji_seen: (String, bool),
     /// What was written (and attached) in the message box of each session (machine, session) left with it.
@@ -1618,6 +1620,7 @@ impl Root {
             dismissed: None,
             slash_query: None,
             emoji_typed: None,
+            emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
@@ -6146,8 +6149,7 @@ impl Root {
         if detail.emoji_closed.as_ref() == Some(typed) {
             return None;
         }
-        let found = emoji::matches(&typed.name);
-        (!found.is_empty()).then_some(found)
+        (!self.emoji_found.is_empty()).then(|| self.emoji_found.clone())
     }
 
     /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
@@ -6177,6 +6179,7 @@ impl Root {
                     detail.emoji_closed = None;
                 }
             }
+            self.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
             self.emoji_typed = typed;
         }
     }
@@ -6617,6 +6620,7 @@ mod tests {
             dismissed: None,
             slash_query: None,
             emoji_typed: None,
+            emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
@@ -7500,6 +7504,24 @@ mod tests {
 
     fn emoji_names(root: &Root) -> Option<Vec<&'static str>> {
         root.emoji_matches().map(|found| found.iter().map(|m| m.name).collect())
+    }
+
+    #[test]
+    fn the_emoji_are_looked_up_once_the_name_typed_changes() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                type_into_prompt(root, ":sm", 3, cx);
+                assert_eq!(root.emoji_found, emoji::matches("sm"));
+                type_into_prompt(root, ":smi", 4, cx);
+                assert_eq!(root.emoji_found, emoji::matches("smi"));
+                assert_ne!(emoji::matches("smi"), emoji::matches("sm"));
+                type_into_prompt(root, ":smi ", 5, cx);
+                assert!(root.emoji_found.is_empty());
+                assert_eq!(emoji_names(root), None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]
