@@ -487,14 +487,22 @@ fn commit_row(
         .when(head, |row| row.bg(rgb(HEAD_BACKGROUND)))
         .child(lanes(row, lane_count, head))
         .child(
+            // A flex row, so the line keeps its whole width: GPUI scrolls only as far as the direct child reaches.
             div()
                 .id(("graph-subject", index))
+                .flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_x_scroll()
+                .map(|mut subject| {
+                    // The wheel scrolls the list, not this row sideways, as Web's `overflow-x-auto`.
+                    subject.style().restrict_scroll_to_axis = Some(true);
+                    subject
+                })
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_1()
                         .pr_4()
