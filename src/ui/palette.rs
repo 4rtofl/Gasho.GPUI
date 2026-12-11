@@ -3,6 +3,8 @@
 
 use gpui::{Context, Entity, MouseButton, ScrollHandle, SharedString, deferred, div, prelude::*, px, rgb, rgba};
 
+use super::dialogs::BACKDROP;
+use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut};
@@ -120,16 +122,12 @@ pub fn render(
     let card = div()
         .id("palette")
         .occlude()
-        .w(px(520.))
-        .mt(px(96.))
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(16.))
+        // The face draws the border: this keeps its place.
         .border_1()
-        .border_color(border())
-        .bg(rgb(CARD))
-        .shadow_2xl()
+        .border_color(gpui::transparent_black())
         .text_color(rgb(FOREGROUND))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
@@ -185,22 +183,29 @@ pub fn render(
                         .child("開く・閉じる"),
                 ),
         );
-    deferred(
-        div()
-            .id("palette-overlay")
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .bg(rgba(0x00000080))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_palette(cx)))
-            .child(card),
-    )
-    .with_priority(4)
+    let overlay = div()
+        .id("palette-overlay")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .justify_center()
+        .items_start()
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_palette(cx)))
+        .child(enter::panel(
+            "palette-enter",
+            div().w(px(520.)).mt(px(96.)).flex().flex_col(),
+            div()
+                .rounded(px(16.))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(CARD))
+                .shadow_2xl(),
+            card,
+        ));
+    deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(4)
 }
 
 fn keycap(label: SharedString) -> impl IntoElement {

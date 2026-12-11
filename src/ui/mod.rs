@@ -13,6 +13,7 @@ mod detail;
 mod devices;
 mod dialogs;
 mod dock_panel;
+mod enter;
 mod files_panel;
 pub mod fonts;
 mod footer;
