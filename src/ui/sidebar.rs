@@ -1575,7 +1575,7 @@ mod tests {
                 assert!(root.sidebar.narrow && !root.sidebar.drawer);
                 root.open_drawer(cx);
                 assert!(root.sidebar.drawer);
-                // Ctrl+B and the palette close it again, folding nothing.
+                // Ctrl+B closes it again, folding nothing.
                 root.toggle_sidebar(cx);
                 assert!(!root.sidebar.drawer && !root.sidebar.collapsed);
                 root.toggle_sidebar(cx);
@@ -1593,6 +1593,49 @@ mod tests {
                 root.sidebar.fit(1024.);
                 root.toggle_sidebar(cx);
                 assert!(root.sidebar.collapsed && !root.sidebar.drawer);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_sidebar_command_opens_the_drawer_when_narrow_and_folds_or_unfolds_when_wide() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let label = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let (entries, rows) = root.sidebar_list(live);
+                    root.palette_entries(live, &entries, &rows)
+                        .into_iter()
+                        .find(|entry| matches!(entry.command, super::super::Command::Sidebar))
+                        .unwrap()
+                        .item
+                        .label
+                };
+
+                root.sidebar.fit(768.);
+                assert_eq!(label(root), "サイドバーを畳む");
+                root.run_sidebar_command(cx);
+                assert!(root.sidebar.collapsed && saved(&path).collapsed);
+
+                root.sidebar.fit(767.);
+                assert_eq!(label(root), "サイドバーを開く");
+                root.run_sidebar_command(cx);
+                assert!(root.sidebar.drawer);
+                assert_eq!(label(root), "サイドバーを開く");
+                root.run_sidebar_command(cx);
+                assert!(root.sidebar.drawer);
+                assert!(root.sidebar.collapsed && saved(&path).collapsed);
+
+                root.sidebar.fit(768.);
+                assert_eq!(label(root), "サイドバーを開く");
+                root.run_sidebar_command(cx);
+                assert!(!root.sidebar.collapsed && !root.sidebar.drawer && !saved(&path).collapsed);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });

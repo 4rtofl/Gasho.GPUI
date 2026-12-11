@@ -4199,6 +4199,14 @@ impl Root {
         }
     }
 
+    fn run_sidebar_command(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.narrow {
+            self.open_drawer(cx);
+        } else {
+            self.toggle_sidebar(cx);
+        }
+    }
+
     fn close_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.drawer {
             self.sidebar.drawer = false;
@@ -4581,7 +4589,7 @@ impl Root {
             self.focus_back(&opener, window);
         }
         match command {
-            Command::Sidebar => self.toggle_sidebar(cx),
+            Command::Sidebar => self.run_sidebar_command(cx),
             Command::Next => self.move_worktree(1, cx),
             Command::Previous => self.move_worktree(-1, cx),
             Command::RemoveSession => self.ask_remove_open(cx),
@@ -4619,10 +4627,10 @@ impl Root {
                 format!("Ctrl+Alt+{key}")
             })
         };
-        let sidebar = match (self.sidebar.narrow, self.sidebar.drawer, self.sidebar.collapsed) {
-            (true, true, _) => "サイドバーを閉じる",
-            (true, false, _) | (false, _, true) => "サイドバーを開く",
-            (false, _, false) => "サイドバーを畳む",
+        let sidebar = if self.sidebar.narrow || self.sidebar.collapsed {
+            "サイドバーを開く"
+        } else {
+            "サイドバーを畳む"
         };
         let several = live.machines.list.len() > 1;
         let mut items = vec![
