@@ -3,9 +3,9 @@
 //! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its
 //! clock) and, through [`Root::parts_changed`], once what it is drawn from in [`Root`] changes.
 //!
-//! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second: the transcript
-//! lays it out without drawing it, and a view of its own is drawn over where it was laid out. So are the parts of the
-//! conversation that go on moving ([`super::anim::Motion::over`]).
+//! The work going on is drawn under the transcript, which scrolls it, and its time goes on each second and its star and
+//! word move on each frame: the transcript lays it out without drawing it, and a view of its own is drawn over where it
+//! was laid out. So are the parts of the conversation that go on moving ([`super::anim::Motion::over`]).
 
 use std::ops::Deref;
 use std::time::Duration;
@@ -277,7 +277,8 @@ fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> Any
 fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyElement {
     match &root.working {
         Some(work) => {
-            detail::render_working(work, now_ms(), detail::chat_scale(root.chat_text_size)).into_any_element()
+            let scale = detail::chat_scale(root.chat_text_size);
+            detail::render_working(work, now_ms(), scale, detail::Shown::Moving).into_any_element()
         }
         None => Empty.into_any_element(),
     }
