@@ -943,10 +943,15 @@ impl Live {
             .session(&detail.transcript.machine, &detail.transcript.session_id)
     }
 
+    fn removable_session_machine(&self) -> Option<&MachineInfo> {
+        let (machine, session) = self.open_session()?;
+        session.managed.then_some(machine)
+    }
+
     fn remove_unavailable(&self) -> Option<String> {
-        match self.open_session() {
-            Some((machine, session)) if session.managed => dialogs::session_actions_unavailable(machine),
-            _ => Some("セッションを開いているときに使えます。".into()),
+        match self.removable_session_machine() {
+            Some(machine) => dialogs::session_actions_unavailable(machine),
+            None => Some("セッションを開いているときに使えます。".into()),
         }
     }
 
@@ -5146,8 +5151,11 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        let Some(machine) = live.removable_session_machine() else {
+            return;
+        };
         self.palette = None;
-        if let Some(reason) = live.remove_unavailable() {
+        if let Some(reason) = dialogs::session_actions_unavailable(machine) {
             self.notice = Some(reason.into());
             cx.notify();
             return;
@@ -7089,7 +7097,10 @@ mod tests {
                     root.notice = None;
                     root.header_open = false;
                     root.ask_remove_open(cx);
-                    assert_eq!(root.notice.as_ref().map(|notice| notice.as_ref()), reason);
+                    assert_eq!(
+                        root.notice.as_ref().map(|notice| notice.as_ref()),
+                        if managed { reason } else { None }
+                    );
                     assert_eq!(root.header_open, reason.is_none());
                     assert_eq!(root.detail_ref().unwrap().confirm_remove, reason.is_none());
                     assert_eq!(root.next_request, 0);
@@ -7111,12 +7122,19 @@ mod tests {
                 };
                 live.route = Route::Home;
                 live.detail = None;
-                assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, false)]);
-                root.ask_remove_open(cx);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!();
+                };
+                let palette = root.palette_entries(live, &[], &[]);
+                let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
                 assert_eq!(
-                    root.notice.as_ref().map(|notice| notice.as_ref()),
+                    remove.unavailable.as_deref(),
                     Some("セッションを開いているときに使えます。")
                 );
+                assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, false)]);
+                root.notice = None;
+                root.ask_remove_open(cx);
+                assert!(root.notice.is_none());
                 assert!(root.detail_ref().is_none());
                 assert_eq!(root.next_request, 1);
             });
