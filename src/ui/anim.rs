@@ -9,6 +9,11 @@
 //! without being drawn ([`Motion::over`]), and a [`Layer`], a view drawn over the cached view and not in it, draws it
 //! moving where it was laid out: its frames draw the layer again, and not the cached view. A transition stays in the
 //! view it is drawn in, which it draws again for its few frames only.
+//!
+//! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
+//! `.over(&root.parts.root_motion)`, and one in the conversation over the conversation's slots. The panel beside the
+//! conversation and what lies over the window (the drawer, the viewers, the accounts) are views of their own, drawn
+//! over `Root` and its layer: a part there is a child, and its frames draw that view again, and not `Root`.
 #![cfg_attr(
     not(test),
     expect(
@@ -181,7 +186,9 @@ impl Layer {
 }
 
 impl Render for Layer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        super::parts::drawn::count(_cx.entity_id());
         let slots = self.slots.clone();
         canvas(
             move |_, window, cx| {

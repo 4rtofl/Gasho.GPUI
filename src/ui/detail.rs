@@ -2876,6 +2876,7 @@ mod motion_tests {
 mod layer_tests {
     use gpui::{TestAppContext, VisualTestContext};
 
+    use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -2887,7 +2888,7 @@ mod layer_tests {
     #[test]
     fn the_spinner_of_the_older_conversation_moves_over_the_conversation_and_not_in_it() {
         let mut cx = TestAppContext::single();
-        let (root, cx) = cx.add_window_view(|_, cx| root_for_test("m1", "s1", cx));
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         assert_eq!(laid_out(&root, cx), 0);
 
         root.update(cx, |root, cx| {
