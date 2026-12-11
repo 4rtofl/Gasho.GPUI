@@ -17,7 +17,9 @@ use gpui::{
     ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
     prelude::*, px, relative, rgb, rgba, size,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,6 +49,63 @@ impl Files {
             online: live.open_session().is_some_and(|(m, _)| m.connected),
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
         }
+    }
+}
+
+/// What the conversation keeps from one frame to the next: the window is drawn again for a hover, a key or a tick, and
+/// the text that did not change is not parsed again.
+#[derive(Default)]
+pub(super) struct TranscriptCache {
+    markdown: RefCell<MarkdownCache>,
+}
+
+/// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
+/// with no `uuid`, and a text that grew is parsed again.
+#[derive(Default)]
+struct MarkdownCache {
+    hasher: RandomState,
+    /// By whether it was read as GFM, the text's length and its hash.
+    parsed: HashMap<(bool, usize, u64), Parsed>,
+}
+
+struct Parsed {
+    blocks: Rc<[Block]>,
+    drawn_since_sweep: bool,
+}
+
+impl TranscriptCache {
+    /// `text` as the conversation's Markdown.
+    pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, true)
+    }
+
+    /// `text` as [`markdown::parse_basic`] reads it.
+    fn basic_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, false)
+    }
+
+    fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
+        let mut cache = self.markdown.borrow_mut();
+        let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
+            blocks: if gfm {
+                markdown::parse(text)
+            } else {
+                markdown::parse_basic(text)
+            }
+            .into(),
+            drawn_since_sweep: true,
+        });
+        parsed.drawn_since_sweep = true;
+        parsed.blocks.clone()
+    }
+
+    /// Forgets the Markdown not drawn since the last sweep: a text that grew, an entry no longer shown. Once a frame.
+    fn sweep(&self) {
+        self.markdown
+            .borrow_mut()
+            .parsed
+            .retain(|_, parsed| std::mem::replace(&mut parsed.drawn_since_sweep, false));
     }
 }
 
@@ -127,6 +186,7 @@ pub(super) fn render_conversation(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    detail.transcript_cache.sweep();
     let files = Files::of(live);
     let scale = chat_scale(view.chat_text_size);
     let pages = view.page_query.clone().zip(live.shown_turns());
@@ -832,8 +892,14 @@ fn render_message(
                         Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
                     }
                     TranscriptBlock::Text { text } => Some(
-                        markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
-                            .into_any_element(),
+                        markdown_body(
+                            &format!("{key}-{b}"),
+                            &detail.transcript_cache.markdown(text),
+                            detail,
+                            scale,
+                            cx,
+                        )
+                        .into_any_element(),
                     ),
                     TranscriptBlock::Image => Some(
                         div()
@@ -935,7 +1001,7 @@ pub(super) fn user_text(
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
                 MessagePart::Text(typed) => {
-                    markdown_body(&key, markdown::parse(&typed), detail, scale, cx).into_any_element()
+                    markdown_body(&key, &detail.transcript_cache.markdown(&typed), detail, scale, cx).into_any_element()
                 }
                 MessagePart::Files(sent) => div()
                     .flex()
@@ -1274,7 +1340,7 @@ fn render_compaction(
                     .text_color(rgba(0xfafafacc))
                     .child(markdown_body(
                         &format!("{key}-md"),
-                        markdown::parse(summary),
+                        &detail.transcript_cache.markdown(summary),
                         detail,
                         scale,
                         cx,
@@ -1507,12 +1573,12 @@ fn fold_box(
 }
 
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, markdown::parse_basic(text), detail, 1., cx)
+    markdown_body(key, &detail.transcript_cache.basic_markdown(text), detail, 1., cx)
 }
 
 pub(super) fn markdown_body(
     key: &str,
-    blocks: Vec<Block>,
+    blocks: &[Block],
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
@@ -2396,6 +2462,89 @@ mod tests {
         };
         assert!(std::ptr::eq(parts[0].1, input.as_str()));
         assert!(std::ptr::eq(parts[1].1, content.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use gasho_gpui::state::Transcript;
+
+    use super::*;
+
+    fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: uuid.into(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+        }
+    }
+
+    fn text_of(entry: &TranscriptEntry) -> &str {
+        match &entry.blocks[0] {
+            TranscriptBlock::Text { text } => text,
+            _ => panic!("expected a text block"),
+        }
+    }
+
+    #[test]
+    fn markdown_drawn_again_is_not_parsed_again_and_a_text_that_grew_is() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            &[said("a", TranscriptRole::Assistant, "途中まで")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let first = cache.markdown(text_of(&t.entries[0]));
+        assert!(Rc::ptr_eq(&first, &cache.markdown(text_of(&t.entries[0]))));
+
+        // The latest page read again while Claude was still writing it: the same entry, its text longer.
+        t.apply_page(
+            "m1",
+            "s1",
+            &[said("a", TranscriptRole::Assistant, "途中まで**書いた**")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let grown = cache.markdown(text_of(&t.entries[0]));
+        assert_eq!(*grown, *markdown::parse("途中まで**書いた**"));
+        assert_ne!(*grown, *first);
+
+        // Texts are told apart by themselves, not by their entry's uuid (some have none), and a text read without GFM
+        // is parsed apart from the same text read with it.
+        let table = "| a |\n|---|\n| 1 |";
+        assert_ne!(*cache.markdown("一つめ"), *cache.markdown("二つめ"));
+        assert!(matches!(*cache.markdown(table), [Block::Table { .. }]));
+        assert!(matches!(*cache.basic_markdown(table), [Block::Paragraph(_)]));
+    }
+
+    #[test]
+    fn markdown_not_drawn_since_the_last_sweep_is_forgotten() {
+        let cache = TranscriptCache::default();
+        let kept = |cache: &TranscriptCache| cache.markdown.borrow().parsed.len();
+        cache.markdown("前のフレーム");
+        cache.sweep();
+        // Drawn in the frame after it: kept.
+        let drawn = cache.markdown("今のフレーム");
+        assert_eq!(kept(&cache), 2);
+        cache.sweep();
+        assert_eq!(kept(&cache), 1);
+        assert!(Rc::ptr_eq(&drawn, &cache.markdown("今のフレーム")));
+        cache.sweep();
+        cache.sweep();
+        assert_eq!(kept(&cache), 0);
     }
 }
 

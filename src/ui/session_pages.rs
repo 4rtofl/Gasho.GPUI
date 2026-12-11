@@ -6,7 +6,6 @@
 //! (4rtofl/Gasho.Epic#322, #405), the skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them.
 
-use gasho_gpui::markdown;
 use gasho_gpui::state::{
     CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
     TranscriptEntry, TranscriptTurn,
@@ -847,7 +846,7 @@ fn answers(
         let text = if mark { turns::without_mark_line(&text) } else { &text };
         div().text_size(chat_px(14., scale)).child(detail::markdown_body(
             &format!("page-answer-{}", first + at as u64),
-            markdown::parse(text),
+            &detail.transcript_cache.markdown(text),
             detail,
             scale,
             cx,
