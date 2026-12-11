@@ -2226,12 +2226,17 @@ impl Root {
         })
     }
 
+    /// Where Tab goes from what is `focused` when the conversation asks questions: through its fields and the
+    /// questions. Nowhere behind a panel that took the conversation's place, which keeps the focus the message box had.
     fn question_tab_target(
         &self,
         back: bool,
         focused: Option<&FocusHandle>,
         cx: &App,
     ) -> Option<(FocusHandle, Option<QuestionFocus<'_>>)> {
+        if self.panel_alone() {
+            return None;
+        }
         let mut questions = self.question_focus_order(cx).peekable();
         questions.peek()?;
         let visible = self.visible_fields(cx);
@@ -4438,13 +4443,9 @@ impl Root {
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
-        // In the message box of the conversation on the screen: not behind a panel that took its place, which keeps
-        // the focus the message box had.
-        let in_prompt = self.focus(INPUT, cx).is_focused(window) && !self.panel_alone();
+        let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         match keystroke.key.as_str() {
-            "tab"
-                if self.tab_dialog(m.shift, window, cx)
-                    || (!self.panel_alone() && self.tab_questions(m.shift, window, cx)) => {}
+            "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "escape" if self.modal_open() => self.close_modal(cx),
@@ -5080,6 +5081,12 @@ impl Root {
                 None
             }
         }
+    }
+
+    /// In the message box of the conversation on the screen, `prompt_focused` when it has the focus: not behind a panel
+    /// that took the conversation's place, which keeps the focus the message box had.
+    fn in_prompt(&self, prompt_focused: bool) -> bool {
+        prompt_focused && !self.panel_alone()
     }
 
     fn interrupt(&mut self, cx: &mut Context<Self>) {
@@ -7948,6 +7955,112 @@ mod tests {
                     assert!(root.docked_panel(1200., cx).is_some());
                     root.close_panel(cx);
                 }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    /// The machine `m1` with the session `s1` started from Gasho, in `status`, asking what `requests` hold.
+    fn machine_with_s1(status: &str, requests: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "name": "box",
+            "connected": true,
+            "sessions": [{
+                "sessionId": "s1",
+                "cwd": "/repo",
+                "managed": true,
+                "status": status,
+                "lastActivityAt": 100.0,
+                "permissionRequests": requests
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn esc_closes_the_panel_in_the_conversation_s_place_rather_than_stopping_the_work_behind_it() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected a connected screen");
+                };
+                live.machines.list.push(machine_with_s1("busy", serde_json::json!([])));
+                let session = route_of(root);
+                // No hub in the test: the stop asked for says that it could not be sent.
+                let stop_asked = |root: &Root| {
+                    root.detail_ref()
+                        .unwrap()
+                        .error
+                        .as_ref()
+                        .is_some_and(|e| e.starts_with("中断できませんでした"))
+                };
+
+                // Beside the conversation: Esc in its message box stops the work, and the panel stays.
+                root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx);
+                assert!(root.escape_last(root.in_prompt(true), cx));
+                assert!(stop_asked(root));
+                assert!(matches!(root.panel, SidePanel::Folder { .. }));
+                root.detail_mut().unwrap().error = None;
+
+                // In the conversation's place: Esc closes the panel, though the hidden message box keeps the focus.
+                root.sidebar.narrow = true;
+                assert!(root.panel_alone());
+                assert!(root.escape_last(root.in_prompt(true), cx));
+                assert!(!stop_asked(root));
+                assert!(root.panel == SidePanel::None);
+                assert_eq!(route_of(root), session);
+
+                // Back in the conversation, which is narrow too: Esc in its message box stops the work again.
+                assert!(root.escape_last(root.in_prompt(true), cx));
+                assert!(stop_asked(root));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn tab_does_not_go_to_the_questions_hidden_behind_the_panel_in_the_conversation_s_place() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected a connected screen");
+                };
+                let question =
+                    serde_json::json!({"question": "どの方式にしますか？", "options": [{"label": "A 案"}, {"label": "B 案"}]});
+                live.machines.list.push(machine_with_s1(
+                    "waiting",
+                    serde_json::json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [question]}]),
+                ));
+                root.sync_forms(cx);
+                let first = root.form("p1").unwrap().question.as_ref().unwrap().options[0][0].handle.clone();
+                let prompt = root.focus(INPUT, cx);
+                let window_keys = root.focus.clone();
+                let tab = |root: &Root, from: &FocusHandle, back: bool, cx: &App| {
+                    root.question_tab_target(back, Some(from), cx)
+                        .map(|(handle, _)| handle)
+                };
+
+                // Beside the conversation: Tab goes from the message box and the window's keys to the questions.
+                root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx);
+                assert!(!root.panel_alone());
+                assert_eq!(tab(root, &prompt, false, cx), Some(first.clone()));
+                assert_eq!(tab(root, &window_keys, false, cx), Some(first.clone()));
+
+                // In the conversation's place: the questions are hidden with the conversation, so Tab stays.
+                root.sidebar.narrow = true;
+                assert!(root.panel_alone());
+                for back in [false, true] {
+                    assert_eq!(tab(root, &prompt, back, cx), None);
+                    assert_eq!(tab(root, &window_keys, back, cx), None);
+                    assert_eq!(tab(root, &first, back, cx), None);
+                }
+
+                // Closed: the questions again.
+                root.close_panel(cx);
+                assert_eq!(tab(root, &prompt, false, cx), Some(first.clone()));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
