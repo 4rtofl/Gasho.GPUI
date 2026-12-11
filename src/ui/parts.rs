@@ -971,6 +971,24 @@ mod tests {
     }
 
     #[test]
+    fn the_work_in_the_background_turns_a_loader_on_its_button_and_pings_over_its_list() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(
+                root,
+                json!({
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle",
+                    "background": [{"id": "b1", "kind": "shell", "title": "npm run dev"}]
+                }),
+            )
+        });
+        let (over_root, _) = moving(&root, cx);
+        for id in ["background-spinner", "background-ping"] {
+            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        }
+    }
+
+    #[test]
     fn a_session_at_work_pings_over_the_window_s_layer_and_one_at_rest_is_still() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));

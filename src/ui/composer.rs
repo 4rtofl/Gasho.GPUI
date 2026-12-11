@@ -21,7 +21,8 @@ use gpui::{
 };
 
 use super::anim::{
-    Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height, presence, presence_list,
+    Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height, pinging_dot, presence,
+    presence_list, spinner,
 };
 use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
@@ -87,7 +88,7 @@ pub fn render(
             })
             .when(
                 session.managed && detail.background_open && !session.background.is_empty(),
-                |b| b.child(render_background(machine, session, detail, cx)),
+                |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
             )
             .children(render_hibernation(machine, session, detail, cx))
             .map(|b| match pages {
@@ -1190,6 +1191,7 @@ fn render_background(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let tasks = &session.background;
@@ -1224,7 +1226,7 @@ fn render_background(
                 .py_1()
                 .pl(px(14.))
                 .pr(px(6.))
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                .child(pinging_dot("background-ping", SKY_400, 8.).over(layer))
                 .child(
                     div()
                         .flex_none()
@@ -1671,7 +1673,10 @@ fn render_prompt(
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
-                                            .child(div().size(px(8.)).rounded_full().bg(rgb(SKY_400)))
+                                            .child(
+                                                spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                                    .over(view.layers.root),
+                                            )
                                             .child(format!("{}", session.background.len()))
                                             .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                     )
