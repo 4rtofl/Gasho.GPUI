@@ -2577,7 +2577,7 @@ mod cache_tests {
         t.apply_page(
             "m1",
             "s1",
-            &[said("a", TranscriptRole::Assistant, "途中まで")],
+            vec![said("a", TranscriptRole::Assistant, "途中まで")],
             0,
             1,
             None,
@@ -2590,7 +2590,7 @@ mod cache_tests {
         t.apply_page(
             "m1",
             "s1",
-            &[said("a", TranscriptRole::Assistant, "途中まで**書いた**")],
+            vec![said("a", TranscriptRole::Assistant, "途中まで**書いた**")],
             0,
             1,
             None,
@@ -2632,7 +2632,7 @@ mod cache_tests {
         t.apply_page(
             "m1",
             "s1",
-            &[
+            vec![
                 said("u1", TranscriptRole::User, "最初"),
                 said("a1", TranscriptRole::Assistant, "答え"),
             ],
@@ -2647,17 +2647,25 @@ mod cache_tests {
         assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
 
         // Entries seen already add nothing: the rows stay.
-        t.apply_append("m1", "s1", &[said("a1", TranscriptRole::Assistant, "答え")]);
+        t.apply_append("m1", "s1", vec![said("a1", TranscriptRole::Assistant, "答え")]);
         assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
 
-        t.apply_append("m1", "s1", &[said("u2", TranscriptRole::User, "次")]);
+        t.apply_append("m1", "s1", vec![said("u2", TranscriptRole::User, "次")]);
         let added = cache.rows(&t);
         assert!(!Rc::ptr_eq(&rows, &added));
         assert_eq!(added.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
 
         // An older page before them: in order, the rows after it moved down.
-        t.apply_page("m1", "s1", &[said("u0", TranscriptRole::User, "前")], 0, 4, None, true);
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("u0", TranscriptRole::User, "前")],
+            0,
+            4,
+            None,
+            true,
+        );
         let older = cache.rows(&t);
         assert_eq!(older.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
@@ -2666,7 +2674,7 @@ mod cache_tests {
         t.apply_page(
             "m1",
             "s1",
-            &[
+            vec![
                 said("u1", TranscriptRole::User, "最初"),
                 said("a1", TranscriptRole::Assistant, "答え"),
                 said("u2", TranscriptRole::User, "次の指示"),
@@ -2687,7 +2695,7 @@ mod cache_tests {
         t.apply_page(
             "m1",
             "s1",
-            &[
+            vec![
                 said("u1", TranscriptRole::User, "一つめ"),
                 said("a1", TranscriptRole::Assistant, "答え"),
                 said("u2", TranscriptRole::User, "二つめ"),
@@ -2705,7 +2713,7 @@ mod cache_tests {
         let second = cache.page_items(&t, 2..4);
         assert_eq!(*second, *transcript_group::group(&t.entries[2..4]));
 
-        t.apply_append("m1", "s1", &[said("a3", TranscriptRole::Assistant, "続き")]);
+        t.apply_append("m1", "s1", vec![said("a3", TranscriptRole::Assistant, "続き")]);
         let grown = cache.page_items(&t, 2..5);
         assert_eq!(*grown, *transcript_group::group(&t.entries[2..5]));
     }

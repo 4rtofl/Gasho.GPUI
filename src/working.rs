@@ -150,7 +150,7 @@ mod tests {
     use serde_json::json;
 
     fn apply(machines: &mut Machines, message: serde_json::Value) {
-        machines.apply(&serde_json::from_value::<HubToClient>(message).unwrap());
+        machines.apply(serde_json::from_value::<HubToClient>(message).unwrap());
     }
 
     fn open_work(machines: &Machines, entries: &[TranscriptEntry]) -> Option<Working> {

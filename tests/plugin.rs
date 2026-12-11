@@ -383,32 +383,30 @@ fn reads_the_plugin_messages() {
 fn keeps_the_plugins_and_the_catalog_as_the_messages_leave_them() {
     let mut machines = Machines::default();
     assert!(machines.plugins.is_empty() && machines.catalog.is_none());
-    machines.apply(&read(&format!(
+    machines.apply(read(&format!(
         r#"{{"type":"snapshot","machines":[],"plugins":[{INSTALLED}],
         "catalog":{{"repo":"r","plugins":[]}}}}"#
     )));
     assert_eq!(machines.plugins.len(), 1);
     assert_eq!(machines.catalog.as_ref().unwrap().repo, "r");
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"plugins","plugins":[{"id":"a","manifest":{"name":"A"},"enabled":true}]}"#,
     ));
     assert_eq!(machines.plugins.len(), 1);
     assert_eq!(machines.plugins[0].id, "a");
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"plugin.catalog","catalog":{"repo":"r2","loading":true,"plugins":[]}}"#,
     ));
     assert_eq!(machines.catalog.as_ref().unwrap().repo, "r2");
 
     // A result changes nothing here: the plugins message that follows does.
-    machines.apply(&read(
-        r#"{"type":"plugin.result","requestId":"r","result":{"ok":true}}"#,
-    ));
+    machines.apply(read(r#"{"type":"plugin.result","requestId":"r","result":{"ok":true}}"#));
     assert_eq!(machines.plugins.len(), 1);
 
     // A snapshot from a gasho-hub without plugins: none left.
-    machines.apply(&read(r#"{"type":"snapshot","machines":[]}"#));
+    machines.apply(read(r#"{"type":"snapshot","machines":[]}"#));
     assert!(machines.plugins.is_empty() && machines.catalog.is_none());
 }
 

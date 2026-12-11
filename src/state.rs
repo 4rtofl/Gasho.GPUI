@@ -2211,6 +2211,8 @@ pub struct Machines {
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
 const MAX_EVENTS: usize = 300;
+/// The most notifications kept, as gasho-web keeps them: gasho-hub sends the latest 100 with the snapshot.
+pub const MAX_NOTIFICATIONS: usize = 200;
 
 /// The event gasho-hub records for an instruction sent from Gasho.
 pub const SENT_EVENT: &str = "Gasho:session.input";
@@ -2284,7 +2286,9 @@ impl Machines {
         })
     }
 
-    pub fn apply(&mut self, message: &HubToClient) {
+    /// Takes `message` in, when it tells of the machines or what gasho-hub tells besides them: the others are given
+    /// back, to be read by what they are for.
+    pub fn apply(&mut self, message: HubToClient) -> Option<HubToClient> {
         match message {
             HubToClient::Snapshot {
                 machines,
@@ -2306,29 +2310,30 @@ impl Machines {
                     self.upsert(machine);
                 }
                 self.received = true;
-                self.beta = beta.as_deref().cloned();
-                self.notifications = notifications.clone();
-                self.memory = memory.clone();
-                self.usage = usage.clone();
+                self.beta = beta.map(|b| *b);
+                self.notifications = notifications;
+                self.memory = memory;
+                self.usage = usage;
                 self.account_usage.clear();
-                self.server = server.as_deref().cloned();
-                self.latest = latest.as_deref().cloned();
-                self.plugins = plugins.clone();
-                self.catalog = catalog.as_deref().cloned();
-                self.events = events[events.len().saturating_sub(MAX_EVENTS)..].to_vec();
+                self.server = server.map(|s| *s);
+                self.latest = latest.map(|l| *l);
+                self.plugins = plugins;
+                self.catalog = catalog.map(|c| *c);
                 // An older gasho-hub tells its operations among the events.
-                let operations = if operations.is_empty() {
+                self.operations = if operations.is_empty() {
                     events.iter().filter(|e| is_operation(e)).cloned().collect()
                 } else {
-                    operations.clone()
+                    operations
                 };
-                self.operations = operations;
                 self.trim_operations();
-                self.sent = sent_at.clone();
+                let mut events = events;
+                events.drain(..events.len().saturating_sub(MAX_EVENTS));
+                self.events = events;
+                self.sent = sent_at;
                 self.trim_sent();
                 self.asked_again.clear();
             }
-            HubToClient::Beta { beta } => self.beta = Some(beta.clone()),
+            HubToClient::Beta { beta } => self.beta = Some(beta),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(machine);
@@ -2338,19 +2343,19 @@ impl Machines {
                 seq,
                 ids,
                 sessions,
-            } => self.apply_sessions(machine, *seq, ids, sessions),
+            } => self.apply_sessions(&machine, seq, &ids, sessions),
             HubToClient::MachineRemoved { id } => {
-                self.list.retain(|m| m.id != *id);
-                self.memory.remove(id);
-                self.usage.remove(id);
-                self.account_usage.retain(|(machine, ..), _| machine != id);
+                self.list.retain(|m| m.id != id);
+                self.memory.remove(&id);
+                self.usage.remove(&id);
+                self.account_usage.retain(|(machine, ..), _| *machine != id);
                 if let Some(days) = &mut self.token_days {
-                    days.remove(id);
+                    days.remove(&id);
                 }
             }
             HubToClient::MachineMemory { machine, memory } => match memory {
-                Some(memory) => _ = self.memory.insert(machine.clone(), memory.clone()),
-                None => _ = self.memory.remove(machine),
+                Some(memory) => _ = self.memory.insert(machine, memory),
+                None => _ = self.memory.remove(&machine),
             },
             HubToClient::MachineUsage {
                 machine,
@@ -2358,8 +2363,8 @@ impl Machines {
                 agent: None,
                 account: None,
             } => match usage {
-                Some(usage) => _ = self.usage.insert(machine.clone(), usage.clone()),
-                None => _ = self.usage.remove(machine),
+                Some(usage) => _ = self.usage.insert(machine, usage),
+                None => _ = self.usage.remove(&machine),
             },
             HubToClient::MachineUsage {
                 machine,
@@ -2367,16 +2372,19 @@ impl Machines {
                 agent,
                 account,
             } => {
-                let key = (machine.clone(), agent_of(agent.as_deref()).to_owned(), account.clone());
+                let key = (machine, agent_of(agent.as_deref()).to_owned(), account);
                 match usage {
-                    Some(usage) => _ = self.account_usage.insert(key, usage.clone()),
+                    Some(usage) => _ = self.account_usage.insert(key, usage),
                     None => _ = self.account_usage.remove(&key),
                 }
             }
             HubToClient::Notification { notification } => {
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
-                    Some(known) => *known = notification.clone(),
-                    None => self.notifications.push(notification.clone()),
+                    Some(known) => *known = notification,
+                    None => {
+                        self.notifications.push(notification);
+                        self.trim_notifications();
+                    }
                 }
             }
             HubToClient::NotificationRead { ids } => {
@@ -2386,37 +2394,37 @@ impl Machines {
                     }
                 }
             }
-            HubToClient::Server { server } => self.server = Some(server.clone()),
-            HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
-            HubToClient::Plugins { plugins } => self.plugins = plugins.clone(),
-            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog.clone()),
+            HubToClient::Server { server } => self.server = Some(server),
+            HubToClient::Latest { latest } => self.latest = Some(latest),
+            HubToClient::Plugins { plugins } => self.plugins = plugins,
+            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog),
             HubToClient::Event { event } => {
-                self.events.push(event.clone());
-                let over = self.events.len().saturating_sub(MAX_EVENTS);
-                self.events.drain(..over);
-                if is_operation(event) {
-                    self.operations.push(event.clone());
-                    self.trim_operations();
+                if is_operation(&event) {
                     if event.event == SENT_EVENT
                         && let Some(sent) = &mut self.sent
                     {
                         sent.push(event.at);
                         self.trim_sent();
                     }
+                    self.operations.push(event.clone());
+                    self.trim_operations();
                 }
+                self.events.push(event);
+                let over = self.events.len().saturating_sub(MAX_EVENTS);
+                self.events.drain(..over);
             }
             HubToClient::TokenDays { days, reported } => {
-                self.token_days = Some(days.clone());
-                self.token_days_reported = *reported;
+                self.token_days = Some(days);
+                self.token_days_reported = reported;
             }
             // Only once the whole year has come: the changed days alone would read as all there is.
             HubToClient::TokenDaysUpdate { machine, days } => {
                 if let Some(known) = &mut self.token_days {
-                    let mine = known.entry(machine.clone()).or_default();
+                    let mine = known.entry(machine).or_default();
                     for day in days {
                         match mine.iter_mut().find(|d| d.0 == day.0) {
                             Some(d) => d.1 = day.1,
-                            None => mine.push(day.clone()),
+                            None => mine.push(day),
                         }
                     }
                     mine.sort_by(|a, b| a.0.cmp(&b.0));
@@ -2437,8 +2445,9 @@ impl Machines {
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
-            | HubToClient::Unrecognized => {}
+            | HubToClient::Unrecognized => return Some(message),
         }
+        None
     }
 
     /// The working servers a `machine.get` is to ask for, once each until its answer comes.
@@ -2448,26 +2457,32 @@ impl Machines {
 
     /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
     /// did not change stay as they were. Otherwise the whole machine is asked for again.
-    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: &[SessionInfo]) {
+    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: Vec<SessionInfo>) {
         let known = self.list.iter_mut().find(|m| m.id == machine);
         // Already in it: a machine asked for again came first.
         if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
             return;
         }
         let rebuilt = known.and_then(|m| {
-            let next = m.sessions_seq.is_some_and(|s| s + 1 == seq);
-            let list = next.then(|| {
+            if m.sessions_seq.is_none_or(|s| s + 1 != seq) {
+                return None;
+            }
+            // Where each id is among the sessions told, then those known: all found before any is moved.
+            let order = {
+                let mut at = HashMap::with_capacity(sessions.len() + m.sessions.len());
+                for (i, s) in sessions.iter().chain(&m.sessions).enumerate() {
+                    at.entry(s.session_id.as_str()).or_insert(i);
+                }
                 ids.iter()
-                    .map(|id| {
-                        sessions
-                            .iter()
-                            .chain(&m.sessions)
-                            .find(|s| s.session_id == *id)
-                            .cloned()
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })??;
-            m.sessions = list;
+                    .map(|id| at.get(id.as_str()).copied())
+                    .collect::<Option<Vec<_>>>()?
+            };
+            let mut pool: Vec<_> = sessions
+                .into_iter()
+                .chain(std::mem::take(&mut m.sessions))
+                .map(Some)
+                .collect();
+            m.sessions = order.into_iter().filter_map(|i| pool[i].take()).collect();
             m.sessions_seq = Some(seq);
             Some(())
         });
@@ -2486,6 +2501,19 @@ impl Machines {
     fn trim_operations(&mut self) {
         let over = self.operations.len().saturating_sub(MAX_OPERATIONS);
         self.operations.drain(..over);
+    }
+
+    /// Forgets the oldest notification beyond [`MAX_NOTIFICATIONS`].
+    fn trim_notifications(&mut self) {
+        if self.notifications.len() > MAX_NOTIFICATIONS
+            && let Some((oldest, _)) = self
+                .notifications
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| a.at.total_cmp(&b.at))
+        {
+            self.notifications.remove(oldest);
+        }
     }
 
     /// Whether the sessions say which agent runs them: once an agent besides Claude Code (Codex, Antigravity) can be
@@ -2538,10 +2566,10 @@ impl Machines {
     }
 
     /// Replaces the machine with the same id where it is, or adds it at the end.
-    fn upsert(&mut self, machine: &MachineInfo) {
+    fn upsert(&mut self, machine: MachineInfo) {
         match self.list.iter_mut().find(|m| m.id == machine.id) {
-            Some(known) => *known = machine.clone(),
-            None => self.list.push(machine.clone()),
+            Some(known) => *known = machine,
+            None => self.list.push(machine),
         }
     }
 }
@@ -2569,6 +2597,7 @@ pub fn display_name(session: &SessionInfo) -> String {
 pub struct Transcript {
     pub machine: String,
     pub session_id: String,
+    /// Changed only by the `apply_` methods, which keep [`Self::shows`] in step with it.
     pub entries: Vec<TranscriptEntry>,
     /// The index of `entries[0]` among all entries: above 0, there are older ones to ask for.
     pub start: u64,
@@ -2585,6 +2614,9 @@ pub struct Transcript {
     /// Goes up each time [`Self::apply_page`] takes a page or [`Self::apply_append`] adds entries, so that what is drawn
     /// from the entries is made again only then.
     pub revision: u64,
+    /// The `uuid`s of `entries`, kept with them by the `apply_` methods, so that an append is not checked against all
+    /// of them again.
+    seen: HashSet<String>,
 }
 
 impl Transcript {
@@ -2607,7 +2639,7 @@ impl Transcript {
         &mut self,
         machine: &str,
         session_id: &str,
-        entries: &[TranscriptEntry],
+        entries: Vec<TranscriptEntry>,
         start: u64,
         total: u64,
         error: Option<&str>,
@@ -2623,15 +2655,15 @@ impl Transcript {
         self.error = None;
         self.revision += 1;
         if prepend && self.loaded {
-            let mut seen = uuids(&self.entries);
-            let mut older: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            let seen = &mut self.seen;
+            let mut older: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(seen, e)).collect();
             older.append(&mut self.entries);
             self.entries = older;
             self.start = self.start.min(start);
             self.total = total;
         } else {
             let mut seen = HashSet::new();
-            let mut last: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            let mut last: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(&mut seen, e)).collect();
             // Appended before the first page came: newer than it, unless it has them too.
             if !self.loaded {
                 last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
@@ -2649,6 +2681,7 @@ impl Transcript {
                 }
             }
             self.entries = last;
+            self.seen = seen;
             self.total = total.max(self.start + self.entries.len() as u64);
         }
         self.loaded = true;
@@ -2657,39 +2690,35 @@ impl Transcript {
 
     /// Takes a turn told on its own (`transcript.turn`). The turns come with the first page read with them: one told
     /// before belongs to it. `false` when it is of another session, or no page brought the turns.
-    pub fn apply_turn(&mut self, machine: &str, session_id: &str, turn: &TranscriptTurn) -> bool {
+    pub fn apply_turn(&mut self, machine: &str, session_id: &str, turn: TranscriptTurn) -> bool {
         if !self.is_for(machine, session_id) {
             return false;
         }
         let Some(turns) = &mut self.turns else {
             return false;
         };
-        crate::turns::with_turn(turns, turn.clone());
+        crate::turns::with_turn(turns, turn);
         true
     }
 
     /// Adds the entries not shown yet at the end. `false` when they are of another session.
-    pub fn apply_append(&mut self, machine: &str, session_id: &str, entries: &[TranscriptEntry]) -> bool {
+    pub fn apply_append(&mut self, machine: &str, session_id: &str, entries: Vec<TranscriptEntry>) -> bool {
         if !self.is_for(machine, session_id) {
             return false;
         }
-        let mut seen = uuids(&self.entries);
         let before = self.entries.len();
-        self.entries
-            .extend(entries.iter().filter(|e| unseen(&mut seen, e)).cloned());
+        let seen = &mut self.seen;
+        self.entries.extend(entries.into_iter().filter(|e| unseen(seen, e)));
         let added = self.entries.len() - before;
         self.total += added as u64;
         self.revision += u64::from(added > 0);
         true
     }
-}
 
-fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
-    entries
-        .iter()
-        .map(|e| e.uuid.clone())
-        .filter(|u| !u.is_empty())
-        .collect()
+    /// Whether an entry with this `uuid` is shown. One without a `uuid` ("") is never taken for one shown.
+    pub fn shows(&self, uuid: &str) -> bool {
+        self.seen.contains(uuid)
+    }
 }
 
 /// Whether `entry` is not among those `seen`, which it joins. gasho-daemon gives some entries no `uuid` (""): each of

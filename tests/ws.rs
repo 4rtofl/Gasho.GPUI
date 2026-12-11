@@ -39,6 +39,7 @@ fn options() -> Options {
         max_backoff: Duration::from_millis(100),
         connect_timeout: Duration::from_secs(2),
         poll: Duration::from_millis(10),
+        read: Duration::from_millis(10),
     }
 }
 
@@ -174,7 +175,7 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
 
     let mut machines = Machines::default();
     conn.send(SNAPSHOT);
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     assert_eq!(machines.list.len(), 1);
     assert_eq!(machines.list[0].sessions[0].status, SessionStatus::Busy);
 
@@ -188,7 +189,7 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
     assert_eq!(message(&events), HubToClient::Unrecognized);
     for _ in 0..3 {
         let m = message(&events);
-        machines.apply(&m);
+        machines.apply(m.clone());
         if let HubToClient::Machine { machine } = &m
             && machine.id == "m1"
         {
@@ -287,13 +288,13 @@ fn reconnects_after_another_close_and_takes_the_new_snapshot() {
     let mut first = accept(&conns);
     first.send(SNAPSHOT);
     let mut machines = Machines::default();
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     first.close(1001);
     until(&events, |e| matches!(e, Event::Reconnecting { .. }).then_some(()));
     let mut second = accept(&conns);
     until(&events, |e| (*e == Event::Connected).then_some(()));
     second.send(r#"{"type":"snapshot","machines":[{"id":"m9","name":"new","connected":true}]}"#);
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     assert_eq!(machines.list.len(), 1);
     assert_eq!(machines.list[0].id, "m9");
     client.join();
@@ -556,6 +557,42 @@ fn takes_transcript_pages_appends_and_command_results() {
 }
 
 #[test]
+fn what_is_sent_goes_out_without_waiting_for_a_message_or_the_poll() {
+    let (url, conns) = hub();
+    let (client, events) = start(
+        &url,
+        Options {
+            poll: Duration::from_secs(5),
+            ..options()
+        },
+    );
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    // gasho-hub tells nothing meanwhile.
+    let at = Instant::now();
+    client.send(&input("r1", "now")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "r1");
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    client.join();
+}
+
+#[test]
+fn a_message_made_on_the_thread_is_sent_in_its_turn() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("r1", "first")).unwrap();
+    client.send_with(|| input("r2", "second")).unwrap();
+    client.send(&input("r3", "third")).unwrap();
+    let sent: Vec<_> = (0..3).map(|_| json_of(&conn.text())["requestId"].clone()).collect();
+    assert_eq!(sent, ["r1", "r2", "r3"]);
+    client.stop();
+    assert!(client.send_with(|| input("r4", "late")).is_err());
+    client.join();
+}
+
+#[test]
 fn sending_after_stopping_fails() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
@@ -573,7 +610,7 @@ fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
     let lost = Options {
         heartbeat: Duration::from_millis(10),
         pong_timeout: Duration::from_millis(50),
-        poll: Duration::from_millis(400),
+        read: Duration::from_millis(400),
         ..options()
     };
     let (client, events) = start(&url, lost);
@@ -979,7 +1016,7 @@ fn sends_the_commands_of_the_dialogs_and_takes_the_token_days() {
     conn.send(r#"{"type":"server.result","requestId":"r3","result":{"ok":true}}"#);
     let mut machines = Machines::default();
     let days = message(&events);
-    machines.apply(&days);
+    machines.apply(days);
     assert_eq!(
         machines.token_days.unwrap()["m1"],
         vec![TokenDay("2026-12-08".into(), 42)]

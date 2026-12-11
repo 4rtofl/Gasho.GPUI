@@ -997,9 +997,7 @@ impl Live {
         if !detail.transcript.is_for(machine, session_id) {
             return vec![];
         }
-        let new = entries
-            .iter()
-            .filter(|e| e.uuid.is_empty() || !detail.transcript.entries.iter().any(|known| known.uuid == e.uuid));
+        let new = entries.iter().filter(|e| !detail.transcript.shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
             .flat_map(shown_images)
             .filter(|path| detail.media.contains_key(*path))
@@ -1065,6 +1063,14 @@ impl Live {
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
+            None => Err(Error::Other("gasho-hub に接続していません".into())),
+        }
+    }
+
+    /// Sends what `build` makes, made on the connection's thread ([`ws::Client::send_with`]).
+    fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
+        match &self.ws {
+            Some((client, _)) => client.send_with(build),
             None => Err(Error::Other("gasho-hub に接続していません".into())),
         }
     }
@@ -1208,19 +1214,17 @@ impl Live {
         changed
     }
 
+    /// A new connection: the open transcript may have grown meanwhile, and gasho-hub appends only once asked.
+    fn snapshot_for_detail(&mut self) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        detail.loading = None;
+        self.load(Loading::Last);
+        self.read_extras(USAGE_MAX_AGE_MS);
+    }
+
     fn message_for_open_detail(&mut self, message: HubToClient) -> bool {
-        if self.detail.is_none() {
-            return false;
-        }
-        if let HubToClient::Snapshot { .. } = message {
-            // A new connection: the transcript may have grown meanwhile, and gasho-hub appends only once asked.
-            if let Some(detail) = &mut self.detail {
-                detail.loading = None;
-            }
-            self.load(Loading::Last);
-            self.read_extras(USAGE_MAX_AGE_MS);
-            return false;
-        }
         let Some(detail) = self.detail.as_mut() else {
             return false;
         };
@@ -1243,7 +1247,7 @@ impl Live {
                 let previous_len = detail.transcript.entries.len();
                 if !detail
                     .transcript
-                    .apply_page(&machine, &session_id, &entries, start, total, error.as_deref(), older)
+                    .apply_page(&machine, &session_id, entries, start, total, error.as_deref(), older)
                 {
                     return false;
                 }
@@ -1278,7 +1282,7 @@ impl Live {
                 turn,
             } => {
                 let before = detail.transcript.turns.as_ref().map_or(0, Vec::len);
-                if !detail.transcript.apply_turn(&machine, &session_id, &turn) {
+                if !detail.transcript.apply_turn(&machine, &session_id, turn) {
                     return false;
                 }
                 // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
@@ -1294,7 +1298,7 @@ impl Live {
                 entries,
             } => {
                 let at_bottom = detail.near_end();
-                if detail.transcript.apply_append(&machine, &session_id, &entries) {
+                if detail.transcript.apply_append(&machine, &session_id, entries) {
                     if at_bottom {
                         detail.scroll.scroll_to_bottom();
                     }
@@ -1351,6 +1355,42 @@ impl Live {
             _ => {}
         }
         false
+    }
+}
+
+/// What the events taken at once leave to do, once, after them ([`Root::ws_events`]).
+#[derive(Default)]
+struct AfterEvents {
+    /// An event besides those of the panels and the terminal was taken.
+    any: bool,
+    restore: bool,
+    sync_notification_reads: bool,
+    /// What the open session's images depended on as the messages taken since an event of another kind began: `None`
+    /// once they are seen to.
+    media_was: Option<MediaState>,
+    /// Those messages brought entries, or images sent again.
+    media: bool,
+}
+
+/// What decides which images of the open session are read ([`Root::fetch_media`]), besides its entries.
+#[derive(Default, PartialEq)]
+struct MediaState {
+    session: Option<(String, String)>,
+    online: bool,
+    thumbnails: bool,
+}
+
+impl MediaState {
+    fn of(live: &Live) -> Self {
+        let files = detail::Files::of(live);
+        Self {
+            session: live
+                .detail
+                .as_ref()
+                .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone())),
+            online: files.online,
+            thumbnails: files.thumbnails,
+        }
     }
 }
 
@@ -1430,6 +1470,9 @@ pub struct Root {
     last_opened: HashMap<String, String>,
     /// The key of the worktree whose page or session was open last: opened again when the app starts.
     selected: Option<String>,
+    /// The sidebar as `gpui.json` holds it, last read or written: [`Self::keep_sidebar`] leaves the file alone while
+    /// it stays so.
+    kept_sidebar: Option<config::Sidebar>,
     /// Connected and waiting for the first snapshot, to open [`Self::selected`] again with it.
     restoring: bool,
     message: Option<SharedString>,
@@ -1555,6 +1598,7 @@ impl Root {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            kept_sidebar: None,
             restoring: false,
             message: None,
             notice: None,
@@ -1603,6 +1647,7 @@ impl Root {
     /// Takes back how the sidebar was left (`gpui.json`'s `sidebar`): its own state, and the sessions and the worktree
     /// open last.
     fn restore_sidebar(&mut self, kept: config::Sidebar) {
+        self.kept_sidebar = Some(kept.clone());
         self.sidebar = SidebarState::restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
@@ -1847,7 +1892,12 @@ impl Root {
         };
         let task = cx.spawn(async move |this, cx| {
             while let Ok(event) = rx.recv().await {
-                if this.update(cx, |this, cx| this.ws_event(event, cx)).is_err() {
+                // Those that came meanwhile are taken with it, so that what they leave to do is done once.
+                let mut events = vec![event];
+                while let Ok(event) = rx.try_recv() {
+                    events.push(event);
+                }
+                if this.update(cx, |this, cx| this.ws_events(events, cx)).is_err() {
                     return;
                 }
             }
@@ -1856,12 +1906,81 @@ impl Root {
         live.ws = Some((client, task));
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     fn ws_event(&mut self, event: ws::Event, cx: &mut Context<Self>) {
+        self.ws_events(vec![event], cx);
+    }
+
+    /// Takes the events in order, then does once what they leave to do: what follows the messages of gasho-hub, after
+    /// each run of them, and what follows any event, after the last.
+    fn ws_events(&mut self, events: Vec<ws::Event>, cx: &mut Context<Self>) {
+        let mut after = AfterEvents::default();
+        for event in events {
+            if !matches!(event, ws::Event::Message(_)) {
+                self.after_messages(&mut after, cx);
+            }
+            self.take_event(event, &mut after, cx);
+        }
+        self.after_messages(&mut after, cx);
+        if !after.any {
+            return;
+        }
+        #[cfg(feature = "just-chat")]
+        self.chat_sync(cx);
+        if after.restore {
+            self.restore_selected(cx);
+        }
+        // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
+        if let Screen::Connected(live) = &self.screen
+            && live.launcher.is_none()
+            && let Route::Worktree { machine, path } = &live.route
+        {
+            let key = worktree::key(machine, path);
+            if worktree::worktrees(&live.machines.list)
+                .iter()
+                .any(|e| e.key == key && !e.sessions.is_empty())
+            {
+                self.open_worktree(&key, cx);
+            }
+        }
+        self.leave_closed_session(cx);
+        if after.sync_notification_reads && !after.restore {
+            self.mark_open_session_read(cx);
+        }
+        cx.notify();
+    }
+
+    /// What the messages taken since the last event of another kind leave to do on the open session and the terminal.
+    fn after_messages(&mut self, after: &mut AfterEvents, cx: &mut Context<Self>) {
+        let Some(media_was) = after.media_was.take() else {
+            return;
+        };
+        self.sync_forms(cx);
+        let media_now = match &self.screen {
+            Screen::Connected(live) => MediaState::of(live),
+            _ => MediaState::default(),
+        };
+        if std::mem::take(&mut after.media) || media_now != media_was {
+            self.fetch_media(cx);
+        }
+        self.sync_terminal(cx);
+    }
+
+    /// The open session's page goes with the session closed (removed).
+    fn leave_closed_session(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && matches!(live.route, Route::Session { .. })
+            && live.detail.is_none()
+        {
+            live.route = Route::Home;
+            self.close_panel(cx);
+        }
+    }
+
+    fn take_event(&mut self, event: ws::Event, after: &mut AfterEvents, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let mut restore = false;
-        let mut sync_notification_reads = false;
         let open_key = live
             .detail
             .as_ref()
@@ -1919,19 +2038,25 @@ impl Root {
                     self.terminal_message(message, cx);
                     return;
                 }
+                after.media_was.get_or_insert_with(|| MediaState::of(live));
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
                 #[cfg(feature = "just-chat")]
                 let chat_answer = live.chat.hub_message(&message, snapshot);
-                restore = snapshot && std::mem::take(&mut self.restoring);
+                let restore = snapshot && std::mem::take(&mut self.restoring);
+                after.restore |= restore;
                 let machines_changed = matches!(
                     message,
                     HubToClient::Snapshot { .. } | HubToClient::Machine { .. } | HubToClient::MachineRemoved { .. }
                 );
-                sync_notification_reads = machines_changed
+                after.sync_notification_reads |= machines_changed
                     || matches!(
                         message,
                         HubToClient::MachineSessions { .. } | HubToClient::Notification { .. }
                     );
+                after.media |= matches!(
+                    message,
+                    HubToClient::TranscriptPage { .. } | HubToClient::TranscriptAppend { .. }
+                );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
                 let device_count = live.machines.list.len();
@@ -1946,21 +2071,23 @@ impl Root {
                         notify::show(notification.title.clone());
                     }
                 }
-                live.machines.apply(&message);
-                if let HubToClient::ServerResult { request_id, result } = &message {
+                let beta = matches!(message, HubToClient::Beta { .. });
+                // What the machines did not take: of the open session, and the answers.
+                let message = live.machines.apply(message);
+                if let Some(HubToClient::ServerResult { request_id, result }) = &message {
                     live.beta_result(request_id, result);
                 }
-                if let HubToClient::Beta { .. } = &message {
+                if beta {
                     live.ask_turns();
                 }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
                 }
-                if let HubToClient::CommandResult {
+                if let Some(HubToClient::CommandResult {
                     machine,
                     request_id,
                     result,
-                } = &message
+                }) = &message
                 {
                     self.accounts.result(&live.machines.list, machine, request_id, result);
                 }
@@ -1974,9 +2101,11 @@ impl Root {
                     self.menu = None;
                 }
                 let answered = match &message {
-                    HubToClient::CommandResult { request_id, result, .. }
-                    | HubToClient::ServerResult { request_id, result }
-                    | HubToClient::PluginResult { request_id, result } => Some((request_id.clone(), result.clone())),
+                    Some(
+                        HubToClient::CommandResult { request_id, result, .. }
+                        | HubToClient::ServerResult { request_id, result }
+                        | HubToClient::PluginResult { request_id, result },
+                    ) => Some((request_id.clone(), result.clone())),
                     _ => None,
                 };
                 // A year of tokens per day for the home's heatmap, again on each connection.
@@ -1984,7 +2113,7 @@ impl Root {
                     live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match (&message, &mut live.launcher) {
-                    (HubToClient::CommandResult { request_id, result, .. }, Some(launcher)) => {
+                    (Some(HubToClient::CommandResult { request_id, result, .. }), Some(launcher)) => {
                         launcher.result(request_id, result)
                     }
                     _ => None,
@@ -1992,7 +2121,7 @@ impl Root {
                 // A removal that failed once its session was closed: said here, as no detail is left to say it.
                 let mut remove_failed = None;
                 let mut removed_session = None;
-                if let HubToClient::CommandResult { request_id, result, .. } = &message
+                if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
                     && let Some((_, rm_machine, rm_session)) = live.removing.take_if(|(r, _, _)| r == request_id)
                 {
                     if result.ok {
@@ -2007,13 +2136,16 @@ impl Root {
                 }
                 // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
                 let mut tab_launched = None;
-                if let HubToClient::CommandResult { request_id, result, .. } = &message
+                if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
                     && let Some((_, machine, cwd)) = live.tab_launch.take_if(|(r, _, _)| r == request_id)
                 {
                     tab_launched = Some((machine, cwd, result.clone()));
                 }
-                let resent = live.resent_images(&message);
-                let transcript_changed = live.message_for_detail(message);
+                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                if snapshot {
+                    live.snapshot_for_detail();
+                }
+                let transcript_changed = message.is_some_and(|m| live.message_for_detail(m));
                 live.follow_open_session();
                 live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
@@ -2058,13 +2190,14 @@ impl Root {
                         detail.notice = Some(warning.into());
                     }
                 }
-                self.sync_forms(cx);
-                if let Some(detail) = self.detail_mut() {
-                    for path in resent {
-                        detail.media.remove(&path);
+                if !resent.is_empty() {
+                    after.media = true;
+                    if let Some(detail) = self.detail_mut() {
+                        for path in resent {
+                            detail.media.remove(&path);
+                        }
                     }
                 }
-                self.fetch_media(cx);
                 if let Some((request_id, result)) = answered {
                     self.handle_input_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
@@ -2086,7 +2219,6 @@ impl Root {
                 if snapshot {
                     self.terminal_snapshot();
                 }
-                self.sync_terminal(cx);
                 if reload_devices {
                     self.devices_reload(cx);
                 }
@@ -2120,36 +2252,8 @@ impl Root {
                 self.screen = Screen::Retry(Some(mismatch));
             }
         }
-        #[cfg(feature = "just-chat")]
-        self.chat_sync(cx);
-        if restore {
-            self.restore_selected(cx);
-        }
-        // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
-        if let Screen::Connected(live) = &self.screen
-            && live.launcher.is_none()
-            && let Route::Worktree { machine, path } = &live.route
-        {
-            let key = worktree::key(machine, path);
-            if worktree::worktrees(&live.machines.list)
-                .iter()
-                .any(|e| e.key == key && !e.sessions.is_empty())
-            {
-                self.open_worktree(&key, cx);
-            }
-        }
-        // The open session was closed (removed): its page goes with it.
-        if let Screen::Connected(live) = &mut self.screen
-            && matches!(live.route, Route::Session { .. })
-            && live.detail.is_none()
-        {
-            live.route = Route::Home;
-            self.close_panel(cx);
-        }
-        if sync_notification_reads && !restore {
-            self.mark_open_session_read(cx);
-        }
-        cx.notify();
+        after.any = true;
+        self.leave_closed_session(cx);
     }
 
     /// The fields the screen shows, in Tab order.
@@ -2526,6 +2630,7 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
+        let mut asked = HashSet::new();
         let mut wanted = Vec::new();
         for entry in &detail.transcript.entries {
             let attached = (files.thumbnails && files.online)
@@ -2533,7 +2638,7 @@ impl Root {
                 .into_iter()
                 .flatten();
             for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
-                if !detail.media.contains_key(path) && !wanted.iter().any(|w| w == path) {
+                if !detail.media.contains_key(path) && asked.insert(path) {
                     wanted.push(path.to_owned());
                 }
             }
@@ -2626,6 +2731,9 @@ impl Root {
     /// Frees, in every window, the images no longer held by the open session (closed, switched, logged out of, read
     /// again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
     fn release_images(&mut self, cx: &mut Context<Self>) {
+        if self.images.is_empty() {
+            return;
+        }
         let mut held: HashSet<*const gpui::RenderImage> = match &self.screen {
             Screen::Connected(live) => live
                 .detail
@@ -2643,14 +2751,15 @@ impl Root {
             _ => HashSet::new(),
         };
         held.extend(self.drafts.values().flat_map(|d| d.thumbs.values().map(Arc::as_ptr)));
-        let (kept, released): (Vec<_>, Vec<_>) = std::mem::take(&mut self.images)
-            .into_iter()
-            .partition(|image| held.contains(&Arc::as_ptr(image)));
-        self.images = kept;
-        for image in released {
-            // Deferred, so that the window being updated now is among those it is dropped from.
-            cx.defer(move |cx| cx.drop_image(image, None));
-        }
+        self.images.retain(|image| {
+            let kept = held.contains(&Arc::as_ptr(image));
+            if !kept {
+                let image = image.clone();
+                // Deferred, so that the window being updated now is among those it is dropped from.
+                cx.defer(move |cx| cx.drop_image(image, None));
+            }
+            kept
+        });
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
@@ -2734,22 +2843,24 @@ impl Root {
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
-        let files = (!detail.attachments.is_empty()).then(|| detail.attachments.to_input_files());
+        let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
-        let message = ClientToHub::SessionInput {
-            request_id: request_id.clone(),
-            machine: key.0.clone(),
-            session_id: key.1.clone(),
-            text: text.clone(),
+        let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
+        let input_request = request_id.clone();
+        // Up to 10 MB of files, encoded where the screen does not wait for them.
+        let sent = live.send_with(move || ClientToHub::SessionInput {
+            request_id: input_request,
+            machine: machine_id,
+            session_id,
+            text: input,
             model,
             effort,
             ultracode,
-            files,
-        };
-        let sent = live.send(&message);
+            files: attachments.map(|a| a.to_input_files()),
+        });
         if let Some(detail) = &mut live.detail {
             detail.notice = None;
             match sent {
@@ -2801,16 +2912,18 @@ impl Root {
     }
 
     fn settle_open_pending(&mut self) {
-        let Some((key, transcript)) = self.detail_ref().map(|d| {
-            (
-                (d.transcript.machine.clone(), d.transcript.session_id.clone()),
-                d.transcript.clone(),
-            )
-        }) else {
+        if self.pending_inputs.is_empty() {
+            return;
+        }
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
+        let Some(transcript) = live.detail.as_ref().map(|d| &d.transcript) else {
+            return;
+        };
+        let key = (transcript.machine.clone(), transcript.session_id.clone());
         if let Some(list) = self.pending_inputs.get_mut(&key) {
-            settle_pending_list(list, &transcript);
+            settle_pending_list(list, transcript);
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
@@ -2999,32 +3112,20 @@ impl Root {
                 .timer(SENT_GRACE + Duration::from_millis(50))
                 .await;
             this.update(cx, |this, cx| {
+                let open = match &this.screen {
+                    Screen::Connected(live) => live.detail.as_ref().map(|d| &d.transcript),
+                    _ => None,
+                };
                 let mut changed = false;
-                let open_transcript = this.detail_ref().map(|d| {
-                    (
-                        (d.transcript.machine.clone(), d.transcript.session_id.clone()),
-                        d.transcript.clone(),
-                    )
-                });
-                let keys: Vec<(String, String)> = this.pending_inputs.keys().cloned().collect();
-                for key in keys {
-                    if let Some(list) = this.pending_inputs.get_mut(&key) {
-                        let before = list.len();
-                        if let Some((ref open_key, ref transcript)) = open_transcript
-                            && *open_key == key
-                        {
-                            settle_pending_list(list, transcript);
-                        } else {
-                            list.retain(|p| p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE));
-                        }
-                        if list.len() != before {
-                            changed = true;
-                        }
-                        if list.is_empty() {
-                            this.pending_inputs.remove(&key);
-                        }
+                this.pending_inputs.retain(|key, list| {
+                    let before = list.len();
+                    match open.filter(|t| t.is_for(&key.0, &key.1)) {
+                        Some(transcript) => settle_pending_list(list, transcript),
+                        None => list.retain(|p| p.sent_at.is_none_or(|at| at.elapsed() < SENT_GRACE)),
                     }
-                }
+                    changed |= list.len() != before;
+                    !list.is_empty()
+                });
                 if changed {
                     cx.notify();
                 }
@@ -4031,19 +4132,23 @@ impl Root {
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };
-        let save = || -> Result<(), String> {
+        if self.kept_sidebar.as_ref() == Some(&sidebar) {
+            return;
+        }
+        let save = |sidebar: &config::Sidebar| -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
             let mut saved = config::load(path)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
-            if saved.sidebar == sidebar {
+            if saved.sidebar == *sidebar {
                 return Ok(());
             }
-            saved.sidebar = sidebar;
+            saved.sidebar = sidebar.clone();
             config::save(path, &saved).map_err(|e| e.to_string())
         };
-        if let Err(e) = save() {
-            self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+        match save(&sidebar) {
+            Ok(()) => self.kept_sidebar = Some(sidebar),
+            Err(e) => self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into()),
         }
     }
 
@@ -6333,6 +6438,7 @@ mod tests {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            kept_sidebar: None,
             restoring: false,
             message: None,
             notice: None,
@@ -8301,6 +8407,118 @@ mod tests {
                     assert_eq!(root.selected, selected);
                 });
             }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    fn hub_event(json: serde_json::Value) -> ws::Event {
+        ws::Event::Message(serde_json::from_value(json).unwrap())
+    }
+
+    /// A snapshot of the working server m1, numbered for its `machine.sessions`, with the sessions s1 and s2.
+    fn numbered_snapshot(connected: bool) -> ws::Event {
+        hub_event(serde_json::json!({
+            "type": "snapshot",
+            "machines": [{
+                "id": "m1", "name": "box", "connected": connected, "sessionsSeq": 1,
+                "sessions": [
+                    {"sessionId": "s1", "cwd": "/repo", "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/repo", "status": "idle"}
+                ]
+            }]
+        }))
+    }
+
+    fn s1_status(seq: u64, status: &str) -> ws::Event {
+        hub_event(serde_json::json!({
+            "type": "machine.sessions", "machine": "m1", "seq": seq, "ids": ["s1", "s2"],
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": status}]
+        }))
+    }
+
+    /// An append to s1 of an entry `uuid` sending the image at `path`.
+    fn sent_image(uuid: &str, path: &str) -> ws::Event {
+        hub_event(serde_json::json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": uuid, "role": "assistant", "blocks": [
+                {"type": "tool_use", "name": "SendUserFile", "sent": {"files": [{"path": path, "kind": "image"}]}}
+            ]}]
+        }))
+    }
+
+    fn media_asked(root: &Root) -> Vec<String> {
+        let mut asked: Vec<_> = root.detail_ref().unwrap().media.keys().cloned().collect();
+        asked.sort();
+        asked
+    }
+
+    #[test]
+    fn the_images_are_looked_for_when_what_they_come_from_changes_not_at_each_message() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(sent_image("a", "/a.png"), cx);
+                assert_eq!(media_asked(root), ["/a.png"]);
+
+                // Forgotten (as an image sent again is): a session working does not look for it again.
+                root.detail_mut().unwrap().media.clear();
+                root.ws_event(s1_status(2, "busy"), cx);
+                assert!(media_asked(root).is_empty());
+                // The working server away and back does.
+                root.ws_events(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
+                assert_eq!(media_asked(root), ["/a.png"]);
+
+                root.detail_mut().unwrap().media.clear();
+                root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
+                assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn events_taken_together_leave_what_they_leave_one_by_one() {
+        gpui::Application::headless().run(|cx| {
+            let events = || {
+                vec![
+                    numbered_snapshot(true),
+                    sent_image("a", "/a.png"),
+                    s1_status(2, "busy"),
+                    hub_event(serde_json::json!({
+                        "type": "notification",
+                        "notification": {"id": "n1", "machine": "m1", "sessionId": "s2", "at": 1, "kind": "done", "read": true}
+                    })),
+                    sent_image("b", "/b.png"),
+                    sent_image("a", "/a.png"),
+                    s1_status(3, "idle"),
+                ]
+            };
+            let state = |root: &Root| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let detail = live.detail.as_ref().unwrap();
+                (
+                    detail.transcript.entries.clone(),
+                    live.machines.clone(),
+                    media_asked(root),
+                    live.route.clone(),
+                )
+            };
+            let one_by_one = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let together = cx.new(|cx| root_for_test("m1", "s1", cx));
+            one_by_one.update(cx, |root, cx| {
+                for event in events() {
+                    root.ws_event(event, cx);
+                }
+            });
+            together.update(cx, |root, cx| root.ws_events(events(), cx));
+            let expected = state(one_by_one.read(cx));
+            assert_eq!(state(together.read(cx)), expected);
+            let uuids: Vec<_> = expected.0.iter().map(|e| e.uuid.as_str()).collect();
+            assert_eq!(uuids, ["a", "b"]);
+            assert_eq!(expected.1.list[0].sessions[0].status, SessionStatus::Idle);
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
     }

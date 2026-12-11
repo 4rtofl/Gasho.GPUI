@@ -1,10 +1,10 @@
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
-    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineHookEvent,
-    MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode, QuestionAnswer,
-    SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile, SessionStatus,
-    SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
-    WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_NOTIFICATIONS,
+    MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
+    QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -105,7 +105,7 @@ fn beta_snapshot_and_updates_replace_the_list_and_channel() {
         }],
         "concluded": []
     });
-    machines.apply(&serde_json::from_value(json!({"type":"snapshot", "machines":[], "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"snapshot", "machines":[], "beta":beta})).unwrap());
     let feature = &machines.beta_features().unwrap()[0];
     assert!(feature.on && feature.default && !feature.chosen && !feature.enabled);
     assert_eq!(feature.requires.daemon.as_deref(), Some("1.63.0"));
@@ -116,7 +116,7 @@ fn beta_snapshot_and_updates_replace_the_list_and_channel() {
     beta["features"][0]["on"] = json!(false);
     beta["features"][0]["chosen"] = json!(true);
     beta["features"][0]["missing"] = json!([]);
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     let feature = &machines.beta_features().unwrap()[0];
     assert!(!feature.on && feature.chosen && feature.missing.is_empty());
 
@@ -130,14 +130,14 @@ fn beta_snapshot_and_updates_replace_the_list_and_channel() {
     assert!(machines.beta_set("r".into(), "unknown", Some(true)).is_none());
 
     beta["channel"] = json!("stable");
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     assert!(machines.beta_features().is_none());
     assert!(machines.beta_set("r".into(), "session-accounts", Some(true)).is_none());
-    machines.apply(&snapshot(vec![]));
+    machines.apply(snapshot(vec![]));
     assert!(machines.beta.is_none());
     assert!(machines.beta_set("r".into(), "session-accounts", None).is_none());
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[]}}"#,
     ));
     assert_eq!(machines.beta_features(), Some([].as_slice()));
@@ -146,7 +146,7 @@ fn beta_snapshot_and_updates_replace_the_list_and_channel() {
 #[test]
 fn beta_snapshot_and_updates_keep_concluded_features() {
     let mut machines = Machines::default();
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[],"beta":{"channel":"beta","features":[],"concluded":[{
             "id":"done","name":"済み","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#200",
             "judge":"4rtofl/Gasho.Epic#201","result":"plugin","reason":"使う人が限られるため","plugin":"done-plugin"
@@ -167,7 +167,7 @@ fn beta_snapshot_and_updates_keep_concluded_features() {
     );
     assert!(machines.beta_set("r".into(), "done", Some(true)).is_none());
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[{
             "id":"promoted","name":"正規版の機能","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#202",
             "result":"ga","reason":"試用で採用を決めたため"
@@ -180,7 +180,7 @@ fn beta_snapshot_and_updates_keep_concluded_features() {
     assert_eq!(concluded[0].judge, None);
     assert_eq!(concluded[0].plugin, None);
 
-    machines.apply(&read(r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#));
+    machines.apply(read(r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#));
     assert!(machines.beta.as_ref().unwrap().concluded.is_empty());
 }
 
@@ -284,10 +284,10 @@ fn every_status_is_read_and_an_unknown_one_is_unknown() {
 fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
     let mut machines = Machines::default();
     assert!(!machines.received);
-    machines.apply(&HubToClient::Machine {
+    machines.apply(HubToClient::Machine {
         machine: machine("old", "old"),
     });
-    machines.apply(&snapshot(vec![
+    machines.apply(snapshot(vec![
         machine("m1", "first"),
         machine("m2", "b"),
         machine("m1", "second"),
@@ -295,18 +295,18 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
     assert!(machines.received);
     assert_eq!(machines.list, vec![machine("m1", "second"), machine("m2", "b")]);
 
-    machines.apply(&snapshot(vec![]));
+    machines.apply(snapshot(vec![]));
     assert!(machines.list.is_empty() && machines.received);
 }
 
 #[test]
 fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
-    machines.apply(&HubToClient::Machine {
+    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(HubToClient::Machine {
         machine: machine("m1", "renamed"),
     });
-    machines.apply(&HubToClient::Machine {
+    machines.apply(HubToClient::Machine {
         machine: machine("m3", "c"),
     });
     assert_eq!(
@@ -378,13 +378,13 @@ fn reads_machine_sessions_and_the_sessions_seq() {
 #[test]
 fn machine_sessions_changes_only_the_sessions_it_names_in_the_order_it_gives() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with(
+    machines.apply(snapshot(vec![machine_with(
         "m1",
         Some(4),
         &[("a", "/a"), ("b", "/b"), ("c", "/c")],
     )]));
     // b is gone, d is new and comes first, c changed, a stays as it is.
-    machines.apply(&sessions_message(
+    machines.apply(sessions_message(
         "m1",
         5,
         &["d", "a", "c"],
@@ -400,12 +400,12 @@ fn machine_sessions_changes_only_the_sessions_it_names_in_the_order_it_gives() {
 #[test]
 fn machine_sessions_of_another_machine_leave_the_others_as_they_are() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![
+    machines.apply(snapshot(vec![
         machine_with("m1", Some(1), &[("a", "/a")]),
         machine_with("m2", Some(7), &[("x", "/x")]),
     ]));
     let before = machines.list[1].clone();
-    machines.apply(&sessions_message("m1", 2, &["a", "b"], &[("b", "/b")]));
+    machines.apply(sessions_message("m1", 2, &["a", "b"], &[("b", "/b")]));
     assert_eq!(machines.list[1], before);
     assert_eq!(session_ids(&machines, "m1"), ["a:/a", "b:/b"]);
 }
@@ -413,10 +413,10 @@ fn machine_sessions_of_another_machine_leave_the_others_as_they_are() {
 #[test]
 fn machine_sessions_already_taken_or_older_are_skipped_without_asking_again() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with("m1", Some(4), &[("a", "/a")])]));
+    machines.apply(snapshot(vec![machine_with("m1", Some(4), &[("a", "/a")])]));
     // The machine asked for again came first: this one is already in it.
     for seq in [3, 4] {
-        machines.apply(&sessions_message("m1", seq, &["a", "z"], &[("z", "/z")]));
+        machines.apply(sessions_message("m1", seq, &["a", "z"], &[("z", "/z")]));
     }
     assert_eq!(session_ids(&machines, "m1"), ["a:/a"]);
     assert_eq!(machines.list[0].sessions_seq, Some(4));
@@ -426,53 +426,53 @@ fn machine_sessions_already_taken_or_older_are_skipped_without_asking_again() {
 #[test]
 fn a_missed_machine_sessions_asks_for_the_machine_once_until_it_comes() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with("m1", Some(4), &[("a", "/a")])]));
+    machines.apply(snapshot(vec![machine_with("m1", Some(4), &[("a", "/a")])]));
     // seq 6 after 4: 5 was missed. Nothing changes, and gasho-hub is asked for the machine.
-    machines.apply(&sessions_message("m1", 6, &["a", "b"], &[("b", "/b")]));
+    machines.apply(sessions_message("m1", 6, &["a", "b"], &[("b", "/b")]));
     assert_eq!(session_ids(&machines, "m1"), ["a:/a"]);
     assert_eq!(machines.take_stale(), ["m1"]);
     // Asked already: not again for the ones that follow, before its answer.
-    machines.apply(&sessions_message("m1", 7, &["a", "b"], &[]));
+    machines.apply(sessions_message("m1", 7, &["a", "b"], &[]));
     assert!(machines.take_stale().is_empty());
     // Its answer: the list as of seq 7, and the next one applies.
-    machines.apply(&HubToClient::Machine {
+    machines.apply(HubToClient::Machine {
         machine: machine_with("m1", Some(7), &[("a", "/a"), ("b", "/b")]),
     });
-    machines.apply(&sessions_message("m1", 8, &["b"], &[]));
+    machines.apply(sessions_message("m1", 8, &["b"], &[]));
     assert_eq!(session_ids(&machines, "m1"), ["b:/b"]);
     // Missed again: asked again, as the answer came.
-    machines.apply(&sessions_message("m1", 10, &["b"], &[]));
+    machines.apply(sessions_message("m1", 10, &["b"], &[]));
     assert_eq!(machines.take_stale(), ["m1"]);
 }
 
 #[test]
 fn machine_sessions_for_an_unknown_machine_or_a_session_it_does_not_have_asks_for_the_machine() {
     let mut machines = Machines::default();
-    machines.apply(&sessions_message("ghost", 1, &["a"], &[("a", "/a")]));
+    machines.apply(sessions_message("ghost", 1, &["a"], &[("a", "/a")]));
     assert_eq!(machines.take_stale(), ["ghost"]);
     assert!(machines.list.is_empty());
 
-    machines.apply(&snapshot(vec![
+    machines.apply(snapshot(vec![
         machine_with("m1", Some(1), &[("a", "/a")]),
         // From an older gasho-hub: no number, so the next one cannot follow it.
         machine_with("old", None, &[("a", "/a")]),
     ]));
     // `ids` names a session that is neither on hand nor sent.
-    machines.apply(&sessions_message("m1", 2, &["a", "lost"], &[]));
+    machines.apply(sessions_message("m1", 2, &["a", "lost"], &[]));
     assert_eq!(session_ids(&machines, "m1"), ["a:/a"]);
-    machines.apply(&sessions_message("old", 1, &["a"], &[]));
+    machines.apply(sessions_message("old", 1, &["a"], &[]));
     assert_eq!(machines.take_stale(), ["m1", "old"]);
 }
 
 #[test]
 fn a_snapshot_lets_a_machine_be_asked_for_again() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with("m1", Some(1), &[])]));
-    machines.apply(&sessions_message("m1", 3, &[], &[]));
+    machines.apply(snapshot(vec![machine_with("m1", Some(1), &[])]));
+    machines.apply(sessions_message("m1", 3, &[], &[]));
     assert_eq!(machines.take_stale(), ["m1"]);
     // gasho-hub was connected again: its snapshot answers it for all.
-    machines.apply(&snapshot(vec![machine_with("m1", Some(0), &[])]));
-    machines.apply(&sessions_message("m1", 2, &[], &[]));
+    machines.apply(snapshot(vec![machine_with("m1", Some(0), &[])]));
+    machines.apply(sessions_message("m1", 2, &[], &[]));
     assert_eq!(machines.take_stale(), ["m1"]);
 }
 
@@ -487,9 +487,9 @@ fn the_times_of_the_instructions_come_from_the_snapshot_and_grow_with_each_one_s
     };
     let mut machines = Machines::default();
     // An older gasho-hub tells none: they are counted from the operations.
-    machines.apply(&snapshot(vec![]));
+    machines.apply(snapshot(vec![]));
     assert_eq!(machines.sent, None);
-    machines.apply(&sent(5.));
+    machines.apply(sent(5.));
     assert_eq!(machines.sent, None);
     assert_eq!(machines.operations.len(), 1);
 
@@ -497,9 +497,9 @@ fn the_times_of_the_instructions_come_from_the_snapshot_and_grow_with_each_one_s
     if let HubToClient::Snapshot { sent_at, .. } = &mut with_times {
         *sent_at = Some(vec![1., 2.]);
     }
-    machines.apply(&with_times);
-    machines.apply(&sent(3.));
-    machines.apply(&HubToClient::Event {
+    machines.apply(with_times);
+    machines.apply(sent(3.));
+    machines.apply(HubToClient::Event {
         event: MachineHookEvent {
             event: "Gasho:session.rename".into(),
             at: 4.,
@@ -508,20 +508,20 @@ fn the_times_of_the_instructions_come_from_the_snapshot_and_grow_with_each_one_s
     });
     assert_eq!(machines.sent, Some(vec![1., 2., 3.]));
     // A new snapshot starts from what it tells.
-    machines.apply(&snapshot(vec![]));
+    machines.apply(snapshot(vec![]));
     assert_eq!(machines.sent, None);
 }
 
 #[test]
 fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
-    machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
+    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
     assert_eq!(machines.list, vec![machine("m2", "b")]);
     let before = machines.clone();
-    machines.apply(&HubToClient::MachineRemoved { id: "none".into() });
-    machines.apply(&HubToClient::Pong);
-    machines.apply(&HubToClient::Unrecognized);
+    machines.apply(HubToClient::MachineRemoved { id: "none".into() });
+    machines.apply(HubToClient::Pong);
+    machines.apply(HubToClient::Unrecognized);
     assert_eq!(machines, before);
 }
 
@@ -640,17 +640,17 @@ fn writes_update_and_default_commands() {
 #[test]
 fn reads_the_worktree_headings_and_writes_their_commands_as_gasho_hub_has_them() {
     let mut machines = Machines::default();
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true}],"server":{"version":"older"}}"#,
     ));
     // An older gasho-hub keeps no headings, nor where a worktree was put.
     assert_eq!(machines.server.as_ref().unwrap().headings, None);
     assert!(machines.list[0].worktree_headings.is_empty());
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"server","server":{"headings":[{"id":"in-progress","title":"進行中"},{"id":"h2","title":"レビュー待ち"}]}}"#,
     ));
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"worktreeHeadings":{"/r/app":"h2"}}}"#,
     ));
     let headings = machines.server.as_ref().unwrap().headings.as_deref().unwrap();
@@ -662,7 +662,7 @@ fn reads_the_worktree_headings_and_writes_their_commands_as_gasho_hub_has_them()
         [("in-progress", "進行中"), ("h2", "レビュー待ち")]
     );
     assert_eq!(machines.list[0].worktree_headings["/r/app"], "h2");
-    machines.apply(&read(r#"{"type":"server","server":{"headings":[]}}"#));
+    machines.apply(read(r#"{"type":"server","server":{"headings":[]}}"#));
     assert_eq!(machines.server.as_ref().unwrap().headings.as_deref(), Some(&[][..]));
 
     for (command, expected) in [
@@ -731,12 +731,12 @@ fn reads_the_worktree_headings_and_writes_their_commands_as_gasho_hub_has_them()
 #[test]
 fn reads_codex_defaults_from_snapshot_and_server_updates() {
     let mut machines = Machines::default();
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[],"server":{"version":"older"}}"#,
     ));
     assert!(machines.server.as_ref().unwrap().agent_defaults.is_none());
 
-    machines.apply(&read(r#"{"type":"server","server":{"agentDefaults":{}}}"#));
+    machines.apply(read(r#"{"type":"server","server":{"agentDefaults":{}}}"#));
     assert!(
         machines
             .server
@@ -752,7 +752,7 @@ fn reads_codex_defaults_from_snapshot_and_server_updates() {
         r#"{"type":"snapshot","machines":[],"server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
         r#"{"type":"server","server":{"agentDefaults":{"codex":{"model":"gpt-test","effort":"ultra"}}}}"#,
     ] {
-        machines.apply(&read(message));
+        machines.apply(read(message));
         let saved = &machines.server.as_ref().unwrap().agent_defaults.as_ref().unwrap()[CODEX];
         assert_eq!(saved.model.as_deref(), Some("gpt-test"));
         assert_eq!(saved.effort.as_deref(), Some("ultra"));
@@ -762,7 +762,7 @@ fn reads_codex_defaults_from_snapshot_and_server_updates() {
 #[test]
 fn retains_server_default_and_update_information() {
     let mut machines = Machines::default();
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[{"id":"m1","name":"desk","connected":true,"claudeSubscriptionType":"pro",
         "daemonVersion":"1.1.0","update":{"canUpdate":true,"installed":["1.0.0","1.1.0"],"previous":"1.0.0",
         "progress":{"version":"1.2.0","step":"wait","at":100},"trialMs":30000}}],
@@ -786,7 +786,7 @@ fn retains_server_default_and_update_information() {
         ("1.2.0", "wait", 100.0)
     );
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"server","server":{"version":"1.2.0","defaultAgent":"codex","defaultEffort":"xhigh",
         "defaultModel":"opus","update":{"canUpdate":true,"failed":{"version":"1.3.0","error":"failed","at":1000},
         "rolledBack":{"from":"1.2.1","to":"1.2.0","at":2000}}}}"#,
@@ -870,10 +870,10 @@ fn reads_the_turns_of_a_page_and_those_told_on_their_own() {
     };
     assert_eq!(turn.title.as_ref().unwrap().state, TitleState::Unknown);
     // Told before the first page with the turns: it comes with that page.
-    assert!(!transcript.apply_turn("m1", "s1", &turn));
+    assert!(!transcript.apply_turn("m1", "s1", turn.clone()));
     transcript.turns = Some(turns_of(&[(0, "u1")]));
-    assert!(!transcript.apply_turn("m1", "other", &turn));
-    assert!(transcript.apply_turn("m1", "s1", &turn));
+    assert!(!transcript.apply_turn("m1", "other", turn.clone()));
+    assert!(transcript.apply_turn("m1", "s1", turn.clone()));
     assert_eq!(transcript.turns.as_ref().unwrap().len(), 2);
 }
 
@@ -906,7 +906,7 @@ fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs(
     });
     assert!(BETA_FEATURES.contains(&SESSION_PAGING));
     assert!(!machines.beta_enabled(SESSION_PAGING));
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     // gasho-hub lists gasho-web as missing for this app, which is not gasho-web.
     assert!(machines.beta_enabled(SESSION_PAGING));
     assert!(!machines.beta_enabled("unknown"));
@@ -916,22 +916,22 @@ fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs(
         {"part":"web", "need":"1.51.0", "reason":"version"},
         {"part":"daemon", "need":"1.51.0", "reason":"undeclared", "have":"1.51.0", "machine":"m1"}
     ]);
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     assert!(!machines.beta_enabled(SESSION_PAGING));
 
     beta["features"][0]["missing"] = json!([]);
     beta["features"][0]["on"] = json!(false);
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     assert!(!machines.beta_enabled(SESSION_PAGING));
 
     beta["features"][0]["on"] = json!(true);
     beta["features"][0]["enabled"] = json!(true);
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     assert!(machines.beta_enabled(SESSION_PAGING));
 
     // Never on the Stable channel.
     beta["channel"] = json!("stable");
-    machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     assert!(!machines.beta_enabled(SESSION_PAGING));
 }
 
@@ -951,7 +951,7 @@ fn skill_tags_show_only_while_both_they_and_session_paging_are_used() {
             "features": [feature(SESSION_PAGING, paging), feature(SKILL_TAGS, tags)],
             "concluded": []
         });
-        machines.apply(&serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
+        machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
         machines.skill_tags_enabled()
     };
     assert!(BETA_FEATURES.contains(&SKILL_TAGS));
@@ -1191,7 +1191,7 @@ fn the_first_page_replaces_the_entries_without_duplicates() {
     assert!(t.apply_page(
         "m1",
         "s1",
-        &[entry("a", "1"), entry("b", "2"), entry("a", "again")],
+        vec![entry("a", "1"), entry("b", "2"), entry("a", "again")],
         40,
         42,
         None,
@@ -1201,7 +1201,7 @@ fn the_first_page_replaces_the_entries_without_duplicates() {
     assert_eq!((t.start, t.total, t.loaded), (40, 42, true));
     assert_eq!(t.entries[0], entry("a", "1"));
     // Far past the entries shown: they do not reach it, so they go.
-    t.apply_page("m1", "s1", &[entry("c", "3")], 50, 51, None, false);
+    t.apply_page("m1", "s1", vec![entry("c", "3")], 50, 51, None, false);
     assert_eq!(uuids(&t), ["c"]);
     assert_eq!((t.start, t.total), (50, 51));
 }
@@ -1209,13 +1209,13 @@ fn the_first_page_replaces_the_entries_without_duplicates() {
 #[test]
 fn the_latest_page_read_again_keeps_the_older_pages_above_it_when_they_reach_it() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("c", "3"), entry("d", "4")], 2, 4, None, false);
-    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 0, 4, None, true);
+    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
+    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 4, None, true);
     // Two entries were added while it was away: the latest page overlaps the last one read.
     t.apply_page(
         "m1",
         "s1",
-        &[entry("d", "4"), entry("e", "5"), entry("f", "6")],
+        vec![entry("d", "4"), entry("e", "5"), entry("f", "6")],
         3,
         6,
         None,
@@ -1224,11 +1224,11 @@ fn the_latest_page_read_again_keeps_the_older_pages_above_it_when_they_reach_it(
     assert_eq!(uuids(&t), ["a", "b", "c", "d", "e", "f"]);
     assert_eq!((t.start, t.total), (0, 6));
     // Right after the last one read.
-    t.apply_page("m1", "s1", &[entry("g", "7")], 6, 7, None, false);
+    t.apply_page("m1", "s1", vec![entry("g", "7")], 6, 7, None, false);
     assert_eq!(uuids(&t), ["a", "b", "c", "d", "e", "f", "g"]);
     assert_eq!((t.start, t.total), (0, 7));
     // Not reaching it (more than a page was added): the older ones are not put above a gap.
-    t.apply_page("m1", "s1", &[entry("z", "26")], 25, 26, None, false);
+    t.apply_page("m1", "s1", vec![entry("z", "26")], 25, 26, None, false);
     assert_eq!(uuids(&t), ["z"]);
     assert_eq!((t.start, t.total), (25, 26));
 }
@@ -1238,7 +1238,7 @@ fn a_transcript_kept_for_a_minute_comes_back_whole_and_is_forgotten_after_it() {
     let t0 = Instant::now();
     let loaded = |id: &str| {
         let mut t = Transcript::new("m1", id);
-        t.apply_page("m1", id, &[entry("a", "1")], 0, 1, None, false);
+        t.apply_page("m1", id, vec![entry("a", "1")], 0, 1, None, false);
         t
     };
     let mut hidden = HiddenTranscripts::default();
@@ -1268,7 +1268,7 @@ fn a_transcript_kept_for_a_minute_comes_back_whole_and_is_forgotten_after_it() {
 fn a_session_shown_after_the_minute_is_read_anew() {
     let t0 = Instant::now();
     let mut kept = Transcript::new("m1", "s1");
-    kept.apply_page("m1", "s1", &[entry("a", "1")], 0, 1, None, false);
+    kept.apply_page("m1", "s1", vec![entry("a", "1")], 0, 1, None, false);
     let mut hidden = HiddenTranscripts::default();
     hidden.hide(kept, t0);
     assert!(hidden.show("m1", "s1", t0 + KEEP_HIDDEN).is_none());
@@ -1279,7 +1279,7 @@ fn a_hidden_transcript_is_replaced_by_the_same_session_hidden_again() {
     let t0 = Instant::now();
     let loaded = |text: &str| {
         let mut t = Transcript::new("m1", "s1");
-        t.apply_page("m1", "s1", &[entry(text, text)], 0, 1, None, false);
+        t.apply_page("m1", "s1", vec![entry(text, text)], 0, 1, None, false);
         t
     };
     let mut hidden = HiddenTranscripts::default();
@@ -1338,10 +1338,29 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
 #[test]
 fn entries_appended_before_the_first_page_stay_after_it() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_append("m1", "s1", &[entry("b", "2"), entry("new", "x")]);
-    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 0, 2, None, false);
+    t.apply_append("m1", "s1", vec![entry("b", "2"), entry("new", "x")]);
+    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 2, None, false);
     assert_eq!(uuids(&t), ["a", "b", "new"]);
     assert_eq!((t.start, t.total), (0, 3));
+}
+
+#[test]
+fn the_entries_shown_are_known_by_their_uuids_through_pages_and_appends() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
+    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 4, None, true);
+    assert!(["a", "b", "c", "d"].iter().all(|uuid| t.shows(uuid)));
+    assert!(!t.shows("") && !t.shows("e"));
+    // The latest page read again keeps the older ones that reach it.
+    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("e", "5")], 2, 5, None, false);
+    assert_eq!(uuids(&t), ["a", "b", "c", "e"]);
+    assert!(t.shows("e") && !t.shows("d"));
+    // One that does not: those it leaves out are no longer shown, and come again when appended.
+    t.apply_page("m1", "s1", vec![entry("x", "9")], 9, 10, None, false);
+    assert!(t.shows("x") && !t.shows("a") && !t.shows("e"));
+    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9")]);
+    assert_eq!(uuids(&t), ["x", "e"]);
+    assert!(t.shows("e"));
 }
 
 #[test]
@@ -1350,16 +1369,16 @@ fn entries_without_a_uuid_are_never_taken_for_duplicates() {
     t.apply_page(
         "m1",
         "s1",
-        &[entry("", "1"), entry("", "2"), entry("c", "3")],
+        vec![entry("", "1"), entry("", "2"), entry("c", "3")],
         2,
         5,
         None,
         false,
     );
     assert_eq!(t.entries.len(), 3);
-    t.apply_page("m1", "s1", &[entry("", "0"), entry("c", "3")], 0, 5, None, true);
+    t.apply_page("m1", "s1", vec![entry("", "0"), entry("c", "3")], 0, 5, None, true);
     assert_eq!(uuids(&t), ["", "", "", "c"]);
-    t.apply_append("m1", "s1", &[entry("", "4"), entry("", "5")]);
+    t.apply_append("m1", "s1", vec![entry("", "4"), entry("", "5")]);
     assert_eq!(t.entries.len(), 6);
     assert_eq!(t.entries[5], entry("", "5"));
     assert_eq!(t.total, 7);
@@ -1368,26 +1387,26 @@ fn entries_without_a_uuid_are_never_taken_for_duplicates() {
 #[test]
 fn the_revision_goes_up_with_each_page_taken_and_each_entry_added() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("b", "2")], 1, 2, None, false);
+    t.apply_page("m1", "s1", vec![entry("b", "2")], 1, 2, None, false);
     let taken = t.revision;
     assert!(taken > 0);
 
     // A page that failed, entries seen already, those of another session: the entries stay as they were.
-    t.apply_page("m1", "s1", &[], 0, 2, Some("timeout"), true);
-    t.apply_append("m1", "s1", &[entry("b", "2")]);
-    t.apply_append("m1", "s2", &[entry("x", "9")]);
-    t.apply_page("m1", "s2", &[entry("x", "9")], 0, 1, None, false);
+    t.apply_page("m1", "s1", vec![], 0, 2, Some("timeout"), true);
+    t.apply_append("m1", "s1", vec![entry("b", "2")]);
+    t.apply_append("m1", "s2", vec![entry("x", "9")]);
+    t.apply_page("m1", "s2", vec![entry("x", "9")], 0, 1, None, false);
     assert_eq!(t.revision, taken);
 
-    t.apply_append("m1", "s1", &[entry("b", "2"), entry("c", "3")]);
+    t.apply_append("m1", "s1", vec![entry("b", "2"), entry("c", "3")]);
     assert_eq!(t.revision, taken + 1);
-    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 3, None, true);
+    t.apply_page("m1", "s1", vec![entry("a", "1")], 0, 3, None, true);
     assert_eq!(t.revision, taken + 2);
     // The latest page read again, as long as it was: a text in it may have grown.
     t.apply_page(
         "m1",
         "s1",
-        &[entry("b", "2"), entry("c", "3 and more")],
+        vec![entry("b", "2"), entry("c", "3 and more")],
         1,
         3,
         None,
@@ -1445,11 +1464,11 @@ fn reads_the_reason_and_terminal_fields_of_read_only_questions() {
 #[test]
 fn an_older_page_goes_before_without_duplicates() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("c", "3"), entry("d", "4")], 2, 4, None, false);
+    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
     t.apply_page(
         "m1",
         "s1",
-        &[entry("a", "1"), entry("b", "2"), entry("b", "2"), entry("c", "3")],
+        vec![entry("a", "1"), entry("b", "2"), entry("b", "2"), entry("c", "3")],
         0,
         4,
         None,
@@ -1462,8 +1481,8 @@ fn an_older_page_goes_before_without_duplicates() {
 #[test]
 fn appended_entries_go_at_the_end_once() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 8, 10, None, false);
-    assert!(t.apply_append("m1", "s1", &[entry("b", "2"), entry("c", "3"), entry("c", "3")]));
+    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 8, 10, None, false);
+    assert!(t.apply_append("m1", "s1", vec![entry("b", "2"), entry("c", "3"), entry("c", "3")]));
     assert_eq!(uuids(&t), ["a", "b", "c"]);
     assert_eq!(t.total, 11);
 }
@@ -1471,24 +1490,24 @@ fn appended_entries_go_at_the_end_once() {
 #[test]
 fn pages_and_appends_of_another_machine_or_session_are_ignored() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 1, None, false);
+    t.apply_page("m1", "s1", vec![entry("a", "1")], 0, 1, None, false);
     let before = t.clone();
-    assert!(!t.apply_page("m2", "s1", &[entry("x", "x")], 0, 1, None, false));
-    assert!(!t.apply_page("m1", "s2", &[entry("x", "x")], 0, 1, None, false));
-    assert!(!t.apply_append("m2", "s1", &[entry("x", "x")]));
-    assert!(!t.apply_append("m1", "s2", &[entry("x", "x")]));
+    assert!(!t.apply_page("m2", "s1", vec![entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_page("m1", "s2", vec![entry("x", "x")], 0, 1, None, false));
+    assert!(!t.apply_append("m2", "s1", vec![entry("x", "x")]));
+    assert!(!t.apply_append("m1", "s2", vec![entry("x", "x")]));
     assert_eq!(t, before);
 }
 
 #[test]
 fn a_page_with_an_error_keeps_the_entries() {
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", &[entry("a", "1"), entry("b", "2")], 5, 7, None, false);
-    assert!(t.apply_page("m1", "s1", &[], 0, 0, Some("gone"), true));
+    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 5, 7, None, false);
+    assert!(t.apply_page("m1", "s1", vec![], 0, 0, Some("gone"), true));
     assert_eq!(uuids(&t), ["a", "b"]);
     assert_eq!((t.start, t.total), (5, 7));
     assert_eq!(t.error.as_deref(), Some("gone"));
-    t.apply_page("m1", "s1", &[entry("a", "1")], 0, 7, None, true);
+    t.apply_page("m1", "s1", vec![entry("a", "1")], 0, 7, None, true);
     assert_eq!(t.error, None);
 }
 
@@ -1497,7 +1516,7 @@ fn finds_a_session_by_machine_and_id() {
     let mut machines = Machines::default();
     let mut m = machine("m1", "desk");
     m.sessions.push(session("/a"));
-    machines.apply(&snapshot(vec![m]));
+    machines.apply(snapshot(vec![m]));
     assert!(machines.session("m1", "s1").is_some());
     assert!(machines.session("m1", "s2").is_none());
     assert!(machines.session("m2", "s1").is_none());
@@ -2125,7 +2144,7 @@ fn reads_what_a_snapshot_tells_besides_the_machines() {
     assert_eq!(latest.as_ref().unwrap().hub.as_deref(), Some("1.4.1"));
 
     let mut machines = Machines::default();
-    machines.apply(&message);
+    machines.apply(message);
     assert_eq!(machines.unread(), 1);
     assert_eq!(machines.memory["m1"].total, 32e9);
     assert!(machines.usage.contains_key("m1"));
@@ -2145,17 +2164,17 @@ fn reads_the_failure_of_gasho_hub_to_write_its_database_and_an_older_hub_without
         "error":"disk I/O error","aFutureField":true}}}"#,
     );
     let mut machines = Machines::default();
-    machines.apply(&message);
+    machines.apply(message);
     let failed = machines.server.as_ref().unwrap().db_write_failed.as_ref().unwrap();
     assert_eq!(
         (failed.since, failed.at, failed.error.as_str()),
         (1000., 2000., "disk I/O error")
     );
     // It writes again: the server message no longer tells it.
-    machines.apply(&read(r#"{"type":"server","server":{"version":"1.13.0"}}"#));
+    machines.apply(read(r#"{"type":"server","server":{"version":"1.13.0"}}"#));
     assert_eq!(machines.server.as_ref().unwrap().db_write_failed, None);
     // Fields missing in it: still read.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"server","server":{"version":"1.13.0","dbWriteFailed":{}}}"#,
     ));
     assert!(machines.server.as_ref().unwrap().db_write_failed.is_some());
@@ -2164,7 +2183,7 @@ fn reads_the_failure_of_gasho_hub_to_write_its_database_and_an_older_hub_without
 #[test]
 fn reads_the_messages_that_change_what_a_snapshot_told() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine("m1", "desk")]));
+    machines.apply(snapshot(vec![machine("m1", "desk")]));
     for json in [
         r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
         r#"{"type":"machine.usage","machine":"m1","usage":{"error":"no login"}}"#,
@@ -2174,7 +2193,7 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
         r#"{"type":"latest","latest":{"hub":"2.0.1"}}"#,
         r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":3}}"#,
     ] {
-        machines.apply(&read(json));
+        machines.apply(read(json));
     }
     assert_eq!(machines.memory["m1"].used, 2.);
     assert_eq!(machines.usage["m1"].error.as_deref(), Some("no login"));
@@ -2182,25 +2201,79 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
     assert_eq!(machines.server.as_ref().unwrap().version, "2.0.0");
     assert_eq!(machines.latest.as_ref().unwrap().hub.as_deref(), Some("2.0.1"));
 
-    machines.apply(&read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
+    machines.apply(read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
     assert_eq!(machines.unread(), 1);
     // The same id again replaces it in place.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","kind":"done","title":"b2","read":true}}"#,
     ));
     assert_eq!(machines.notifications.len(), 2);
     assert_eq!((machines.notifications[1].title.as_str(), machines.unread()), ("b2", 0));
 
-    machines.apply(&read(r#"{"type":"machine.memory","machine":"m1"}"#));
+    machines.apply(read(r#"{"type":"machine.memory","machine":"m1"}"#));
     assert!(!machines.memory.contains_key("m1"));
-    machines.apply(&read(r#"{"type":"machine.usage","machine":"m1","usage":null}"#));
+    machines.apply(read(r#"{"type":"machine.usage","machine":"m1","usage":null}"#));
     assert!(!machines.usage.contains_key("m1"));
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.memory","machine":"m1","memory":{"total":8,"used":2}}"#,
     ));
-    machines.apply(&HubToClient::MachineRemoved { id: "m1".into() });
+    machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
     assert!(machines.memory.is_empty() && machines.list.is_empty());
+}
+
+#[test]
+fn keeps_the_latest_notifications_as_gasho_web_does() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![]));
+    let told = |id: usize, at: f64| HubToClient::Notification {
+        notification: gasho_gpui::state::GashoNotification {
+            id: format!("n{id}"),
+            at,
+            ..Default::default()
+        },
+    };
+    // Told late: the oldest goes first.
+    machines.apply(told(0, 5.));
+    for id in 1..MAX_NOTIFICATIONS {
+        machines.apply(told(id, 10. + id as f64));
+    }
+    assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    machines.apply(told(MAX_NOTIFICATIONS, 1.));
+    assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    assert!(
+        machines
+            .notifications
+            .iter()
+            .all(|n| n.id != format!("n{MAX_NOTIFICATIONS}"))
+    );
+    machines.apply(told(MAX_NOTIFICATIONS + 1, 1000.));
+    assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    assert!(machines.notifications.iter().all(|n| n.id != "n0"));
+    // One told again is not one more.
+    machines.apply(told(1, 2000.));
+    assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    assert!(machines.notifications.iter().any(|n| n.id == "n1" && n.at == 2000.));
+}
+
+#[test]
+fn gives_back_the_messages_not_of_the_machines() {
+    let mut machines = Machines::default();
+    for json in [
+        r#"{"type":"snapshot","machines":[]}"#,
+        r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true}}"#,
+        r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#,
+    ] {
+        assert_eq!(machines.apply(read(json)), None, "{json}");
+    }
+    for json in [
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[]}"#,
+        r#"{"type":"command.result","machine":"m1","requestId":"r1","result":{"ok":true}}"#,
+        r#"{"type":"pong"}"#,
+    ] {
+        let message = read(json);
+        assert_eq!(machines.apply(message.clone()), Some(message), "{json}");
+    }
 }
 
 #[test]
@@ -2487,18 +2560,18 @@ fn reads_the_results_of_folders_worktrees_and_ended_sessions() {
 fn keeps_the_token_days_and_puts_the_changed_ones_in() {
     let mut machines = Machines::default();
     // The changed days alone are not the year: they wait for it.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-08",5]]}"#,
     ));
     assert_eq!(machines.token_days, None);
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"token.days","days":{"m1":[["2026-12-07",10],["2026-12-08",20]]},"reported":false}"#,
     ));
     assert!(!machines.token_days_reported);
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-09",7],["2026-12-08",25]]}"#,
     ));
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"token.days.update","machine":"m2","days":[["2026-12-01",3]]}"#,
     ));
     let days = machines.token_days.as_ref().unwrap();
@@ -2512,27 +2585,27 @@ fn keeps_the_token_days_and_puts_the_changed_ones_in() {
     );
     assert_eq!(days["m2"], vec![TokenDay("2026-12-01".into(), 3)]);
     assert!(machines.token_days_reported);
-    machines.apply(&read(r#"{"type":"machine.removed","id":"m2"}"#));
+    machines.apply(read(r#"{"type":"machine.removed","id":"m2"}"#));
     assert!(!machines.token_days.as_ref().unwrap().contains_key("m2"));
 }
 
 #[test]
 fn keeps_the_operations_of_the_snapshot_and_the_events_named_gasho() {
     let mut machines = Machines::default();
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[],"operations":[{"machine":"m1","sessionId":"s1",
         "event":"Gasho:session.input","at":1}]}"#,
     ));
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Stop","at":2}}"#,
     ));
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"event","event":{"machine":"m1","sessionId":"s1","event":"Gasho:session.rename","at":3}}"#,
     ));
     let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(events, ["Gasho:session.input", "Gasho:session.rename"]);
     // An older gasho-hub tells them among its events.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"snapshot","machines":[],"events":[{"machine":"m1","sessionId":"s1","event":"Stop","at":1},
         {"machine":"m1","sessionId":"","event":"Gasho:folder.create","at":2}]}"#,
     ));
@@ -2748,13 +2821,13 @@ fn an_agent_is_offered_when_installed_and_launchable_and_usable_when_logged_in()
 #[test]
 fn sessions_show_their_agent_once_codex_can_be_used_somewhere() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with_agents(Value::Null)]));
+    machines.apply(snapshot(vec![machine_with_agents(Value::Null)]));
     assert!(!machines.shows_agents());
-    machines.apply(&snapshot(vec![machine_with_agents(
+    machines.apply(snapshot(vec![machine_with_agents(
         json!({"codex": {"status":"loginRequired","canLaunch":true}}),
     )]));
     assert!(!machines.shows_agents());
-    machines.apply(&snapshot(vec![machine_with_agents(
+    machines.apply(snapshot(vec![machine_with_agents(
         json!({"codex": {"status":"available","canLaunch":true}}),
     )]));
     assert!(machines.shows_agents());
@@ -2763,11 +2836,11 @@ fn sessions_show_their_agent_once_codex_can_be_used_somewhere() {
 #[test]
 fn sessions_show_their_agent_once_antigravity_can_be_used_somewhere() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![machine_with_agents(
+    machines.apply(snapshot(vec![machine_with_agents(
         json!({"antigravity": {"status":"loginRequired","canLaunch":true}}),
     )]));
     assert!(!machines.shows_agents());
-    machines.apply(&snapshot(vec![machine_with_agents(
+    machines.apply(snapshot(vec![machine_with_agents(
         json!({"antigravity": {"status":"available","canLaunch":true}}),
     )]));
     assert!(machines.shows_agents());
@@ -2907,7 +2980,7 @@ fn with_chat() -> Machines {
             notification("n-gone", "ended", false),
         ];
     }
-    machines.apply(&message);
+    machines.apply(message);
     machines
 }
 
@@ -2956,7 +3029,7 @@ fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_anoth
             .into();
         *server = Some(Box::new(serde_json::from_value(json!({"version": "older"})).unwrap()));
     }
-    machines.apply(&message);
+    machines.apply(message);
     let home = |machines: &Machines| machines.home_notifications().map(|n| n.id.clone()).collect::<Vec<_>>();
     // An older gasho-hub tells no kinds: the home shows them all.
     assert_eq!(machines.server.as_ref().unwrap().home_notification_kinds, None);
@@ -2964,7 +3037,7 @@ fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_anoth
     assert_eq!(machines.unread(), 4);
 
     // Another client changed them: every client gets the server again.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"server","server":{"homeNotificationKinds":["permission","error"]}}"#,
     ));
     assert_eq!(home(&machines), ["permission", "error"]);
@@ -2972,7 +3045,7 @@ fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_anoth
     // The others are kept, for the desktop notifications and to be read.
     assert_eq!(machines.notifications.len(), 4);
 
-    machines.apply(&read(r#"{"type":"server","server":{"homeNotificationKinds":[]}}"#));
+    machines.apply(read(r#"{"type":"server","server":{"homeNotificationKinds":[]}}"#));
     assert!(home(&machines).is_empty());
     assert_eq!(machines.unread(), 0);
 
@@ -3003,10 +3076,10 @@ fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
             ..session_of("plain", "/work")
         },
     ];
-    machines.apply(&HubToClient::Machine { machine: desk.clone() });
+    machines.apply(HubToClient::Machine { machine: desk.clone() });
     assert_eq!(machines.waiting_profile_sessions(), 1);
     desk.connected = false;
-    machines.apply(&HubToClient::Machine { machine: desk });
+    machines.apply(HubToClient::Machine { machine: desk });
     assert_eq!(machines.waiting_profile_sessions(), 0);
 }
 
@@ -3173,7 +3246,7 @@ fn reads_the_results_of_the_account_commands() {
 #[test]
 fn keeps_the_usage_of_each_account_apart() {
     let mut machines = Machines::default();
-    machines.apply(&snapshot(vec![
+    machines.apply(snapshot(vec![
         serde_json::from_value(json!({
             "id": "m1", "name": "desk", "connected": true, "canReadAccountUsage": true,
             "accounts": {
@@ -3193,7 +3266,7 @@ fn keeps_the_usage_of_each_account_apart() {
             .map(|w| w.percent)
     };
     // The old shape, without agent and account: the default Claude Code account's.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.usage","machine":"m1","usage":{"usage":{"at":1,"available":true,"fiveHour":{"percent":10}}}}"#,
     ));
     assert_eq!(five_hour(machines.usage_of("m1", "claude", None)), Some(10.));
@@ -3201,11 +3274,11 @@ fn keeps_the_usage_of_each_account_apart() {
     assert_eq!(five_hour(machines.usage_of("m1", "claude", Some("a1"))), None);
     assert!(machines.usage_of("m1", "codex", None).is_none());
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.usage","machine":"m1","agent":"claude","account":"a1",
         "usage":{"usage":{"at":2,"account":"a1","available":true,"fiveHour":{"percent":70}}}}"#,
     ));
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.usage","machine":"m1","agent":"codex","account":"home",
         "usage":{"codex":{"primary":{"percent":30,"minutes":300},"at":3}}}"#,
     ));
@@ -3215,15 +3288,15 @@ fn keeps_the_usage_of_each_account_apart() {
     assert_eq!(codex.codex.as_ref().unwrap().primary.as_ref().unwrap().percent, 30.);
 
     // Read with another account than the one now the default: not the default's.
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.usage","machine":"m1","usage":{"usage":{"at":4,"account":"a1","available":true}}}"#,
     ));
     assert!(machines.usage_of("m1", "claude", Some("home")).is_none());
 
-    machines.apply(&read(
+    machines.apply(read(
         r#"{"type":"machine.usage","machine":"m1","agent":"claude","account":"a1","usage":null}"#,
     ));
     assert!(machines.usage_of("m1", "claude", Some("a1")).is_none());
-    machines.apply(&read(r#"{"type":"machine.removed","id":"m1"}"#));
+    machines.apply(read(r#"{"type":"machine.removed","id":"m1"}"#));
     assert!(machines.account_usage.is_empty());
 }
