@@ -614,8 +614,8 @@ struct History {
     /// The `requestId` of the `session.history` not answered yet.
     reading: Option<String>,
     list: Option<Vec<PastConversation>>,
-    /// The `requestId` of the `session.resume` not answered yet.
-    resuming: Option<String>,
+    /// The `requestId` of the `session.resume` not answered yet, and the conversation it resumes.
+    resuming: Option<(String, String)>,
     error: Option<SharedString>,
 }
 
@@ -634,7 +634,7 @@ impl History {
             } else {
                 self.error = Some(failed("履歴を読めませんでした", result));
             }
-        } else if self.resuming.take_if(|r| r == id).is_some() {
+        } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
             if result.ok {
                 return result.session_id.clone();
             }
@@ -1381,7 +1381,7 @@ impl Live {
                 {
                     detail.result(&result, "");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
-                    || detail.history.resuming.as_deref() == Some(&request_id)
+                    || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
                     if let Some(session_id) = detail.history.result(&request_id, &result) {
                         detail.open_next = Some((detail.transcript.machine.clone(), session_id));
@@ -3811,6 +3811,7 @@ impl Render for Root {
                     sending,
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
+                    layers: self.parts.layers(),
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -3820,7 +3821,9 @@ impl Render for Root {
                 let key = worktree::key(machine, path);
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
-                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
+                let layers = self.parts.layers();
+                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, layers, cx)
+                    .into_any_element()
             }
             (Route::Devices, _, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
             (Route::Plugins, _, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
@@ -5890,7 +5893,7 @@ impl Root {
                 cwd,
                 subfolders: None,
             },
-            false,
+            None,
             cx,
         );
     }
@@ -5899,6 +5902,7 @@ impl Root {
         let Some((machine, _)) = self.open_worktree_folder() else {
             return;
         };
+        let resumed = session_id.to_owned();
         let session_id = session_id.to_owned();
         self.send_tab_history(
             |request_id| ClientToHub::SessionResume {
@@ -5907,15 +5911,16 @@ impl Root {
                 session_id,
                 account: None,
             },
-            true,
+            Some(resumed),
             cx,
         );
     }
 
+    /// Sends what `message` makes, to read the worktree's past conversations, or to resume one (`resuming`).
     fn send_tab_history(
         &mut self,
         message: impl FnOnce(String) -> ClientToHub,
-        resuming: bool,
+        resuming: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let id = self.request_id();
@@ -5932,11 +5937,11 @@ impl Root {
             .as_mut()
             .map_or(&mut live.worktree_history, |d| &mut d.history);
         history.error = None;
-        match sent {
-            Ok(()) if resuming => history.resuming = Some(id),
-            Ok(()) => history.reading = Some(id),
-            Err(e) => {
-                let action = if resuming {
+        match (sent, resuming) {
+            (Ok(()), Some(session_id)) => history.resuming = Some((id, session_id)),
+            (Ok(()), None) => history.reading = Some(id),
+            (Err(e), resuming) => {
+                let action = if resuming.is_some() {
                     "再開できませんでした"
                 } else {
                     "履歴を読めませんでした"

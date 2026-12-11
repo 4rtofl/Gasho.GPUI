@@ -1116,6 +1116,7 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             sending: root.sending_inputs.contains_key(&detail_key),
             outside_banner: None,
             page_query: None,
+            layers: root.parts.layers(),
         };
         let transcript = detail::TranscriptView {
             popover: root.popover,

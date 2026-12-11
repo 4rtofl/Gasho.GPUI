@@ -4,10 +4,15 @@ use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
 use super::icons::icon;
+use super::parts::RootLayers;
 use super::session_tabs::icon_button;
 use super::theme::*;
 use super::{Link, Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of the window the page is drawn from"
+)]
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
@@ -15,6 +20,7 @@ pub(super) fn render_worktree(
     entry: Option<&WorktreeEntry>,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
+    layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -33,7 +39,7 @@ pub(super) fn render_worktree(
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().text_sm().text_color(rgb(MUTED_FG))
                 .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()

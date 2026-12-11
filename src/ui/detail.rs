@@ -32,6 +32,7 @@ use super::clock::Clock;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::parts::RootLayers;
 use super::theme::*;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
@@ -215,6 +216,8 @@ pub struct View<'a> {
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
     pub page_query: Option<Entity<TextInput>>,
+    /// The layers the parts of the tabs and the header that go on moving are laid out over.
+    pub(super) layers: RootLayers<'a>,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -291,10 +294,17 @@ pub fn render(
             detail,
             view.header_open,
             view.popover,
+            view.layers,
             cx,
         ))
         .when(view.header_open, |b| {
-            b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
+            b.child(session_tabs::render_header(
+                live,
+                detail,
+                inputs[RENAME].clone(),
+                view.layers.root,
+                cx,
+            ))
         })
         .child(render_conversation(
             live,

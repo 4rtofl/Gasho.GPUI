@@ -3,8 +3,8 @@
 //! for the states of sessions.
 
 use gpui::{
-    AnyElement, ClipboardItem, ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled, div, prelude::*, px,
-    rgb, rgba,
+    AnyElement, ClipboardItem, ElementId, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, div,
+    prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{self, Slots};
@@ -215,6 +215,21 @@ pub(super) fn state_dot(
         (Ping::Pinging, Some(layer)) => anim::pinging_dot(id, color, size).over(layer).into_any_element(),
         (Ping::Pinging, None) => anim::pinging_dot(id, color, size).into_any_element(),
     }
+}
+
+/// `animate-spin` on the Lucide icon `name`, `size` across, in what is drawn at `opacity`. It is laid out `over` the
+/// layer of the cached view it is drawn in, which draws it apart from what it is in: the opacity is put in its color.
+pub(super) fn spinning(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    size: f32,
+    color: impl Into<Hsla>,
+    opacity: f32,
+    over: &Slots,
+) -> AnyElement {
+    anim::spinner(id, name, size, color.into().opacity(opacity))
+        .over(over)
+        .into_any_element()
 }
 
 /// A key of a shortcut, as a keycap.
