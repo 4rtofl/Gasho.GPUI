@@ -286,9 +286,11 @@ fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyEl
 }
 
 impl Root {
-    /// A second of the work going on has passed: what it says is drawn again, and the transcript is not.
+    /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
+    /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
         self.working_tick = None;
+        self.tick_each_second(super::timed(self.working.as_ref()), cx);
         self.parts.working.update(cx, |_, cx| cx.notify());
     }
 }

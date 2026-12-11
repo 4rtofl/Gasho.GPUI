@@ -3169,7 +3169,13 @@ impl Root {
             }
             detail.working_rows = rows;
         }
-        if working.as_ref().is_some_and(|work| work.started_at.is_some()) {
+        self.tick_each_second(timed(working.as_ref()), cx);
+        working
+    }
+
+    /// Waits for the next second of the work going on, while it says how long it has been going on (`timed`).
+    fn tick_each_second(&mut self, timed: bool, cx: &mut Context<Self>) {
+        if timed {
             self.working_tick.get_or_insert_with(|| {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -3179,7 +3185,6 @@ impl Root {
         } else {
             self.working_tick = None;
         }
-        working
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -3951,6 +3956,11 @@ impl Render for Root {
             .children(menu)
             .children(palette)
     }
+}
+
+/// Whether the work going on says how long it has been going on: what it says changes each second.
+fn timed(working: Option<&Working>) -> bool {
+    working.is_some_and(|work| work.started_at.is_some())
 }
 
 /// The key of the worktree whose page or session is open, when the sidebar lists it.
