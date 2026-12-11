@@ -1680,11 +1680,18 @@ fn render_prompt(
                     )
                     .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
             );
-    if droppable {
-        DropTarget::new("drop-files", message_box, RADIUS_COMPOSER).into_any_element()
-    } else {
-        message_box.into_any_element()
-    }
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(motion::Glow::new(streaming, view.layers.beneath))
+        .map(|b| {
+            if droppable {
+                b.child(DropTarget::new("drop-files", message_box, RADIUS_COMPOSER))
+            } else {
+                b.child(message_box)
+            }
+        })
 }
 
 /// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then

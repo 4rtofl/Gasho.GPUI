@@ -14,10 +14,11 @@
 //!
 //! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
 //! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
-//! `root.parts.popover_motion`, whose layer is deferred after it, and one in the conversation over the conversation's
-//! slots. The panel beside the conversation and what lies over the window (the drawer, the viewers, the accounts) are
-//! views of their own, drawn over `Root` and its layer: a part there is a child, and its frames draw that view again,
-//! and not `Root`.
+//! `root.parts.popover_motion`, whose layer is deferred after it, one that `Root` draws over (the glow under the
+//! message box) over `root.parts.beneath_motion`, whose layer is drawn under `Root` and over the conversation, and one
+//! in the conversation over the conversation's slots. The panel beside the conversation and what lies over the window
+//! (the drawer, the viewers, the accounts) are views of their own, drawn over `Root` and its layer: a part there is a
+//! child, and its frames draw that view again, and not `Root`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -131,6 +131,10 @@ pub(super) struct Parts {
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
+    /// The parts of [`Root`] that go on moving under it, where it shows what lies under it: drawn after the
+    /// conversation and before [`Root`]. In [`Root`], such a part is laid out `.over(&root.parts.beneath_motion)`.
+    beneath_root: Entity<Layer>,
+    pub(super) beneath_motion: Slots,
     /// The parts that go on moving in what [`Root`] draws deferred at priority 1 (the popovers), drawn after them, over
     /// them: [`Self::over_root`] is drawn before anything deferred, under it.
     over_popovers: Entity<Layer>,
@@ -157,6 +161,7 @@ impl Parts {
         };
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
+        let beneath_motion = Slots::default();
         let popover_motion = Slots::default();
         Self {
             conversation: part(draw_conversation, cx),
@@ -170,6 +175,8 @@ impl Parts {
             terminal: part(draw_terminal, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
+            beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
+            beneath_motion,
             over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
             popover_motion,
             dock: part(draw_dock, cx),
@@ -183,6 +190,7 @@ impl Parts {
     pub(super) fn layers(&self) -> RootLayers<'_> {
         RootLayers {
             root: &self.root_motion,
+            beneath: &self.beneath_motion,
             popovers: &self.popover_motion,
         }
     }
@@ -193,6 +201,7 @@ impl Parts {
         self.conversation_spot.0.set(None);
         self.dock_spot.0.set(None);
         self.root_motion.clear();
+        self.beneath_motion.clear();
         self.popover_motion.clear();
     }
 
@@ -214,7 +223,8 @@ impl Parts {
             .into_any_element()
     }
 
-    /// The conversation where [`Root`] laid it out, what moves in it, and the work going on drawn over it.
+    /// The conversation where [`Root`] laid it out, what moves in it, the work going on drawn over it, and what moves
+    /// under [`Root`].
     fn under_root(&self) -> impl IntoElement + use<> {
         let spot = self.conversation_spot.clone();
         let conversation = self.conversation.clone();
@@ -244,6 +254,7 @@ impl Parts {
                 let mask = place.mask.intersect(&place.bounds);
                 Some((AnyView::from(working).into_any_element(), at, mask))
             }))
+            .child(self.beneath_root.clone())
     }
 
     /// The panel beside the conversation, where [`Root`] laid it out.
@@ -262,6 +273,8 @@ impl Parts {
 #[derive(Clone, Copy)]
 pub(super) struct RootLayers<'a> {
     pub(super) root: &'a Slots,
+    /// Under [`Root`], over the conversation.
+    pub(super) beneath: &'a Slots,
     pub(super) popovers: &'a Slots,
 }
 
@@ -880,6 +893,7 @@ mod tests {
                 ("the work going on", parts.working.entity_id()),
                 ("the conversation's layer", parts.over_conversation.entity_id()),
                 ("the window's layer", parts.over_root.entity_id()),
+                ("the layer under the window's state", parts.beneath_root.entity_id()),
                 ("the popovers' layer", parts.over_popovers.entity_id()),
             ]
         });
@@ -903,6 +917,57 @@ mod tests {
                 root.parts.over_popovers.read(cx).laid_out_ids(),
             )
         })
+    }
+
+    /// The ids of the parts the window's state laid out to move under it.
+    fn moving_beneath(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.beneath_root.read(cx).laid_out_ids())
+    }
+
+    fn set_session(root: &Entity<Root>, cx: &mut VisualTestContext, session: Value) {
+        root.update(cx, |root, cx| {
+            serving(root, session);
+            cx.notify();
+        });
+    }
+
+    #[test]
+    fn the_message_box_turns_its_ring_over_the_window_s_state_and_pulses_its_glow_under_it_while_its_session_works() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        assert_eq!(moving(&root, cx), (vec![], vec![]));
+        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+
+        set_session(&root, cx, working());
+        let (over_root, _) = moving(&root, cx);
+        assert!(over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
+        assert_eq!(moving_beneath(&root, cx), ["composer-glow-pulse"]);
+
+        set_session(&root, cx, idle());
+        let (over_root, _) = moving(&root, cx);
+        assert!(!over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
+        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_shown_first_at_work_turns_the_ring_and_holds_the_glow_still_as_gasho_web_does() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+        let (over_root, _) = moving(&root, cx);
+        assert!(over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
+        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_message_box_of_a_session_gasho_did_not_start_turns_no_ring_and_has_no_glow_as_it_works() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let mut unmanaged = working();
+        unmanaged["managed"] = json!(false);
+        set_session(&root, cx, unmanaged);
+        let (over_root, _) = moving(&root, cx);
+        assert!(!over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
+        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
     }
 
     #[test]
