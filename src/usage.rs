@@ -272,6 +272,17 @@ pub fn relative_time(at: f64, now: f64) -> String {
     }
 }
 
+/// When [`relative_time`] of `at` first reads otherwise after `now`.
+pub fn relative_time_changes(at: f64, now: f64) -> f64 {
+    let minutes = (((now - at) / 1000.).max(0.) / 60.).floor();
+    let step = match minutes as u64 {
+        0..60 => 1.,
+        60..1440 => 60.,
+        _ => 1440.,
+    };
+    at + ((minutes / step).floor() + 1.) * step * 60_000.
+}
+
 /// How long ago `since` was, for something still going on ("40 秒", "12 分", "1 時間 5 分", "2 日").
 pub fn elapsed_time(since: f64, now: f64) -> String {
     let seconds = ((now - since) / 1000.).max(0.).floor() as u64;
@@ -288,6 +299,17 @@ pub fn elapsed_time(since: f64, now: f64) -> String {
         (_, 0) => format!("{hours} 時間"),
         (_, m) => format!("{hours} 時間 {m} 分"),
     }
+}
+
+/// When [`elapsed_time`] since `since` first reads otherwise after `now`.
+pub fn elapsed_time_changes(since: f64, now: f64) -> f64 {
+    let seconds = ((now - since) / 1000.).max(0.).floor();
+    let step = match seconds as u64 {
+        0..60 => 1.,
+        60..86_400 => 60.,
+        _ => 86_400.,
+    };
+    since + ((seconds / step).floor() + 1.) * step * 1000.
 }
 
 /// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.

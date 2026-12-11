@@ -9,6 +9,9 @@ use std::ops::Range;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextBuffer {
     text: String,
+    /// Changes each time the text does, and only then: a field's text is redrawn from what it was shaped into until
+    /// it changes.
+    version: u64,
     selected_range: Range<usize>,
     /// Whether the cursor is at the start of the selection.
     selection_reversed: bool,
@@ -37,6 +40,11 @@ impl TextBuffer {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The same as before while the text is the same: it does not change when the text is written over with itself.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn is_multiline(&self) -> bool {
@@ -81,7 +89,8 @@ impl TextBuffer {
 
     /// Replaces the text and places the collapsed cursor at `cursor` (clamped to a valid UTF-8 boundary).
     pub fn set_text_at(&mut self, text: &str, cursor: usize) {
-        self.text = self.clean(text);
+        let text = self.clean(text);
+        self.replace(0..self.text.len(), &text);
         self.marked_range = None;
         let mut at = cursor.min(self.text.len());
         while at > 0 && !self.text.is_char_boundary(at) {
@@ -140,7 +149,7 @@ impl TextBuffer {
     pub fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str) {
         let range = self.target(range_utf16);
         let new_text = self.clean(new_text);
-        self.text.replace_range(range.clone(), &new_text);
+        self.replace(range.clone(), &new_text);
         let cursor = range.start + new_text.len();
         self.collapse(cursor);
         self.marked_range = None;
@@ -156,7 +165,7 @@ impl TextBuffer {
     ) {
         let range = self.target(range_utf16);
         let new_text = self.clean(new_text);
-        self.text.replace_range(range.clone(), &new_text);
+        self.replace(range.clone(), &new_text);
         let start = range.start;
         self.marked_range = (!new_text.is_empty()).then(|| start..start + new_text.len());
         let within = |offset: usize| {
@@ -266,14 +275,15 @@ impl TextBuffer {
     pub fn insert(&mut self, text: &str) {
         let text = self.clean(text);
         let range = self.selected_range.clone();
-        self.text.replace_range(range.clone(), &text);
+        self.replace(range.clone(), &text);
         self.collapse(range.start + text.len());
         self.marked_range = None;
     }
 
     /// Replaces the whole text, the cursor at its end.
     pub fn set_text(&mut self, text: &str) {
-        self.text = self.clean(text);
+        let text = self.clean(text);
+        self.replace(0..self.text.len(), &text);
         self.collapse(self.text.len());
         self.marked_range = None;
     }
@@ -301,6 +311,13 @@ impl TextBuffer {
                 .collect()
         } else {
             text.chars().filter(|c| !c.is_control()).collect()
+        }
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        if self.text[range.clone()] != *text {
+            self.text.replace_range(range, text);
+            self.version += 1;
         }
     }
 

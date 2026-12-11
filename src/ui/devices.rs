@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashMap,
     time::{Duration, Instant},
 };
@@ -7,7 +8,7 @@ use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
     state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
-    usage::{db_write_warning, now_ms, relative_time},
+    usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time, relative_time_changes},
 };
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful, Task,
@@ -93,6 +94,8 @@ pub(super) struct Devices {
     http: Option<DeviceHttp>,
     reload: bool,
     clock: Option<Task<()>>,
+    /// When a time the screen shows, as last drawn, first reads otherwise: the clock draws it again only then.
+    redraw_at: Cell<f64>,
     sort: Sort,
     reverse: bool,
     pending: HashMap<String, (UpdateTarget, f64)>,
@@ -113,6 +116,7 @@ impl Devices {
             http: None,
             reload: false,
             clock: None,
+            redraw_at: Cell::new(0.),
             sort: Sort::Created,
             reverse: false,
             pending: HashMap::new(),
@@ -176,13 +180,7 @@ impl Root {
                             this.devices.clock = None;
                             return false;
                         }
-                        let now = now_ms();
-                        let pending = this.devices.pending.len();
-                        this.devices.pending.retain(|_, (_, at)| now - *at < 20_000.);
-                        if this.devices.pending.len() != pending {
-                            this.devices.error = Some("更新の開始を確認できませんでした。".into());
-                        }
-                        if pending > 0 || this.devices_open() {
+                        if this.devices_tick(now_ms()) {
                             cx.notify();
                         }
                         true
@@ -198,6 +196,17 @@ impl Root {
         } else {
             self.device_request(DeviceRequest::List, cx);
         }
+    }
+
+    /// What a second's passing does: an update not started in time is given up. Whether the screen reads otherwise.
+    fn devices_tick(&mut self, now: f64) -> bool {
+        let pending = self.devices.pending.len();
+        self.devices.pending.retain(|_, (_, at)| now - *at < 20_000.);
+        let given_up = self.devices.pending.len() != pending;
+        if given_up {
+            self.devices.error = Some("更新の開始を確認できませんでした。".into());
+        }
+        given_up || (self.devices_open() && now >= self.devices.redraw_at.get())
     }
 
     /// Sends `request` unless another waits for its answer: whether it was sent.
@@ -553,6 +562,45 @@ enum Confirm {
     UpdateAll(Vec<UpdateTarget>),
 }
 
+/// The time the screen is drawn at, and when the first of the times it shows reads otherwise.
+struct Clock {
+    now: f64,
+    changes: Cell<f64>,
+}
+
+impl Clock {
+    fn new(now: f64) -> Self {
+        Self {
+            now,
+            changes: Cell::new(f64::INFINITY),
+        }
+    }
+
+    fn changes_at(&self, at: f64) {
+        self.changes.set(self.changes.get().min(at));
+    }
+
+    fn relative(&self, at: f64) -> String {
+        self.changes_at(relative_time_changes(at, self.now));
+        relative_time(at, self.now)
+    }
+
+    fn db_write_warning(&self, failure: &DbWriteFailure) -> String {
+        self.changes_at(elapsed_time_changes(failure.since, self.now));
+        self.changes_at(relative_time_changes(failure.at, self.now));
+        db_write_warning(failure, self.now)
+    }
+
+    /// The whole seconds left until `at`, rounded.
+    fn seconds_until(&self, at: f64) -> u64 {
+        let seconds = ((at - self.now) / 1000.).round().max(0.);
+        if seconds > 0. {
+            self.changes_at(at - (seconds - 0.5) * 1000.);
+        }
+        seconds as u64
+    }
+}
+
 pub(super) fn render(
     live: &Live,
     devices: &Devices,
@@ -562,8 +610,8 @@ pub(super) fn render(
 ) -> impl IntoElement + use<> {
     let enabled = idle && devices.http.as_ref().is_none_or(|http| http.listing);
     let http_idle = idle && devices.http.is_none();
-    let now = now_ms();
-    div()
+    let clock = &Clock::new(now_ms());
+    let screen = div()
         .id("devices")
         .size_full()
         .flex_1()
@@ -602,12 +650,12 @@ pub(super) fn render(
                                 }),
                         ),
                 )
-                .child(pairing_card(live, devices, enabled, now, cx))
-                .child(updates_card(live, devices, now, cx))
+                .child(pairing_card(live, devices, enabled, clock, cx))
+                .child(updates_card(live, devices, clock, cx))
                 .when_some(devices.error.clone(), |b, error| {
                     b.child(div().text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
                 })
-                .child(device_table(live, devices, enabled, width < 700., now, cx))
+                .child(device_table(live, devices, enabled, width < 700., clock, cx))
                 .child(
                     div().flex().justify_end().child(
                         danger_button("devices-logout", "この端末からログアウト", enabled)
@@ -623,7 +671,9 @@ pub(super) fn render(
                             }),
                     ),
                 ),
-        )
+        );
+    devices.redraw_at.set(clock.changes.get());
+    screen
 }
 
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
@@ -806,7 +856,7 @@ pub(super) fn small_button(
         .when(!enabled, |b| b.opacity(0.5))
 }
 
-fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Context<Root>) -> Div {
+fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx: &Context<Root>) -> Div {
     card()
         .child(
             row()
@@ -840,7 +890,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
                 ),
         )
         .when_some(devices.code.as_ref(), |b, code| {
-            let seconds = ((code.expires_at - now) / 1000.).round().max(0.) as u64;
+            let seconds = clock.seconds_until(code.expires_at);
             let code = code.code.to_uppercase();
             let command = format!(
                 "{DAEMON_INSTALL} -s -- --server {} --code {code}",
@@ -878,7 +928,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, now: f64, cx: &Co
         })
 }
 
-fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {
+fn updates_card(live: &Live, devices: &Devices, clock: &Clock, cx: &Context<Root>) -> Div {
     let latest = live.machines.latest.as_ref();
     let online = matches!(live.link, Link::Online);
     let checking = latest.is_some_and(|v| v.checking);
@@ -915,7 +965,7 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                         .flex_1()
                         .min_w_0()
                         .child(title("circle-arrow-up", "Gasho サーバーと gasho-daemon の更新"))
-                        .child(note(latest_label(latest, now)))
+                        .child(note(latest_label(latest, clock)))
                         .when_some(latest.and_then(|v| v.error.as_ref()), |b, error| {
                             b.child(note(error.clone()).text_color(rgb(DESTRUCTIVE)))
                         })
@@ -956,7 +1006,7 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                         ),
                 ),
         )
-        .child(update_row(0, hub, devices, now, cx))
+        .child(update_row(0, hub, devices, clock, cx))
         .children(live.machines.list.iter().enumerate().map(|(i, m)| {
             update_row(
                 i + 1,
@@ -972,13 +1022,13 @@ fn updates_card(live: &Live, devices: &Devices, now: f64, cx: &Context<Root>) ->
                     agents: if online { m.agent_states(hub_version) } else { vec![] },
                 },
                 devices,
-                now,
+                clock,
                 cx,
             )
         }))
 }
 
-fn latest_label(latest: Option<&LatestVersions>, now: f64) -> String {
+fn latest_label(latest: Option<&LatestVersions>, clock: &Clock) -> String {
     let Some(latest) = latest else {
         return "この Gasho サーバーは、公開されている最新のバージョンを調べていません。".into();
     };
@@ -1000,7 +1050,7 @@ fn latest_label(latest: Option<&LatestVersions>, now: f64) -> String {
     }
     let checked = latest
         .checked_at
-        .map(|at| format!("（{}に調べました）", relative_time(at, now)))
+        .map(|at| format!("（{}に調べました）", clock.relative(at)))
         .unwrap_or_default();
     format!("公開されている最新のバージョン：{versions}{checked}")
 }
@@ -1019,7 +1069,7 @@ struct UpdateRow<'a> {
     agents: Vec<AgentStateLine>,
 }
 
-fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &Context<Root>) -> Div {
+fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, clock: &Clock, cx: &Context<Root>) -> Div {
     let hub = item.machine.is_none();
     let newer = item
         .published
@@ -1067,7 +1117,7 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
         let status = if hub {
             "Gasho サーバーにつながっていません。".into()
         } else {
-            format!("オフライン・最後の接続 {}", time_label(item.last_seen, now))
+            format!("オフライン・最後の接続 {}", time_label(item.last_seen, clock))
         };
         (status, None)
     } else if item.update.is_none() || reinstall {
@@ -1167,7 +1217,7 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
                             "{} がうまく起動しなかったので、{} に自動で戻しました（{}）。{}",
                             r.from,
                             r.to,
-                            relative_time(r.at, now),
+                            clock.relative(r.at),
                             r.error.as_deref().unwrap_or_default()
                         ))
                         .mt_1()
@@ -1178,14 +1228,14 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, now: f64, cx: &C
                     b.child(note(why.clone()).mt_1().text_color(rgb(DESTRUCTIVE)))
                 })
                 .when_some(db_failed, |b, f| {
-                    b.child(note(db_write_warning(f, now)).mt_1().text_color(rgb(DESTRUCTIVE)))
+                    b.child(note(clock.db_write_warning(f)).mt_1().text_color(rgb(DESTRUCTIVE)))
                 })
                 .when_some(failed, |b, f| {
                     b.child(
                         note(format!(
                             "{} への更新に失敗しました（{}）。{}",
                             f.version,
-                            relative_time(f.at, now),
+                            clock.relative(f.at),
                             f.error
                         ))
                         .mt_1()
@@ -1236,9 +1286,9 @@ fn kind_label(kind: &str) -> &str {
     }
 }
 
-fn time_label(at: Option<f64>, now: f64) -> String {
+fn time_label(at: Option<f64>, clock: &Clock) -> String {
     at.filter(|&at| at > 0.)
-        .map_or_else(|| "—".into(), |at| relative_time(at, now))
+        .map_or_else(|| "—".into(), |at| clock.relative(at))
 }
 
 fn badge(label: &'static str, with_dot: bool) -> Div {
@@ -1263,7 +1313,7 @@ fn device_table(
     devices: &Devices,
     enabled: bool,
     narrow: bool,
-    now: f64,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
     let Some(all_rows) = &devices.rows else {
@@ -1377,7 +1427,7 @@ fn device_table(
                     .children(
                         rows.into_iter()
                             .enumerate()
-                            .map(|(i, device)| device_row(i, device, live, enabled, narrow, now, cx)),
+                            .map(|(i, device)| device_row(i, device, live, enabled, narrow, clock, cx)),
                     ),
             )
         })
@@ -1390,7 +1440,7 @@ fn device_row(
     live: &Live,
     enabled: bool,
     narrow: bool,
-    now: f64,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> Div {
     let machine = device.kind == "machine";
@@ -1424,9 +1474,9 @@ fn device_row(
             .when(narrow, |b| b.text_xs().text_color(rgb(MUTED_FG)))
             .when(!narrow, |b| b.w(px(98.)))
             .child(if narrow {
-                format!("{label} {}", time_label(at, now))
+                format!("{label} {}", time_label(at, clock))
             } else {
-                time_label(at, now)
+                time_label(at, clock)
             })
     };
     let actions = row()
@@ -1574,6 +1624,68 @@ mod dialog_tests {
     fn answer(root: &mut Root, result: Result<DeviceReply, String>, cx: &mut Context<Root>) {
         assert!(root.devices.http.take().is_some(), "a request must have been sent");
         root.device_answered(true, result, cx);
+    }
+
+    #[test]
+    fn the_clock_draws_the_screen_again_only_once_a_time_shown_reads_otherwise() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let now = now_ms();
+                let drawn = |root: &Root, cx: &Context<Root>| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let _ = render(live, &root.devices, true, 800., cx);
+                    root.devices.redraw_at.get()
+                };
+                root.devices.rows = Some(vec![DeviceInfo {
+                    last_seen_at: Some(now - 30_000.),
+                    ..device("dev2", "build", "machine", false)
+                }]);
+                // 「たった今」 until a minute has passed since.
+                assert_eq!(drawn(root, cx), now + 30_000.);
+                assert!(!root.devices_tick(now + 29_000.));
+                assert!(root.devices_tick(now + 30_000.));
+
+                // A code's seconds left: drawn again as the next is to be shown.
+                root.devices.code = Some(PairingCode {
+                    code: "abcd".into(),
+                    expires_at: now + 10_400.,
+                });
+                assert_eq!(drawn(root, cx), now + 900.);
+                root.devices.code = Some(PairingCode {
+                    code: "abcd".into(),
+                    expires_at: now - 1.,
+                });
+                assert_eq!(drawn(root, cx), now + 30_000., "nothing more once it has expired");
+
+                // An update not started in time is given up, and said to be.
+                root.devices.pending.insert(
+                    "r1".into(),
+                    (
+                        UpdateTarget {
+                            machine: Some("m1".into()),
+                            name: "m1".into(),
+                            version: "1.0.0".into(),
+                            back: false,
+                        },
+                        now,
+                    ),
+                );
+                assert!(!root.devices_tick(now + 19_000.));
+                assert!(root.devices_tick(now + 20_000.));
+                assert!(root.devices.pending.is_empty());
+                assert!(root.devices.error.is_some());
+
+                // Off the screen, nothing it shows is drawn.
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.route = Route::Home;
+                }
+                assert!(!root.devices_tick(now + 60_000.));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]

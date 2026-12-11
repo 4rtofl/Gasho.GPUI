@@ -1,30 +1,39 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gasho_gpui::{
     file_text::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
-        new_file_name_problem, normalize_newlines, parent_path, path_steps,
+        new_file_name_problem, parent_path, path_steps,
     },
     image_view::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
+    markdown::{Block, parse_basic},
     state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Image, ImageFormat, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage, ScrollHandle,
-    ScrollWheelEvent, SharedString, Subscription, Task, Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, Image, ImageFormat,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage,
+    ScrollHandle, ScrollWheelEvent, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*,
+    px, relative, rgb, rgba,
 };
 
 use super::{
     Detail, Link, Root, Screen, SidePanel,
-    detail::render_markdown,
+    detail::markdown_body,
     dock_panel::back_to_session,
     icons::icon,
     input::{InputEvent, TextInput},
+    lazy_rows::lazy_rows,
     theme::{
         AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER,
         SURFACE_RAISED, border, border_hover, button, edge, quiet_button, soft,
@@ -46,11 +55,25 @@ struct Draft {
     conflict: bool,
     error: Option<String>,
     saved: bool,
+    /// The lines of the text being edited, by its version.
+    lines: Cell<Option<(u64, usize)>>,
 }
 
 impl Draft {
     fn dirty(&self, cx: &App) -> bool {
         self.input.read(cx).text() != self.original.value
+    }
+
+    fn line_count(&self, cx: &App) -> usize {
+        let input = self.input.read(cx);
+        match self.lines.get() {
+            Some((version, lines)) if version == input.version() => lines,
+            _ => {
+                let lines = line_count(input.text());
+                self.lines.set(Some((input.version(), lines)));
+                lines
+            }
+        }
     }
 }
 
@@ -77,11 +100,95 @@ enum PreviewImage {
     Failed(String),
 }
 
+/// The text of the file read as the panel shows it, worked out once as it is read or saved.
+struct Shown {
+    /// Without its BOM, its line breaks as `\n`.
+    text: SharedString,
+    line_count: usize,
+    crlf: bool,
+    lines: OnceCell<Rc<Lines>>,
+    markdown: OnceCell<Vec<Block>>,
+}
+
+impl Shown {
+    fn new(text: &str) -> Self {
+        let editable = EditableText::new(text);
+        Self {
+            line_count: line_count(text),
+            crlf: editable.crlf,
+            text: editable.value.into(),
+            lines: OnceCell::new(),
+            markdown: OnceCell::new(),
+        }
+    }
+
+    fn lines(&self) -> Rc<Lines> {
+        self.lines
+            .get_or_init(|| {
+                Rc::new(Lines {
+                    lines: self
+                        .text
+                        .split_terminator('\n')
+                        .map(|line| line.to_owned().into())
+                        .collect(),
+                    widest: RefCell::new(None),
+                })
+            })
+            .clone()
+    }
+
+    /// The Markdown of the file's text: `text`, the one this was worked out from, as it was read.
+    fn markdown(&self, text: &str) -> &[Block] {
+        self.markdown
+            .get_or_init(|| parse_basic(text.strip_prefix('\u{feff}').unwrap_or(text)))
+    }
+}
+
+/// The lines of a text view, and which of them is the widest in the font they were last drawn in.
+struct Lines {
+    lines: Vec<SharedString>,
+    widest: RefCell<Option<(Font, Pixels, usize)>>,
+}
+
+impl Lines {
+    /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
+    fn widest(&self, window: &mut Window) -> usize {
+        let style = window.text_style();
+        let font = style.font();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        if let Some((known, size, widest)) = &*self.widest.borrow()
+            && *known == font
+            && *size == font_size
+        {
+            return *widest;
+        }
+        let mut widest = (Pixels::default(), 0);
+        for (i, line) in self.lines.iter().enumerate().filter(|(_, line)| !line.is_empty()) {
+            let run = TextRun {
+                len: line.len(),
+                font: font.clone(),
+                color: style.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let width = window.text_system().layout_line(line, font_size, &[run], None).width;
+            if width > widest.0 {
+                widest = (width, i);
+            }
+        }
+        *self.widest.borrow_mut() = Some((font, font_size, widest.1));
+        widest.1
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Files {
     active: Option<(FileKey, bool)>,
     pub(super) dir: Option<DirListing>,
     pub(super) file: Option<FileContent>,
+    /// The text of `file`.
+    shown: Option<Shown>,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
@@ -241,6 +348,7 @@ impl Root {
         self.files.image_drag = None;
         self.files.active = active;
         self.files.file = None;
+        self.files.shown = None;
         self.files.error = None;
         self.files.loading = false;
         self.files.create = None;
@@ -255,6 +363,7 @@ impl Root {
 
     pub(super) fn panel_file_received(&mut self, mut file: FileContent, cx: &mut Context<Self>) {
         let image = file.image.take();
+        self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.file = Some(file);
         self.draw_panel_picture(image, cx);
         if std::mem::take(&mut self.files.edit_on_load) {
@@ -583,6 +692,7 @@ impl Root {
                 conflict: false,
                 error: None,
                 saved: false,
+                lines: Cell::new(None),
             },
         );
         self.files.focus_editor = true;
@@ -655,7 +765,9 @@ impl Root {
                     draft.saved = result.ok;
                     if result.ok {
                         if active && let Some(file) = &mut self.files.file {
-                            file.text = Some(draft.original.encode(&value));
+                            let text = draft.original.encode(&value);
+                            self.files.shown = Some(Shown::new(&text));
+                            file.text = Some(text);
                             if let Some(stamp) = &result.written {
                                 file.hash = Some(stamp.hash.clone());
                                 file.size = stamp.size;
@@ -1021,87 +1133,26 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
         if dir.entries.is_empty() {
             body = body.child(message("このフォルダーは空です。", MUTED_FG));
         } else {
-            let now = now_ms();
-            let mut entries = dir.entries.iter().collect::<Vec<_>>();
-            entries.sort_by_key(|entry| entry.kind != "dir");
+            let path = path.to_owned();
             body = body.child(
                 div()
                     .rounded(px(RADIUS_MD))
                     .border_1()
                     .border_color(border())
                     .overflow_hidden()
-                    .children(entries.into_iter().map(|entry| {
-                        let folder = entry.kind == "dir";
-                        let file = entry.kind == "file";
-                        let next_path = join_path(path, &entry.name);
-                        let open = !entry.outside && (folder || file);
-                        let dirty = files.key(true).is_some_and(|origin| {
-                            let key = FileKey {
-                                path: next_path.clone(),
-                                ..origin.clone()
+                    .child(lazy_rows(
+                        dir.entries.len(),
+                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                            let Some(dir) = &root.files.dir else {
+                                return Vec::new();
                             };
-                            files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
-                        });
-                        let status = if entry.outside {
-                            Some("フォルダーの外")
-                        } else if !open {
-                            Some(if entry.link {
-                                "リンク切れ"
-                            } else {
-                                "開けません"
-                            })
-                        } else if entry.link {
-                            Some("リンク")
-                        } else {
-                            None
-                        };
-                        let metadata = entry.size.map(|size| match entry.mtime {
-                            Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
-                            None => format_bytes(size),
-                        });
-                        let row_icon = if folder {
-                            "folder-open"
-                        } else if image_name(&entry.name) {
-                            "image"
-                        } else {
-                            "file-text"
-                        };
-                        div()
-                            .id(SharedString::from(format!("file-tree-entry/{next_path}")))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(border())
-                            .px_2()
-                            .py_2()
-                            .text_sm()
-                            .when(!open, |b| b.opacity(0.65))
-                            .when(open, |b| {
-                                b.cursor_pointer()
-                                    .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if folder {
-                                            this.open_folder(next_path.clone(), cx);
-                                        } else {
-                                            // As on gasho-web, ← → then go on to the next image.
-                                            this.files.focus_image = is_previewed_image(&next_path);
-                                            this.open_file(next_path.clone(), cx);
-                                        }
-                                    }))
-                            })
-                            .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
-                            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
-                            .when(dirty, |b| {
-                                b.child(message("未保存", AMBER).flex_none().whitespace_nowrap())
-                            })
-                            .when_some(status, |b, status| {
-                                b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
-                            })
-                            .when_some(metadata, |b, metadata| {
-                                b.child(message(metadata, MUTED_FG).flex_none().whitespace_nowrap())
-                            })
-                    })),
+                            let now = now_ms();
+                            dir.entries[rows]
+                                .iter()
+                                .map(|entry| folder_row(&root.files, &path, entry, now, cx))
+                                .collect()
+                        }),
+                    )),
             );
         }
         if dir.truncated {
@@ -1112,6 +1163,81 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
         }
     }
     body.into_any_element()
+}
+
+/// A row of the list of the folder at `path`.
+fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Context<Root>) -> AnyElement {
+    let folder = entry.kind == "dir";
+    let file = entry.kind == "file";
+    let next_path = join_path(path, &entry.name);
+    let open = !entry.outside && (folder || file);
+    let dirty = files.key(true).is_some_and(|origin| {
+        let key = FileKey {
+            path: next_path.clone(),
+            ..origin.clone()
+        };
+        files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
+    });
+    let status = if entry.outside {
+        Some("フォルダーの外")
+    } else if !open {
+        Some(if entry.link {
+            "リンク切れ"
+        } else {
+            "開けません"
+        })
+    } else if entry.link {
+        Some("リンク")
+    } else {
+        None
+    };
+    let metadata = entry.size.map(|size| match entry.mtime {
+        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        None => format_bytes(size),
+    });
+    let row_icon = if folder {
+        "folder-open"
+    } else if image_name(&entry.name) {
+        "image"
+    } else {
+        "file-text"
+    };
+    div()
+        .id(SharedString::from(format!("file-tree-entry/{next_path}")))
+        .flex()
+        .items_center()
+        .gap_2()
+        .border_b_1()
+        .border_color(border())
+        .px_2()
+        .py_2()
+        .text_sm()
+        .when(!open, |b| b.opacity(0.65))
+        .when(open, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if folder {
+                        this.open_folder(next_path.clone(), cx);
+                    } else {
+                        // As on gasho-web, ← → then go on to the next image.
+                        this.files.focus_image = is_previewed_image(&next_path);
+                        this.open_file(next_path.clone(), cx);
+                    }
+                }))
+        })
+        .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
+        .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+        .when(dirty, |b| {
+            b.child(message("未保存", AMBER).flex_none().whitespace_nowrap())
+        })
+        .when_some(status, |b, status| {
+            b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
+        })
+        .when_some(metadata, |b, metadata| {
+            b.child(message(metadata, MUTED_FG).flex_none().whitespace_nowrap())
+        })
+        .into_any_element()
 }
 
 fn image_name(name: &str) -> bool {
@@ -1142,12 +1268,12 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
         .children(read_notice(files, online, file.is_none() && draft.is_none()));
 
     if let Some(file) = file {
-        let text = file.text.as_deref();
-        let crlf = draft.map_or_else(
-            || text.is_some_and(|text| EditableText::new(text).crlf),
-            |draft| draft.original.crlf,
+        let shown = files.shown.as_ref();
+        let crlf = draft.map_or_else(|| shown.is_some_and(|shown| shown.crlf), |draft| draft.original.crlf);
+        let lines = draft.map_or_else(
+            || shown.map(|shown| shown.line_count),
+            |draft| Some(draft.line_count(cx)),
         );
-        let displayed = draft.map(|draft| draft.input.read(cx).text()).or(text);
         body = body.child(
             div()
                 .flex()
@@ -1159,13 +1285,11 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
                     format!("更新 {}", relative_time(file.mtime, now_ms())),
                     MUTED_FG,
                 ))
-                .when_some(displayed, |b, text| {
-                    b.child(message(format!("{} 行", line_count(text)), MUTED_FG))
-                })
+                .when_some(lines, |b, lines| b.child(message(format!("{lines} 行"), MUTED_FG)))
                 .when(crlf, |b| b.child(message("CRLF", MUTED_FG)))
                 .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
                 .when(dirty, |b| b.child(message("未保存", AMBER)))
-                .when(displayed.is_some(), |b| {
+                .when(lines.is_some(), |b| {
                     b.child(view_options(files, has_views(path) && draft.is_none(), cx))
                 }),
         );
@@ -1313,19 +1437,18 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
                 .into_any_element(),
         };
     }
-    let Some(text) = file.text.as_deref() else {
+    let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return message(
             "バイナリか UTF-8 以外の文字コードのため、テキストとして表示できません。",
             MUTED_FG,
         )
         .into_any_element();
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.is_empty() {
+    if shown.text.is_empty() {
         return message("空のファイルです。", MUTED_FG).into_any_element();
     }
     if is_markdown(path) && !files.source {
-        if text.trim().is_empty() {
+        if shown.text.trim().is_empty() {
             return message("空のファイルです。", MUTED_FG).into_any_element();
         }
         return div()
@@ -1334,12 +1457,11 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
             .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(border())
-            .child(render_markdown("dock-file", text, detail, cx))
+            .child(markdown_body("dock-file", shown.markdown(text), detail, 1., cx))
             .into_any_element();
     }
 
-    let text = normalize_newlines(text);
-    let numbered = line_count(&text) <= 5_000;
+    let numbered = shown.line_count <= 5_000;
     let viewer = div()
         .id("panel-file-text")
         .min_w_0()
@@ -1351,36 +1473,66 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
         .text_xs()
         .font_family(MONO)
         .line_height(px(20.));
-    if !numbered {
-        return viewer.p_2().child(text.into_owned()).into_any_element();
+    if !numbered && files.wrap {
+        return viewer.p_2().child(shown.text.clone()).into_any_element();
     }
-    viewer
+    let lines = shown.lines();
+    if files.wrap {
+        return viewer
+            .flex()
+            .flex_col()
+            .children(
+                lines
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .map(|(i, line)| numbered_line(i, line.clone(), true)),
+            )
+            .into_any_element();
+    }
+    let widest = lines.clone();
+    let rows = lazy_rows(lines.lines.len(), move |rows, _, _| {
+        let first = rows.start;
+        lines.lines[rows]
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if numbered {
+                    numbered_line(first + i, line.clone(), false)
+                } else {
+                    div().min_h(px(20.)).child(line.clone()).into_any_element()
+                }
+            })
+            .collect()
+    })
+    .width_from(move |window, _| widest.widest(window));
+    viewer.when(!numbered, |b| b.p_2()).child(rows).into_any_element()
+}
+
+/// The line `i` (from 0) of a text view, with its number.
+fn numbered_line(i: usize, line: SharedString, wrap: bool) -> AnyElement {
+    div()
         .flex()
-        .flex_col()
-        .children(text.split_terminator('\n').enumerate().map(|(i, line)| {
+        .min_h(px(20.))
+        .min_w_0()
+        .flex_none()
+        .child(
             div()
-                .flex()
-                .min_h(px(20.))
-                .min_w_0()
+                .w(px(45.))
                 .flex_none()
-                .child(
-                    div()
-                        .w(px(45.))
-                        .flex_none()
-                        .pr_2()
-                        .text_right()
-                        .text_color(rgb(MUTED_FG))
-                        .bg(rgb(SURFACE_RAISED))
-                        .child((i + 1).to_string()),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .when(files.wrap, |b| b.flex_1().min_w_0())
-                        .when(!files.wrap, |b| b.flex_none())
-                        .child(line.to_owned()),
-                )
-        }))
+                .pr_2()
+                .text_right()
+                .text_color(rgb(MUTED_FG))
+                .bg(rgb(SURFACE_RAISED))
+                .child((i + 1).to_string()),
+        )
+        .child(
+            div()
+                .px_2()
+                .when(wrap, |b| b.flex_1().min_w_0())
+                .when(!wrap, |b| b.flex_none())
+                .child(line),
+        )
         .into_any_element()
 }
 
@@ -1679,6 +1831,144 @@ mod tests {
             }),
             error: None,
         }
+    }
+
+    fn file(path: &str, text: &str) -> HubToClient {
+        HubToClient::File {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+            file: Some(
+                serde_json::from_value(serde_json::json!({
+                    "path": path, "size": text.len(), "mtime": 0, "writable": true, "hash": "h1", "text": text
+                }))
+                .unwrap(),
+            ),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_text_is_worked_out_as_it_is_read_and_saved_and_dropped_with_its_file() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.open_file("notes.md".into(), cx);
+                root.panel_message(file("notes.md", "\u{feff}# 見出し\r\n\r\n本文\r\n"), cx);
+                let shown = root.files.shown.as_ref().unwrap();
+                assert_eq!(shown.text.as_ref(), "# 見出し\n\n本文\n");
+                assert_eq!(shown.line_count, 3);
+                assert!(shown.crlf);
+                // Worked out once, however often the panel is drawn.
+                let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
+                assert!(std::ptr::eq(shown.markdown(&text), shown.markdown(&text)));
+                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n\r\n本文\r\n"));
+                assert!(Rc::ptr_eq(&shown.lines(), &shown.lines()));
+                let lines = shown.lines();
+                assert_eq!(lines.lines, ["# 見出し", "", "本文"]);
+
+                root.edit_panel_file(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.line_count(cx), 3);
+                draft.input.update(cx, |input, cx| input.set_text("1\n2\n3\n4", cx));
+                assert_eq!(
+                    root.files.draft().unwrap().line_count(cx),
+                    4,
+                    "counted again once edited"
+                );
+
+                // Saved, the text written is shown.
+                let key = root.files.key(false).unwrap().clone();
+                root.files.writes.insert(
+                    "save".into(),
+                    Write::Save {
+                        key,
+                        value: "# 見出し\n".into(),
+                    },
+                );
+                let result: CommandResult = serde_json::from_value(serde_json::json!({
+                    "ok": true, "written": {"hash": "h2", "size": 14, "mtime": 1}
+                }))
+                .unwrap();
+                root.panel_file_result("save", &result, cx);
+                let shown = root.files.shown.as_ref().unwrap();
+                assert_eq!(shown.text.as_ref(), "# 見出し\n");
+                assert_eq!(shown.line_count, 1);
+                let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
+                assert_eq!(text, "\u{feff}# 見出し\r\n");
+                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n"));
+
+                root.open_file("other.md".into(), cx);
+                assert!(root.files.shown.is_none());
+                // A file that is not text has none.
+                root.panel_message(
+                    HubToClient::File {
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                        path: "other.md".into(),
+                        file: Some(
+                            serde_json::from_value(serde_json::json!({
+                                "path": "other.md", "size": 1, "mtime": 0, "writable": false
+                            }))
+                            .unwrap(),
+                        ),
+                        error: None,
+                    },
+                    cx,
+                );
+                assert!(root.files.shown.is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_folder_lists_its_folders_first_in_the_order_read() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.open_folder("src".into(), cx);
+                let entry = |name: &str, kind: &str| DirEntry {
+                    name: name.into(),
+                    kind: kind.into(),
+                    size: None,
+                    mtime: None,
+                    link: false,
+                    outside: false,
+                };
+                root.panel_message(
+                    HubToClient::Dir {
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                        path: "src".into(),
+                        dir: Some(DirListing {
+                            path: "src".into(),
+                            entries: vec![
+                                entry("b.rs", "file"),
+                                entry("ui", "dir"),
+                                entry("a.rs", "file"),
+                                entry("link", "symlink"),
+                                entry("bin", "dir"),
+                            ],
+                            truncated: false,
+                        }),
+                        error: None,
+                    },
+                    cx,
+                );
+                let names: Vec<_> = root
+                    .files
+                    .dir
+                    .as_ref()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .map(|e| &e.name)
+                    .collect();
+                assert_eq!(names, ["ui", "bin", "b.rs", "a.rs", "link"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     fn open_path(root: &Root) -> &str {

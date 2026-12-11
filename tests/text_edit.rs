@@ -432,3 +432,38 @@ fn ranges_out_of_bounds_or_inside_a_character_are_clamped() {
     assert_eq!(buffer.text(), "x😀か");
     assert_eq!(buffer.selected_range(), 8..8);
 }
+
+#[test]
+fn the_version_changes_with_the_text_and_only_then() {
+    let mut buffer = multi("ab");
+    let typed = buffer.version();
+    buffer.move_to(1, false);
+    buffer.select_all();
+    assert_eq!(buffer.version(), typed, "moving and selecting");
+    buffer.paste("ab");
+    assert_eq!(buffer.version(), typed, "pasting the same text over it");
+    buffer.move_to(0, false);
+    buffer.backspace();
+    assert_eq!(buffer.version(), typed, "Backspace at the start");
+    buffer.move_to(2, false);
+    buffer.delete();
+    assert_eq!(buffer.version(), typed, "Delete at the end");
+    let text = buffer.text().to_owned();
+    buffer.set_text(&text);
+    assert_eq!(buffer.version(), typed, "the same text set");
+
+    buffer.replace_and_mark_text_in_range(None, "に", None);
+    let composing = buffer.version();
+    assert_ne!(composing, typed);
+    buffer.unmark_text();
+    assert_eq!(buffer.version(), composing, "committed as it is");
+    buffer.replace_text_in_range(None, "日");
+    assert_eq!(buffer.text(), "abに日");
+    assert_ne!(buffer.version(), composing);
+    let committed = buffer.version();
+    buffer.backspace();
+    assert_ne!(buffer.version(), committed);
+    let deleted = buffer.version();
+    buffer.set_text_at("", 0);
+    assert_ne!(buffer.version(), deleted);
+}
