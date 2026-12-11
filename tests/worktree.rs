@@ -332,6 +332,25 @@ fn groups_of(entries: &[worktree::WorktreeEntry], manual: Manual) -> Vec<gasho_g
 }
 
 #[test]
+fn manual_headings_are_shown_when_there_are_no_worktrees() {
+    let headings = [heading("doing", "進行中"), heading("review", "レビュー待ち")];
+    let groups = groups_of(
+        &[],
+        Manual {
+            headings: &headings,
+            order: &NO_ORDER,
+        },
+    );
+    assert_eq!(
+        groups
+            .iter()
+            .map(|group| (group.title.as_str(), group.rows.is_empty()))
+            .collect::<Vec<_>>(),
+        [("進行中", true), ("レビュー待ち", true)]
+    );
+}
+
+#[test]
 fn a_nested_worktree_follows_its_parent_under_the_headings() {
     let parent = in_worktree(session("parent", "/app", Some(2.)), "/app", "/app", None);
     let child = launched_from(
