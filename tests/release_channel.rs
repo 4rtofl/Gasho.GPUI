@@ -39,13 +39,13 @@ fn the_channel_is_gasho_hubs_and_unknown_to_an_older_one() {
 fn the_channel_and_its_versions_come_with_server_and_latest() {
     let mut machines = Machines::default();
     machines.apply(
-        &serde_json::from_value::<HubToClient>(json!({
+        serde_json::from_value::<HubToClient>(json!({
             "type": "server", "server": {"version": "1.41.0", "releaseChannel": "stable"}
         }))
         .unwrap(),
     );
     machines.apply(
-        &serde_json::from_value::<HubToClient>(json!({
+        serde_json::from_value::<HubToClient>(json!({
             "type": "latest",
             "latest": {"channel": "stable", "hub": "1.40.0", "daemon": "1.20.0", "hubAhead": true, "checkedAt": 1.0}
         }))

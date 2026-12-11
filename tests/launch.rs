@@ -82,7 +82,7 @@ fn launch_choices_follow_the_working_servers_agents() {
             "machine": {"id": id, "name": name, "connected": true, "canLaunch": true, "agents": agents}
         }))
         .unwrap();
-        machines.apply(&message);
+        machines.apply(message);
     }
     let machine = |id| machines.list.iter().find(|m| m.id == id).unwrap();
     let choices = |id| agent_choices(machine(id)).collect::<Vec<_>>();
