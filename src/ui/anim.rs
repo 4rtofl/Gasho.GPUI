@@ -265,7 +265,7 @@ pub(super) fn pulse<E: Styled + IntoElement>(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 impl Layer {
     /// How many moving parts the view under it laid out for it.
     pub(super) fn laid_out(&self) -> usize {
