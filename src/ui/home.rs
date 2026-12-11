@@ -3,19 +3,20 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
-    self, Heatmap, MemoryLevel, Trend, compact, home_sessions, memory_meter, operation_icon, operation_text,
-    recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend, usage_total,
-    waiting_text,
+    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_sessions, memory_meter, operation_icon,
+    operation_text, recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend,
+    usage_total, waiting_text,
 };
 use gasho_gpui::launch::ago;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
-use gasho_gpui::state::{GashoNotification, MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
 use gasho_gpui::worktree::{basename, shown_status};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke,
@@ -82,6 +83,8 @@ pub(super) struct TileOrder {
     focus: HashMap<&'static str, ScrollFocus>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
+    /// Here, as the home's one part of `Root`.
+    totals: RefCell<Totals>,
 }
 
 impl TileOrder {
@@ -94,8 +97,146 @@ impl TileOrder {
                 .collect(),
             reset: ScrollFocus::new(cx.focus_handle()),
             follow: Cell::new(None),
+            totals: RefCell::default(),
         }
     }
+}
+
+const HOUR: f64 = 3_600_000.;
+
+/// What the tiles count, worked out again only once what it is counted from has changed or the time has come for it
+/// to read otherwise.
+#[derive(Default)]
+struct Totals {
+    sessions: Option<Sessions>,
+    /// By the version of the list and the hour.
+    tokens: Option<(u64, f64, Rc<TokenTrend>)>,
+    /// The times of the instructions sent, their trend and when it may first read otherwise.
+    sent: Option<(Vec<f64>, f64, Rc<Trend>)>,
+    heatmap: Option<DaysMap>,
+}
+
+/// The sessions shown of a version of the list of working servers, as where each is in it, and how many are in each
+/// state.
+struct Sessions {
+    version: u64,
+    places: Rc<[(usize, usize)]>,
+    summary: Rc<StatusSummary>,
+}
+
+/// The heatmap of the tokens per day in `columns` weeks up to `end`.
+struct DaysMap {
+    days: HashMap<String, Vec<TokenDay>>,
+    end: String,
+    columns: usize,
+    map: Rc<Heatmap>,
+}
+
+impl Totals {
+    /// [`home_sessions`] and [`status_summary`] of `machines`.
+    fn sessions<'a>(
+        &mut self,
+        machines: &'a MachineList,
+    ) -> (Vec<(&'a MachineInfo, &'a SessionInfo)>, Rc<StatusSummary>) {
+        let (places, summary) = match &self.sessions {
+            Some(known) if known.version == machines.version() => (known.places.clone(), known.summary.clone()),
+            _ => {
+                let places: Rc<[(usize, usize)]> = home_sessions(machines)
+                    .into_iter()
+                    .map(|(machine, session)| {
+                        let m = machines.iter().position(|m| std::ptr::eq(m, machine)).unwrap();
+                        let s = machine.sessions.iter().position(|s| std::ptr::eq(s, session)).unwrap();
+                        (m, s)
+                    })
+                    .collect();
+                let summary = Rc::new(status_summary(machines));
+                self.sessions = Some(Sessions {
+                    version: machines.version(),
+                    places: places.clone(),
+                    summary: summary.clone(),
+                });
+                (places, summary)
+            }
+        };
+        let rows = places
+            .iter()
+            .map(|&(m, s)| (&machines[m], &machines[m].sessions[s]))
+            .collect();
+        (rows, summary)
+    }
+
+    /// [`token_trend`] of `rows`, the sessions shown of the list's `version`.
+    fn tokens(&mut self, version: u64, rows: &[(&MachineInfo, &SessionInfo)], now: f64) -> Rc<TokenTrend> {
+        let hour = (now / HOUR).floor();
+        if let Some((known, at, trend)) = &self.tokens
+            && *known == version
+            && *at == hour
+        {
+            return trend.clone();
+        }
+        let trend = Rc::new(token_trend(rows, now));
+        self.tokens = Some((version, hour, trend.clone()));
+        trend
+    }
+
+    /// [`sent_trend`] of the instructions sent.
+    fn sent(&mut self, machines: &Machines, now: f64) -> Rc<Trend> {
+        // An older gasho-hub tells no times: they are read from the operations, each time they are drawn as before.
+        let Some(sent) = machines.sent.as_deref() else {
+            return Rc::new(sent_trend(&machines.operations, None, now));
+        };
+        if let Some((known, changes, trend)) = &self.sent
+            && known[..] == *sent
+            && now < *changes
+        {
+            return trend.clone();
+        }
+        let trend = Rc::new(sent_trend(&machines.operations, Some(sent), now));
+        self.sent = Some((sent.to_vec(), sent_trend_changes(sent, now), trend.clone()));
+        trend
+    }
+
+    /// [`dashboard::heatmap`] of `days` in `columns` weeks up to `end`.
+    fn heatmap(&mut self, days: &HashMap<String, Vec<TokenDay>>, end: String, columns: usize) -> Rc<Heatmap> {
+        if let Some(known) = &self.heatmap
+            && known.days == *days
+            && known.end == end
+            && known.columns == columns
+        {
+            return known.map.clone();
+        }
+        let map = Rc::new(dashboard::heatmap(days, &end, columns));
+        self.heatmap = Some(DaysMap {
+            days: days.clone(),
+            end,
+            columns,
+            map: map.clone(),
+        });
+        map
+    }
+}
+
+/// When [`sent_trend`] of the times `sent` may first read otherwise after `now`: as a time is reached, passes into the
+/// 2-hour step before or into the 24 hours before the last 24, or leaves them. The 24 hours before become known as the
+/// oldest time leaves them, so that is no moment of its own.
+fn sent_trend_changes(sent: &[f64], now: f64) -> f64 {
+    const STEP: f64 = 2. * HOUR;
+    let start = now - 24. * HOUR;
+    let mut changes = f64::INFINITY;
+    for &at in sent {
+        let into = at - start;
+        let change = if at >= now {
+            at
+        } else if into >= 0. {
+            at + 24. * HOUR - (into / STEP).floor() * STEP
+        } else if into >= -24. * HOUR {
+            at + 48. * HOUR
+        } else {
+            continue;
+        };
+        changes = changes.min(change);
+    }
+    changes
 }
 
 fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
@@ -196,10 +337,10 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
         column_width * n + GAP * (n - 1.)
     };
     let tile_inner = |size: Size| tile_width(size) - 32.;
-    let rows = home_sessions(machines);
-    let summary = status_summary(machines);
-    let sent = sent_trend(&live.machines.operations, live.machines.sent.as_deref(), now);
-    let tokens = token_trend(&rows, now);
+    let totals = &mut *root.home_tiles.totals.borrow_mut();
+    let (rows, summary) = totals.sessions(machines);
+    let sent = totals.sent(&live.machines, now);
+    let tokens = totals.tokens(machines.version(), &rows, now);
     let unread = unread_notifications(live);
     let launch = live.launcher_at(LaunchPlacement::Home);
 
@@ -380,7 +521,7 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
         false,
         "token-heatmap",
         tile(Some(("calendar-days", "トークンのヒートマップ")))
-            .child(render_heatmap(live, now, tile_inner(Size::Large)))
+            .child(render_heatmap(live, totals, now, tile_inner(Size::Large)))
             .into_any_element(),
     ));
     tiles.push((
@@ -1504,7 +1645,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn render_heatmap(live: &Live, now: f64, width: f32) -> AnyElement {
+fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> AnyElement {
     let text = |t: &'static str| div().text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
@@ -1522,7 +1663,7 @@ fn render_heatmap(live: &Live, now: f64, width: f32) -> AnyElement {
     let inner = (width - LABEL).max(40.);
     let columns = (((inner + CELL_GAP) / (MIN_CELL + CELL_GAP)).floor() as usize).clamp(4, 53);
     let cell = ((inner - (columns - 1) as f32 * CELL_GAP) / columns as f32).min(16.);
-    let map: Heatmap = dashboard::heatmap(days, &token_day_of(now), columns);
+    let map = totals.heatmap(days, token_day_of(now), columns);
     let span = if columns >= 52 {
         "過去1年".to_owned()
     } else if columns >= 8 {
@@ -1842,6 +1983,187 @@ fn render_memory(live: &Live) -> AnyElement {
                 .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod totals_tests {
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use gasho_gpui::dashboard::{heatmap, home_sessions, sent_trend, status_summary, token_day_of, token_trend};
+    use gasho_gpui::state::{
+        MAX_OPERATIONS, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay, TokenUsage,
+    };
+
+    use super::{HOUR, Totals};
+
+    /// 2026-12-08 12:00 in Japan Standard Time.
+    const NOW: f64 = 1_796_698_800_000.;
+
+    fn session(id: &str, status: SessionStatus) -> SessionInfo {
+        let tokens = TokenUsage {
+            input: 1,
+            output: 2,
+            cache_write: 3,
+            cache_read: 4,
+        };
+        SessionInfo {
+            session_id: id.into(),
+            cwd: format!("/home/a/{id}"),
+            name: Some(id.into()),
+            status,
+            managed: true,
+            last_activity_at: Some(NOW),
+            token_hours: vec![(NOW - 23. * HOUR, tokens.clone()), (NOW, tokens)],
+            ..SessionInfo::default()
+        }
+    }
+
+    fn list() -> MachineList {
+        let machine = |id: &str, sessions| MachineInfo {
+            id: id.into(),
+            name: id.into(),
+            connected: true,
+            sessions,
+            ..MachineInfo::default()
+        };
+        vec![
+            machine(
+                "m1",
+                vec![session("a", SessionStatus::Idle), session("b", SessionStatus::Waiting)],
+            ),
+            machine("m2", vec![session("c", SessionStatus::Busy)]),
+        ]
+        .into()
+    }
+
+    fn ids(rows: &[(&MachineInfo, &SessionInfo)]) -> Vec<String> {
+        rows.iter().map(|(_, s)| s.session_id.clone()).collect()
+    }
+
+    #[test]
+    fn the_sessions_are_listed_and_counted_again_only_with_a_new_list() {
+        let mut list = list();
+        let mut totals = Totals::default();
+        let (rows, summary) = totals.sessions(&list);
+        let shown = home_sessions(&list);
+        assert_eq!(rows.len(), shown.len());
+        assert!(
+            rows.iter()
+                .zip(&shown)
+                .all(|(a, b)| std::ptr::eq(a.0, b.0) && std::ptr::eq(a.1, b.1))
+        );
+        assert_eq!(*summary, status_summary(&list));
+        assert!(Rc::ptr_eq(&summary, &totals.sessions(&list).1), "the same list");
+
+        list[1].sessions[0].status = SessionStatus::Waiting;
+        let (rows, summary) = totals.sessions(&list);
+        assert_eq!(ids(&rows), ids(&home_sessions(&list)));
+        assert_eq!(*summary, status_summary(&list));
+        assert_eq!(summary.waiting.count, 2);
+    }
+
+    #[test]
+    fn the_tokens_are_added_up_again_only_with_a_new_list_or_hour() {
+        let list = list();
+        let mut totals = Totals::default();
+        let (rows, _) = totals.sessions(&list);
+        let trend = totals.tokens(list.version(), &rows, NOW);
+        assert_eq!(*trend, token_trend(&rows, NOW));
+        assert!(Rc::ptr_eq(
+            &trend,
+            &totals.tokens(list.version(), &rows, NOW + HOUR - 1.)
+        ));
+
+        // The hour after, the oldest hour is of the 24 hours before.
+        let next = totals.tokens(list.version(), &rows, NOW + HOUR);
+        assert_eq!(*next, token_trend(&rows, NOW + HOUR));
+        assert_ne!(*next, *trend);
+
+        let mut changed = list.clone();
+        changed[0].sessions.remove(0);
+        let (rows, _) = totals.sessions(&changed);
+        assert_eq!(
+            *totals.tokens(changed.version(), &rows, NOW + HOUR),
+            token_trend(&rows, NOW + HOUR)
+        );
+    }
+
+    #[test]
+    fn the_sent_trend_is_worked_out_again_as_soon_as_it_reads_otherwise() {
+        // In the 24 hours before the last 24, on a step's edge, in steps, and one ahead of the clock.
+        let times: Vec<f64> = [-47.5, -30., -24.5, -23.9, -12., -2.1, -0.5, 1.]
+            .map(|h| NOW + h * HOUR)
+            .to_vec();
+        let mut machines = Machines::default();
+        machines.sent = Some(times.clone());
+        let mut totals = Totals::default();
+        let mut moments: Vec<f64> = (0..=26 * 6).map(|i| NOW + i as f64 * 600_000.).collect();
+        for at in &times {
+            for hours in 0..=48 {
+                moments.extend([-1., 0., 1.].map(|d| at + hours as f64 * HOUR + d));
+            }
+        }
+        moments.retain(|&now| now >= NOW);
+        moments.sort_by(f64::total_cmp);
+        for now in moments {
+            assert_eq!(
+                *totals.sent(&machines, now),
+                sent_trend(&[], Some(&times), now),
+                "at {now}"
+            );
+        }
+
+        let mut totals = Totals::default();
+        let trend = totals.sent(&machines, NOW + 1.);
+        assert!(
+            Rc::ptr_eq(&trend, &totals.sent(&machines, NOW + 60_000.)),
+            "no time is on an edge between"
+        );
+        machines.sent.as_mut().unwrap().push(NOW);
+        assert_eq!(totals.sent(&machines, NOW + 60_000.).total, trend.total + 1);
+    }
+
+    #[test]
+    fn the_day_before_is_known_as_the_oldest_of_the_most_kept_leaves_it() {
+        let times = vec![NOW - 47. * HOUR; MAX_OPERATIONS];
+        let mut machines = Machines::default();
+        machines.sent = Some(times.clone());
+        let mut totals = Totals::default();
+        let mut previous = Vec::new();
+        for now in [NOW, NOW + HOUR - 1., NOW + HOUR, NOW + HOUR + 1.] {
+            let trend = totals.sent(&machines, now);
+            assert_eq!(*trend, sent_trend(&[], Some(&times), now));
+            previous.push(trend.previous);
+        }
+        assert_eq!(previous, [None, None, Some(MAX_OPERATIONS as u64), Some(0)]);
+    }
+
+    #[test]
+    fn the_heatmap_is_worked_out_again_only_with_other_days_another_day_or_other_weeks() {
+        let today = token_day_of(NOW);
+        let mut days = HashMap::from([(
+            "m1".to_owned(),
+            vec![TokenDay(token_day_of(NOW - 24. * HOUR), 5), TokenDay(today.clone(), 10)],
+        )]);
+        let mut totals = Totals::default();
+        let map = totals.heatmap(&days, today.clone(), 53);
+        assert_eq!(*map, heatmap(&days, &today, 53));
+        assert!(Rc::ptr_eq(&map, &totals.heatmap(&days, today.clone(), 53)));
+
+        // Changed where it is, as `token.days.update` changes it.
+        days.get_mut("m1").unwrap()[1].1 = 20;
+        assert_eq!(totals.heatmap(&days, today.clone(), 53).total, 25);
+        let tomorrow = token_day_of(NOW + 24. * HOUR);
+        assert_eq!(
+            *totals.heatmap(&days, tomorrow.clone(), 53),
+            heatmap(&days, &tomorrow, 53)
+        );
+        assert_eq!(
+            *totals.heatmap(&days, tomorrow.clone(), 20),
+            heatmap(&days, &tomorrow, 20)
+        );
+    }
 }
 
 #[cfg(test)]
