@@ -1,28 +1,201 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
+use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
-use gasho_gpui::state::{SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
-use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
-use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
-use gpui::{
-    AnyElement, AvailableSpace, Context, Entity, ExternalPaths, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    MouseButton, ObjectFit, Pixels, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img,
-    point, prelude::*, px, relative, rgb, rgba, size,
+use gasho_gpui::state::{
+    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
+use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
+use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
+use gasho_gpui::working::Working;
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, ExternalPaths, FontStyle, FontWeight,
+    GlobalElementId, HighlightStyle, InspectorElementId, InteractiveText, LayoutId, MouseButton, ObjectFit, Pixels,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
+    prelude::*, px, relative, rgb, rgba, size,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
 
+use super::clock::Clock;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
-    composer, footer, session_tabs,
+    composer, footer, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
+
+/// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
+/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Files {
+    pub(super) online: bool,
+    pub(super) thumbnails: bool,
+}
+
+impl Files {
+    pub(super) fn of(live: &Live) -> Self {
+        Self {
+            online: live.open_session().is_some_and(|(m, _)| m.connected),
+            thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+        }
+    }
+}
+
+/// What the conversation keeps from one frame to the next: the window is drawn again for a hover, a key or a tick, and
+/// the entries that did not change are not parsed nor grouped again.
+#[derive(Default)]
+pub(super) struct TranscriptCache {
+    markdown: RefCell<MarkdownCache>,
+    /// The items of the whole transcript, with the instructions sent among them.
+    rows: RefCell<Option<(Version, Rc<Rows>)>>,
+    /// The items of the entries of the page shown, while the conversation shows a turn at a time.
+    page: RefCell<Option<PageItems>>,
+}
+
+/// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Version {
+    revision: u64,
+    start: u64,
+    len: usize,
+}
+
+impl Version {
+    fn of(transcript: &Transcript) -> Self {
+        Self {
+            revision: transcript.revision,
+            start: transcript.start,
+            len: transcript.entries.len(),
+        }
+    }
+}
+
+/// The items of a page's entries, by their index among those.
+struct PageItems {
+    of: Version,
+    range: Range<usize>,
+    items: Rc<[Item]>,
+}
+
+/// The items of the transcript, and the instructions the person sent among them.
+struct Rows {
+    items: Vec<Item>,
+    sent: Rc<[SentPrompt]>,
+}
+
+/// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
+/// with no `uuid`, and a text that grew is parsed again.
+#[derive(Default)]
+struct MarkdownCache {
+    hasher: RandomState,
+    /// By whether it was read as GFM, the text's length and its hash.
+    parsed: HashMap<(bool, usize, u64), Parsed>,
+    /// The frames swept, counted.
+    frame: u64,
+    /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
+    /// not drawn anew.
+    held: u64,
+}
+
+struct Parsed {
+    blocks: Rc<[Block]>,
+    /// The frame it was last drawn in.
+    drawn: u64,
+}
+
+impl TranscriptCache {
+    /// `text` as the conversation's Markdown.
+    pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, true)
+    }
+
+    /// `text` as [`markdown::parse_basic`] reads it.
+    fn basic_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, false)
+    }
+
+    fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
+        let mut cache = self.markdown.borrow_mut();
+        let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let frame = cache.frame;
+        let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
+            blocks: if gfm {
+                markdown::parse(text)
+            } else {
+                markdown::parse_basic(text)
+            }
+            .into(),
+            drawn: frame,
+        });
+        parsed.drawn = frame;
+        parsed.blocks.clone()
+    }
+
+    /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
+    /// that grew, an entry no longer shown. Once a frame, before anything is drawn in it.
+    pub(super) fn sweep(&self, conversation: bool) {
+        let mut cache = self.markdown.borrow_mut();
+        let kept_from = if conversation {
+            cache.held.min(cache.frame)
+        } else {
+            cache.frame
+        };
+        cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
+        cache.frame += 1;
+    }
+
+    /// The conversation is drawn anew in this frame.
+    pub(super) fn hold(&self) {
+        let mut cache = self.markdown.borrow_mut();
+        cache.held = cache.frame;
+    }
+
+    fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
+        let version = Version::of(transcript);
+        let mut rows = self.rows.borrow_mut();
+        match &*rows {
+            Some((of, kept)) if *of == version => kept.clone(),
+            _ => {
+                let items = transcript_group::group(&transcript.entries);
+                let sent = sent_prompts(&items, &transcript.entries).into();
+                let kept = Rc::new(Rows { items, sent });
+                *rows = Some((version, kept.clone()));
+                kept
+            }
+        }
+    }
+
+    /// The items of the entries in `range` (a page's), by their index among those.
+    pub(super) fn page_items(&self, transcript: &Transcript, range: Range<usize>) -> Rc<[Item]> {
+        let version = Version::of(transcript);
+        let mut page = self.page.borrow_mut();
+        match &*page {
+            Some(kept) if kept.of == version && kept.range == range => kept.items.clone(),
+            _ => {
+                let items: Rc<[Item]> = transcript_group::group(&transcript.entries[range.clone()]).into();
+                *page = Some(PageItems {
+                    of: version,
+                    range,
+                    items: items.clone(),
+                });
+                items
+            }
+        }
+    }
+}
 
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
@@ -32,10 +205,28 @@ pub struct View<'a> {
     pub slash: Option<Vec<SkillInfo>>,
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
-    pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub sending: bool,
     pub outside_banner: Option<OutsideBanner>,
+    /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
+    /// session-paging has it (the session screen only).
+    pub page_query: Option<Entity<TextInput>>,
+}
+
+/// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
+/// not draw the transcript again.
+pub(super) type WorkingSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// What the transcript shows that the open session's state does not hold.
+pub struct TranscriptView<'a> {
+    pub popover: Option<Popover>,
+    pub chat_text_size: u16,
+    pub pending: &'a [Pending],
+    pub working: Option<(&'a Working, WorkingSlot)>,
+    /// As [`View::page_query`].
+    pub page_query: Option<Entity<TextInput>>,
+    /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
+    pub narrow: bool,
 }
 
 /// The borders and grounds of the folds of tool calls.
@@ -52,11 +243,13 @@ fn bubble_ground() -> gpui::Rgba {
     rgba(0xe5e5e51a)
 }
 
+/// `transcript`: [`render_transcript_area`], or the view that draws it.
 pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
     view: View<'_>,
+    transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -82,54 +275,134 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
         })
-        .child(render_conversation(live, detail, inputs[INPUT].clone(), &view, cx))
+        .child(render_conversation(
+            live,
+            detail,
+            inputs[INPUT].clone(),
+            &view,
+            transcript,
+            cx,
+        ))
         .when_some(open, |b, (machine, session)| {
             b.child(footer::render(live, machine, session, view.popover, cx))
         })
 }
 
+/// The transcript over the message box.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
     view: &View<'_>,
+    transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let online = live.open_session().is_some_and(|(m, _)| m.connected);
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(render_transcript(
-            detail,
-            view.pending,
-            online,
-            chat_scale(view.chat_text_size),
-            view.popover,
-            cx,
-        ))
+        .child(transcript)
         .child(composer::render(live, detail, input, view, cx))
 }
 
-fn chat_scale(chat_text_size: u16) -> f32 {
+/// The transcript, or the page of its turns where the Beta feature session-paging has them.
+pub(super) fn render_transcript_area(
+    live: &Live,
+    detail: &Detail,
+    view: &TranscriptView<'_>,
+    clock: &Clock,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let files = Files::of(live);
+    let scale = chat_scale(view.chat_text_size);
+    match view.page_query.clone().zip(live.shown_turns()) {
+        Some((query, turns)) => {
+            session_pages::render(live, detail, turns, query, view.narrow, scale, clock, cx).into_any_element()
+        }
+        None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
+    }
+}
+
+pub(super) fn chat_scale(chat_text_size: u16) -> f32 {
     f32::from(chat_text_size) / f32::from(gasho_gpui::config::CHAT_TEXT_DEFAULT)
 }
 
-fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
+pub(super) fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
+}
+
+pub(super) fn near_transcript_top(offset: Pixels, viewport_height: Pixels) -> bool {
+    viewport_height > px(0.) && -offset <= viewport_height * 2.
+}
+
+fn older_error_message(detail: &Detail) -> Option<String> {
+    detail
+        .older_error
+        .as_ref()
+        .filter(|_| detail.can_load_older())
+        .map(|error| format!("会話を読み込めませんでした：{error}"))
+}
+
+pub(super) fn prepend_anchor(
+    scroll: &ScrollHandle,
+    previous: &[Item],
+    items: &[Item],
+    added: usize,
+) -> Option<(usize, Pixels)> {
+    // The rows are the scroll view's children after its first one, the row above them.
+    let first = scroll.top_item().saturating_sub(1);
+    anchor_after_prepend(first, previous, items, added, |index| {
+        let bounds = scroll.bounds_for_item(index + 1)?;
+        Some(bounds.top() + scroll.offset().y - scroll.bounds().top())
+    })
+}
+
+/// The first row from `first` on that is still there once `added` older entries came, at its index among `items`,
+/// with how far below the top of the view it was (`top_of`).
+fn anchor_after_prepend(
+    first: usize,
+    previous: &[Item],
+    items: &[Item],
+    added: usize,
+    top_of: impl Fn(usize) -> Option<Pixels>,
+) -> Option<(usize, Pixels)> {
+    // A row at the page boundary can disappear when its tool call or shell command arrives with the older page.
+    previous.iter().enumerate().skip(first).find_map(|(index, old)| {
+        let top = top_of(index)?;
+        let new_index = items.iter().position(|item| {
+            item.entry() == old.entry() + added
+                && std::mem::discriminant(item) == std::mem::discriminant(old)
+                && first_block(item) == first_block(old)
+        })?;
+        Some((new_index, top))
+    })
+}
+
+fn first_block(item: &Item) -> Option<usize> {
+    match item {
+        Item::Message { blocks, .. } => blocks.first().copied(),
+        Item::SingleTool(call) => Some(call.at.block),
+        Item::ToolRun { calls, .. } => calls.first().map(|call| call.at.block),
+        Item::SentFiles(at) | Item::OrphanResult(at) => Some(at.block),
+        Item::Shell { .. } | Item::Compaction { .. } => None,
+    }
 }
 
 fn render_transcript(
     detail: &Detail,
-    pending: &[Pending],
-    online: bool,
+    view: &TranscriptView<'_>,
+    files: Files,
     scale: f32,
-    popover: Option<Popover>,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let pending = view.pending;
     let transcript = &detail.transcript;
-    let loading_older = detail.loading == Some(Loading::Older);
+    let anchor = detail
+        .prepend_anchor
+        .take()
+        .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
     let note = |text: &'static str| {
         div()
             .flex()
@@ -153,29 +426,52 @@ fn render_transcript(
             .child("会話を読み込めていません")
             .child(pill_button("reload", "再読み込み", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
     } else if transcript.start > 0 {
-        div().flex().justify_center().child(
-            pill_button(
-                "older",
-                if loading_older {
-                    "読み込み中…"
-                } else {
-                    "過去の履歴を読み込む"
-                },
-                scale,
+        let row = div()
+            .flex()
+            .flex_none()
+            .h(chat_px(26., scale))
+            .justify_center()
+            .items_center()
+            .gap_2();
+        if detail.loading == Some(Loading::Older) {
+            row.child(note("前の会話を読み込んでいます…"))
+        } else if let Some(message) = older_error_message(detail) {
+            row.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgb(0xf87171))
+                    .child(message),
             )
-            .when(!loading_older, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
-            }),
-        )
+            .child(
+                pill_button("retry-older", "もう一度", scale)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
+            )
+        } else {
+            row
+        }
     } else if transcript.entries.is_empty() && pending.is_empty() {
         note("まだ会話がありません")
     } else {
         div()
     };
     let entries = &transcript.entries;
-    let items = transcript_group::group(entries);
-    let now = now_ms();
+    let grouped = detail.transcript_cache.rows(transcript);
+    let items = &grouped.items;
     let rows = div()
+        .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
+            let root = cx.entity().downgrade();
+            let scroll = detail.scroll.clone();
+            view.on_children_prepainted(move |_, _, cx| {
+                if near_transcript_top(scroll.offset().y, scroll.bounds().size.height) {
+                    let root = root.clone();
+                    cx.defer(move |cx| {
+                        root.update(cx, |root, cx| root.prefetch_older(cx)).ok();
+                    });
+                }
+            })
+        })
         .id("transcript")
         .track_scroll(&detail.scroll)
         .flex_1()
@@ -188,11 +484,11 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt_4().child(top)))
-        .children(items.iter().map(|item| {
+        .children(items.iter().enumerate().map(|(index, item)| {
             let entry = &entries[item.entry()];
             let number = transcript.start + item.entry() as u64;
             let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            column(
+            let row = column(
                 div()
                     .flex()
                     .flex_col()
@@ -210,16 +506,42 @@ fn render_transcript(
                         number,
                         entries,
                         transcript.start,
-                        now,
+                        clock,
                         detail,
-                        online,
+                        files,
                         scale,
                         cx,
                     )),
-            )
+            );
+            if let Some((anchor_index, _, layout)) = &anchor
+                && index == *anchor_index
+            {
+                AnchorElement {
+                    child: row.into_any_element(),
+                    layout: layout.clone(),
+                    restore: None,
+                }
+                .into_any_element()
+            } else {
+                row.into_any_element()
+            }
         }))
         .children(pending.iter().map(|p| column(render_pending(p, scale))))
-        .child(div().flex_none().h(px(32.)));
+        .when_some(view.working.clone(), |b, (work, slot)| {
+            b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
+        })
+        .child(div().flex_none().h(px(32.)))
+        .into_any_element();
+    let rows = if let Some((_, top, layout)) = anchor {
+        AnchorElement {
+            child: rows,
+            layout,
+            restore: Some((detail.scroll.clone(), top)),
+        }
+        .into_any_element()
+    } else {
+        rows
+    };
     div()
         .relative()
         .flex_1()
@@ -228,9 +550,10 @@ fn render_transcript(
         .flex_col()
         .child(rows)
         .child(render_sent_prompts(
-            sent_prompts(&items, entries, now),
+            grouped.sent.clone(),
+            clock,
             detail,
-            popover == Some(Popover::SentPrompts),
+            view.popover == Some(Popover::SentPrompts),
             scale,
             cx,
         ))
@@ -242,10 +565,11 @@ const SENT_GAP: Pixels = px(16.);
 struct SentPrompt {
     row: usize,
     label: SharedString,
-    time: Option<String>,
+    /// When it was recorded.
+    at: Option<f64>,
 }
 
-fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<SentPrompt> {
+fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
     items
         .iter()
         .enumerate()
@@ -264,33 +588,16 @@ fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<Se
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
                 })
-                .flat_map(|line| {
-                    let line = line.trim();
-                    if let Some(path) = line.strip_prefix('@')
-                        && !path.contains(char::is_whitespace)
-                        && (path.contains("/gasho/attachments/") || path.contains("/.gasho/attachments/"))
-                    {
-                        let file = file_name(path);
-                        if let Some((stamp, rest)) = file.split_once('-')
-                            && stamp.len() == 15
-                            && stamp.as_bytes()[8] == b'T'
-                            && stamp[..8].bytes().chain(stamp[9..].bytes()).all(|b| b.is_ascii_digit())
-                            && let Some((sequence, name)) = rest.split_once('-')
-                            && !sequence.is_empty()
-                            && sequence.bytes().all(|b| b.is_ascii_digit())
-                        {
-                            return name.split_whitespace();
-                        }
-                        return file.split_whitespace();
-                    }
-                    line.split_whitespace()
+                .flat_map(|line| match sent_attachment(line) {
+                    Some(file) => file.name.split_whitespace(),
+                    None => line.split_whitespace(),
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
             (!label.is_empty()).then(|| SentPrompt {
                 row: index + 1, // The loading row is the first child of the scroll box.
                 label: label.into(),
-                time: time_of(entry, now),
+                at: entry.ts.as_deref().and_then(parse_iso),
             })
         })
         .collect()
@@ -312,12 +619,20 @@ fn reading_prompt(
 }
 
 fn render_sent_prompts(
-    sent: Vec<SentPrompt>,
+    sent: Rc<[SentPrompt]>,
+    clock: &Clock,
     detail: &Detail,
     open: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    // The list says how long ago each was sent, as it is laid out after this.
+    let now = clock.now;
+    if open {
+        for at in sent.iter().filter_map(|item| item.at) {
+            clock.changes_at(relative_time_changes(at, now));
+        }
+    }
     let transcript = detail.scroll.clone();
     let list = detail.sent_prompts_scroll.clone();
     let root = cx.entity().downgrade();
@@ -407,11 +722,12 @@ fn render_sent_prompts(
                                 .max_h(list_height)
                                 .overflow_y_scroll()
                                 .track_scroll(&list)
-                                .children(sent.into_iter().enumerate().rev().map(|(index, item)| {
+                                .children(sent.iter().enumerate().rev().map(|(index, item)| {
                                     let root = root.clone();
                                     let transcript = transcript.clone();
+                                    let row = item.row;
                                     div()
-                                        .id(("sent-prompt", item.row))
+                                        .id(("sent-prompt", row))
                                         .h(row_height)
                                         .flex()
                                         .items_center()
@@ -422,17 +738,19 @@ fn render_sent_prompts(
                                         .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
                                         .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                                         .on_click(move |_, _, cx| {
-                                            if let Some(row) = transcript.bounds_for_item(item.row) {
+                                            if let Some(row) = transcript.bounds_for_item(row) {
                                                 let offset = transcript.bounds().top() + SENT_GAP - row.top();
                                                 transcript.set_offset(point(px(0.), offset));
                                             }
                                             let _ = root.update(cx, |this, cx| this.close_popover(cx));
                                         })
-                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label))
-                                        .children(
-                                            item.time
-                                                .map(|time| div().flex_none().text_color(rgb(MUTED_FG)).child(time)),
-                                        )
+                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                                        .children(item.at.map(|at| {
+                                            div()
+                                                .flex_none()
+                                                .text_color(rgb(MUTED_FG))
+                                                .child(relative_time(at, now))
+                                        }))
                                 })),
                         ),
                 );
@@ -452,9 +770,134 @@ fn render_sent_prompts(
     .inset_0()
 }
 
+/// The work going on, laid out and not drawn: what is drawn over it takes the bounds it is laid out at.
+fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl IntoElement {
+    div()
+        .relative()
+        .child(render_working(work, now, scale).invisible())
+        .child(
+            gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+}
+
+pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .text_size(chat_px(14., scale))
+                .child("✻")
+                .child(div().flex_none().child("作業中…"))
+                .when_some(work.meta(now), |b, meta| {
+                    b.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(chat_px(12., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(format!("({meta})")),
+                    )
+                }),
+        )
+        .when_some(work.tool.clone(), |b, tool| {
+            b.child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap_2()
+                    .pl_7()
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgb(MUTED_FG))
+                    .child("⎿")
+                    .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
+            )
+        })
+}
+
+// The new row bounds must be available before the scroll view prepaints its children and hitboxes.
+struct AnchorElement {
+    child: AnyElement,
+    layout: Rc<Cell<Option<LayoutId>>>,
+    restore: Option<(ScrollHandle, Pixels)>,
+}
+
+impl IntoElement for AnchorElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for AnchorElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let id = self.child.request_layout(window, cx);
+        if self.restore.is_none() {
+            self.layout.set(Some(id));
+        }
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some((scroll, top)) = &self.restore
+            && let Some(id) = self.layout.get()
+        {
+            let mut offset = scroll.offset();
+            offset.y = bounds.top() + *top - window.layout_bounds(id).top();
+            scroll.set_offset(offset);
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
-fn column(content: impl IntoElement) -> gpui::Div {
+pub(super) fn column(content: impl IntoElement) -> gpui::Div {
     div()
         .w_full()
         .flex()
@@ -487,27 +930,29 @@ pub(super) fn fold_key(number: u64, index: usize) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_item(
+pub(super) fn render_item(
     item: &Item,
     number: u64,
     entries: &[TranscriptEntry],
     start: u64,
-    now: f64,
+    clock: &Clock,
     detail: &Detail,
-    online: bool,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
     match item {
-        Item::Message { entry, blocks } => render_message(&entries[*entry], blocks, number, now, detail, scale, cx),
+        Item::Message { entry, blocks } => {
+            render_message(&entries[*entry], blocks, number, clock, detail, files, scale, cx)
+        }
         Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
         Item::ToolRun { calls, error_count, .. } => {
             tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
         }
         Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
             TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, online, scale, cx).into_any_element()
+                render_sent(&fold_key(number, at.block), sent, detail, files.online, scale, cx).into_any_element()
             }
             _ => div().into_any_element(),
         },
@@ -534,7 +979,7 @@ fn render_item(
                                 .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
                                 .child(if *is_error { "エラー" } else { "ツールの結果" }),
                         ),
-                    vec![(if *is_error { "エラー" } else { "結果" }, content.clone(), *is_error)],
+                    vec![(if *is_error { "エラー" } else { "結果" }, content.as_str(), *is_error)],
                     scale,
                     cx,
                 )
@@ -546,7 +991,7 @@ fn render_item(
             format!("shell-output-{number}").into(),
             command.as_deref(),
             output.as_ref(),
-            time_of(&entries[*entry], now),
+            time_of(&entries[*entry], clock),
             scale,
         )
         .into_any_element(),
@@ -555,16 +1000,18 @@ fn render_item(
 }
 
 /// How long ago an entry was recorded.
-fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
-    entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
+pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
+    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.relative(at))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_message(
     entry: &TranscriptEntry,
     blocks: &[usize],
     number: u64,
-    now: f64,
+    clock: &Clock,
     detail: &Detail,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -576,9 +1023,19 @@ fn render_message(
             .gap_2()
             .children(shown.clone().filter_map(move |(b, block)| {
                 match block {
+                    // The files sent from Gasho are in the user's text, which no one else's has.
+                    TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
+                        Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
+                    }
                     TranscriptBlock::Text { text } => Some(
-                        markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
-                            .into_any_element(),
+                        markdown_body(
+                            &format!("{key}-{b}"),
+                            &detail.transcript_cache.markdown(text),
+                            detail,
+                            scale,
+                            cx,
+                        )
+                        .into_any_element(),
                     ),
                     TranscriptBlock::Image => Some(
                         div()
@@ -604,7 +1061,7 @@ fn render_message(
             .text_color(rgb(0xfbbf24))
             .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
             .child("割り込まれました")
-            .children(time_of(entry, now).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
+            .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
     });
     let key = format!("md-{number}");
     match entry.role {
@@ -628,7 +1085,7 @@ fn render_message(
                         .bg(bubble_ground())
                         .text_size(chat_px(14., scale))
                         .child(body(key))
-                        .children(time_of(entry, now).map(|t| {
+                        .children(time_of(entry, clock).map(|t| {
                             div()
                                 .flex()
                                 .justify_end()
@@ -659,6 +1116,136 @@ fn render_message(
             .children(interrupted)
             .into_any_element(),
     }
+}
+
+/// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
+/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it.
+pub(super) fn user_text(
+    key: &str,
+    text: &str,
+    detail: &Detail,
+    files: Files,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(message_parts(text).into_iter().enumerate().map(|(i, part)| {
+            // The first part keeps the key the whole text had, and the code blocks in it what was copied.
+            let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
+            match part {
+                MessagePart::Text(typed) => {
+                    markdown_body(&key, &detail.transcript_cache.markdown(&typed), detail, scale, cx).into_any_element()
+                }
+                MessagePart::Files(sent) => div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(6.))
+                    .children(sent.into_iter().enumerate().map(|(j, file)| {
+                        let id = format!("attachment-{key}-{j}");
+                        match attachment_shown(file.name, detail.media.get(file.path), files) {
+                            AttachmentShown::Chip => {
+                                attachment_chip(&id, file.path, file.name, scale, cx).into_any_element()
+                            }
+                            shown => attachment_thumbnail(&id, file.path, file.name, shown, scale, cx),
+                        }
+                    }))
+                    .into_any_element(),
+            }
+        }))
+        .into_any_element()
+}
+
+/// How a file the user sent is shown in its message.
+enum AttachmentShown {
+    /// By its name, as without the Beta feature attachment-thumbnails.
+    Chip,
+    /// An empty box of the picture's size, while the image is read: the conversation does not move when it comes.
+    Reading,
+    Picture(Arc<gpui::RenderImage>),
+}
+
+/// An image as a small picture while the Beta feature attachment-thumbnails is on and the working server is connected:
+/// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
+/// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
+fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
+    if !files.thumbnails || !files.online || !is_attached_image(name) {
+        return AttachmentShown::Chip;
+    }
+    match entry {
+        Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
+        None | Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
+        Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+    }
+}
+
+/// An image the user sent as a small picture (gasho-web's `h-24 w-32`), cut to its box. It opens over the whole window,
+/// to be zoomed, as its chip does.
+fn attachment_thumbnail(
+    id: &str,
+    path: &str,
+    name: &str,
+    shown: AttachmentShown,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let open = open_attachment(path, name);
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .flex_none()
+        .w(chat_px(128., scale))
+        .h(chat_px(96., scale))
+        .overflow_hidden()
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(rgba(0xffffff18))
+        .bg(rgba(0xffffff0f))
+        .cursor_pointer()
+        .hover(|b| b.border_color(rgba(0xffffff33)))
+        .when_some(
+            match shown {
+                AttachmentShown::Picture(image) => Some(image),
+                _ => None,
+            },
+            |b, image| b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
+        .into_any_element()
+}
+
+/// What a click on an image the user sent does, from its picture or its chip: it opens over the whole window. Apart
+/// from the click, which needs a window, so that a test can do what a click does.
+fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Root>) + 'static {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    move |root, cx| root.open_attached_image(path.clone(), name.clone(), cx)
+}
+
+/// A file the user sent, by its name. An image opens over the whole window, to be zoomed; the other files do nothing.
+fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let image = is_attached_image(name);
+    let open = open_attachment(path, name);
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_MD))
+        .bg(rgba(0xffffff0f))
+        .text_size(chat_px(12., scale))
+        .child(icon("paperclip", 14., rgb(FOREGROUND)))
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .when(image, |b| {
+            b.cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)))
+                .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
+        })
 }
 
 /// An input sent and not in the transcript yet.
@@ -889,7 +1476,7 @@ fn render_compaction(
                     .text_color(rgba(0xfafafacc))
                     .child(markdown_body(
                         &format!("{key}-md"),
-                        markdown::parse(summary),
+                        &detail.transcript_cache.markdown(summary),
                         detail,
                         scale,
                         cx,
@@ -939,14 +1526,10 @@ fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str>
 }
 
 /// The labelled parts a tool call opens on: its input and its result.
-fn call_body(call: &Call, input: &str, entries: &[TranscriptEntry]) -> Vec<(&'static str, String, bool)> {
-    let mut parts = vec![("入力", input.to_owned(), false)];
+fn call_body<'a>(call: &Call, input: &'a str, entries: &'a [TranscriptEntry]) -> Vec<(&'static str, &'a str, bool)> {
+    let mut parts = vec![("入力", input, false)];
     if let Some(content) = result_of(call, entries) {
-        parts.push((
-            if call.is_error { "エラー" } else { "結果" },
-            content.to_owned(),
-            call.is_error,
-        ));
+        parts.push((if call.is_error { "エラー" } else { "結果" }, content, call.is_error));
     }
     parts
 }
@@ -1056,7 +1639,7 @@ fn fold_box(
     open: bool,
     nested: bool,
     title: gpui::Div,
-    parts: Vec<(&'static str, String, bool)>,
+    parts: Vec<(&'static str, &str, bool)>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1119,19 +1702,19 @@ fn fold_box(
                             .text_size(chat_px(11., scale))
                             .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
                             // A very long output would take long to lay out; the start of it says what it was.
-                            .child(clip(&text, 20_000)),
+                            .child(clip(text, 20_000)),
                     )
             }))
         })
 }
 
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, markdown::parse_basic(text), detail, 1., cx)
+    markdown_body(key, &detail.transcript_cache.basic_markdown(text), detail, 1., cx)
 }
 
-fn markdown_body(
+pub(super) fn markdown_body(
     key: &str,
-    blocks: Vec<Block>,
+    blocks: &[Block],
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
@@ -1783,6 +2366,123 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
 }
 
 #[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn older_pages_are_prefetched_within_two_viewport_heights() {
+        assert!(!near_transcript_top(px(0.), px(0.)));
+        assert!(!near_transcript_top(px(-601.), px(300.)));
+        assert!(near_transcript_top(px(-600.), px(300.)));
+        assert!(near_transcript_top(px(0.), px(300.)));
+    }
+
+    fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks,
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+        }
+    }
+
+    fn text(role: TranscriptRole, text: &str) -> TranscriptEntry {
+        entry(role, vec![TranscriptBlock::Text { text: text.into() }])
+    }
+
+    #[test]
+    fn the_row_on_screen_keeps_its_place_when_older_entries_come() {
+        let tail = [
+            entry(
+                TranscriptRole::User,
+                vec![TranscriptBlock::ToolResult {
+                    tool_use_id: Some("t1".into()),
+                    content: "out".into(),
+                    is_error: false,
+                }],
+            ),
+            text(TranscriptRole::Assistant, "done"),
+            text(TranscriptRole::User, "next"),
+        ];
+        let older = [
+            text(TranscriptRole::User, "ls please"),
+            entry(
+                TranscriptRole::Assistant,
+                vec![TranscriptBlock::ToolUse {
+                    id: Some("t1".into()),
+                    name: "Bash".into(),
+                    input: "{}".into(),
+                    summary: None,
+                    sent: None,
+                }],
+            ),
+        ];
+        let previous = transcript_group::group(&tail);
+        let all: Vec<TranscriptEntry> = older.iter().chain(&tail).cloned().collect();
+        let items = transcript_group::group(&all);
+        let top_of = |index: usize| Some(px(index as f32 * 100. - 30.));
+
+        // "done", 70 px below the top of the view, is the third row once the older page came.
+        assert_eq!(
+            anchor_after_prepend(1, &previous, &items, older.len(), top_of),
+            Some((2, px(70.)))
+        );
+        // The result at the top joined its call above: the row after it keeps its place.
+        assert_eq!(
+            anchor_after_prepend(0, &previous, &items, older.len(), top_of),
+            Some((2, px(70.)))
+        );
+        assert_eq!(anchor_after_prepend(0, &previous, &items, older.len(), |_| None), None);
+    }
+
+    #[test]
+    fn older_history_error_row_shows_the_reason_when_retry_is_available() {
+        let mut detail = Detail::new("m1", "s1", false);
+        detail.transcript.loaded = true;
+        detail.transcript.start = 50;
+        assert_eq!(older_error_message(&detail), None);
+
+        detail.older_error = Some("履歴の取得がタイムアウトしました".into());
+        assert_eq!(
+            older_error_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：履歴の取得がタイムアウトしました")
+        );
+
+        detail.loading = Some(Loading::Older);
+        assert_eq!(older_error_message(&detail), None);
+        detail.loading = None;
+        detail.transcript.start = 0;
+        assert_eq!(older_error_message(&detail), None);
+    }
+
+    #[test]
+    fn losing_the_connection_while_loading_older_history_shows_only_the_top_error() {
+        let mut detail = Detail::new("m1", "s1", false);
+        detail.transcript.loaded = true;
+        detail.transcript.start = 50;
+        detail.loading = Some(Loading::Older);
+
+        detail.connection_lost(false);
+
+        assert!(detail.loading.is_none());
+        assert_eq!(
+            detail.older_error.as_ref().map(SharedString::as_str),
+            Some("gasho-hub との接続が切れました")
+        );
+        assert_eq!(
+            older_error_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
+        );
+        assert!(detail.error.is_none());
+    }
+}
+
+#[cfg(test)]
 mod markdown_tests {
     use super::*;
 
@@ -1835,7 +2535,7 @@ mod tests {
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let sent = sent_prompts(&items, &entries, 0.);
+        let sent = sent_prompts(&items, &entries);
         assert_eq!(
             sent.iter()
                 .rev()
@@ -1850,7 +2550,7 @@ mod tests {
         let sent = [1, 4].map(|row| SentPrompt {
             row,
             label: "".into(),
-            time: None,
+            at: None,
         });
         let edges = |row| match row {
             1 => (px(150.), px(200.)),
@@ -1866,5 +2566,443 @@ mod tests {
         assert_eq!(reading_prompt(&sent, px(450.), false, edges), None);
         assert_eq!(reading_prompt(&sent, px(450.), true, edges), Some(1));
         assert_eq!(reading_prompt(&sent, px(561.), false, edges), Some(1));
+    }
+
+    #[test]
+    fn a_tool_call_s_parts_are_the_text_of_its_entries_not_copies() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\"}"}
+            ]},
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "# README"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::SingleTool(call)] = items.as_slice() else {
+            panic!("expected one tool call: {items:?}");
+        };
+        let (_, _, input) = call_parts(call, &entries).unwrap();
+        let parts = call_body(call, input, &entries);
+
+        assert_eq!(
+            parts,
+            [
+                ("入力", "{\"path\":\"/repo/README.md\"}", false),
+                ("結果", "# README", false)
+            ]
+        );
+        let (TranscriptBlock::ToolUse { input, .. }, TranscriptBlock::ToolResult { content, .. }) =
+            (&entries[0].blocks[0], &entries[1].blocks[0])
+        else {
+            unreachable!();
+        };
+        assert!(std::ptr::eq(parts[0].1, input.as_str()));
+        assert!(std::ptr::eq(parts[1].1, content.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: uuid.into(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+        }
+    }
+
+    fn text_of(entry: &TranscriptEntry) -> &str {
+        match &entry.blocks[0] {
+            TranscriptBlock::Text { text } => text,
+            _ => panic!("expected a text block"),
+        }
+    }
+
+    fn sent(rows: &Rows) -> Vec<(usize, &str)> {
+        rows.sent.iter().map(|s| (s.row, s.label.as_ref())).collect()
+    }
+
+    #[test]
+    fn markdown_drawn_again_is_not_parsed_again_and_a_text_that_grew_is() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("a", TranscriptRole::Assistant, "途中まで")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let first = cache.markdown(text_of(&t.entries[0]));
+        assert!(Rc::ptr_eq(&first, &cache.markdown(text_of(&t.entries[0]))));
+
+        // The latest page read again while Claude was still writing it: the same entry, its text longer.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("a", TranscriptRole::Assistant, "途中まで**書いた**")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let grown = cache.markdown(text_of(&t.entries[0]));
+        assert_eq!(*grown, *markdown::parse("途中まで**書いた**"));
+        assert_ne!(*grown, *first);
+
+        // Texts are told apart by themselves, not by their entry's uuid (some have none), and a text read without GFM
+        // is parsed apart from the same text read with it.
+        let table = "| a |\n|---|\n| 1 |";
+        assert_ne!(*cache.markdown("一つめ"), *cache.markdown("二つめ"));
+        assert!(matches!(*cache.markdown(table), [Block::Table { .. }]));
+        assert!(matches!(*cache.basic_markdown(table), [Block::Paragraph(_)]));
+    }
+
+    #[test]
+    fn markdown_not_drawn_in_the_last_frame_goes_unless_the_conversation_drawn_from_gpui_s_cache_shows_it() {
+        let cache = TranscriptCache::default();
+        let kept = |cache: &TranscriptCache| cache.markdown.borrow().parsed.len();
+        // While the conversation is not shown, a frame keeps only what the frame before it drew.
+        cache.sweep(false);
+        cache.markdown("前のフレーム");
+        cache.sweep(false);
+        let drawn = cache.markdown("今のフレーム");
+        assert_eq!(kept(&cache), 2);
+        cache.sweep(false);
+        assert_eq!(kept(&cache), 1);
+        assert!(Rc::ptr_eq(&drawn, &cache.markdown("今のフレーム")));
+        cache.sweep(false);
+        cache.sweep(false);
+        assert_eq!(kept(&cache), 0);
+
+        // What the conversation drew last stays while GPUI draws it from its cache, beside what the message box
+        // draws at each frame.
+        cache.sweep(true);
+        cache.hold();
+        cache.markdown("会話");
+        for _ in 0..3 {
+            cache.sweep(true);
+            cache.markdown("計画");
+        }
+        assert_eq!(kept(&cache), 2);
+        // Drawn anew without it, it goes.
+        cache.sweep(true);
+        cache.hold();
+        cache.markdown("次の会話");
+        cache.markdown("計画");
+        cache.sweep(true);
+        assert_eq!(kept(&cache), 2);
+        // And all of it, once the conversation is not shown.
+        cache.sweep(false);
+        assert_eq!(kept(&cache), 0);
+    }
+
+    #[test]
+    fn the_items_and_the_instructions_sent_are_made_again_only_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+            ],
+            1,
+            3,
+            None,
+            false,
+        );
+        let rows = cache.rows(&t);
+        assert_eq!(rows.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&rows), [(1, "最初")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        // Entries seen already add nothing: the rows stay.
+        t.apply_append("m1", "s1", vec![said("a1", TranscriptRole::Assistant, "答え")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        t.apply_append("m1", "s1", vec![said("u2", TranscriptRole::User, "次")]);
+        let added = cache.rows(&t);
+        assert!(!Rc::ptr_eq(&rows, &added));
+        assert_eq!(added.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
+
+        // An older page before them: in order, the rows after it moved down.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("u0", TranscriptRole::User, "前")],
+            0,
+            4,
+            None,
+            true,
+        );
+        let older = cache.rows(&t);
+        assert_eq!(older.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
+
+        // The latest page read again, as long as it was, with an instruction written differently.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "次の指示"),
+            ],
+            1,
+            4,
+            None,
+            false,
+        );
+        assert_eq!(t.entries.len(), 4);
+        assert_eq!(sent(&cache.rows(&t)), [(1, "前"), (2, "最初"), (4, "次の指示")]);
+    }
+
+    #[test]
+    fn a_page_s_items_are_grouped_again_for_another_page_or_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "一つめ"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "二つめ"),
+                said("a2", TranscriptRole::Assistant, "答え"),
+            ],
+            0,
+            4,
+            None,
+            false,
+        );
+        let first = cache.page_items(&t, 0..2);
+        assert_eq!(*first, *transcript_group::group(&t.entries[0..2]));
+        assert!(Rc::ptr_eq(&first, &cache.page_items(&t, 0..2)));
+
+        let second = cache.page_items(&t, 2..4);
+        assert_eq!(*second, *transcript_group::group(&t.entries[2..4]));
+
+        t.apply_append("m1", "s1", vec![said("a3", TranscriptRole::Assistant, "続き")]);
+        let grown = cache.page_items(&t, 2..5);
+        assert_eq!(*grown, *transcript_group::group(&t.entries[2..5]));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod attachment_tests {
+    use gasho_gpui::attachment::SentAttachment;
+    use gpui::{Image, ImageFormat};
+
+    use super::super::{
+        Screen,
+        tests::{bmp, root_for_test},
+    };
+    use super::*;
+
+    const IMAGE: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+    const NOTES: &str = "/home/me/gasho/attachments/s1/20261210T123456-2-notes.txt";
+
+    fn shown(files: Files, entry: Option<&MediaEntry>) -> &'static str {
+        match attachment_shown("shot.png", entry, files) {
+            AttachmentShown::Chip => "chip",
+            AttachmentShown::Reading => "reading",
+            AttachmentShown::Picture(_) => "picture",
+        }
+    }
+
+    #[test]
+    fn an_image_is_a_picture_only_with_the_beta_feature_and_its_chip_when_it_cannot_be_read() {
+        gpui::Application::headless().run(|cx| {
+            let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
+                .to_image_data(cx.svg_renderer())
+                .unwrap();
+            let loaded = MediaEntry::Loaded(image);
+            let on = Files {
+                online: true,
+                thumbnails: true,
+            };
+            let off = Files {
+                thumbnails: false,
+                ..on
+            };
+            let away = Files { online: false, ..on };
+
+            // Without the Beta feature, its chip, as before, even once it was read for the viewer.
+            assert_eq!(shown(off, Some(&loaded)), "chip");
+            assert_eq!(shown(off, None), "chip");
+            // With it, a picture once read, and its box while it is read.
+            assert_eq!(shown(on, Some(&loaded)), "picture");
+            assert_eq!(shown(on, Some(&MediaEntry::Loading(1))), "reading");
+            assert_eq!(shown(on, None), "reading");
+            // While the working server is away, its chip, as gasho-web: the chip opens what was read.
+            assert_eq!(shown(away, Some(&loaded)), "chip");
+            assert_eq!(shown(away, None), "chip");
+            // Not read, or not in a form shown: its chip.
+            let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
+            assert_eq!(shown(on, Some(&failed)), "chip");
+            assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
+            // A file that is not an image is its chip whatever is known of its path.
+            assert!(matches!(
+                attachment_shown("notes.txt", Some(&loaded), on),
+                AttachmentShown::Chip
+            ));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_images_sent_are_read_only_with_the_beta_feature_while_the_server_is_connected() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let set = |root: &mut Root, connected: bool, channel: &str, on: bool| {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    live.machines.list = vec![
+                        serde_json::from_value(serde_json::json!({
+                            "id": "m1", "name": "box", "connected": connected,
+                            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                        }))
+                        .unwrap(),
+                    ]
+                    .into();
+                    live.machines.beta = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "channel": channel,
+                            "features": [{
+                                "id": ATTACHMENT_THUMBNAILS, "name": "添付の縮小表示", "description": "",
+                                "epic": "4rtofl/Gasho.Epic#328", "status": "trial", "default": true,
+                                "on": on, "chosen": false, "enabled": on
+                            }]
+                        }))
+                        .unwrap(),
+                    );
+                    let detail = live.detail.as_mut().unwrap();
+                    detail.media.make_mut().clear();
+                    detail.transcript.entries = serde_json::from_value(serde_json::json!([
+                        {"uuid": "u1", "role": "user", "blocks": [
+                            {"type": "text", "text": format!("見て\n@{IMAGE}\n@{NOTES}")}
+                        ]},
+                        {"uuid": "a1", "role": "assistant", "blocks": [
+                            {"type": "text", "text": "@/home/me/gasho/attachments/s1/20261210T123456-3-other.png"}
+                        ]}
+                    ]))
+                    .unwrap();
+                };
+                let asked = |root: &Root| {
+                    let mut asked: Vec<_> = root.detail_ref().unwrap().media.keys().cloned().collect();
+                    asked.sort();
+                    asked
+                };
+
+                set(root, true, "beta", true);
+                root.fetch_media(cx);
+                assert_eq!(asked(root), [IMAGE]);
+
+                set(root, true, "beta", false);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "off, the chips stay and nothing is read");
+
+                set(root, true, "stable", true);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "the Stable channel has no Beta feature");
+
+                set(root, false, "beta", true);
+                root.fetch_media(cx);
+                assert!(asked(root).is_empty(), "nothing is asked of a server away");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_picture_sent_opens_that_image_by_its_path_and_name() {
+        const DIAGRAM: &str = "/home/me/gasho/attachments/s1/20261210T123456-3-diagram.png";
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1", "name": "box", "connected": true,
+                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                    }))
+                    .unwrap(),
+                ]
+                .into();
+                let files = Files {
+                    online: true,
+                    thumbnails: true,
+                };
+                let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
+                    .to_image_data(cx.svg_renderer())
+                    .unwrap();
+                live.detail
+                    .as_mut()
+                    .unwrap()
+                    .media
+                    .make_mut()
+                    .insert(IMAGE.into(), MediaEntry::Loaded(image));
+
+                let text = format!("見て\n@{IMAGE}\n@{DIAGRAM}");
+                let parts = message_parts(&text);
+                let [_, MessagePart::Files(sent)] = parts.as_slice() else {
+                    panic!("expected the text and then the files: {parts:?}");
+                };
+                let [shot, diagram] = [&sent[0], &sent[1]];
+                let media = |root: &Root, path: &str| match root.detail_ref().unwrap().media.get(path) {
+                    Some(MediaEntry::Loaded(_)) => "loaded",
+                    Some(MediaEntry::Loading(_)) => "loading",
+                    Some(_) => "failed",
+                    None => "none",
+                };
+                let shown = |root: &Root, file: &SentAttachment| match attachment_shown(
+                    file.name,
+                    root.detail_ref().unwrap().media.get(file.path),
+                    files,
+                ) {
+                    AttachmentShown::Chip => "chip",
+                    AttachmentShown::Reading => "reading",
+                    AttachmentShown::Picture(_) => "picture",
+                };
+                let opened = |root: &Root| {
+                    root.detail_ref()
+                        .unwrap()
+                        .attached
+                        .as_ref()
+                        .map(|v| (v.path.clone(), v.name.clone()))
+                };
+
+                // The image read is its picture, and a click on it opens it without reading it again.
+                assert_eq!(shown(root, shot), "picture");
+                open_attachment(shot.path, shot.name)(root, cx);
+                assert_eq!(opened(root), Some((IMAGE.into(), "shot.png".into())));
+                assert_eq!(media(root, IMAGE), "loaded");
+                root.close_viewer(cx);
+
+                // The one after it, not read yet, is the box of its picture; a click opens that one and reads it.
+                assert_eq!(shown(root, diagram), "reading");
+                open_attachment(diagram.path, diagram.name)(root, cx);
+                assert_eq!(opened(root), Some((DIAGRAM.into(), "diagram.png".into())));
+                assert_eq!(media(root, DIAGRAM), "loading");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 }

@@ -1,10 +1,14 @@
-use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::{
+    file_text::parent_path,
+    state::{ClientToHub, HubToClient},
+};
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px, rgb,
-    rgba,
+    AnyElement, AnyView, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div,
+    prelude::*, px, rgb, rgba,
 };
 
-use super::theme::{BACKGROUND, MUTED_FG, border};
+use super::icons::icon;
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
 
 pub(super) const DEFAULT_WIDTH: f32 = 420.;
@@ -38,6 +42,12 @@ impl Root {
         Some((machine, session_id))
     }
 
+    /// The panel takes the conversation's place rather than sitting beside it: the window is narrow (as gasho-web on
+    /// a phone). It follows the window's width while open, so widening the window puts it beside the conversation.
+    pub(super) fn panel_alone(&self) -> bool {
+        self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()
+    }
+
     pub(super) fn open_graph(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
         let repo = repo.or_else(|| {
             let Screen::Connected(live) = &self.screen else {
@@ -53,6 +63,9 @@ impl Root {
             return;
         }
         if self.panel != panel {
+            if self.panel == SidePanel::Terminal {
+                self.detach_terminal();
+            }
             self.panel = panel;
             self.graph = graph_panel::GraphPanel::default();
             self.panel_file_changed(cx);
@@ -62,6 +75,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
+            self.detach_terminal();
             self.panel = SidePanel::None;
             self.panel_drag = None;
             self.graph = graph_panel::GraphPanel::default();
@@ -78,6 +92,11 @@ impl Root {
         let session_id = session_id.to_owned();
         let (message, loading, error) = match &self.panel {
             SidePanel::None => return,
+            SidePanel::Terminal => {
+                self.sync_terminal(cx);
+                cx.notify();
+                return;
+            }
             SidePanel::Graph { repo } => (
                 ClientToHub::GitGraphGet {
                     machine,
@@ -121,10 +140,12 @@ impl Root {
         };
         *loading = result.is_ok();
         *error = result.err();
+        self.request_panel_images();
         cx.notify();
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
+        self.terminal_disconnected();
         self.cancel_panel_loads("Gasho サーバーにつながっていません");
         self.panel_file_connection_lost(cx);
     }
@@ -155,7 +176,7 @@ impl Root {
             {
                 self.graph.loading = false;
                 if let Some(graph) = graph {
-                    self.graph.graph = Some(graph);
+                    self.graph.show(graph);
                     self.graph.error = None;
                 } else {
                     self.graph.error = Some(error.unwrap_or_else(|| "Git グラフを読み込めませんでした".into()));
@@ -172,12 +193,26 @@ impl Root {
                 && matches!(&self.panel, SidePanel::Folder { path: current } if *current == path) =>
             {
                 self.files.loading = false;
-                if let Some(dir) = dir {
+                if let Some(mut dir) = dir {
+                    // Folders first, as gasho-web lists them; sorted here rather than each time the list is drawn.
+                    dir.entries.sort_by_key(|entry| entry.kind != "dir");
                     self.files.dir = Some(dir);
                     self.files.error = None;
                 } else {
                     self.files.error = Some(error.unwrap_or_else(|| "フォルダーを読み込めませんでした".into()));
                 }
+            }
+            HubToClient::Dir {
+                machine,
+                session_id,
+                path,
+                dir: Some(dir),
+                ..
+            } if machine == current_machine
+                && session_id == current_session
+                && matches!(&self.panel, SidePanel::File { path: current } if parent_path(current) == path) =>
+            {
+                self.panel_images_received(path, dir.entries);
             }
             HubToClient::File {
                 machine,
@@ -203,7 +238,28 @@ impl Root {
         cx.notify();
     }
 
-    pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The panel in the conversation's place, while the window is narrow; closing it shows the conversation again.
+    pub(super) fn alone_panel(&self, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.panel_alone() {
+            return None;
+        }
+        let body = self.panel_body(true, width, cx)?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .h_full()
+                .bg(rgb(BACKGROUND))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// The files or the Git graph; `alone`, a link back to the conversation closes it, rather than its ×.
+    fn panel_body(&self, alone: bool, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
@@ -211,6 +267,7 @@ impl Root {
         let detail = live.detail.as_ref()?;
         let body = match &self.panel {
             SidePanel::None => return None,
+            SidePanel::Terminal => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             SidePanel::Graph { repo } => {
                 if let Some((machine, session)) = live.machines.session(machine, session_id) {
                     graph_panel::render(
@@ -218,6 +275,8 @@ impl Root {
                         machine.connected && matches!(live.link, Link::Online),
                         repo.as_deref(),
                         &self.graph,
+                        width,
+                        alone,
                         cx,
                     )
                     .into_any_element()
@@ -226,20 +285,31 @@ impl Root {
                         .p_3()
                         .text_color(rgb(MUTED_FG))
                         .child("セッションを読み込めませんでした")
-                        .child(
+                        .child(if alone {
+                            back_to_session("back-from-unavailable-graph", cx)
+                        } else {
                             div()
                                 .id("close-unavailable-graph")
                                 .cursor_pointer()
                                 .child("閉じる ×")
-                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                        )
+                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                        })
                         .into_any_element()
                 }
             }
-            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, cx),
+            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, alone, cx),
         };
+        Some(body)
+    }
+
+    /// The panel beside the conversation, while the window is wide.
+    pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.sidebar.narrow {
+            return None;
+        }
         let overlay = panel_is_overlay(room);
         let width = clamp_panel_width(self.panel_width, room);
+        let body = self.panel_body(false, width, cx)?;
         Some(
             div()
                 .relative()
@@ -296,6 +366,23 @@ impl Root {
             cx.notify();
         }
     }
+}
+
+/// The link back to the conversation atop a panel that takes its place, as gasho-web's.
+pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .cursor_pointer()
+        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+        .child("セッションに戻る")
+        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
 }
 
 #[cfg(test)]

@@ -1,16 +1,19 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-use gasho_gpui::graph_layout::{GraphRow, LANE_COLORS, layout_graph};
+use gasho_gpui::graph_layout::{GraphLayout, GraphRow, LANE_COLORS, layout_graph};
 use gasho_gpui::hub::{branch_url, encode_uri_component};
 use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    Bounds, Context, Div, IntoElement, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, point,
-    prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, Div, IntoElement, PathBuilder, Pixels, Point, ScrollHandle, Stateful, Window, canvas,
+    div, fill, point, prelude::*, px, rgb, size,
 };
 
 use super::Root;
+use super::dock_panel::back_to_session;
 use super::icons::icon;
+use super::lazy_rows::lazy_rows;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SURFACE_RAISED, border,
     soft,
@@ -21,22 +24,49 @@ const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
 const HEAD_BACKGROUND: u32 = 0x0a1611;
+/// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
+const BODY_PADDING: f32 = 16.;
+/// From this body width the author and the short id get columns, as Web's `@md` (28rem) gives the id one.
+/// Web's author column waits for `@3xl` (48rem), wider than a docked panel ever gets (620px), so both switch here.
+const COLUMNS_MIN_WIDTH: f32 = 448.;
+const AUTHOR_WIDTH: f32 = 128.;
 
 pub(super) struct GraphPanel {
-    pub graph: Option<GitGraph>,
+    shown: Option<Shown>,
     pub error: Option<String>,
     pub loading: bool,
     branches_open: bool,
 }
 
+/// A graph read, and where its commits are drawn: worked out as it is read rather than each time it is drawn.
+struct Shown {
+    graph: GitGraph,
+    layout: GraphLayout,
+    /// How far each commit's line is scrolled sideways, kept while the commit is scrolled out of view.
+    subjects: Vec<ScrollHandle>,
+}
+
 impl Default for GraphPanel {
     fn default() -> Self {
         Self {
-            graph: None,
+            shown: None,
             error: None,
             loading: false,
             branches_open: true,
         }
+    }
+}
+
+impl GraphPanel {
+    /// Shows `graph`, the commits of the graph read before, if any, kept scrolled as far sideways as they were.
+    pub(super) fn show(&mut self, graph: GitGraph) {
+        let mut subjects = self.shown.take().map(|shown| shown.subjects).unwrap_or_default();
+        subjects.resize_with(graph.commits.len(), ScrollHandle::new);
+        self.shown = Some(Shown {
+            layout: layout_graph(&graph.commits),
+            subjects,
+            graph,
+        });
     }
 }
 
@@ -52,12 +82,15 @@ pub(super) fn render(
     connected: bool,
     repo: Option<&str>,
     panel: &GraphPanel,
+    panel_width: f32,
+    alone: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let columns = has_columns(panel_width);
     let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
     let reload_repo = selected.map(str::to_owned);
     let can_reload = connected && !panel.loading;
-    let graph = panel.graph.as_ref();
+    let graph = panel.shown.as_ref().map(|shown| &shown.graph);
     let root = graph
         .map(|graph| graph.root.clone())
         .unwrap_or_else(|| session.cwd.clone());
@@ -66,6 +99,16 @@ pub(super) fn render(
         .flex_col()
         .size_full()
         .min_h_0()
+        .when(alone, |panel| {
+            panel.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .px_4()
+                    .pt_3()
+                    .child(back_to_session("graph-back", cx)),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -75,7 +118,8 @@ pub(super) fn render(
                 .border_b_1()
                 .border_color(border())
                 .px_4()
-                .py_3()
+                .map(|header| if alone { header.pt_2() } else { header.pt_3() })
+                .pb_3()
                 .child(
                     div()
                         .flex_1()
@@ -112,20 +156,22 @@ pub(super) fn render(
                             button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
                         }),
                 )
-                .child(
-                    div()
-                        .id("graph-close")
-                        .size(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS_MD))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(rgb(SURFACE_RAISED)))
-                        .child(icon("x", 16., rgb(MUTED_FG)))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                ),
+                .when(!alone, |header| {
+                    header.child(
+                        div()
+                            .id("graph-close")
+                            .size(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(RADIUS_MD))
+                            .cursor_pointer()
+                            .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .child(icon("x", 16., rgb(MUTED_FG)))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    )
+                }),
         )
         .when(session.repos.len() > 1, |panel| {
             panel.child(repo_tabs(session, selected, cx))
@@ -146,10 +192,10 @@ pub(super) fn render(
                     .when(graph.is_none() && panel.loading, |body| {
                         body.child(status("読み込み中…", MUTED_FG))
                     })
-                    .when_some(graph, |body, graph| {
-                        body.child(summary(graph))
-                            .child(branch_list(graph, panel.branches_open, cx))
-                            .child(commits(graph))
+                    .when_some(panel.shown.as_ref(), |body, shown| {
+                        body.child(summary(&shown.graph))
+                            .child(branch_list(&shown.graph, panel.branches_open, cx))
+                            .child(commits(&shown.graph, columns, cx))
                     }),
             ),
         )
@@ -394,32 +440,25 @@ fn upstream_state(branch: &GitBranch) -> Div {
     }
 }
 
-fn commits(graph: &GitGraph) -> Div {
+fn has_columns(panel_width: f32) -> bool {
+    panel_width - BODY_PADDING * 2. >= COLUMNS_MIN_WIDTH
+}
+
+fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
     let section = div().flex().flex_col().gap_2().child(div().text_sm().child("コミット"));
     if graph.commits.is_empty() {
         return section.child(status("コミットはまだありません。", MUTED_FG));
     }
-    let layout = layout_graph(&graph.commits);
-    let upstreams: HashMap<_, _> = graph
-        .branches
-        .iter()
-        .filter(|branch| !branch.remote)
-        .filter_map(|branch| Some((branch.name.as_str(), branch.upstream.as_deref()?)))
-        .collect();
-    let now = now_ms();
     section
-        .child(
-            list().py_1().children(
-                graph
-                    .commits
-                    .iter()
-                    .zip(layout.rows)
-                    .enumerate()
-                    .map(|(index, (commit, row))| {
-                        commit_row(graph, commit, row, layout.lane_count, &upstreams, index, now)
-                    }),
-            ),
-        )
+        .child(list().py_1().child(lazy_rows(
+            graph.commits.len(),
+            cx.processor(move |root: &mut Root, rows: Range<usize>, _, _| {
+                root.graph
+                    .shown
+                    .as_ref()
+                    .map_or_else(Vec::new, |shown| commit_rows(shown, rows, columns))
+            }),
+        )))
         .when(graph.truncated, |section| {
             section.child(
                 div()
@@ -430,6 +469,33 @@ fn commits(graph: &GitGraph) -> Div {
         })
 }
 
+fn commit_rows(shown: &Shown, rows: Range<usize>, columns: bool) -> Vec<AnyElement> {
+    let graph = &shown.graph;
+    let upstreams: HashMap<_, _> = graph
+        .branches
+        .iter()
+        .filter(|branch| !branch.remote)
+        .filter_map(|branch| Some((branch.name.as_str(), branch.upstream.as_deref()?)))
+        .collect();
+    let now = now_ms();
+    rows.map(|index| {
+        commit_row(
+            graph,
+            &graph.commits[index],
+            shown.layout.rows[index].clone(),
+            shown.layout.lane_count,
+            &upstreams,
+            index,
+            now,
+            columns,
+            &shown.subjects[index],
+        )
+        .into_any_element()
+    })
+    .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn commit_row(
     graph: &GitGraph,
     commit: &GitCommit,
@@ -438,10 +504,18 @@ fn commit_row(
     upstreams: &HashMap<&str, &str>,
     index: usize,
     now: f64,
+    columns: bool,
+    subject: &ScrollHandle,
 ) -> Div {
     let head = graph.head_hash.as_deref() == Some(commit.hash.as_str());
-    let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
-    let short: String = commit.hash.chars().take(7).collect();
+    let author = || {
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child(commit.author.clone())
+    };
     div()
         .flex()
         .items_center()
@@ -452,30 +526,36 @@ fn commit_row(
         .when(head, |row| row.bg(rgb(HEAD_BACKGROUND)))
         .child(lanes(row, lane_count, head))
         .child(
+            // A flex row, so the line keeps its whole width: GPUI scrolls only as far as the direct child reaches.
             div()
                 .id(("graph-subject", index))
+                .flex()
                 .flex_1()
                 .min_w_0()
                 .overflow_x_scroll()
+                .track_scroll(subject)
+                .map(|mut subject| {
+                    // The wheel scrolls the list, not this row sideways, as Web's `overflow-x-auto`.
+                    subject.style().restrict_scroll_to_axis = Some(true);
+                    subject
+                })
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_1()
                         .pr_4()
                         .children(refs(commit, head, graph.head.as_deref(), upstreams))
                         .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
-                        .child(
-                            div()
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .pl_2()
-                                .text_xs()
-                                .text_color(rgb(MUTED_FG))
-                                .child(commit.author.clone()),
-                        ),
+                        .when(!columns, |line| {
+                            line.child(author().pl_2()).child(short_hash(graph, commit, index))
+                        }),
                 ),
         )
+        .when(columns, |line| {
+            line.child(author().w(px(AUTHOR_WIDTH)).pl_3().truncate())
+        })
         .child(
             div()
                 .w(px(64.))
@@ -486,22 +566,27 @@ fn commit_row(
                 .text_color(rgb(MUTED_FG))
                 .child(relative_time(commit.at, now)),
         )
-        .child(
-            div()
-                .id(("graph-commit-link", index))
-                .w(px(62.))
-                .flex_none()
-                .text_right()
-                .text_xs()
-                .text_color(rgb(MUTED_FG))
-                .font_family(MONO)
-                .child(short)
-                .when_some(url, |hash, url| {
-                    hash.cursor_pointer()
-                        .hover(|hash| hash.text_color(rgb(FOREGROUND)))
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                }),
-        )
+        .when(columns, |line| {
+            line.child(short_hash(graph, commit, index).w(px(62.)).text_right())
+        })
+}
+
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Div> {
+    let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
+    let short: String = commit.hash.chars().take(7).collect();
+    div()
+        .id(("graph-commit-link", index))
+        .flex_none()
+        .whitespace_nowrap()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .font_family(MONO)
+        .child(short)
+        .when_some(url, |hash, url| {
+            hash.cursor_pointer()
+                .hover(|hash| hash.text_color(rgb(FOREGROUND)))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        })
 }
 
 fn refs(commit: &GitCommit, head: bool, head_branch: Option<&str>, upstreams: &HashMap<&str, &str>) -> Vec<Div> {
@@ -640,4 +725,79 @@ fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color:
 fn draw_dot(window: &mut Window, center: Point<Pixels>, radius: Pixels, color: u32) {
     let bounds = Bounds::new(center - point(radius, radius), size(radius * 2., radius * 2.));
     window.paint_quad(fill(bounds, rgb(color)).corner_radii(radius));
+}
+
+#[cfg(test)]
+mod tests {
+    use gasho_gpui::state::GitCommit;
+
+    use super::*;
+
+    fn commit(hash: &str, parents: &[&str]) -> GitCommit {
+        GitCommit {
+            hash: hash.into(),
+            parents: parents.iter().map(|parent| (*parent).into()).collect(),
+            subject: format!("{hash} の件名"),
+            author: "author".into(),
+            at: 0.,
+            refs: Vec::new(),
+        }
+    }
+
+    fn graph(commits: Vec<GitCommit>) -> GitGraph {
+        GitGraph {
+            root: "/repo".into(),
+            head: None,
+            head_hash: None,
+            branches: Vec::new(),
+            commits,
+            truncated: false,
+            changes: None,
+            github: None,
+        }
+    }
+
+    #[test]
+    fn a_graph_is_laid_out_as_it_is_read_and_again_when_read_again() {
+        let mut panel = GraphPanel::default();
+        let line = graph(vec![commit("b", &["a"]), commit("a", &[])]);
+        panel.show(line.clone());
+        let shown = panel.shown.as_ref().unwrap();
+        assert_eq!(shown.layout, layout_graph(&line.commits));
+        assert_eq!(shown.subjects.len(), 2);
+        shown.subjects[1].set_offset(point(px(-40.), px(0.)));
+
+        let merge = graph(vec![
+            commit("m", &["b", "c"]),
+            commit("c", &["a"]),
+            commit("b", &["a"]),
+            commit("a", &[]),
+        ]);
+        panel.show(merge.clone());
+        let shown = panel.shown.as_ref().unwrap();
+        assert_eq!(shown.graph, merge);
+        assert_eq!(shown.layout, layout_graph(&merge.commits));
+        assert_eq!(shown.layout.lane_count, 2);
+        assert_eq!(shown.subjects.len(), 4);
+        // Read again, the rows are scrolled sideways as before, as they are while the same rows are drawn.
+        assert_eq!(shown.subjects[1].offset(), point(px(-40.), px(0.)));
+        assert_eq!(shown.subjects[2].offset(), point(px(0.), px(0.)));
+    }
+
+    #[test]
+    fn only_the_commits_asked_for_are_made() {
+        let mut panel = GraphPanel::default();
+        panel.show(graph(vec![commit("c", &["b"]), commit("b", &["a"]), commit("a", &[])]));
+        let shown = panel.shown.as_ref().unwrap();
+        assert_eq!(commit_rows(shown, 1..3, true).len(), 2);
+        assert!(commit_rows(shown, 3..3, false).is_empty());
+    }
+
+    #[test]
+    fn author_and_short_id_get_columns_from_web_md_width() {
+        assert!(!has_columns(380.));
+        assert!(!has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2. - 1.));
+        assert!(has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2.));
+        assert!(has_columns(620.));
+    }
 }

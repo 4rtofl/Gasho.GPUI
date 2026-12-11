@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::SessionStatus;
+use crate::state::{SessionStatus, WorktreeHeading};
 
 use super::{Row, WorktreeEntry, basename, key, rows_in_order};
 
@@ -13,6 +13,8 @@ pub enum Grouping {
     #[default]
     Repo,
     Status,
+    /// Under the headings made by hand (gasho-web's 「手で決めた状態」), then 「その他」.
+    Manual,
 }
 
 impl Grouping {
@@ -41,6 +43,19 @@ impl Group {
     }
 }
 
+/// The category of the worktrees put under no heading, or under one removed since, as gasho-web's.
+pub const OTHER: &str = "\u{1f}other";
+
+/// What [`Grouping::Manual`] needs besides the worktrees.
+#[derive(Clone, Copy)]
+pub struct Manual<'a> {
+    /// gasho-hub's headings, in their order.
+    pub headings: &'a [WorktreeHeading],
+    /// The keys of the worktrees of each category, by its id, in the order dragged into (kept on this device, as
+    /// gasho-web keeps it in each browser).
+    pub order: &'a BTreeMap<String, Vec<String>>,
+}
+
 /// Classifies the narrowed list in its last-used order. A child follows its parent across categories.
 pub fn groups(
     grouping: Grouping,
@@ -49,14 +64,16 @@ pub fn groups(
     folded: &[String],
     folded_parents: &HashSet<String>,
     open: Option<&str>,
+    manual: Manual,
 ) -> Vec<Group> {
-    if entries.is_empty() {
+    if entries.is_empty() && grouping != Grouping::Manual {
         return Vec::new();
     }
     let (mut groups, mut category) = match grouping {
         Grouping::Flat => return Vec::new(),
         Grouping::Repo => repo_groups(entries, several),
         Grouping::Status => status_groups(entries),
+        Grouping::Manual => manual_groups(entries, manual.headings),
     };
     for group in &mut groups {
         group.folded = folded.contains(&group.id);
@@ -65,11 +82,20 @@ pub fn groups(
     for (i, &group) in category.iter().enumerate() {
         by_category[group].push(i);
     }
+    if grouping == Grouping::Manual {
+        for (group, indices) in groups.iter().zip(&mut by_category) {
+            if let Some(saved) = manual.order.get(&group.id) {
+                *indices = arrange_indices(entries, indices, saved);
+            }
+        }
+    }
     let rows = rows_in_order(entries, by_category.into_iter().flatten(), folded_parents, open);
+    let mut shown = vec![false; groups.len()];
     for row in rows {
         if let Some(parent) = row.under {
             category[row.index] = category[parent];
         }
+        shown[category[row.index]] = true;
         let group = &mut groups[category[row.index]];
         if !group.folded {
             group.rows.push(row);
@@ -85,7 +111,59 @@ pub fn groups(
             });
         }
     }
+    if grouping == Grouping::Manual && !shown[groups.len() - 1] {
+        // 「その他」 shows only while a worktree is in it, as in Web.
+        groups.pop();
+    }
     groups
+}
+
+/// The keys of a category's rows (`shown`, as they show) once the row `key` was dropped there in the place of the row
+/// `before`, or first without one: from within it, it takes that place, the others moving up or down; from another
+/// category, it comes before that row. `None` when that changes nothing, or `before` is not one of them.
+pub fn drop_order(shown: &[String], key: &str, before: Option<&str>) -> Option<Vec<String>> {
+    let at = match before {
+        Some(before) => shown.iter().position(|k| k == before)?,
+        None => 0,
+    };
+    let mut order = shown.to_vec();
+    if let Some(from) = order.iter().position(|k| k == key) {
+        if from == at {
+            return None;
+        }
+        order.remove(from);
+    }
+    order.insert(at.min(order.len()), key.to_owned());
+    Some(order)
+}
+
+/// `indices` in the order `saved` holds, as [`super::arrange`] puts the flat list: one it does not have comes first.
+fn arrange_indices(entries: &[WorktreeEntry], indices: &[usize], saved: &[String]) -> Vec<usize> {
+    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
+    let (mut placed, mut fresh): (Vec<usize>, Vec<usize>) =
+        indices.iter().partition(|&&i| at.contains_key(entries[i].key.as_str()));
+    placed.sort_by_key(|&i| at[entries[i].key.as_str()]);
+    fresh.extend(placed);
+    fresh
+}
+
+/// A category per heading, in their order, even an empty one (a row can be dropped only in one that shows), then
+/// 「その他」.
+fn manual_groups(entries: &[WorktreeEntry], headings: &[WorktreeHeading]) -> (Vec<Group>, Vec<usize>) {
+    let mut groups: Vec<Group> = headings.iter().map(|h| Group::new(&h.id, &h.title)).collect();
+    let other = groups.len();
+    groups.push(Group::new(OTHER, "その他"));
+    let category = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .heading
+                .as_deref()
+                .and_then(|id| headings.iter().position(|h| h.id == id))
+                .unwrap_or(other)
+        })
+        .collect();
+    (groups, category)
 }
 
 fn status_groups(entries: &[WorktreeEntry]) -> (Vec<Group>, Vec<usize>) {

@@ -3,13 +3,17 @@
 //! right end; then the header, which can be hidden.
 
 use gasho_gpui::hub;
-use gasho_gpui::state::{CLAUDE, CODEX, MachineInfo, SessionInfo, SessionStatus, agent_name, agent_of, display_name};
+use gasho_gpui::state::{
+    ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
+};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::shown_status;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use super::accounts::account_name;
+use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
@@ -302,6 +306,12 @@ fn render_tab(
                     }
                 }))
                 .child(dot(session_dot(machine, session)))
+                .children(
+                    live.machines
+                        .shows_agents()
+                        .then(|| agent_mark(session.agent()))
+                        .flatten(),
+                )
                 .child(div().min_w_0().truncate().child(display_name(session)))
                 .when(machine.connected && !session.background.is_empty(), |b| {
                     b.child(icon("refresh-cw", 12., rgb(0x38bdf8)))
@@ -343,11 +353,7 @@ fn render_tab(
 /// The worktree's past conversations, under the history button.
 /// The mark of the agent that runs a session or kept a conversation: its name in its color.
 pub(super) fn agent_mark(agent: &str) -> Option<gpui::Div> {
-    let color = match agent {
-        CLAUDE => 0xd97757,
-        CODEX => 0x7a9dff,
-        _ => return None,
-    };
+    let color = agent_color(agent)?;
     Some(
         div()
             .flex_none()
@@ -360,6 +366,16 @@ pub(super) fn agent_mark(agent: &str) -> Option<gpui::Div> {
             .text_color(rgb(color))
             .child(agent_name(agent).to_owned()),
     )
+}
+
+/// The color of an agent's mark, as the Web's: none for an agent this app does not know.
+fn agent_color(agent: &str) -> Option<u32> {
+    match agent {
+        CLAUDE => Some(0xd97757),
+        CODEX => Some(0x7a9dff),
+        ANTIGRAVITY => Some(0x9b7bf7),
+        _ => None,
+    }
 }
 
 fn render_history(history: &History, marks: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -478,6 +494,12 @@ pub fn render_header(
         Some((_, s)) => format!("{machine_name} · {}", s.cwd),
         None => machine_name,
     };
+    let mark = open
+        .filter(|_| live.machines.shows_agents())
+        .and_then(|(_, s)| agent_mark(s.agent()));
+    let account = open
+        .and_then(|(m, s)| m.session_account(s))
+        .map(|a| account_name(a).to_owned());
     div()
         .flex_none()
         .flex()
@@ -524,11 +546,23 @@ pub fn render_header(
                         )
                         .child(
                             div()
-                                .truncate()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
                                 .text_xs()
                                 .line_height(px(16.))
                                 .text_color(rgb(MUTED_FG))
-                                .child(place),
+                                .children(mark)
+                                .children(account.map(|name| {
+                                    div()
+                                        .flex_none()
+                                        .max_w(px(240.))
+                                        .truncate()
+                                        .text_color(rgb(FOREGROUND))
+                                        .child(name)
+                                }))
+                                .child(div().min_w_0().truncate().child(place)),
                         ),
                 )
                 .when_some(open, |b, (machine, session)| {
@@ -540,6 +574,11 @@ pub fn render_header(
                             .gap_1()
                             .when(session.managed && !detail.editing_name && !detail.confirm_remove, |b| {
                                 b.child(render_actions(machine, session, detail, cx))
+                            })
+                            .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
+                                b.child(icon_button("header-terminal-test", "terminal", 28., 14.).on_click(
+                                    cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
+                                ))
                             })
                             .child(status_badge(machine, session)),
                     )
@@ -783,4 +822,18 @@ fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<
                 b.on_click(cx.listener(|this, _, _, cx| this.cancel_remove(cx)))
             }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_agent_has_a_mark_of_its_own_color() {
+        let colors = [CLAUDE, CODEX, ANTIGRAVITY].map(|agent| agent_color(agent).unwrap());
+        assert_ne!(colors[0], colors[1]);
+        assert_ne!(colors[0], colors[2]);
+        assert_ne!(colors[1], colors[2]);
+        assert_eq!(agent_color("gemini"), None);
+    }
 }

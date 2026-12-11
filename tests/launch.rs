@@ -1,9 +1,13 @@
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, agent_choices, ago, launch_agent, offers_agent_choice};
+use gasho_gpui::launch::{
+    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent,
+    offers_agent_choice,
+};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn web() -> Launch {
     Launch {
+        account: None,
         machine: "m1".into(),
         cwd: "/a/web".into(),
         name: Some("web".into()),
@@ -34,6 +38,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
     assert_eq!(
         web().message("r1", false),
         ClientToHub::SessionLaunch {
+            account: None,
             request_id: "r1".into(),
             machine: "m1".into(),
             cwd: "/a/web".into(),
@@ -77,7 +82,7 @@ fn launch_choices_follow_the_working_servers_agents() {
             "machine": {"id": id, "name": name, "connected": true, "canLaunch": true, "agents": agents}
         }))
         .unwrap();
-        machines.apply(&message);
+        machines.apply(message);
     }
     let machine = |id| machines.list.iter().find(|m| m.id == id).unwrap();
     let choices = |id| agent_choices(machine(id)).collect::<Vec<_>>();
@@ -238,4 +243,74 @@ fn says_how_long_ago() {
     assert_eq!(ago(now - 59. * 60_000., now), "59 分前");
     assert_eq!(ago(now - 3. * 3_600_000., now), "3 時間前");
     assert_eq!(ago(now - 2. * 86_400_000., now), "2 日前");
+}
+
+fn with_accounts(can_pick: bool, accounts: Value) -> MachineInfo {
+    serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "canPickAccount": can_pick,
+        "accounts": {"claude": {"accounts": accounts}, "codex": {"accounts": accounts}},
+    }))
+    .unwrap()
+}
+
+fn account(id: &str, status: &str, default: bool) -> Value {
+    json!({"id": id, "status": status, "default": default})
+}
+
+#[test]
+fn accounts_are_offered_where_one_can_be_picked_among_several() {
+    let two = json!([account("a1", "available", false), account("home", "available", true)]);
+    let ids = |machine: &MachineInfo, agent| {
+        account_choices(machine, agent)
+            .into_iter()
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let machine = with_accounts(true, two.clone());
+    assert_eq!(ids(&machine, CLAUDE), ["home", "a1"]);
+    // Codex has a capability of its own.
+    assert!(ids(&machine, CODEX).is_empty());
+    let mut codex = machine.clone();
+    codex.can_pick_codex_account = true;
+    assert_eq!(ids(&codex, CODEX), ["home", "a1"]);
+    codex.can_pick_account = false;
+    assert!(ids(&codex, CLAUDE).is_empty());
+    assert_eq!(ids(&codex, CODEX), ["home", "a1"]);
+    assert!(ids(&with_accounts(false, two), CLAUDE).is_empty());
+    let one_usable = json!([
+        account("a1", "loginRequired", false),
+        account("home", "available", true)
+    ]);
+    assert!(ids(&with_accounts(true, one_usable), CLAUDE).is_empty());
+}
+
+#[test]
+fn a_launch_carries_the_account_picked_while_it_is_offered() {
+    let machine = with_accounts(
+        true,
+        json!([account("home", "available", true), account("a1", "available", false)]),
+    );
+    assert_eq!(launch_account(&machine, CLAUDE, None), None);
+    assert_eq!(launch_account(&machine, CLAUDE, Some("a1")).as_deref(), Some("a1"));
+    assert_eq!(launch_account(&machine, CLAUDE, Some("gone")), None);
+    assert_eq!(launch_account(&machine, CODEX, Some("a1")), None);
+    let mut codex = machine.clone();
+    codex.can_pick_codex_account = true;
+    let launch = Launch {
+        agent: Some(CODEX.into()),
+        account: launch_account(&codex, CODEX, Some("a1")),
+        ..web()
+    };
+    assert_eq!(
+        serde_json::to_value(launch.message("r1", false)).unwrap(),
+        json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web","agent":"codex","account":"a1"})
+    );
+    let launch = Launch {
+        account: launch_account(&machine, CLAUDE, Some("a1")),
+        ..web()
+    };
+    assert_eq!(
+        serde_json::to_value(launch.message("r1", true)).unwrap()["account"],
+        "a1"
+    );
 }

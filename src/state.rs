@@ -3,12 +3,17 @@
 //! transcript the screen shows from it.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
+use crate::worktree::{self, WorktreeEntry};
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -16,7 +21,16 @@ use crate::plugin::{PluginCatalog, PluginInfo};
 pub enum ClientToHub {
     /// What this app takes beyond what every client does, said when it connects. An older gasho-hub ignores it.
     #[serde(rename = "features")]
-    Features { features: Vec<&'static str> },
+    Features {
+        features: Vec<&'static str>,
+        beta: Vec<&'static str>,
+    },
+    #[serde(rename = "beta.set", rename_all = "camelCase")]
+    BetaSet {
+        request_id: String,
+        id: String,
+        on: Option<bool>,
+    },
     /// Sends the working server again with `machine`, after a `machine.sessions` that could not be applied.
     #[serde(rename = "machine.get")]
     MachineGet { machine: String },
@@ -32,7 +46,28 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
         limit: u64,
+        /// Asks for all the turns of the conversation with the page (the Beta feature session-paging): gasho-daemon
+        /// adds them only while the feature is enabled.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        turns: bool,
     },
+    #[serde(rename = "terminal.open", rename_all = "camelCase")]
+    TerminalOpen {
+        request_id: String,
+        plugin: String,
+        machine: String,
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    #[serde(rename = "terminal.input")]
+    TerminalInput { terminal: String, data: String },
+    #[serde(rename = "terminal.resize")]
+    TerminalResize { terminal: String, cols: u16, rows: u16 },
+    #[serde(rename = "terminal.close")]
+    TerminalClose { terminal: String },
+    #[serde(rename = "terminal.end")]
+    TerminalEnd { terminal: String },
     #[serde(rename = "git.graph.get", rename_all = "camelCase")]
     GitGraphGet {
         machine: String,
@@ -99,6 +134,42 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    #[serde(rename = "account.login.start", rename_all = "camelCase")]
+    AccountLoginStart {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+    },
+    #[serde(rename = "account.login.code", rename_all = "camelCase")]
+    AccountLoginCode {
+        request_id: String,
+        machine: String,
+        login_id: String,
+        code: String,
+    },
+    #[serde(rename = "account.login.cancel", rename_all = "camelCase")]
+    AccountLoginCancel {
+        request_id: String,
+        machine: String,
+        login_id: String,
+    },
+    /// Refused with `inUse` while a running or hibernated session uses the account, unless `force`.
+    #[serde(rename = "account.logout", rename_all = "camelCase")]
+    AccountLogout {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        force: Option<bool>,
+    },
+    #[serde(rename = "account.default.set", rename_all = "camelCase")]
+    AccountDefaultSet {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
     #[serde(rename = "session.launch", rename_all = "camelCase")]
@@ -120,6 +191,9 @@ pub enum ClientToHub {
         /// [`MachineInfo::profiles`] has it: an older gasho-daemon would start an ordinary session.
         #[serde(skip_serializing_if = "Option::is_none")]
         profile: Option<SessionProfile>,
+        /// The account to start it with (only where [`MachineInfo::can_pick`]); the agent's default when absent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -136,6 +210,15 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         task_id: Option<String>,
     },
+    /// Takes back an input waiting (one of the session's [`SessionInfo::queued_inputs`]): it is not typed into the
+    /// session. One already typed is not taken back (an error says so). The Beta feature session-paging.
+    #[serde(rename = "session.cancelInput", rename_all = "camelCase")]
+    SessionCancelInput {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        input_id: String,
+    },
     #[serde(rename = "session.rename", rename_all = "camelCase")]
     SessionRename {
         request_id: String,
@@ -151,6 +234,9 @@ pub enum ClientToHub {
         session_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// The account to start it with; the source session's when absent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     #[serde(rename = "session.remove", rename_all = "camelCase")]
     SessionRemove {
@@ -173,6 +259,9 @@ pub enum ClientToHub {
         request_id: String,
         machine: String,
         session_id: String,
+        /// The account to start it with; when absent, the one the conversation was recorded with, else the default.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// The skills and custom commands the session's Claude Code takes after "/", answered with `skills`.
     #[serde(rename = "session.skills", rename_all = "camelCase")]
@@ -189,9 +278,17 @@ pub enum ClientToHub {
         session_id: String,
     },
     /// Asks gasho-hub to read the plan usage of the working server again when what it knows is older than
-    /// `max_age_ms`; the answer comes as `machine.usage`.
+    /// `max_age_ms`; the answer comes as `machine.usage`. With `agent` or `account` (only where
+    /// [`MachineInfo::can_read_account_usage`]), that account's; without, the default Claude Code account's.
     #[serde(rename = "usage.get", rename_all = "camelCase")]
-    UsageGet { machine: String, max_age_ms: u64 },
+    UsageGet {
+        machine: String,
+        max_age_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
     /// Makes the folder `name` inside the folder `parent`, answered with its `path`.
     #[serde(rename = "folder.create", rename_all = "camelCase")]
     FolderCreate {
@@ -233,6 +330,32 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Adds a heading of the sidebar's worktrees at the end (`ServerInfo::headings`); answered with `server.result`.
+    #[serde(rename = "heading.add", rename_all = "camelCase")]
+    HeadingAdd { request_id: String, title: String },
+    /// Renames a heading; its id stays.
+    #[serde(rename = "heading.rename", rename_all = "camelCase")]
+    HeadingRename {
+        request_id: String,
+        id: String,
+        title: String,
+    },
+    /// Moves a heading one up (-1) or down (1), not past either end.
+    #[serde(rename = "heading.move", rename_all = "camelCase")]
+    HeadingMove { request_id: String, id: String, delta: i8 },
+    /// Removes a heading: the worktrees put under it are under none.
+    #[serde(rename = "heading.remove", rename_all = "camelCase")]
+    HeadingRemove { request_id: String, id: String },
+    /// Puts a worktree under a heading (`MachineInfo::worktree_headings`), or without `heading` under none; answered
+    /// with `server.result`, and every client gets the machine again.
+    #[serde(rename = "worktree.place", rename_all = "camelCase")]
+    WorktreePlace {
+        request_id: String,
+        machine: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+    },
     /// Removes a worktree that is not the repository's main one, with the sessions in it. Without `force`, one with
     /// changes is left as it is and the result says how many (`changes`). `branch` is deleted with it.
     #[serde(rename = "worktree.remove", rename_all = "camelCase")]
@@ -271,6 +394,11 @@ pub enum ClientToHub {
     },
     #[serde(rename = "defaultAgent.set", rename_all = "camelCase")]
     DefaultAgentSet { request_id: String, agent: String },
+    /// Changes the release channel (`ServerInfo::release_channel`), for every client: answered with `server.result`,
+    /// and every client gets the server, the Beta features and the latest versions of the channel again. An older
+    /// gasho-hub does not answer it.
+    #[serde(rename = "server.channel.set", rename_all = "camelCase")]
+    ServerChannelSet { request_id: String, channel: &'static str },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
         request_id: String,
@@ -283,6 +411,10 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// Changes the kinds of notification the home shows, for every client (`ServerInfo::home_notification_kinds`);
+    /// answered with `server.result`, and every client gets the server again.
+    #[serde(rename = "homeNotificationKinds.set", rename_all = "camelCase")]
+    HomeNotificationKindsSet { request_id: String, kinds: Vec<String> },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -359,6 +491,86 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
+/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
+/// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
+/// small pictures with [`ATTACHMENT_THUMBNAILS`], and the settings in categories with [`SETTINGS_SIDEBAR`].
+pub const BETA_FEATURES: &[&str] = &[
+    "session-accounts",
+    "codex-account-servers",
+    SESSION_PAGING,
+    SKILL_TAGS,
+    ATTACHMENT_THUMBNAILS,
+    SETTINGS_SIDEBAR,
+];
+
+/// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
+pub const SESSION_PAGING: &str = "session-paging";
+
+/// The skills used in a turn, as tags of their names on its page (4rtofl/Gasho.Epic#322, #405): with
+/// [`SESSION_PAGING`] only.
+pub const SKILL_TAGS: &str = "skill-tags";
+
+/// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
+pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
+
+/// The settings screen split into its categories, each with what it is set to now, and the one picked
+/// (4rtofl/Gasho.Epic#320, #401).
+pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaInfo {
+    pub channel: String,
+    pub features: Vec<BetaFeature>,
+    #[serde(default)]
+    pub concluded: Vec<BetaConcluded>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaFeature {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub epic: String,
+    pub judge: Option<String>,
+    pub status: String,
+    pub default: bool,
+    pub on: bool,
+    pub chosen: bool,
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub requires: BetaRequirements,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub missing: Vec<BetaMissing>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct BetaRequirements {
+    pub web: Option<String>,
+    pub daemon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaMissing {
+    pub part: String,
+    pub need: String,
+    pub reason: String,
+    pub have: Option<String>,
+    pub machine: Option<String>,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BetaConcluded {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub epic: String,
+    pub judge: Option<String>,
+    pub result: String,
+    pub reason: String,
+    pub plugin: Option<String>,
+}
+
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InputFile {
@@ -396,6 +608,26 @@ pub enum PermissionDecision {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum HubToClient {
+    #[serde(rename = "terminal.opened", rename_all = "camelCase")]
+    TerminalOpened {
+        request_id: String,
+        machine: String,
+        terminal: Option<String>,
+        error: Option<String>,
+    },
+    #[serde(rename = "terminal.output")]
+    TerminalOutput {
+        terminal: String,
+        data: String,
+        #[serde(default)]
+        reset: bool,
+    },
+    #[serde(rename = "terminal.exit")]
+    TerminalExit {
+        terminal: String,
+        code: Option<i32>,
+        error: Option<String>,
+    },
     #[serde(rename = "git.graph", rename_all = "camelCase")]
     GitGraph {
         machine: String,
@@ -423,6 +655,8 @@ pub enum HubToClient {
     #[serde(rename = "snapshot")]
     Snapshot {
         machines: Vec<MachineInfo>,
+        #[serde(default)]
+        beta: Option<Box<BetaInfo>>,
         /// gasho-hub answers `{"type":"ping"}` with `{"type":"pong"}` (absent from an older one, which ignores ping).
         #[serde(default)]
         heartbeat: bool,
@@ -455,6 +689,8 @@ pub enum HubToClient {
         #[serde(default)]
         catalog: Option<Box<PluginCatalog>>,
     },
+    #[serde(rename = "beta")]
+    Beta { beta: BetaInfo },
     #[serde(rename = "machine")]
     Machine { machine: MachineInfo },
     /// What changed in a working server's sessions, instead of `machine`: `ids` is every session's id in the list's
@@ -477,12 +713,17 @@ pub enum HubToClient {
         #[serde(default)]
         memory: Option<MachineMemory>,
     },
-    /// What gasho-hub knows of a working server's plan usage; absent once the server is removed.
+    /// What gasho-hub knows of a working server's plan usage; absent once the server is removed. Of the account
+    /// `agent` and `account` name; of the default Claude Code account without them.
     #[serde(rename = "machine.usage")]
     MachineUsage {
         machine: String,
         #[serde(default)]
         usage: Option<MachineUsage>,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        account: Option<String>,
     },
     #[serde(rename = "notification")]
     Notification { notification: GashoNotification },
@@ -512,6 +753,17 @@ pub enum HubToClient {
         total: u64,
         #[serde(default)]
         error: Option<String>,
+        /// All the turns of the conversation, oldest first: when `transcript.get` asked for them and the Beta feature
+        /// session-paging is enabled.
+        #[serde(default)]
+        turns: Option<Vec<TranscriptTurn>>,
+    },
+    /// A turn of a conversation shown that began, or whose title was made (the Beta feature session-paging).
+    #[serde(rename = "transcript.turn", rename_all = "camelCase")]
+    TranscriptTurn {
+        machine: String,
+        session_id: String,
+        turn: TranscriptTurn,
     },
     /// New entries of a session whose transcript this connection asked for.
     #[serde(rename = "transcript.append", rename_all = "camelCase")]
@@ -607,6 +859,9 @@ pub struct MachineInfo {
     /// The names given to its worktrees, by the worktree's top folder.
     #[serde(default, deserialize_with = "null_as_default")]
     pub worktree_names: HashMap<String, String>,
+    /// The id of the heading (`ServerInfo::headings`) each worktree was put under, by the worktree's top folder.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub worktree_headings: HashMap<String, String>,
     /// Models as Claude Code's /model picker names them on it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelOption>,
@@ -618,22 +873,72 @@ pub struct MachineInfo {
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_end: bool,
+    /// Whether it takes back an input waiting (`session.cancelInput`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_cancel_input: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_terminal: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_list_skills: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_usage: bool,
-    /// The agents found on it, by name ("claude", "codex"). Absent from a gasho-daemon that does not look for them:
+    /// The agents found on it, by name ("claude", "codex", "antigravity"). Absent from a gasho-daemon that does not look for them:
     /// there, only Claude Code runs.
     #[serde(default, deserialize_with = "null_as_default")]
     pub agents: HashMap<String, AgentInfo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_manage_accounts: bool,
+    pub accounts: Option<Box<MachineAccounts>>,
+    /// Whether a Claude Code session can be started with a chosen account (`session.launch`'s `account`). Only while
+    /// gasho-daemon's Beta feature `session-accounts` is on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pick_account: bool,
+    /// The same for Codex (Beta feature `codex-account-servers`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pick_codex_account: bool,
+    /// Whether `usage.get` reads the usage of any account of Claude Code and Codex (Beta feature `account-usage`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_account_usage: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct MachineAccounts {
+    pub claude: Option<AgentAccounts>,
+    pub codex: Option<AgentAccounts>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AgentAccounts {
+    pub accounts: Vec<AgentAccount>,
+    pub login: Option<AccountLogin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentAccount {
+    pub id: String,
+    pub status: String,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    #[serde(rename = "default")]
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLogin {
+    pub login_id: String,
+    pub url: String,
+    pub user_code: Option<String>,
+    pub needs_code: bool,
+    pub error: Option<String>,
 }
 
 /// An agent installed on a working server.
@@ -643,6 +948,9 @@ pub struct AgentInfo {
     /// "available", "loginRequired" or "unknown".
     #[serde(default)]
     pub status: String,
+    /// The agent's own version, when gasho-daemon tells it.
+    #[serde(default)]
+    pub version: Option<String>,
     /// gasho-daemon starts sessions of this agent. Absent from one that only reports the agent.
     #[serde(default)]
     pub can_launch: bool,
@@ -666,6 +974,16 @@ pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
 
+/// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them.
+pub const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+
+/// The first gasho-daemon that knows Antigravity (4rtofl/Gasho.Daemon#130): an older one never lists it.
+pub const ANTIGRAVITY_DAEMON_VERSION: &str = "1.23.2";
+
+/// The first Gasho server that relays Antigravity (4rtofl/Gasho.Hub#101): an older one leaves it out of what a working
+/// server has, so that it looks as if agy were not found there.
+pub const ANTIGRAVITY_HUB_VERSION: &str = "1.27.2";
+
 /// What the agent is called as the one who works and answers in a session ("Claude からの質問").
 pub fn agent_speaker(agent: &str) -> &str {
     match agent {
@@ -684,7 +1002,142 @@ pub fn agent_name(agent: &str) -> &str {
     }
 }
 
+/// What to run on the working server to log in to the agent.
+pub fn agent_login_command(agent: &str) -> Option<&'static str> {
+    match agent {
+        CLAUDE => Some("claude auth login"),
+        CODEX => Some("codex login"),
+        ANTIGRAVITY => Some("agy acp --login"),
+        _ => None,
+    }
+}
+
+/// What the screen says of an agent's `AgentInfo::status`.
+pub fn agent_status_label(status: &str) -> &'static str {
+    match status {
+        "available" => "使えます",
+        "loginRequired" => "ログインしていません",
+        _ => "状態を確かめられませんでした",
+    }
+}
+
+/// Why a working server whose gasho-daemon knows Antigravity has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AntigravityAbsence {
+    /// gasho-daemon did not find agy.
+    Agy,
+    /// The Gasho server is too old to relay Antigravity: whether agy is there cannot be told.
+    Hub,
+}
+
+/// A line of the 端末 screen about an agent on a working server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStateLine {
+    /// The agent's name, with its version when known.
+    pub agent: String,
+    /// Whether it can be used, or why it is not there.
+    pub state: String,
+    /// What to run on the working server to log in, when the agent needs it.
+    pub login: Option<&'static str>,
+}
+
 impl MachineInfo {
+    /// Why it has no Antigravity though its gasho-daemon knows it (an older one lists none, which is told apart by its
+    /// version). None where it has Antigravity, or while the Gasho server's version is not known.
+    pub fn antigravity_absence(&self, hub_version: Option<&str>) -> Option<AntigravityAbsence> {
+        let hub_version = hub_version.filter(|v| !v.is_empty())?;
+        if self.agents.contains_key(ANTIGRAVITY) {
+            return None;
+        }
+        let daemon = self.daemon_version.as_deref()?;
+        if version_key(daemon) < version_key(ANTIGRAVITY_DAEMON_VERSION) {
+            return None;
+        }
+        Some(if version_key(hub_version) >= version_key(ANTIGRAVITY_HUB_VERSION) {
+            AntigravityAbsence::Agy
+        } else {
+            AntigravityAbsence::Hub
+        })
+    }
+
+    /// What the 端末 screen says of its agents: each one's version and whether it can be used, with the login it needs,
+    /// then why Antigravity is not there. Nothing while it is offline.
+    pub fn agent_states(&self, hub_version: Option<&str>) -> Vec<AgentStateLine> {
+        if !self.connected {
+            return vec![];
+        }
+        let mut lines: Vec<AgentStateLine> = std::iter::once(CLAUDE)
+            .chain(OTHER_AGENTS)
+            .filter_map(|agent| {
+                let info = self.agents.get(agent)?;
+                let name = agent_name(agent);
+                let label = info
+                    .version
+                    .as_deref()
+                    .map_or_else(|| name.to_owned(), |v| format!("{name} {v}"));
+                Some(AgentStateLine {
+                    agent: label,
+                    state: agent_status_label(&info.status).to_owned(),
+                    login: (info.status == "loginRequired")
+                        .then(|| agent_login_command(agent))
+                        .flatten(),
+                })
+            })
+            .collect();
+        if let Some(why) = self.antigravity_absence(hub_version) {
+            let reason = match why {
+                AntigravityAbsence::Agy => "agy が見つかりません（PATH に置くか、GASHO_AGY_BIN で指します）".to_owned(),
+                AntigravityAbsence::Hub => {
+                    format!("Gasho サーバーを {ANTIGRAVITY_HUB_VERSION} 以降に更新すると使えます")
+                }
+            };
+            lines.push(AgentStateLine {
+                agent: agent_name(ANTIGRAVITY).to_owned(),
+                state: reason,
+                login: None,
+            });
+        }
+        lines
+    }
+
+    pub fn agent_accounts(&self, agent: &str) -> Option<&AgentAccounts> {
+        let accounts = self.accounts.as_deref()?;
+        match agent {
+            CLAUDE => accounts.claude.as_ref(),
+            CODEX => accounts.codex.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether a session of `agent` can be started here with a chosen account.
+    pub fn can_pick(&self, agent: &str) -> bool {
+        match agent {
+            CLAUDE => self.can_pick_account,
+            CODEX => self.can_pick_codex_account,
+            _ => false,
+        }
+    }
+
+    /// The id of the account the session runs with: one that names none runs with its agent's default.
+    pub fn account_of<'a>(&'a self, session: &'a SessionInfo) -> Option<&'a str> {
+        session.account.as_deref().or_else(|| {
+            self.agent_accounts(session.agent())?
+                .accounts
+                .iter()
+                .find(|a| a.is_default)
+                .map(|a| a.id.as_str())
+        })
+    }
+
+    /// The account the session runs with, when it is not its agent's default.
+    pub fn session_account(&self, session: &SessionInfo) -> Option<&AgentAccount> {
+        let id = session.account.as_deref()?;
+        self.agent_accounts(session.agent())?
+            .accounts
+            .iter()
+            .find(|a| a.id == id && !a.is_default)
+    }
+
     /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
     /// Code always is.
     pub fn offers(&self, agent: &str) -> bool {
@@ -954,6 +1407,24 @@ pub struct CodexLimits {
     pub at: f64,
 }
 
+/// An input sent but not typed into Claude Code yet ([`SessionInfo::queued_inputs`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingInput {
+    /// What `session.cancelInput` takes.
+    pub id: String,
+    /// What was sent, its first 500 characters.
+    #[serde(default)]
+    pub text: String,
+    /// The names of the files sent with it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<String>,
+    /// Typed once the session's work is done, as an instruction of its own. `false`: typed into the work going on
+    /// once Claude Code can take it (after a confirmation is answered), as more of that work.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub next: bool,
+}
+
 /// Work Claude Code runs in the background for a session.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1039,6 +1510,9 @@ pub struct MachineMemory {
 pub struct MachineUsage {
     #[serde(default)]
     pub usage: Option<PlanUsage>,
+    /// Codex's limits, for a `machine.usage` of Codex.
+    #[serde(default)]
+    pub codex: Option<CodexLimits>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1050,6 +1524,9 @@ pub struct MachineUsage {
 pub struct PlanUsage {
     #[serde(default)]
     pub at: f64,
+    /// The account they were read with; absent from an older gasho-daemon, which reads the default one's.
+    #[serde(default)]
+    pub account: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub available: bool,
     #[serde(default)]
@@ -1109,7 +1586,31 @@ pub struct ServerInfo {
     /// Its writes to its database (hub.db) fail. Absent while they work, and from an older gasho-hub.
     #[serde(default)]
     pub db_write_failed: Option<DbWriteFailure>,
+    /// The headings the sidebar's worktrees are put under by hand, in their order, the same for every client. Absent
+    /// from an older gasho-hub, which keeps none.
+    #[serde(default)]
+    pub headings: Option<Vec<WorktreeHeading>>,
+    /// The kinds of notification the home lists and the count beside 「ホーム」 counts, the same for every client.
+    /// Notifications of the other kinds are still kept and read as before. Absent from an older gasho-hub: all.
+    #[serde(default)]
+    pub home_notification_kinds: Option<Vec<String>>,
+    /// The release channel (4rtofl/Gasho.Epic#261), the same for every client: "beta" (the latest releases) or
+    /// "stable" (the versions 4rtofl/Gasho.Epic's stable.json names). Absent from an older gasho-hub, which is on Beta.
+    #[serde(default)]
+    pub release_channel: Option<String>,
 }
+
+/// A heading of the sidebar's worktrees, grouped by hand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct WorktreeHeading {
+    /// Stays the same when it is renamed: the order of its worktrees and whether it is folded are kept by it.
+    pub id: String,
+    /// 1 to [`MAX_HEADING_TITLE`] characters, without spaces before and after.
+    pub title: String,
+}
+
+/// How long a heading's name may be, in UTF-16 units as gasho-hub counts it.
+pub const MAX_HEADING_TITLE: usize = 80;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct AgentDefault {
@@ -1180,18 +1681,35 @@ pub struct UpdateRollback {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestVersions {
+    /// The channel the versions are of (`ServerInfo::release_channel`). Absent from an older gasho-hub: Beta.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// On Stable, the version stable.json names, which may be older than the one running.
     #[serde(default)]
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
+    /// On Stable: the running gasho-hub is newer than Stable's (`hub`). It stays as it is until Stable catches up.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub hub_ahead: bool,
     #[serde(default)]
     pub checked_at: Option<f64>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub checking: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWork {
+    /// ms since the epoch, on gasho-hub's clock.
+    pub started_at: f64,
+    /// The session's output token count when this work began.
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -1231,6 +1749,10 @@ pub struct SessionInfo {
     /// Inputs Gasho holds to type into the session once it is free.
     #[serde(default, deserialize_with = "null_as_default")]
     pub pending_inputs: u32,
+    /// The inputs waiting (those `pending_inputs` counts), oldest first: sessions started from Gasho, from a
+    /// gasho-daemon with the Beta feature session-paging enabled. `None` from one that does not list them.
+    #[serde(default)]
+    pub queued_inputs: Option<Vec<WaitingInput>>,
     /// Started from Gasho, so that it takes `session.input`.
     #[serde(default)]
     pub managed: bool,
@@ -1256,6 +1778,9 @@ pub struct SessionInfo {
     pub cost_usd: Option<f64>,
     #[serde(default)]
     pub tokens: Option<TokenUsage>,
+    /// The current work, absent from older hubs.
+    #[serde(default)]
+    pub work: Option<SessionWork>,
     /// The tokens per hour over the last 48 hours, oldest first: the start of the hour (ms since the epoch) and the
     /// tokens. Hours without use are left out.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1285,6 +1810,9 @@ pub struct SessionInfo {
     /// The profile it was started with (`session.launch`'s `profile`); absent for an ordinary session.
     #[serde(default)]
     pub profile: Option<SessionProfile>,
+    /// The id of the account it runs with, for a session started from Gasho on a working server that can pick one.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 impl SessionInfo {
@@ -1417,6 +1945,59 @@ pub struct TranscriptEntry {
     /// Where Claude Code summarized the conversation: "mark" where it did, "summary" for the summary after it.
     #[serde(default)]
     pub compaction: Option<String>,
+    /// Sent while Claude worked and taken in before that work ended (Claude Code's queued_command): more of the same
+    /// turn, not a new one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub queued: bool,
+    /// A system entry with no blocks where a Stop hook kept Claude from ending its turn, and Claude went on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub stop_blocked: bool,
+}
+
+/// A turn of a conversation: one instruction of the person's, and what came of it until the next (the Beta feature
+/// session-paging, Gasho.Hub's docs/session-paging.md).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptTurn {
+    /// The index of the entry it starts at, as [`Transcript::start`] counts.
+    pub index: u64,
+    /// The uuid of the instruction's entry.
+    pub uuid: String,
+    /// When the instruction was written.
+    #[serde(default)]
+    pub ts: Option<String>,
+    /// The instruction, its first 300 characters.
+    #[serde(default)]
+    pub prompt: String,
+    /// When its last entry was written.
+    #[serde(default)]
+    pub end_ts: Option<String>,
+    /// The first sentence of its last reply, its first 120 characters.
+    #[serde(default)]
+    pub answer: Option<String>,
+    /// Made once its work was done.
+    #[serde(default)]
+    pub title: Option<TurnTitle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TurnTitle {
+    pub text: String,
+    pub state: TitleState,
+    /// "haiku": made from the reply by Claude Code's Haiku; "mark": taken from the ✅, ⏳ or ❓ the reply began with.
+    #[serde(default)]
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleState {
+    Done,
+    Ask,
+    Progress,
+    /// A state this app does not know: shown as no state.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -1532,6 +2113,11 @@ pub struct CommandResult {
     /// then failed).
     #[serde(default, deserialize_with = "null_as_default")]
     pub ended: Vec<String>,
+    pub login: Option<AccountLogin>,
+    pub stopped_turns: Option<u32>,
+    /// `account.logout` without `force`: refused, as these sessions use the account.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub in_use: Vec<String>,
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,
@@ -1589,16 +2175,21 @@ pub enum SessionStatus {
 /// The machines as the messages so far leave them, with what gasho-hub tells besides them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machines {
-    pub list: Vec<MachineInfo>,
+    pub list: MachineList,
+    pub beta: Option<BetaInfo>,
     /// Whether a `snapshot` has come: until then, no machines says nothing yet.
     pub received: bool,
     pub notifications: Vec<GashoNotification>,
     /// By machine id.
     pub memory: HashMap<String, MachineMemory>,
-    /// By machine id.
+    /// By machine id: the default Claude Code account's.
     pub usage: HashMap<String, MachineUsage>,
+    /// By machine id, agent and account (`None`: the agent's default), as `machine.usage` with them tells.
+    pub account_usage: HashMap<(String, String, Option<String>), MachineUsage>,
     pub server: Option<ServerInfo>,
     pub latest: Option<LatestVersions>,
+    /// The most recent hook events, oldest first, as in gasho-web.
+    pub events: Vec<MachineHookEvent>,
     /// What gasho-hub was asked to do (the events named "Gasho:…"), oldest first, at most [`MAX_OPERATIONS`]. Only
     /// the latest few from a gasho-hub that tells [`Self::sent`].
     pub operations: Vec<MachineHookEvent>,
@@ -1621,8 +2212,104 @@ pub struct Machines {
     pub catalog: Option<PluginCatalog>,
 }
 
+/// The working servers, with a version that is new each time they may have changed (each time they are reached to be
+/// changed), so that what is worked out of them can be kept until then.
+#[derive(Debug)]
+pub struct MachineList {
+    machines: Vec<MachineInfo>,
+    version: u64,
+    worktrees: OnceLock<Vec<WorktreeEntry>>,
+}
+
+/// One for all the lists: a list put in the place of another never takes its version.
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+
+impl MachineList {
+    /// The same while the list stays as it is: two lists with the same version hold the same.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// [`worktree::worktrees`] of the list, worked out once for each version.
+    pub fn worktrees(&self) -> &[WorktreeEntry] {
+        self.worktrees.get_or_init(|| worktree::worktrees(&self.machines))
+    }
+}
+
+impl<'de> Deserialize<'de> for MachineList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::deserialize(deserializer).map(Self::from)
+    }
+}
+
+impl From<Vec<MachineInfo>> for MachineList {
+    fn from(machines: Vec<MachineInfo>) -> Self {
+        Self {
+            machines,
+            version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+            worktrees: OnceLock::new(),
+        }
+    }
+}
+
+impl Default for MachineList {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl Clone for MachineList {
+    fn clone(&self) -> Self {
+        Self {
+            machines: self.machines.clone(),
+            version: self.version,
+            worktrees: self.worktrees.clone(),
+        }
+    }
+}
+
+impl PartialEq for MachineList {
+    fn eq(&self, other: &Self) -> bool {
+        self.machines == other.machines
+    }
+}
+
+impl PartialEq<Vec<MachineInfo>> for MachineList {
+    fn eq(&self, other: &Vec<MachineInfo>) -> bool {
+        self.machines == *other
+    }
+}
+
+impl Deref for MachineList {
+    type Target = Vec<MachineInfo>;
+
+    fn deref(&self) -> &Vec<MachineInfo> {
+        &self.machines
+    }
+}
+
+impl DerefMut for MachineList {
+    fn deref_mut(&mut self) -> &mut Vec<MachineInfo> {
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+        self.worktrees = OnceLock::new();
+        &mut self.machines
+    }
+}
+
+impl<'a> IntoIterator for &'a MachineList {
+    type Item = &'a MachineInfo;
+    type IntoIter = std::slice::Iter<'a, MachineInfo>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.machines.iter()
+    }
+}
+
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
+const MAX_EVENTS: usize = 300;
+/// The most notifications kept, as gasho-web keeps them: gasho-hub sends the latest 100 with the snapshot.
+pub const MAX_NOTIFICATIONS: usize = 200;
 
 /// The event gasho-hub records for an instruction sent from Gasho.
 pub const SENT_EVENT: &str = "Gasho:session.input";
@@ -1632,10 +2319,77 @@ fn is_operation(event: &MachineHookEvent) -> bool {
 }
 
 impl Machines {
-    pub fn apply(&mut self, message: &HubToClient) {
+    /// What gasho-hub knows of the usage of an account of the agent on the machine (`None`: its default).
+    pub fn usage_of(&self, machine: &str, agent: &str, account: Option<&str>) -> Option<&MachineUsage> {
+        let key = |account: Option<&str>| (machine.to_owned(), agent.to_owned(), account.map(str::to_owned));
+        if let Some(known) = self.account_usage.get(&key(account)) {
+            return Some(known);
+        }
+        // The default account's, also as told without naming it.
+        let default = self
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| m.agent_accounts(agent))
+            .and_then(|a| a.accounts.iter().find(|a| a.is_default))
+            .map(|a| a.id.as_str());
+        if account.is_some() && account != default {
+            return None;
+        }
+        let account = account.or(default);
+        self.account_usage
+            .get(&key(None))
+            .or_else(|| (agent == CLAUDE).then(|| self.usage.get(machine)).flatten())
+            .filter(|known| {
+                known
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.account.as_deref())
+                    .is_none_or(|read| account.is_none_or(|id| id == read))
+            })
+    }
+
+    pub fn beta_features(&self) -> Option<&[BetaFeature]> {
+        let beta = self.beta.as_ref().filter(|beta| beta.channel == "beta")?;
+        Some(&beta.features)
+    }
+
+    /// Whether this app uses the Beta feature `id`: on the Beta channel, on, and every part it needs there but
+    /// gasho-web. gasho-hub judges a screen by the version of the gasho-web that served it, which this app is not:
+    /// for this app it lists `web` as missing whatever it says, so that is left out here, as the gasho-daemons are
+    /// judged without it.
+    pub fn beta_enabled(&self, id: &str) -> bool {
+        self.beta_features()
+            .into_iter()
+            .flatten()
+            .find(|feature| feature.id == id)
+            .is_some_and(|feature| {
+                feature.enabled || (feature.on && feature.missing.iter().all(|missing| missing.part == "web"))
+            })
+    }
+
+    /// Whether the pages show the skills used as tags: [`SKILL_TAGS`] is on the pages of [`SESSION_PAGING`], and
+    /// both are used.
+    pub fn skill_tags_enabled(&self) -> bool {
+        self.beta_enabled(SESSION_PAGING) && self.beta_enabled(SKILL_TAGS)
+    }
+
+    pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {
+        self.beta_features()?.iter().find(|feature| feature.id == id)?;
+        Some(ClientToHub::BetaSet {
+            request_id,
+            id: id.to_owned(),
+            on,
+        })
+    }
+
+    /// Takes `message` in, when it tells of the machines or what gasho-hub tells besides them: the others are given
+    /// back, to be read by what they are for.
+    pub fn apply(&mut self, message: HubToClient) -> Option<HubToClient> {
         match message {
             HubToClient::Snapshot {
                 machines,
+                beta,
                 notifications,
                 events,
                 operations,
@@ -1653,25 +2407,30 @@ impl Machines {
                     self.upsert(machine);
                 }
                 self.received = true;
-                self.notifications = notifications.clone();
-                self.memory = memory.clone();
-                self.usage = usage.clone();
-                self.server = server.as_deref().cloned();
-                self.latest = latest.as_deref().cloned();
-                self.plugins = plugins.clone();
-                self.catalog = catalog.as_deref().cloned();
+                self.beta = beta.map(|b| *b);
+                self.notifications = notifications;
+                self.memory = memory;
+                self.usage = usage;
+                self.account_usage.clear();
+                self.server = server.map(|s| *s);
+                self.latest = latest.map(|l| *l);
+                self.plugins = plugins;
+                self.catalog = catalog.map(|c| *c);
                 // An older gasho-hub tells its operations among the events.
-                let operations = if operations.is_empty() {
+                self.operations = if operations.is_empty() {
                     events.iter().filter(|e| is_operation(e)).cloned().collect()
                 } else {
-                    operations.clone()
+                    operations
                 };
-                self.operations = operations;
                 self.trim_operations();
-                self.sent = sent_at.clone();
+                let mut events = events;
+                events.drain(..events.len().saturating_sub(MAX_EVENTS));
+                self.events = events;
+                self.sent = sent_at;
                 self.trim_sent();
                 self.asked_again.clear();
             }
+            HubToClient::Beta { beta } => self.beta = Some(beta),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(machine);
@@ -1681,27 +2440,48 @@ impl Machines {
                 seq,
                 ids,
                 sessions,
-            } => self.apply_sessions(machine, *seq, ids, sessions),
+            } => self.apply_sessions(&machine, seq, &ids, sessions),
             HubToClient::MachineRemoved { id } => {
-                self.list.retain(|m| m.id != *id);
-                self.memory.remove(id);
-                self.usage.remove(id);
+                self.list.retain(|m| m.id != id);
+                self.memory.remove(&id);
+                self.usage.remove(&id);
+                self.account_usage.retain(|(machine, ..), _| *machine != id);
                 if let Some(days) = &mut self.token_days {
-                    days.remove(id);
+                    days.remove(&id);
                 }
             }
             HubToClient::MachineMemory { machine, memory } => match memory {
-                Some(memory) => _ = self.memory.insert(machine.clone(), memory.clone()),
-                None => _ = self.memory.remove(machine),
+                Some(memory) => _ = self.memory.insert(machine, memory),
+                None => _ = self.memory.remove(&machine),
             },
-            HubToClient::MachineUsage { machine, usage } => match usage {
-                Some(usage) => _ = self.usage.insert(machine.clone(), usage.clone()),
-                None => _ = self.usage.remove(machine),
+            HubToClient::MachineUsage {
+                machine,
+                usage,
+                agent: None,
+                account: None,
+            } => match usage {
+                Some(usage) => _ = self.usage.insert(machine, usage),
+                None => _ = self.usage.remove(&machine),
             },
+            HubToClient::MachineUsage {
+                machine,
+                usage,
+                agent,
+                account,
+            } => {
+                let key = (machine, agent_of(agent.as_deref()).to_owned(), account);
+                match usage {
+                    Some(usage) => _ = self.account_usage.insert(key, usage),
+                    None => _ = self.account_usage.remove(&key),
+                }
+            }
             HubToClient::Notification { notification } => {
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
-                    Some(known) => *known = notification.clone(),
-                    None => self.notifications.push(notification.clone()),
+                    Some(known) => *known = notification,
+                    None => {
+                        self.notifications.push(notification);
+                        self.trim_notifications();
+                    }
                 }
             }
             HubToClient::NotificationRead { ids } => {
@@ -1711,34 +2491,37 @@ impl Machines {
                     }
                 }
             }
-            HubToClient::Server { server } => self.server = Some(server.clone()),
-            HubToClient::Latest { latest } => self.latest = Some(latest.clone()),
-            HubToClient::Plugins { plugins } => self.plugins = plugins.clone(),
-            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog.clone()),
+            HubToClient::Server { server } => self.server = Some(server),
+            HubToClient::Latest { latest } => self.latest = Some(latest),
+            HubToClient::Plugins { plugins } => self.plugins = plugins,
+            HubToClient::PluginCatalog { catalog } => self.catalog = Some(catalog),
             HubToClient::Event { event } => {
-                if is_operation(event) {
-                    self.operations.push(event.clone());
-                    self.trim_operations();
+                if is_operation(&event) {
                     if event.event == SENT_EVENT
                         && let Some(sent) = &mut self.sent
                     {
                         sent.push(event.at);
                         self.trim_sent();
                     }
+                    self.operations.push(event.clone());
+                    self.trim_operations();
                 }
+                self.events.push(event);
+                let over = self.events.len().saturating_sub(MAX_EVENTS);
+                self.events.drain(..over);
             }
             HubToClient::TokenDays { days, reported } => {
-                self.token_days = Some(days.clone());
-                self.token_days_reported = *reported;
+                self.token_days = Some(days);
+                self.token_days_reported = reported;
             }
             // Only once the whole year has come: the changed days alone would read as all there is.
             HubToClient::TokenDaysUpdate { machine, days } => {
                 if let Some(known) = &mut self.token_days {
-                    let mine = known.entry(machine.clone()).or_default();
+                    let mine = known.entry(machine).or_default();
                     for day in days {
                         match mine.iter_mut().find(|d| d.0 == day.0) {
                             Some(d) => d.1 = day.1,
-                            None => mine.push(day.clone()),
+                            None => mine.push(day),
                         }
                     }
                     mine.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1746,17 +2529,22 @@ impl Machines {
                 }
             }
             HubToClient::Pong
+            | HubToClient::TerminalOpened { .. }
+            | HubToClient::TerminalOutput { .. }
+            | HubToClient::TerminalExit { .. }
             | HubToClient::GitGraph { .. }
             | HubToClient::Dir { .. }
             | HubToClient::File { .. }
             | HubToClient::TranscriptPage { .. }
+            | HubToClient::TranscriptTurn { .. }
             | HubToClient::TranscriptAppend { .. }
             | HubToClient::CommandResult { .. }
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
-            | HubToClient::Unrecognized => {}
+            | HubToClient::Unrecognized => return Some(message),
         }
+        None
     }
 
     /// The working servers a `machine.get` is to ask for, once each until its answer comes.
@@ -1766,26 +2554,32 @@ impl Machines {
 
     /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
     /// did not change stay as they were. Otherwise the whole machine is asked for again.
-    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: &[SessionInfo]) {
+    fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: Vec<SessionInfo>) {
         let known = self.list.iter_mut().find(|m| m.id == machine);
         // Already in it: a machine asked for again came first.
         if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
             return;
         }
         let rebuilt = known.and_then(|m| {
-            let next = m.sessions_seq.is_some_and(|s| s + 1 == seq);
-            let list = next.then(|| {
+            if m.sessions_seq.is_none_or(|s| s + 1 != seq) {
+                return None;
+            }
+            // Where each id is among the sessions told, then those known: all found before any is moved.
+            let order = {
+                let mut at = HashMap::with_capacity(sessions.len() + m.sessions.len());
+                for (i, s) in sessions.iter().chain(&m.sessions).enumerate() {
+                    at.entry(s.session_id.as_str()).or_insert(i);
+                }
                 ids.iter()
-                    .map(|id| {
-                        sessions
-                            .iter()
-                            .chain(&m.sessions)
-                            .find(|s| s.session_id == *id)
-                            .cloned()
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })??;
-            m.sessions = list;
+                    .map(|id| at.get(id.as_str()).copied())
+                    .collect::<Option<Vec<_>>>()?
+            };
+            let mut pool: Vec<_> = sessions
+                .into_iter()
+                .chain(std::mem::take(&mut m.sessions))
+                .map(Some)
+                .collect();
+            m.sessions = order.into_iter().filter_map(|i| pool[i].take()).collect();
             m.sessions_seq = Some(seq);
             Some(())
         });
@@ -1806,9 +2600,25 @@ impl Machines {
         self.operations.drain(..over);
     }
 
-    /// Whether the sessions say which agent runs them: once an agent besides Claude Code can be used somewhere.
+    /// Forgets the oldest notification beyond [`MAX_NOTIFICATIONS`].
+    fn trim_notifications(&mut self) {
+        if self.notifications.len() > MAX_NOTIFICATIONS
+            && let Some((oldest, _)) = self
+                .notifications
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| a.at.total_cmp(&b.at))
+        {
+            self.notifications.remove(oldest);
+        }
+    }
+
+    /// Whether the sessions say which agent runs them: once an agent besides Claude Code (Codex, Antigravity) can be
+    /// used somewhere.
     pub fn shows_agents(&self) -> bool {
-        self.list.iter().any(|m| m.usable(CODEX))
+        self.list
+            .iter()
+            .any(|m| OTHER_AGENTS.iter().any(|agent| m.usable(agent)))
     }
 
     /// The notifications to show: those of a session with a profile (a chat) are left out. One of a session this app
@@ -1823,9 +2633,16 @@ impl Machines {
             .is_none_or(|(_, s)| s.is_listed())
     }
 
-    /// The notifications not read yet.
+    /// The notifications the home lists: the listed ones of a kind it shows (`ServerInfo::home_notification_kinds`).
+    pub fn home_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+        let kinds = self.server.as_ref().and_then(|s| s.home_notification_kinds.as_deref());
+        self.listed_notifications()
+            .filter(move |n| kinds.is_none_or(|kinds| kinds.contains(&n.kind)))
+    }
+
+    /// The notifications the home lists not read yet.
     pub fn unread(&self) -> usize {
-        self.listed_notifications().filter(|n| !n.read).count()
+        self.home_notifications().filter(|n| !n.read).count()
     }
 
     /// How many sessions with a profile (chats) of the connected working servers wait for an answer: what no list or
@@ -1846,10 +2663,10 @@ impl Machines {
     }
 
     /// Replaces the machine with the same id where it is, or adds it at the end.
-    fn upsert(&mut self, machine: &MachineInfo) {
+    fn upsert(&mut self, machine: MachineInfo) {
         match self.list.iter_mut().find(|m| m.id == machine.id) {
-            Some(known) => *known = machine.clone(),
-            None => self.list.push(machine.clone()),
+            Some(known) => *known = machine,
+            None => self.list.push(machine),
         }
     }
 }
@@ -1877,6 +2694,7 @@ pub fn display_name(session: &SessionInfo) -> String {
 pub struct Transcript {
     pub machine: String,
     pub session_id: String,
+    /// Changed only by the `apply_` methods, which keep [`Self::shows`] in step with it.
     pub entries: Vec<TranscriptEntry>,
     /// The index of `entries[0]` among all entries: above 0, there are older ones to ask for.
     pub start: u64,
@@ -1885,6 +2703,17 @@ pub struct Transcript {
     pub loaded: bool,
     /// The last page's error. The entries shown before it stay.
     pub error: Option<String>,
+    /// All the turns of the conversation, oldest first (the Beta feature session-paging): from the latest page read
+    /// with them, and as `transcript.turn` tells them since.
+    pub turns: Option<Vec<TranscriptTurn>>,
+    /// The latest page was asked for with its turns: a conversation that comes without them has none.
+    pub asked_turns: bool,
+    /// Goes up each time [`Self::apply_page`] takes a page or [`Self::apply_append`] adds entries, so that what is drawn
+    /// from the entries is made again only then.
+    pub revision: u64,
+    /// The `uuid`s of `entries`, kept with them by the `apply_` methods, so that an append is not checked against all
+    /// of them again.
+    seen: HashSet<String>,
 }
 
 impl Transcript {
@@ -1907,7 +2736,7 @@ impl Transcript {
         &mut self,
         machine: &str,
         session_id: &str,
-        entries: &[TranscriptEntry],
+        entries: Vec<TranscriptEntry>,
         start: u64,
         total: u64,
         error: Option<&str>,
@@ -1921,16 +2750,17 @@ impl Transcript {
             return true;
         }
         self.error = None;
+        self.revision += 1;
         if prepend && self.loaded {
-            let mut seen = uuids(&self.entries);
-            let mut older: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            let seen = &mut self.seen;
+            let mut older: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(seen, e)).collect();
             older.append(&mut self.entries);
             self.entries = older;
             self.start = self.start.min(start);
             self.total = total;
         } else {
             let mut seen = HashSet::new();
-            let mut last: Vec<TranscriptEntry> = entries.iter().filter(|e| unseen(&mut seen, e)).cloned().collect();
+            let mut last: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(&mut seen, e)).collect();
             // Appended before the first page came: newer than it, unless it has them too.
             if !self.loaded {
                 last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
@@ -1948,32 +2778,44 @@ impl Transcript {
                 }
             }
             self.entries = last;
+            self.seen = seen;
             self.total = total.max(self.start + self.entries.len() as u64);
         }
         self.loaded = true;
         true
     }
 
-    /// Adds the entries not shown yet at the end. `false` when they are of another session.
-    pub fn apply_append(&mut self, machine: &str, session_id: &str, entries: &[TranscriptEntry]) -> bool {
+    /// Takes a turn told on its own (`transcript.turn`). The turns come with the first page read with them: one told
+    /// before belongs to it. `false` when it is of another session, or no page brought the turns.
+    pub fn apply_turn(&mut self, machine: &str, session_id: &str, turn: TranscriptTurn) -> bool {
         if !self.is_for(machine, session_id) {
             return false;
         }
-        let mut seen = uuids(&self.entries);
-        let before = self.entries.len();
-        self.entries
-            .extend(entries.iter().filter(|e| unseen(&mut seen, e)).cloned());
-        self.total += (self.entries.len() - before) as u64;
+        let Some(turns) = &mut self.turns else {
+            return false;
+        };
+        crate::turns::with_turn(turns, turn);
         true
     }
-}
 
-fn uuids(entries: &[TranscriptEntry]) -> HashSet<String> {
-    entries
-        .iter()
-        .map(|e| e.uuid.clone())
-        .filter(|u| !u.is_empty())
-        .collect()
+    /// Adds the entries not shown yet at the end. `false` when they are of another session.
+    pub fn apply_append(&mut self, machine: &str, session_id: &str, entries: Vec<TranscriptEntry>) -> bool {
+        if !self.is_for(machine, session_id) {
+            return false;
+        }
+        let before = self.entries.len();
+        let seen = &mut self.seen;
+        self.entries.extend(entries.into_iter().filter(|e| unseen(seen, e)));
+        let added = self.entries.len() - before;
+        self.total += added as u64;
+        self.revision += u64::from(added > 0);
+        true
+    }
+
+    /// Whether an entry with this `uuid` is shown. One without a `uuid` ("") is never taken for one shown.
+    pub fn shows(&self, uuid: &str) -> bool {
+        self.seen.contains(uuid)
+    }
 }
 
 /// Whether `entry` is not among those `seen`, which it joins. gasho-daemon gives some entries no `uuid` (""): each of

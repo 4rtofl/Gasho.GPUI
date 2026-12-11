@@ -17,7 +17,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
 use crate::config::Device;
-use crate::hub::{self, Error};
+use crate::hub::{self, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient};
 
 /// The close code gasho-hub cuts a connection with when the token is not one it knows.
@@ -35,8 +35,11 @@ pub struct Options {
     pub max_backoff: Duration,
     /// How long to connect and to finish the handshake.
     pub connect_timeout: Duration,
-    /// How often the thread looks whether it is to stop, while it waits for a message or to reconnect.
+    /// How often the thread looks whether it is to stop, while it waits to reconnect.
     pub poll: Duration,
+    /// How long a read waits for a message before the thread looks at what is queued to send, the stop flag and the
+    /// heartbeat: what is sent waits at most this long.
+    pub read: Duration,
 }
 
 impl Default for Options {
@@ -48,6 +51,7 @@ impl Default for Options {
             max_backoff: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(10),
             poll: Duration::from_millis(200),
+            read: Duration::from_millis(10),
         }
     }
 }
@@ -66,6 +70,14 @@ pub enum Event {
     },
     /// gasho-hub does not know the token (close 4401, or 401 at the handshake). The thread has ended.
     Unauthorized,
+    ProtocolMismatch(ProtocolMismatch),
+}
+
+/// What waits to be sent on the connection, in order.
+enum Outgoing {
+    Text(String),
+    /// Made on the connection's thread, see [`Client::send_with`].
+    Build(Box<dyn FnOnce() -> ClientToHub + Send>),
 }
 
 /// The thread that keeps the connection. Dropping it stops the thread without waiting for it; after [`Client::stop`]
@@ -74,7 +86,7 @@ pub struct Client {
     stop: Arc<AtomicBool>,
     /// Between [`Event::Connected`] and the connection's end: [`Client::send`] fails outside it.
     online: Arc<AtomicBool>,
-    outbox: Sender<String>,
+    outbox: Sender<Outgoing>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -84,6 +96,27 @@ impl Client {
         server: &str,
         device: &Device,
         options: Options,
+        emit: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
+        Self::spawn(server, device, options, None, emit)
+    }
+
+    /// The hub may have changed versions between socket connections.
+    pub fn start_checked(
+        server: &str,
+        device: &Device,
+        options: Options,
+        agent: ureq::Agent,
+        emit: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
+        Self::spawn(server, device, options, Some((agent, server.to_owned())), emit)
+    }
+
+    fn spawn(
+        server: &str,
+        device: &Device,
+        options: Options,
+        health_check: Option<(ureq::Agent, String)>,
         emit: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, Error> {
         // The latest operations only: the instructions are counted from their times (`sentAt`). An older gasho-hub
@@ -102,6 +135,7 @@ impl Client {
         let worker = Worker {
             request,
             options,
+            health_check,
             stop: stop.clone(),
             online: online.clone(),
             outbox: queued,
@@ -120,18 +154,34 @@ impl Client {
         })
     }
 
-    /// Sends `message` on the connection open now, within [`Options::poll`]. A message the connection ends before
+    /// Sends `message` on the connection open now, within [`Options::read`]. A message the connection ends before
     /// sending is dropped, not sent on the next one: gasho-hub does not answer it, as for one lost on the way.
     pub fn send(&self, message: &ClientToHub) -> Result<(), Error> {
+        self.check_online()?;
+        let text = serde_json::to_string(message).map_err(|e| Error::Other(e.to_string()))?;
+        self.queue(Outgoing::Text(text))
+    }
+
+    /// Sends what `build` makes, as [`Client::send`] sends a message, made and written on the connection's thread: for
+    /// one that takes long to make (files encoded in base64), so that the caller does not wait for it.
+    pub fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
+        self.check_online()?;
+        self.queue(Outgoing::Build(Box::new(build)))
+    }
+
+    fn check_online(&self) -> Result<(), Error> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(Error::Other("gasho-hub との接続は閉じています".into()));
         }
         if !self.online.load(Ordering::SeqCst) {
             return Err(Error::Other("gasho-hub に接続していません".into()));
         }
-        let text = serde_json::to_string(message).map_err(|e| Error::Other(e.to_string()))?;
+        Ok(())
+    }
+
+    fn queue(&self, outgoing: Outgoing) -> Result<(), Error> {
         self.outbox
-            .send(text)
+            .send(outgoing)
             .map_err(|_| Error::Other("gasho-hub との接続は閉じています".into()))
     }
 
@@ -171,6 +221,7 @@ fn tls_config() -> rustls::ClientConfig {
 enum End {
     Stopped,
     Unauthorized,
+    ProtocolMismatch(ProtocolMismatch),
     /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
     /// that a gasho-hub that cuts every connection at once is not asked again each second.
     Lost(String, bool),
@@ -179,9 +230,10 @@ enum End {
 struct Worker {
     request: tungstenite::handshake::client::Request,
     options: Options,
+    health_check: Option<(ureq::Agent, String)>,
     stop: Arc<AtomicBool>,
     online: Arc<AtomicBool>,
-    outbox: Receiver<String>,
+    outbox: Receiver<Outgoing>,
     emit: Box<dyn FnMut(Event) + Send>,
     tls: Arc<rustls::ClientConfig>,
 }
@@ -215,6 +267,10 @@ impl Worker {
                     self.emit(Event::Unauthorized);
                     return;
                 }
+                End::ProtocolMismatch(mismatch) => {
+                    self.emit(Event::ProtocolMismatch(mismatch));
+                    return;
+                }
                 End::Lost(error, settled) => {
                     if settled {
                         backoff = self.options.min_backoff;
@@ -246,6 +302,16 @@ impl Worker {
 
     fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
         let lost = |e: String| End::Lost(e, false);
+        if let Some((agent, server)) = &self.health_check {
+            match hub::check_health(agent, server) {
+                Ok(()) => {}
+                Err(Error::Protocol(mismatch)) => return Err(End::ProtocolMismatch(mismatch)),
+                Err(error) => return Err(lost(error.to_string())),
+            }
+            if self.stopped() {
+                return Err(End::Stopped);
+            }
+        }
         let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
@@ -274,8 +340,9 @@ impl Worker {
         if self.stopped() {
             return End::Stopped;
         }
-        // A short read timeout, so that the loop looks at the stop flag and the heartbeat between messages.
-        if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.poll)) {
+        // A short read timeout, so that the loop sends what is queued, and looks at the stop flag and the heartbeat,
+        // between messages.
+        if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.read)) {
             return End::Lost(e.to_string(), false);
         }
         // Queued by a sender that saw the last connection open just before it ended.
@@ -309,7 +376,14 @@ impl Worker {
                 }
                 ping_sent = Some(now);
             }
-            while let Ok(text) = self.outbox.try_recv() {
+            while let Ok(outgoing) = self.outbox.try_recv() {
+                let text = match outgoing {
+                    Outgoing::Text(text) => text,
+                    Outgoing::Build(build) => match serde_json::to_string(&build()) {
+                        Ok(text) => text,
+                        Err(_) => continue,
+                    },
+                };
                 if let Err(e) = socket.send(Message::text(text))
                     && !would_block(&e)
                 {

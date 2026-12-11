@@ -2,7 +2,9 @@ mod common;
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::Device;
-use gasho_gpui::hub::{self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, WellKnown};
+use gasho_gpui::hub::{
+    self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, ProtocolMismatch, WellKnown,
+};
 
 #[test]
 fn reads_health() {
@@ -151,9 +153,9 @@ fn a_hub_that_is_not_ok_is_not_used() {
 // gasho-hub answered, so the well-known has nothing better to say.
 #[test]
 fn stops_at_a_protocol_it_cannot_use() {
-    for protocol in [0, 2] {
+    for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
         let server = Server::start(move |_| health(protocol));
-        assert_eq!(hub::resolve(&hub::agent(), &server.url), Err(Error::Protocol(protocol)));
+        assert_eq!(hub::resolve(&hub::agent(), &server.url), Err(Error::Protocol(mismatch)));
         assert_eq!(server.routes(), ["GET /api/health"]);
     }
 }
@@ -162,7 +164,10 @@ fn stops_at_a_protocol_it_cannot_use() {
 fn stops_at_a_protocol_it_cannot_use_behind_gasho_web() {
     let hub_server = Server::start(|_| health(2));
     let web = web(hub_server.url.clone());
-    assert_eq!(hub::resolve(&hub::agent(), &web.url), Err(Error::Protocol(2)));
+    assert_eq!(
+        hub::resolve(&hub::agent(), &web.url),
+        Err(Error::Protocol(ProtocolMismatch::HubTooNew(2)))
+    );
 }
 
 #[test]

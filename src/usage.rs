@@ -2,8 +2,8 @@
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
 use crate::state::{
-    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, PlanLimits, PlanUsage, PlanUsageWindow,
-    SessionInfo,
+    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
+    PlanUsageWindow, SessionInfo,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,13 +153,33 @@ pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Op
 }
 
 /// The limits the session's footer shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's
-/// for Codex). A session never shows another agent's.
+/// for Codex), with its own account. A session never shows another agent's, nor another account's.
 pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Option<&PlanUsage>) -> Vec<LimitRow> {
     match session.agent() {
-        CLAUDE => limit_rows(read, latest_reported(machine)).unwrap_or_default(),
+        CLAUDE => limit_rows(read, latest_reported(machine, session)).unwrap_or_default(),
         CODEX => codex_limit_rows(session.codex_limits.as_ref()),
         _ => vec![],
     }
+}
+
+/// The usage of an account of the agent in a line, as its row in the account list and the launch's account picker
+/// show it ("5時間 12% · 週 40%"): Claude.ai's 5-hour and weekly limits, Codex's windows. `None` when none is known.
+pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str) -> Option<String> {
+    let known = known?;
+    let rows = match agent {
+        CLAUDE => limit_rows(known.usage.as_ref(), None)?
+            .into_iter()
+            .filter(|r| matches!(r.kind, LimitKind::FiveHour | LimitKind::SevenDay))
+            .collect(),
+        CODEX => codex_limit_rows(known.codex.as_ref()),
+        _ => vec![],
+    };
+    (!rows.is_empty()).then(|| {
+        rows.iter()
+            .map(|r| format!("{} {}%", r.short, clamp_percent(r.percent)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    })
 }
 
 /// A window's length in the footer's words: "5時間", "週", "30日".
@@ -228,11 +248,14 @@ pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<&LimitRow> {
         .collect()
 }
 
-/// The latest limits any session of the machine reported.
-pub fn latest_reported(machine: &MachineInfo) -> Option<&PlanLimits> {
+/// The latest limits a session of the machine reported that runs with the same account as `session`: those are the
+/// account's.
+pub fn latest_reported<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a PlanLimits> {
+    let account = machine.account_of(session);
     machine
         .sessions
         .iter()
+        .filter(|s| s.agent() == session.agent() && machine.account_of(s) == account)
         .filter_map(|s| s.limits.as_ref())
         .max_by(|a, b| a.at.total_cmp(&b.at))
 }
@@ -247,6 +270,17 @@ pub fn relative_time(at: f64, now: f64) -> String {
         60..1440 => format!("{} 時間前", minutes / 60),
         _ => format!("{} 日前", minutes / 1440),
     }
+}
+
+/// When [`relative_time`] of `at` first reads otherwise after `now`.
+pub fn relative_time_changes(at: f64, now: f64) -> f64 {
+    let minutes = (((now - at) / 1000.).max(0.) / 60.).floor();
+    let step = match minutes as u64 {
+        0..60 => 1.,
+        60..1440 => 60.,
+        _ => 1440.,
+    };
+    at + ((minutes / step).floor() + 1.) * step * 60_000.
 }
 
 /// How long ago `since` was, for something still going on ("40 秒", "12 分", "1 時間 5 分", "2 日").
@@ -265,6 +299,17 @@ pub fn elapsed_time(since: f64, now: f64) -> String {
         (_, 0) => format!("{hours} 時間"),
         (_, m) => format!("{hours} 時間 {m} 分"),
     }
+}
+
+/// When [`elapsed_time`] since `since` first reads otherwise after `now`.
+pub fn elapsed_time_changes(since: f64, now: f64) -> f64 {
+    let seconds = ((now - since) / 1000.).max(0.).floor();
+    let step = match seconds as u64 {
+        0..60 => 1.,
+        60..86_400 => 60.,
+        _ => 86_400.,
+    };
+    since + ((seconds / step).floor() + 1.) * step * 1000.
 }
 
 /// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.

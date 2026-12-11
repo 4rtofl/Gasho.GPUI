@@ -1,0 +1,833 @@
+//! The settings screen of the Beta feature settings-sidebar (4rtofl/Gasho.Epic#320, #401), as gasho-web's
+//! `views/settings-nav.tsx`: the settings in categories, each with what it is set to now. On a wide window the sidebar
+//! lists the categories while the settings are open, with 「戻る」 at its top and 「設定を探す」 under it, and the page
+//! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
+//! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
+
+use gasho_gpui::config;
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
+use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
+
+use super::super::icons::icon;
+use super::super::input::TextInput;
+use super::super::sidebar::{nav_row, slot};
+use super::super::theme::{
+    FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SECONDARY, SUBTLE_FG, SURFACE_RAISED, border,
+};
+use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
+use super::{
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, sections, selected_model,
+    shows_default_agent,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum Category {
+    Display,
+    Notify,
+    Claude,
+    Codex,
+    Antigravity,
+    Sidebar,
+    About,
+}
+
+impl Category {
+    /// The category of the defaults of `agent`, one of [`OTHER_AGENTS`].
+    pub(super) fn of_agent(agent: &str) -> Self {
+        if agent == CODEX { Self::Codex } else { Self::Antigravity }
+    }
+
+    /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
+    /// `CATEGORY_WORDS` with this app's settings.
+    fn words(self) -> &'static str {
+        match self {
+            Self::Display => "会話の文字の大きさ 見本 標準に戻す",
+            Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
+            Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
+            Self::Codex => "既定のエージェント モデル Effort",
+            Self::Antigravity => "モデル Effort",
+            Self::Sidebar => "worktree の見出し 手で決めた状態",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
+        }
+    }
+}
+
+/// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
+const THIS_DEVICE: &str = "この端末だけ";
+const EVERY_DEVICE: &str = "どの端末でも同じ";
+
+/// The heading over the agents' categories, while nothing is searched for.
+const AGENTS_HEADING: &str = "新しいセッションの既定";
+
+/// The groups the categories are listed in, apart; the agents' under a heading of their own.
+const GROUPS: [(Option<&str>, &[Category]); 4] = [
+    (None, &[Category::Display, Category::Notify]),
+    (
+        Some(AGENTS_HEADING),
+        &[Category::Claude, Category::Codex, Category::Antigravity],
+    ),
+    (None, &[Category::Sidebar]),
+    (None, &[Category::About]),
+];
+
+/// A category as listed.
+pub(super) struct Row {
+    pub(super) id: Category,
+    name: &'static str,
+    icon: &'static str,
+    /// The color of its icon's tile.
+    tile: u32,
+    /// What it is set to now: its row's second line.
+    value: String,
+    /// 「既定」 on the default agent's row.
+    default: bool,
+    scope: Option<&'static str>,
+}
+
+/// Where the settings screen is: the category picked, and the screen to go back to.
+#[derive(Default)]
+pub(in crate::ui) struct Nav {
+    /// None for the list on a narrow window, and the first category on a wide one.
+    category: Option<Category>,
+    /// The screen the settings were opened from.
+    from: Option<Route>,
+}
+
+impl Nav {
+    /// Opens the settings again at their list; `from` is the screen they are opened from, when it is not themselves.
+    pub(in crate::ui) fn open(&mut self, from: Option<Route>) {
+        self.category = None;
+        if from.is_some() {
+            self.from = from;
+        }
+    }
+
+    /// The category shown: the one picked when it is listed, otherwise the first on a wide window and none (the list)
+    /// on a narrow one, as gasho-web's `shownCategory`.
+    fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
+        rows.iter()
+            .find(|row| Some(row.id) == self.category)
+            .or_else(|| rows.first().filter(|_| !narrow))
+    }
+}
+
+/// The categories shown, in their order: those whose settings this Gasho server and its working servers have.
+fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
+    let server = live.machines.server.as_ref();
+    let machines = &live.machines.list;
+    let default_agent = server
+        .and_then(|s| s.default_agent.as_deref())
+        .filter(|_| shows_default_agent(live));
+    let mut rows = vec![
+        Row {
+            id: Category::Display,
+            name: "表示",
+            icon: "type",
+            tile: 0x0284c7,
+            value: format!("会話の文字 {size}px"),
+            default: false,
+            scope: Some(THIS_DEVICE),
+        },
+        Row {
+            id: Category::Notify,
+            name: "通知",
+            icon: "bell",
+            tile: 0xe11d48,
+            value: if notify.enabled {
+                format!("オン・{} 種類", notify.kinds.len())
+            } else {
+                "オフ".to_owned()
+            },
+            default: false,
+            scope: None,
+        },
+    ];
+    if let Some(server) = server {
+        let (model, model_name) = selected_model(server.default_model.as_deref(), offers_fable(machines));
+        let effort = EFFORTS
+            .iter()
+            .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
+            .map(|(_, name, _)| *name);
+        rows.push(Row {
+            id: Category::Claude,
+            name: agent_name(CLAUDE),
+            icon: "square-terminal",
+            tile: 0xc2410c,
+            value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
+            default: default_agent == Some(CLAUDE),
+            scope: Some(EVERY_DEVICE),
+        });
+    }
+    if let Some(defaults) = server.and_then(|s| s.agent_defaults.as_ref()) {
+        rows.extend(
+            OTHER_AGENTS
+                .into_iter()
+                .filter(|agent| offers(machines, agent))
+                .map(|agent| {
+                    let saved = defaults.get(agent);
+                    let model = saved.and_then(|saved| saved.model.as_deref());
+                    let effort = saved.and_then(|saved| saved.effort.as_deref());
+                    let models = agent_models(machines, agent);
+                    let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
+                    let levels = agent_efforts(&models, model);
+                    let effort = if listed.is_some_and(|m| m.efforts.is_empty()) {
+                        Some("Effort なし")
+                    } else {
+                        effort.filter(|effort| levels.contains(effort)).map(agent_effort_name)
+                    };
+                    Row {
+                        id: Category::of_agent(agent),
+                        name: agent_name(agent),
+                        icon: "code-xml",
+                        tile: if agent == ANTIGRAVITY { 0x4f46e5 } else { 0x047857 },
+                        value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
+                        default: default_agent == Some(agent),
+                        scope: Some(EVERY_DEVICE),
+                    }
+                }),
+        );
+    }
+    if let Some(headings) = headings(live) {
+        rows.push(Row {
+            id: Category::Sidebar,
+            name: "サイドバー",
+            icon: "panel-left",
+            tile: 0x7c3aed,
+            value: if headings.is_empty() {
+                "worktree の見出し なし".to_owned()
+            } else {
+                format!("worktree の見出し {} 個", headings.len())
+            },
+            default: false,
+            scope: Some(EVERY_DEVICE),
+        });
+    }
+    rows.push(Row {
+        id: Category::About,
+        name: "バージョン",
+        icon: "info",
+        tile: 0x525252,
+        value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
+        default: false,
+        scope: None,
+    });
+    rows
+}
+
+/// What a row says of an agent's default model and effort level: both its own, the agent's own default.
+fn defaults_text(agent: &str, model: Option<&str>, effort: Option<&str>) -> String {
+    match (model, effort) {
+        (None, None) => format!("{} の既定", agent_name(agent)),
+        _ => format!("{}・{}", model.unwrap_or("既定"), effort.unwrap_or("既定")),
+    }
+}
+
+/// `text` to be searched: full-width letters, digits and spaces as half-width ones, and in lower case.
+fn fold(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{3000}' => ' ',
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
+            c => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether every word of `query` is in one of `texts`, as gasho-web's `matchesQuery`. An empty query finds all.
+fn matches_query(query: &str, texts: &[&str]) -> bool {
+    let hay = fold(&texts.join(" "));
+    fold(query).split_whitespace().all(|word| hay.contains(word))
+}
+
+/// The categories found by `query`: by their names, what they are set to, and their settings' names.
+fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
+    rows.iter()
+        .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words()]))
+        .collect()
+}
+
+/// The categories in the groups they are listed in; one group while searched for.
+fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
+    if searching {
+        return vec![(None, found.to_vec())];
+    }
+    GROUPS
+        .iter()
+        .map(|(title, ids)| {
+            (
+                *title,
+                found.iter().copied().filter(|row| ids.contains(&row.id)).collect(),
+            )
+        })
+        .filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty())
+        .collect()
+}
+
+fn query(inputs: &[Entity<TextInput>], cx: &App) -> String {
+    inputs[SETTINGS_QUERY].read(cx).text().to_owned()
+}
+
+impl Root {
+    fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
+        self.settings.nav.category = Some(category);
+        cx.notify();
+    }
+
+    /// From a category's sections back to the list, on a narrow window.
+    fn settings_list(&mut self, cx: &mut Context<Self>) {
+        self.settings.nav.category = None;
+        cx.notify();
+    }
+
+    /// Back to the screen the settings were opened from.
+    fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let from = self.settings.nav.from.clone().unwrap_or(Route::Home);
+        self.go(from, cx);
+    }
+
+    /// Enter in 「設定を探す」 opens the first category found.
+    pub(in crate::ui) fn open_found_setting(&mut self, cx: &mut Context<Self>) {
+        let super::super::Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let rows = categories(live, self.chat_text_size, &self.notify);
+        if let Some(first) = search(&rows, &query(&self.inputs, cx)).first() {
+            let id = first.id;
+            self.pick_settings_category(id, cx);
+        }
+    }
+
+    /// The fields the settings screen shows, in Tab order: 「設定を探す」 while it is shown (in the sidebar on a wide
+    /// window, over the list on a narrow one) and the headings' while their category is.
+    pub(in crate::ui) fn settings_fields(&self, live: &Live) -> &'static [usize] {
+        let rows = categories(live, self.chat_text_size, &self.notify);
+        let shown = self.settings.nav.shown(&rows, self.sidebar.narrow);
+        let search = if self.sidebar.narrow {
+            shown.is_none()
+        } else {
+            !self.sidebar.collapsed
+        };
+        let headings = shown.is_some_and(|row| row.id == Category::Sidebar) && headings(live).is_some();
+        match (search, headings, self.settings.renaming.is_some()) {
+            (true, true, true) => &[SETTINGS_QUERY, HEADING_TITLE, HEADING_NEW],
+            (true, true, false) => &[SETTINGS_QUERY, HEADING_NEW],
+            (false, true, true) => &[HEADING_TITLE, HEADING_NEW],
+            (false, true, false) => &[HEADING_NEW],
+            (true, false, _) => &[SETTINGS_QUERY],
+            (false, false, _) => &[],
+        }
+    }
+}
+
+/// The page of the settings: the sections of the category shown, or, on a narrow window, the list of the categories
+/// first.
+pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
+    let rows = categories(page.live, page.size, page.notify);
+    let Some(shown) = page.settings.nav.shown(&rows, page.narrow) else {
+        return list(page, &rows, cx);
+    };
+    div()
+        .id(("settings", shown.id as usize))
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(768.))
+                .when_else(page.narrow, |b| b.p_4(), |b| b.p_6())
+                .flex()
+                .flex_col()
+                .gap_4()
+                .when(page.narrow, |b| {
+                    b.child(back(
+                        "settings-to-list",
+                        "設定",
+                        cx.listener(|this, _, _, cx| this.settings_list(cx)),
+                    ))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_3()
+                        .gap_y_1()
+                        .child(
+                            div()
+                                .text_xl()
+                                .line_height(px(28.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(shown.name),
+                        )
+                        .children(shown.scope.map(scope_chip)),
+                )
+                .children(sections(page, Some(shown.id), cx)),
+        )
+        .into_any_element()
+}
+
+/// A narrow window's first page of the settings: the categories, to be searched, each opening its sections.
+fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
+    let query = query(page.inputs, cx);
+    let found = search(rows, &query);
+    div()
+        .id("settings-list")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(576.))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(back(
+                    "settings-back",
+                    "戻る",
+                    cx.listener(|this, _, _, cx| this.leave_settings(cx)),
+                ))
+                .child(
+                    div()
+                        .px_1()
+                        .text_xl()
+                        .line_height(px(28.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("設定"),
+                )
+                .child(search_field(page.inputs))
+                .children(
+                    groups(&found, !query.trim().is_empty())
+                        .into_iter()
+                        .map(|(title, rows)| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .when_some(title, |b, title| {
+                                    b.child(div().px_2().pb_1().text_xs().text_color(rgb(MUTED_FG)).child(title))
+                                })
+                                .children(rows.into_iter().map(|row| list_row(row, cx)))
+                        }),
+                )
+                .when(found.is_empty(), |b| b.child(none_found().px_2())),
+        )
+        .into_any_element()
+}
+
+fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let id = row.id;
+    div()
+        .id(("settings-category", id as usize))
+        .min_h(px(52.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_2()
+        .py(px(6.))
+        .rounded(px(RADIUS_XL))
+        .cursor_pointer()
+        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+        .child(tile(row, 32., 18.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(name(row).text_sm().font_weight(FontWeight::MEDIUM))
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(row.value.clone()),
+                ),
+        )
+        .child(icon("chevron-right", 16., rgb(MUTED_FG)))
+        .on_click(cx.listener(move |this, _, _, cx| this.pick_settings_category(id, cx)))
+}
+
+/// The sidebar's content while the settings are open on a wide window with the Beta feature: 「戻る」 at its top, the
+/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for.
+pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -> AnyElement {
+    let rows = categories(page.live, page.size, page.notify);
+    let query = query(page.inputs, cx);
+    let found = search(&rows, &query);
+    let shown = page.settings.nav.shown(&rows, false).map(|row| row.id);
+    let header = div().h(px(56.)).flex_none().flex().items_center().px_2().child(
+        nav_row("settings-back", false, collapsed)
+            .flex_1()
+            .child(slot(icon("chevron-left", 18., rgb(MUTED_FG))))
+            .when(!collapsed, |b| b.child("戻る"))
+            .on_click(cx.listener(|this, _, _, cx| this.leave_settings(cx))),
+    );
+    let item = |row: &Row| {
+        let id = row.id;
+        let active = shown == Some(id);
+        nav_row(("settings-category", id as usize), active, collapsed)
+            .py(px(6.))
+            .child(tile(row, 28., 16.))
+            .when(!collapsed, |b| {
+                b.child(
+                    div().flex_1().min_w_0().child(name(row)).child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(SUBTLE_FG))
+                            .child(row.value.clone()),
+                    ),
+                )
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_settings_category(id, cx)))
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(header)
+        .when(!collapsed, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_2()
+                    .pb_2()
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(FOREGROUND))
+                            .child("設定"),
+                    )
+                    .child(search_field(page.inputs))
+                    .when(found.is_empty(), |b| b.child(none_found().px(px(10.)))),
+            )
+        })
+        .child(
+            div()
+                .id("settings-categories")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .px_2()
+                .pb_2()
+                .children(
+                    groups(&found, !query.trim().is_empty())
+                        .into_iter()
+                        .map(|(title, rows)| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .when_some(title.filter(|_| !collapsed), |b, title| {
+                                    b.child(
+                                        div()
+                                            .px(px(10.))
+                                            .py_1()
+                                            .text_xs()
+                                            .text_color(rgb(SUBTLE_FG))
+                                            .child(title),
+                                    )
+                                })
+                                .children(rows.into_iter().map(item))
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A category's name, with 「既定」 on the default agent's.
+fn name(row: &Row) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().truncate().child(row.name))
+        .when(row.default, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded(px(RADIUS_MD))
+                    .bg(rgb(SECONDARY))
+                    .text_size(px(11.))
+                    .text_color(rgb(0xd4d4d4))
+                    .child("既定"),
+            )
+        })
+}
+
+/// A category's icon on its tile.
+fn tile(row: &Row, size: f32, glyph: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD))
+        .bg(rgb(row.tile))
+        .child(icon(row.icon, glyph, rgb(0xffffff)))
+}
+
+fn search_field(inputs: &[Entity<TextInput>]) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(36.))
+        .px_3()
+        .rounded(px(RADIUS_LG))
+        .bg(rgb(SURFACE_RAISED))
+        .border_1()
+        .border_color(border())
+        .child(icon("search", 16., rgb(MUTED_FG)))
+        .child(div().flex_1().min_w_0().child(inputs[SETTINGS_QUERY].clone()))
+}
+
+fn none_found() -> Div {
+    div()
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .child("当てはまる設定はありません。")
+}
+
+/// Where a category's settings are kept, as a chip beside its heading.
+fn scope_chip(scope: &'static str) -> Div {
+    div()
+        .flex_none()
+        .px(px(10.))
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .border_color(border())
+        .text_xs()
+        .text_color(rgb(MUTED_FG))
+        .child(scope)
+}
+
+/// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」).
+fn back(
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> impl IntoElement {
+    // In a row of its own, so that it is as wide as its label.
+    div().flex().child(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(36.))
+            .pl_1()
+            .pr(px(10.))
+            .rounded(px(RADIUS_MD))
+            .cursor_pointer()
+            .text_sm()
+            .text_color(rgb(MUTED_FG))
+            .hover(|b| b.text_color(rgb(FOREGROUND)))
+            .child(icon("chevron-left", 18., rgb(MUTED_FG)))
+            .child(SharedString::from(label))
+            .on_click(on_click),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: Category, name: &'static str, value: &str) -> Row {
+        Row {
+            id,
+            name,
+            icon: "info",
+            tile: 0,
+            value: value.to_owned(),
+            default: false,
+            scope: None,
+        }
+    }
+
+    fn ids(rows: &[&Row]) -> Vec<Category> {
+        rows.iter().map(|row| row.id).collect()
+    }
+
+    #[test]
+    fn the_categories_are_found_by_every_word_typed_in_any_width_and_case() {
+        let rows = [
+            row(Category::Display, "表示", "会話の文字 15px"),
+            row(Category::Notify, "通知", "オフ"),
+            row(Category::Claude, "Claude Code", "Opus・High"),
+            row(Category::About, "バージョン", "gasho-gpui 1.0.0"),
+        ];
+        // By its name, what it is set to, and its settings' names.
+        assert_eq!(
+            ids(&search(&rows, "")),
+            [Category::Display, Category::Notify, Category::Claude, Category::About]
+        );
+        assert_eq!(ids(&search(&rows, "通知")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
+        assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
+        assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        assert_eq!(ids(&search(&rows, "Stable")), [Category::About]);
+        assert!(search(&rows, "見本 Stable").is_empty());
+    }
+
+    #[test]
+    fn the_categories_are_grouped_as_on_gasho_web_but_while_searched_for() {
+        let rows = [
+            row(Category::Display, "表示", ""),
+            row(Category::Claude, "Claude Code", ""),
+            row(Category::Codex, "Codex", ""),
+            row(Category::About, "バージョン", ""),
+        ];
+        let found: Vec<&Row> = rows.iter().collect();
+        let listed: Vec<_> = groups(&found, false)
+            .into_iter()
+            .map(|(title, rows)| (title, ids(&rows)))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (None, vec![Category::Display]),
+                (Some(AGENTS_HEADING), vec![Category::Claude, Category::Codex]),
+                (None, vec![Category::About]),
+            ]
+        );
+        let searched = groups(&found, true);
+        assert_eq!(searched.len(), 1);
+        assert_eq!(searched[0].0, None);
+        assert_eq!(ids(&searched[0].1), ids(&found));
+    }
+
+    #[test]
+    fn the_category_shown_is_the_one_picked_or_the_first_on_a_wide_window() {
+        let rows = [
+            row(Category::Display, "表示", ""),
+            row(Category::About, "バージョン", ""),
+        ];
+        let mut nav = Nav::default();
+        assert_eq!(nav.shown(&rows, false).map(|r| r.id), Some(Category::Display));
+        assert!(nav.shown(&rows, true).is_none());
+        nav.category = Some(Category::About);
+        assert_eq!(nav.shown(&rows, true).map(|r| r.id), Some(Category::About));
+        // One no longer listed is not shown.
+        nav.category = Some(Category::Codex);
+        assert_eq!(nav.shown(&rows, false).map(|r| r.id), Some(Category::Display));
+        assert!(nav.shown(&rows, true).is_none());
+        nav.open(None);
+        assert!(nav.category.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_settings_open_at_their_categories_and_go_back_where_they_were_opened() {
+        use serde_json::json;
+
+        use super::super::super::{Screen, tests::root_for_test};
+        use super::super::{render as render_page, sidebar};
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let opened_from = live.route.clone();
+                live.machines.server =
+                    Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+                let mut beta = json!({
+                    "channel": "beta",
+                    "features": [{
+                        "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                        "status": "trial", "default": true, "requires": {"web": "1.51.0"},
+                        "on": true, "chosen": false, "enabled": false,
+                        "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
+                    }]
+                });
+                live.machines.beta = serde_json::from_value(beta.clone()).unwrap();
+                let shown = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let rows = categories(live, root.chat_text_size, &root.notify);
+                    root.settings.nav.shown(&rows, root.sidebar.narrow).map(|row| row.id)
+                };
+                // Every page of it is drawn, and the sidebar is the categories' on a wide window only.
+                let draws = |root: &Root, cx: &Context<Root>| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let page = root.settings_page(live);
+                    render_page(&page, cx);
+                    sidebar(&page, false, cx).is_some()
+                };
+
+                root.set_value(SETTINGS_QUERY, "前に探したもの", cx);
+                root.go(Route::Settings, cx);
+                assert_eq!(root.value(SETTINGS_QUERY, cx), "");
+                // A wide window: the first category, and 「設定を探す」 in the sidebar.
+                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(root.visible_fields(cx), [SETTINGS_QUERY]);
+                assert!(draws(root, cx));
+                root.pick_settings_category(Category::Sidebar, cx);
+                assert_eq!(root.visible_fields(cx), [SETTINGS_QUERY, HEADING_NEW]);
+                root.set_value(SETTINGS_QUERY, "ホームに出す", cx);
+                root.open_found_setting(cx);
+                assert_eq!(shown(root), Some(Category::Notify));
+                assert!(draws(root, cx));
+                // Opened again from the sidebar, at the first category; where they were opened from stays.
+                root.go(Route::Settings, cx);
+                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(root.value(SETTINGS_QUERY, cx), "ホームに出す");
+
+                // A narrow window: the list first, a category alone, and back to the list.
+                root.sidebar.narrow = true;
+                assert_eq!(shown(root), None);
+                assert_eq!(root.visible_fields(cx), [SETTINGS_QUERY]);
+                assert!(!draws(root, cx));
+                root.pick_settings_category(Category::Sidebar, cx);
+                assert_eq!(shown(root), Some(Category::Sidebar));
+                assert_eq!(root.visible_fields(cx), [HEADING_NEW]);
+                assert!(!draws(root, cx));
+                root.settings_list(cx);
+                assert_eq!(shown(root), None);
+                root.leave_settings(cx);
+                assert!(matches!(&root.screen, Screen::Connected(live) if live.route == opened_from));
+
+                // Without the Beta feature, the page of them all, as before.
+                beta["channel"] = json!("stable");
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.beta = serde_json::from_value(beta).unwrap();
+                root.sidebar.narrow = false;
+                root.go(Route::Settings, cx);
+                assert_eq!(root.visible_fields(cx), [HEADING_NEW]);
+                assert!(!draws(root, cx));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn an_agent_s_row_says_its_defaults() {
+        assert_eq!(defaults_text(CLAUDE, None, None), "Claude Code の既定");
+        assert_eq!(defaults_text(CODEX, Some("GPT-5"), None), "GPT-5・既定");
+        assert_eq!(defaults_text(CLAUDE, None, Some("High")), "既定・High");
+    }
+}

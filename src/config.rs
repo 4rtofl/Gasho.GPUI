@@ -1,5 +1,5 @@
 //! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token, and how the
-//! sidebar was left.
+//! sidebar and home were left.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -34,6 +34,8 @@ pub struct Config {
     /// Kept through a logout, as the URL and the text size are: they are this machine's, not the device's.
     #[serde(default, skip_serializing_if = "Sidebar::is_default")]
     pub sidebar: Sidebar,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub home_tile_order: Vec<String>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
@@ -77,6 +79,10 @@ pub struct Sidebar {
     /// Category IDs are scoped to the grouping that produced them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// The worktrees' keys in each heading made by hand (and 「その他」), by its id, in the order dragged into: kept on
+    /// this device, as gasho-web keeps it in each browser. Which heading a worktree is under is gasho-hub's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub heading_order: BTreeMap<String, Vec<String>>,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,
     /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when

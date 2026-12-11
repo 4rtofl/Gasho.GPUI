@@ -13,6 +13,7 @@ fn paired() -> Config {
     Config {
         chat_text_size: None,
         sidebar: Default::default(),
+        home_tile_order: vec![],
         notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {

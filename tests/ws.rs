@@ -1,12 +1,14 @@
 mod common;
 
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Reply, Server};
 use gasho_gpui::config::Device;
+use gasho_gpui::hub::{self, ProtocolMismatch};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
@@ -37,6 +39,7 @@ fn options() -> Options {
         max_backoff: Duration::from_millis(100),
         connect_timeout: Duration::from_secs(2),
         poll: Duration::from_millis(10),
+        read: Duration::from_millis(10),
     }
 }
 
@@ -172,7 +175,7 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
 
     let mut machines = Machines::default();
     conn.send(SNAPSHOT);
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     assert_eq!(machines.list.len(), 1);
     assert_eq!(machines.list[0].sessions[0].status, SessionStatus::Busy);
 
@@ -186,7 +189,7 @@ fn connects_with_the_cookie_and_no_origin_and_follows_the_machines() {
     assert_eq!(message(&events), HubToClient::Unrecognized);
     for _ in 0..3 {
         let m = message(&events);
-        machines.apply(&m);
+        machines.apply(m.clone());
         if let HubToClient::Machine { machine } = &m
             && machine.id == "m1"
         {
@@ -285,16 +288,52 @@ fn reconnects_after_another_close_and_takes_the_new_snapshot() {
     let mut first = accept(&conns);
     first.send(SNAPSHOT);
     let mut machines = Machines::default();
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     first.close(1001);
     until(&events, |e| matches!(e, Event::Reconnecting { .. }).then_some(()));
     let mut second = accept(&conns);
     until(&events, |e| (*e == Event::Connected).then_some(()));
     second.send(r#"{"type":"snapshot","machines":[{"id":"m9","name":"new","connected":true}]}"#);
-    machines.apply(&message(&events));
+    machines.apply(message(&events));
     assert_eq!(machines.list.len(), 1);
     assert_eq!(machines.list[0].id, "m9");
     client.join();
+}
+
+#[test]
+fn checks_health_before_reopening_the_socket() {
+    for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
+        let version = AtomicU32::new(1);
+        let hub = Server::start(move |request| match request.path.as_str() {
+            "/api/health" => common::health(version.load(Ordering::SeqCst)),
+            "/ws/client?operations=latest" => {
+                version.store(protocol, Ordering::SeqCst);
+                let key = request.header("sec-websocket-key").unwrap();
+                Reply::json(101, "")
+                    .header("upgrade", "websocket")
+                    .header("connection", "upgrade")
+                    .header(
+                        "sec-websocket-accept",
+                        &tungstenite::handshake::derive_accept_key(key.as_bytes()),
+                    )
+            }
+            _ => common::not_found(),
+        });
+        let (tx, events) = mpsc::channel();
+        let client = Client::start_checked(&hub.url, &device(), options(), hub::agent(), move |event| {
+            tx.send(event).ok();
+        })
+        .unwrap();
+        until(&events, |event| (*event == Event::Connected).then_some(()));
+        until(&events, |event| {
+            (*event == Event::ProtocolMismatch(mismatch)).then_some(())
+        });
+        client.join();
+        assert_eq!(
+            hub.routes(),
+            ["GET /api/health", "GET /ws/client?operations=latest", "GET /api/health"]
+        );
+    }
 }
 
 #[test]
@@ -448,6 +487,7 @@ fn sends_the_commands_of_the_session_screen() {
             session_id: "s1".into(),
             before: Some(50),
             limit: 50,
+            turns: false,
         })
         .unwrap();
     client.send(&input("r1", "hello")).unwrap();
@@ -517,6 +557,42 @@ fn takes_transcript_pages_appends_and_command_results() {
 }
 
 #[test]
+fn what_is_sent_goes_out_without_waiting_for_a_message_or_the_poll() {
+    let (url, conns) = hub();
+    let (client, events) = start(
+        &url,
+        Options {
+            poll: Duration::from_secs(5),
+            ..options()
+        },
+    );
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    // gasho-hub tells nothing meanwhile.
+    let at = Instant::now();
+    client.send(&input("r1", "now")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "r1");
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    client.join();
+}
+
+#[test]
+fn a_message_made_on_the_thread_is_sent_in_its_turn() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("r1", "first")).unwrap();
+    client.send_with(|| input("r2", "second")).unwrap();
+    client.send(&input("r3", "third")).unwrap();
+    let sent: Vec<_> = (0..3).map(|_| json_of(&conn.text())["requestId"].clone()).collect();
+    assert_eq!(sent, ["r1", "r2", "r3"]);
+    client.stop();
+    assert!(client.send_with(|| input("r4", "late")).is_err());
+    client.join();
+}
+
+#[test]
 fn sending_after_stopping_fails() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
@@ -534,7 +610,7 @@ fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
     let lost = Options {
         heartbeat: Duration::from_millis(10),
         pong_timeout: Duration::from_millis(50),
-        poll: Duration::from_millis(400),
+        read: Duration::from_millis(400),
         ..options()
     };
     let (client, events) = start(&url, lost);
@@ -576,6 +652,7 @@ fn sends_the_session_commands_and_reads_their_results() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let commands = [
         ClientToHub::SessionLaunch {
+            account: None,
             request_id: "r1".into(),
             machine: "m1".into(),
             cwd: "/a".into(),
@@ -609,6 +686,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             subfolders: Some(true),
         },
         ClientToHub::SessionResume {
+            account: None,
             request_id: "r6".into(),
             machine: "m1".into(),
             session_id: "c1".into(),
@@ -647,6 +725,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             message: Some("plan again".into()),
         },
         Launch {
+            account: None,
             machine: "m1".into(),
             cwd: "/a".into(),
             name: None,
@@ -722,6 +801,7 @@ fn a_launch_is_sent_again_with_trust_only_once_agreed() {
     let mut conn = accept(&conns);
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let launch = Launch {
+        account: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: None,
@@ -763,6 +843,7 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let mut flow = LaunchFlow::default();
     let launch = Launch {
+        account: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: Some("x".into()),
@@ -806,6 +887,7 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
         .unwrap();
     client
         .send(&ClientToHub::SessionFork {
+            account: None,
             request_id: "r2".into(),
             machine: "m1".into(),
             session_id: "s1".into(),
@@ -838,6 +920,8 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
         .send(&ClientToHub::UsageGet {
             machine: "m1".into(),
             max_age_ms: 300_000,
+            agent: None,
+            account: None,
         })
         .unwrap();
     assert_eq!(
@@ -932,7 +1016,7 @@ fn sends_the_commands_of_the_dialogs_and_takes_the_token_days() {
     conn.send(r#"{"type":"server.result","requestId":"r3","result":{"ok":true}}"#);
     let mut machines = Machines::default();
     let days = message(&events);
-    machines.apply(&days);
+    machines.apply(days);
     assert_eq!(
         machines.token_days.unwrap()["m1"],
         vec![TokenDay("2026-12-08".into(), 42)]
@@ -1158,5 +1242,82 @@ fn exchanges_graph_directory_file_and_write_messages() {
     assert_eq!(id, "r2");
     assert!(result.ok && !result.conflict);
     assert_eq!(result.written.unwrap().hash, "new");
+    client.join();
+}
+
+#[test]
+fn terminal_round_trip_carries_input_size_exit_and_the_reattached_screen() {
+    use gasho_gpui::terminal::{Size, Status, Terminal};
+
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| matches!(e, Event::Connected).then_some(()));
+
+    let mut terminal = Terminal::default();
+    assert!(terminal.resize(Size::new(48, 12)).is_none());
+    let open = terminal.open("open-1".into(), "gpui-terminal-test".into(), "m1".into(), "s1".into());
+    client.send(&open).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({
+            "type": "terminal.open", "requestId": "open-1", "plugin": "gpui-terminal-test",
+            "machine": "m1", "sessionId": "s1", "cols": 48, "rows": 12
+        })
+    );
+
+    assert!(terminal.resize(Size::new(56, 14)).is_none());
+    conn.send(r#"{"type":"terminal.opened","requestId":"other","machine":"m1","terminal":"other"}"#);
+    assert!(terminal.receive(message(&events)).is_empty());
+    assert!(terminal.pending("open-1"));
+    conn.send(r#"{"type":"terminal.opened","requestId":"open-1","machine":"m1","terminal":"t1"}"#);
+    let [resize] = terminal.receive(message(&events)).try_into().unwrap();
+    client.send(&resize).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({"type":"terminal.resize", "terminal":"t1", "cols":56, "rows":14})
+    );
+
+    let [input] = terminal.type_keys("stty size\r").try_into().unwrap();
+    client.send(&input).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap(),
+        json!({"type":"terminal.input", "terminal":"t1", "data":"stty size\r"})
+    );
+    conn.send(r#"{"type":"terminal.output","terminal":"t1","data":"stale screen"}"#);
+    terminal.receive(message(&events));
+    assert_eq!(terminal.screen().contents(), "stale screen");
+
+    conn.send(r#"{"type":"terminal.exit","terminal":"t1","error":"working server が切断されました"}"#);
+    terminal.receive(message(&events));
+    assert!(matches!(&terminal.status, Status::Exited(reason) if reason.contains("切断")));
+    assert!(terminal.type_keys("pwd\r").is_empty());
+
+    client
+        .send(&terminal.open("open-2".into(), "gpui-terminal-test".into(), "m1".into(), "s1".into()))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&conn.text()).unwrap()["requestId"],
+        "open-2"
+    );
+    conn.send(r#"{"type":"terminal.opened","requestId":"open-2","machine":"m1","terminal":"t2"}"#);
+    terminal.receive(message(&events));
+    conn.send(r#"{"type":"terminal.output","terminal":"t2","data":"\u001b[32m14 56\u001b[0m\r\n$ ","reset":true}"#);
+    terminal.receive(message(&events));
+    conn.send(r#"{"type":"terminal.output","terminal":"t1","data":"late data","reset":true}"#);
+    terminal.receive(message(&events));
+    assert_eq!(terminal.screen().contents(), "14 56\n$ ");
+    assert_eq!(terminal.screen().cell(0, 0).unwrap().fgcolor(), vt100::Color::Idx(2));
+
+    for command in [
+        ClientToHub::TerminalEnd { terminal: "t2".into() },
+        ClientToHub::TerminalClose { terminal: "t2".into() },
+    ] {
+        client.send(&command).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&conn.text()).unwrap(),
+            serde_json::to_value(command).unwrap()
+        );
+    }
     client.join();
 }

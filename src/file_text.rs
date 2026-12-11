@@ -121,6 +121,12 @@ pub fn is_markdown(path: &str) -> bool {
     })
 }
 
+/// gasho-daemon reads an SVG as text: the panel shows it as a picture, or as that text.
+pub fn is_svg(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
+
 /// Standard base64 (RFC 4648), accepting either padded or unpadded input.
 pub fn decode_base64(data: &str) -> Option<Vec<u8>> {
     let encoded = data.trim_end_matches('=');

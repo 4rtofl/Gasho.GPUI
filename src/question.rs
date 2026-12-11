@@ -58,7 +58,9 @@ impl QuestionDraft {
     }
 
     pub fn set_text(&mut self, question: usize, text: &str) {
-        if let Some(asked) = self.questions.get_mut(question) {
+        if let Some(asked) = self.questions.get_mut(question)
+            && asked.text != text
+        {
             asked.text = text.to_owned();
         }
     }

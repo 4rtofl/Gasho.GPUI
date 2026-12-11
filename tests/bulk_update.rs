@@ -42,7 +42,7 @@ fn hub(version: &str) -> ServerInfo {
 
 fn machines(list: Vec<MachineInfo>, server: Option<ServerInfo>, latest: Option<LatestVersions>) -> Machines {
     let mut machines = Machines::default();
-    machines.list = list;
+    machines.list = list.into();
     machines.server = server;
     machines.latest = latest;
     machines

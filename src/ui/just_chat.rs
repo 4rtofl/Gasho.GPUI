@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use gasho_gpui::plugin::PluginDaemonState;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
 use gasho_gpui::state::{CODEX, SessionProfile};
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -170,22 +169,17 @@ fn can_start(machine: &MachineInfo) -> bool {
 }
 
 fn source_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
-    if !machine.connected {
-        return Some("オフラインです。".into());
-    }
-    let Some(info) = JUST_CHAT.installed(&live.machines.plugins) else {
-        return Some("Just Chat の組み込み画面を利用できません。".into());
-    };
-    let state = info.daemon.get(&machine.id);
-    match state {
-        Some(s) if s.state == PluginDaemonState::Running => None,
-        Some(s) => Some(
-            s.error
-                .clone()
-                .unwrap_or_else(|| format!("Just Chat：{}", s.state.label())),
-        ),
-        None => Some("Just Chat の daemon の部分が動いていません。".into()),
-    }
+    chat_availability(&live.machines.plugins, machine)
+        .err()
+        .map(str::to_owned)
+}
+
+fn start_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
+    source_problem(live, machine).or_else(|| {
+        agents(machine)
+            .is_empty()
+            .then(|| "Claude Code も Codex も使えません。".into())
+    })
 }
 
 fn session<'a>(machine: &'a MachineInfo, id: Option<&str>) -> Option<&'a SessionInfo> {
@@ -228,7 +222,7 @@ fn last_used(chat: &Chat, session: Option<&SessionInfo>) -> f64 {
 
 fn listed(live: &Live) -> Vec<(&MachineInfo, &Chat, Option<&SessionInfo>)> {
     let mut chats = Vec::new();
-    for machine in live.machines.list.iter().filter(|m| m.connected) {
+    for machine in live.machines.list.iter().filter(|m| source_problem(live, m).is_none()) {
         if let Some(Ok(list)) = live.chat.lists.get(&machine.id) {
             chats.extend(list.iter().map(|chat| {
                 let key = Key::new(&machine.id, &chat.id);
@@ -257,7 +251,7 @@ fn fit(mut choice: Choice, machine: &MachineInfo) -> Option<Choice> {
 }
 
 fn choice(live: &Live) -> Option<Choice> {
-    let ready = |m: &&MachineInfo| can_start(m) && source_problem(live, m).is_none() && !agents(m).is_empty();
+    let ready = |m: &&MachineInfo| start_problem(live, m).is_none();
     let last = JUST_CHAT
         .installed(&live.machines.plugins)
         .and_then(|info| info.shared.get(LAST_CHOICE))
@@ -312,6 +306,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
         model: chat.options.model.clone(),
         effort: chat.options.effort.clone(),
         profile: Some(SessionProfile::Chat),
+        account: None,
     }
 }
 
@@ -531,7 +526,7 @@ impl Root {
             .machines
             .list
             .iter()
-            .filter(|m| can_start(m) && source_problem(live, m).is_none())
+            .filter(|m| source_problem(live, m).is_none())
             .map(|m| m.id.clone())
             .collect();
         live.chat.requested.retain(|m| ready.contains(m));
@@ -616,6 +611,7 @@ impl Root {
                         request_id,
                         machine: key.machine,
                         session_id: id,
+                        account: None,
                     },
                     cx,
                 );
@@ -701,8 +697,7 @@ impl Root {
     fn chat_launch(&mut self, key: Key, chat: Chat, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
         if !matches!(live.link, Link::Online)
-            || machine(live, &key.machine).is_none_or(|m| !m.connected || !can_start(m))
-            || JUST_CHAT.installed(&live.machines.plugins).is_none()
+            || machine(live, &key.machine).is_none_or(|m| start_problem(live, m).is_some())
         {
             live.chat.error = Some("この working server ではチャットを起動できません。".into());
             return;
@@ -874,7 +869,9 @@ impl Root {
             Field::Model => choice.options.model = (!value.is_empty()).then_some(value),
             Field::Effort => choice.options.effort = (!value.is_empty()).then_some(value),
         }
-        live.chat.choice = machine(live, &choice.machine).and_then(|m| fit(choice, m));
+        live.chat.choice = machine(live, &choice.machine)
+            .filter(|m| start_problem(live, m).is_none())
+            .and_then(|m| fit(choice, m));
         live.chat.picker = None;
         cx.notify();
     }
@@ -995,14 +992,6 @@ fn chat_form(live: &Live, online: bool) -> view::Form {
         unavailable: Vec::new(),
         error: live.chat.error.clone(),
     };
-    let candidates = || live.machines.list.iter().filter(|m| can_start(m));
-    let problem = |m: &MachineInfo| {
-        source_problem(live, m).or_else(|| {
-            agents(m)
-                .is_empty()
-                .then(|| "Claude Code も Codex も使えません。".into())
-        })
-    };
     if !online {
         form.unavailable.push("Gasho サーバーへの接続を待っています…".into());
     } else if let Some(choice) = choice(live)
@@ -1012,9 +1001,12 @@ fn chat_form(live: &Live, online: bool) -> view::Form {
         form.fields.push(view::Picker {
             field: Field::Machine,
             selected: choice.machine,
-            options: candidates()
+            options: live
+                .machines
+                .list
+                .iter()
                 .map(|m| {
-                    let problem = problem(m);
+                    let problem = start_problem(live, m);
                     view::OptionRow {
                         id: m.id.clone(),
                         label: problem
@@ -1049,8 +1041,11 @@ fn chat_form(live: &Live, online: bool) -> view::Form {
                 .collect(),
         });
     } else {
-        form.unavailable = candidates()
-            .filter_map(|m| problem(m).map(|p| format!("{}：{p}", m.name)))
+        form.unavailable = live
+            .machines
+            .list
+            .iter()
+            .filter_map(|m| start_problem(live, m).map(|p| format!("{}：{p}", m.name)))
             .collect();
         if form.unavailable.is_empty() {
             form.unavailable
@@ -1072,7 +1067,7 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
     let state = &live.chat;
     let machine = machine(live, &key.machine);
     let online = hub_online && machine.is_some_and(|m| m.connected);
-    let ready = online && machine.is_some_and(|m| source_problem(live, m).is_none());
+    let ready = hub_online && machine.is_some_and(|m| source_problem(live, m).is_none());
     let Some(chat) = state.chat(key) else {
         let loading = state.requested.contains(&key.machine) && !state.lists.contains_key(&key.machine);
         return view::Panel::List {
@@ -1117,13 +1112,23 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             emoji: root
                 .emoji_matches()
                 .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
-            chat_text_size: root.chat_text_size,
             pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
             sending: root.sending_inputs.contains_key(&detail_key),
             outside_banner: None,
+            page_query: None,
         };
+        let transcript = detail::TranscriptView {
+            popover: root.popover,
+            chat_text_size: root.chat_text_size,
+            pending: view.pending,
+            working: None,
+            page_query: None,
+            narrow: false,
+        };
+        let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
         view::Body::Session(
-            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, cx).into_any_element(),
+            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx)
+                .into_any_element(),
         )
     } else {
         let fresh = state
@@ -1192,7 +1197,8 @@ mod tests {
                 "agents": { "codex": { "status": "available", "canLaunch": true } }
             }))
             .unwrap(),
-        ];
+        ]
+        .into();
         live.machines.plugins = vec![
             serde_json::from_value(json!({
                 "id": "just-chat", "enabled": true, "manifest": { "api": "1.24" },
@@ -1201,6 +1207,93 @@ mod tests {
             .unwrap(),
         ];
         live
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn chat_entry_opens_the_latest_chat_or_the_new_chat_form() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                let live = prepare(root);
+                live.route = Route::Home;
+                live.chat.snapshot = false;
+                root.open_chat(cx);
+
+                let live = root.chat_live().unwrap();
+                assert_eq!(live.route, Route::JustChat);
+                assert!(live.chat.page == Page::Latest);
+                live.chat.snapshot = true;
+                live.chat.requested.insert("machine".into());
+                let latest: Chat = serde_json::from_value(chat()).unwrap();
+                let mut older = latest.clone();
+                older.id = "older".into();
+                older.created_at -= 1.;
+                live.chat.lists.insert("machine".into(), Ok(vec![older, latest]));
+                root.chat_sync(cx);
+                assert_eq!(
+                    root.chat_live().unwrap().chat.selected(),
+                    Some(&Key::new("machine", "chat"))
+                );
+
+                root.chat_live().unwrap().chat.snapshot = false;
+                root.open_chat(cx);
+                let live = root.chat_live().unwrap();
+                assert!(live.chat.page == Page::Latest);
+                live.chat.snapshot = true;
+                live.chat.requested.insert("machine".into());
+                live.chat.lists.insert("machine".into(), Ok(Vec::new()));
+                root.chat_sync(cx);
+                assert!(root.chat_live().unwrap().chat.page == Page::New);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_palette_entry_and_the_machine_picker_use_the_same_availability() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, _| {
+                let live = prepare(root);
+                let mut old = live.machines.list[0].clone();
+                old.id = "old".into();
+                old.name = "Old server".into();
+                old.profiles.clear();
+                live.machines.list.push(old);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                let entries = root.palette_entries(live, &[], &[]);
+                let chat: Vec<_> = entries
+                    .iter()
+                    .filter(|entry| entry.item.label.contains("Chat"))
+                    .collect();
+                assert_eq!(chat.len(), 1);
+                assert_eq!(chat[0].item.label, "Chat");
+                assert!(matches!(&chat[0].command, Command::Chat));
+                let form = chat_form(live, true);
+                let machines = &form.fields[0].options;
+                assert!(matches!(form.fields[0].field, Field::Machine));
+                assert!(machines[0].enabled);
+                assert!(!machines[1].enabled);
+                let reason = chat_availability(&live.machines.plugins, &live.machines.list[1]).unwrap_err();
+                assert!(machines[1].label.contains(reason));
+
+                root.chat_live().unwrap().machines.list[0].connected = false;
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                assert!(
+                    !root
+                        .palette_entries(live, &[], &[])
+                        .iter()
+                        .any(|entry| entry.item.label.contains("Chat"))
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[cfg(target_os = "linux")]
