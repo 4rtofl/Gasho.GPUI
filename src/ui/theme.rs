@@ -100,7 +100,12 @@ pub const MONO: &str = if cfg!(target_os = "macos") {
     "Liberation Mono"
 };
 
-fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+fn button_base(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    mark: Option<AnyElement>,
+) -> gpui::Stateful<gpui::Div> {
+    let marked = mark.is_some();
     div()
         .id(id)
         .h_8()
@@ -111,9 +116,11 @@ fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui
         .items_center()
         .justify_center()
         .gap_1()
+        .when(marked, |b| b.gap(px(6.)))
         .rounded(px(RADIUS_MD))
         .text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
+        .children(mark)
         .child(label.into())
 }
 
@@ -145,7 +152,17 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::S
 
 /// The primary button: white, with black text.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
-    button_base(id, label)
+    button_marked(id, label, None, enabled)
+}
+
+/// [`button`] with `mark` before its label, 6px from it as gasho-web puts an icon there (`mr-1.5`, `gap-1.5`).
+pub(super) fn button_marked(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    mark: Option<AnyElement>,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    button_base(id, label, mark)
         .bg(rgb(PRIMARY))
         .text_color(rgb(PRIMARY_FG))
         .when(!enabled, |b| b.opacity(0.5))
@@ -158,7 +175,7 @@ pub fn quiet_button(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, label)
+    button_base(id, label, None)
         .bg(rgb(SECONDARY))
         .text_color(rgb(FOREGROUND))
         .when(!enabled, |b| b.opacity(0.5))
@@ -171,7 +188,7 @@ pub fn danger_button(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, label)
+    button_base(id, label, None)
         .text_color(rgb(DESTRUCTIVE))
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(soft(DESTRUCTIVE))))

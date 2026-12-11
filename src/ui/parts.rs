@@ -1592,6 +1592,31 @@ mod tests {
     }
 
     #[test]
+    fn the_worktree_page_turns_a_loader_on_its_launch_button_over_the_window_s_state_while_a_session_starts() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let over_root = root.read_with(cx, |root, _| root.parts.over_root.clone());
+        let turning = |cx: &mut VisualTestContext| moving(&root, cx).0.iter().any(|laid| laid == "worktree-launching");
+        // A worktree m1 lists, and one it does not.
+        for path in ["/repo", "/elsewhere"] {
+            change(&root, cx, |root| {
+                let live = live(root);
+                live.route = Route::Worktree {
+                    machine: "m1".into(),
+                    path: path.into(),
+                };
+                live.detail = None;
+                live.tab_launch = Some(("r1".into(), "m1".into(), path.into()));
+            });
+            assert!(turning(cx), "{path}");
+            a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
+
+            change(&root, cx, |root| live(root).tab_launch = None);
+            assert!(!turning(cx), "{path}: started, nothing turns");
+        }
+    }
+
+    #[test]
     fn notification_cards_move_at_each_frame_the_home_asks_for() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| {

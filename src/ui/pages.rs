@@ -1,8 +1,9 @@
 //! The worktree landing page and the connection banner.
 
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
+use super::anim::{self, Slots};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::session_tabs::icon_button;
@@ -53,8 +54,7 @@ pub(super) fn render_worktree(
                             .child(div().text_xs().child(fallback_place)))
                             .child("この worktree に開いているセッションはありません。")
                             .child(div().flex().flex_wrap().gap_2()
-                                .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
-                                    .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                                .child(launch_button(live, can_launch, layers.root, cx))
                                 .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
                                     .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
                     } else {
@@ -71,8 +71,7 @@ pub(super) fn render_worktree(
                         .child(div().text_xs().child(worktree_place(entry))))
                         .child("この worktree にセッションはありません。")
                         .child(div().flex().flex_wrap().gap_2()
-                            .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
-                                .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                            .child(launch_button(live, can_launch, layers.root, cx))
                             .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
                                 .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
                         .when_some(machine.and_then(|m| m.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))), |b, _| {
@@ -81,6 +80,21 @@ pub(super) fn render_worktree(
                         })
                 })
         ))
+}
+
+/// 「この worktree で新しいセッションを起動」, which turns a loader before its label while a session starts (gasho-web's
+/// `NoSession`), laid out `over` the window's layer.
+fn launch_button(live: &Live, can_launch: bool, over: &Slots, cx: &Context<Root>) -> Stateful<Div> {
+    let (label, mark) = match live.tab_launch {
+        Some(_) => {
+            let spinner = anim::spinner("worktree-launching", "loader-circle", 16., anim::dimmed(PRIMARY_FG));
+            ("起動中…", Some(spinner.over(over).into_any_element()))
+        }
+        None => ("この worktree で新しいセッションを起動", None),
+    };
+    button_marked("worktree-launch", label, mark, can_launch).when(can_launch, |b| {
+        b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
+    })
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
