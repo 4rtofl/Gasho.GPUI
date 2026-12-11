@@ -1467,6 +1467,9 @@ pub struct Root {
     last_opened: HashMap<String, String>,
     /// The key of the worktree whose page or session was open last: opened again when the app starts.
     selected: Option<String>,
+    /// The sidebar as `gpui.json` holds it, last read or written: [`Self::keep_sidebar`] leaves the file alone while
+    /// it stays so.
+    kept_sidebar: Option<config::Sidebar>,
     /// Connected and waiting for the first snapshot, to open [`Self::selected`] again with it.
     restoring: bool,
     message: Option<SharedString>,
@@ -1592,6 +1595,7 @@ impl Root {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            kept_sidebar: None,
             restoring: false,
             message: None,
             notice: None,
@@ -1640,6 +1644,7 @@ impl Root {
     /// Takes back how the sidebar was left (`gpui.json`'s `sidebar`): its own state, and the sessions and the worktree
     /// open last.
     fn restore_sidebar(&mut self, kept: config::Sidebar) {
+        self.kept_sidebar = Some(kept.clone());
         self.sidebar = SidebarState::restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
@@ -2723,6 +2728,9 @@ impl Root {
     /// Frees, in every window, the images no longer held by the open session (closed, switched, logged out of, read
     /// again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
     fn release_images(&mut self, cx: &mut Context<Self>) {
+        if self.images.is_empty() {
+            return;
+        }
         let mut held: HashSet<*const gpui::RenderImage> = match &self.screen {
             Screen::Connected(live) => live
                 .detail
@@ -2740,14 +2748,15 @@ impl Root {
             _ => HashSet::new(),
         };
         held.extend(self.drafts.values().flat_map(|d| d.thumbs.values().map(Arc::as_ptr)));
-        let (kept, released): (Vec<_>, Vec<_>) = std::mem::take(&mut self.images)
-            .into_iter()
-            .partition(|image| held.contains(&Arc::as_ptr(image)));
-        self.images = kept;
-        for image in released {
-            // Deferred, so that the window being updated now is among those it is dropped from.
-            cx.defer(move |cx| cx.drop_image(image, None));
-        }
+        self.images.retain(|image| {
+            let kept = held.contains(&Arc::as_ptr(image));
+            if !kept {
+                let image = image.clone();
+                // Deferred, so that the window being updated now is among those it is dropped from.
+                cx.defer(move |cx| cx.drop_image(image, None));
+            }
+            kept
+        });
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
@@ -4120,19 +4129,23 @@ impl Root {
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };
-        let save = || -> Result<(), String> {
+        if self.kept_sidebar.as_ref() == Some(&sidebar) {
+            return;
+        }
+        let save = |sidebar: &config::Sidebar| -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
             let mut saved = config::load(path)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
-            if saved.sidebar == sidebar {
+            if saved.sidebar == *sidebar {
                 return Ok(());
             }
-            saved.sidebar = sidebar;
+            saved.sidebar = sidebar.clone();
             config::save(path, &saved).map_err(|e| e.to_string())
         };
-        if let Err(e) = save() {
-            self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+        match save(&sidebar) {
+            Ok(()) => self.kept_sidebar = Some(sidebar),
+            Err(e) => self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into()),
         }
     }
 
@@ -6422,6 +6435,7 @@ mod tests {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            kept_sidebar: None,
             restoring: false,
             message: None,
             notice: None,

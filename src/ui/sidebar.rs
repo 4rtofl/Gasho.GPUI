@@ -1033,6 +1033,25 @@ mod tests {
     }
 
     #[test]
+    fn the_file_is_left_alone_while_the_sidebar_stays_as_kept() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.toggle_sidebar(cx);
+                assert!(saved(&path).collapsed);
+                // Gone: nothing reads it again until the sidebar changes.
+                std::fs::remove_file(&path).unwrap();
+                root.keep_sidebar();
+                assert_eq!(root.message, None);
+                root.toggle_sidebar(cx);
+                assert!(root.message.is_some(), "the file was read again");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
     fn folding_the_sidebar_is_written() {
         gpui::Application::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
