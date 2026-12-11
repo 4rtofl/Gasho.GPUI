@@ -688,14 +688,26 @@ pub(super) fn secondary(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    quiet_button(id, label, enabled)
+    // Not on `quiet_button`, which has its hover style: gpui asserts that an element is given one.
+    div()
+        .id(id)
         .h(px(36.))
         .px(px(14.))
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .items_center()
+        .justify_center()
+        .gap_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0))
         .border_1()
         .border_color(border())
-        .when(enabled, |b| b.hover(|b| b.bg(rgb(SURFACE_RAISED))))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(FOREGROUND))
+        .child(label.into())
+        .when(!enabled, |b| b.opacity(0.5))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))))
 }
 
 pub(super) fn primary(
