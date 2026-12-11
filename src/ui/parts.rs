@@ -629,7 +629,10 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 live,
                 &root.sidebar,
                 list,
-                sidebar::Place::Drawer { width, over: None },
+                sidebar::Place::Drawer {
+                    width,
+                    over: Some(&root.parts.overlays_motion),
+                },
                 root.accounts.open,
                 None,
                 cx,
@@ -1435,6 +1438,26 @@ mod tests {
 
         change(&root, cx, |root| root.accounts.open = false);
         assert_eq!(drew(&over_overlays, cx), 0, "closed, nothing moves");
+    }
+
+    #[test]
+    fn a_session_at_work_pings_in_the_drawer_over_what_lies_over_the_window() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 700., |root| serving(root, working()));
+        let (over_overlays, overlays) = root.read_with(cx, |root, _| {
+            (root.parts.over_overlays.clone(), root.parts.overlays.entity_id())
+        });
+        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
+        let laid_out = |cx: &mut VisualTestContext| over_overlays.read_with(cx, |layer, _| layer.laid_out_ids());
+        assert!(!laid_out(cx).contains(&row), "the drawer is closed");
+
+        root.update(cx, |root, cx| {
+            root.open_drawer(cx);
+            cx.notify();
+        });
+        assert!(laid_out(cx).contains(&row), "{row} in {:?}", laid_out(cx));
+        assert!(!moving(&root, cx).0.contains(&row), "not over the window's state");
+        a_frame_draws_only(&over_overlays, overlays, &root, cx);
     }
 
     #[test]
