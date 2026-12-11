@@ -145,14 +145,19 @@ impl Root {
                         && panel.terminal.pending(&request)
                     {
                         panel.terminal.fail("応答がありませんでした。".into());
-                        cx.notify();
+                        this.terminal_changed(cx);
                     }
                 })
                 .ok();
             })
             .detach();
         }
-        cx.notify();
+        self.terminal_changed(cx);
+    }
+
+    /// The terminal is drawn again, apart from the rest of the window's state.
+    fn terminal_changed(&self, cx: &mut Context<Self>) {
+        self.parts.terminal.update(cx, |_, cx| cx.notify());
     }
 
     fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
@@ -196,7 +201,7 @@ impl Root {
                     break;
                 }
             }
-            cx.notify();
+            self.terminal_changed(cx);
         }
     }
 
@@ -230,7 +235,7 @@ impl Root {
         panel.measured = true;
         if let Some(message) = panel.terminal.resize(size) {
             self.send_terminal(&message).ok();
-            cx.notify();
+            self.terminal_changed(cx);
         }
         self.sync_terminal(cx);
     }
@@ -243,7 +248,7 @@ impl Root {
                     break;
                 }
             }
-            cx.notify();
+            self.terminal_changed(cx);
         }
     }
 
@@ -379,7 +384,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                         let rows = event.delta.pixel_delta(ROW_HEIGHT).y / ROW_HEIGHT;
                         panel.terminal.scroll(rows.round() as isize);
                         cx.stop_propagation();
-                        cx.notify();
+                        root.terminal_changed(cx);
                     }
                 }))
                 .child(surface),
@@ -408,7 +413,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                                     panel.terminal.retry();
                                     window.focus(&root.terminal_focus);
                                     root.sync_terminal(cx);
-                                    cx.notify();
+                                    root.terminal_changed(cx);
                                 }
                             },
                         )))
@@ -703,7 +708,7 @@ impl EntityInputHandler for Root {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = &mut self.terminal {
             panel.composing.clear();
-            cx.notify();
+            self.terminal_changed(cx);
         }
     }
 
@@ -728,7 +733,7 @@ impl EntityInputHandler for Root {
     ) {
         if let Some(panel) = &mut self.terminal {
             panel.composing = text.into();
-            cx.notify();
+            self.terminal_changed(cx);
         }
     }
 
@@ -744,5 +749,52 @@ impl EntityInputHandler for Root {
 
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gasho_gpui::terminal::Status;
+    use gpui::{App, AppContext, Entity, Subscription};
+    use serde_json::json;
+
+    use super::super::builtin_plugins::TERMINAL_TEST;
+    use super::super::tests::{hub_event, root_for_test};
+    use super::Panel;
+
+    fn notified<T: 'static>(entity: &Entity<T>, cx: &mut App) -> (Rc<Cell<u32>>, Subscription) {
+        let count = Rc::new(Cell::new(0));
+        let counting = cx.observe(entity, {
+            let count = count.clone();
+            move |_, _| count.set(count.get() + 1)
+        });
+        (count, counting)
+    }
+
+    #[test]
+    fn the_terminal_s_output_draws_the_terminal_and_not_the_conversation() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let mut panel = Panel::new(TERMINAL_TEST);
+                panel.terminal.status = Status::Open("t1".into());
+                root.terminal = Some(panel);
+            });
+            let (terminal, _counting) = notified(&root.read(cx).parts.terminal.clone(), cx);
+            let (conversation, _counting) = notified(&root.read(cx).parts.conversation.clone(), cx);
+            let (window_state, _counting) = notified(&root, cx);
+
+            let output = hub_event(json!({"type": "terminal.output", "terminal": "t1", "data": "$ ls"}));
+            root.update(cx, |root, cx| root.ws_event(output, cx));
+            let screen = root.read(cx).terminal.as_ref().unwrap().terminal.screen().contents();
+            assert_eq!(screen.trim_end(), "$ ls");
+            assert_eq!(terminal.get(), 1);
+            assert_eq!(conversation.get(), 0);
+            assert_eq!(window_state.get(), 0, "the window's state is not looked over");
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 }

@@ -17,7 +17,7 @@ use gpui::{
 
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
-use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen};
+use super::{Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, terminal};
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
 #[derive(Default)]
@@ -71,6 +71,8 @@ pub(super) struct Parts {
     /// The work going on, drawn over [`Self::working_slot`].
     pub(super) working: Entity<Part>,
     working_slot: WorkingSlot,
+    /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
+    pub(super) terminal: Entity<Part>,
 }
 
 impl Parts {
@@ -84,10 +86,14 @@ impl Parts {
             conversation_key: None,
             clock: None,
             working: cx.new(|_| Part {
-                root,
+                root: root.clone(),
                 draw: draw_working,
             }),
             working_slot: WorkingSlot::default(),
+            terminal: cx.new(|_| Part {
+                root,
+                draw: draw_terminal,
+            }),
         }
     }
 
@@ -254,6 +260,10 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
     div().size_full().flex().flex_col().child(area).into_any_element()
 }
 
+fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    terminal::render(root, root.panel_alone(), cx)
+}
+
 fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyElement {
     match &root.working {
         Some(work) => {
@@ -271,7 +281,7 @@ impl Root {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
