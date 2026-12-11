@@ -193,7 +193,9 @@ impl Root {
                 && matches!(&self.panel, SidePanel::Folder { path: current } if *current == path) =>
             {
                 self.files.loading = false;
-                if let Some(dir) = dir {
+                if let Some(mut dir) = dir {
+                    // Folders first, as gasho-web lists them; sorted here rather than each time the list is drawn.
+                    dir.entries.sort_by_key(|entry| entry.kind != "dir");
                     self.files.dir = Some(dir);
                     self.files.error = None;
                 } else {

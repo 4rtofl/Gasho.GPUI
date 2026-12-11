@@ -20,6 +20,7 @@ mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
+mod lazy_rows;
 mod pages;
 mod palette;
 mod plugins;
