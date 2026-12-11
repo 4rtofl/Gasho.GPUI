@@ -10,7 +10,7 @@ use gasho_gpui::state::{
     TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
-use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
 use gasho_gpui::working::Working;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, ExternalPaths, FontStyle, FontWeight,
@@ -25,6 +25,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::clock::Clock;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::*;
@@ -38,7 +39,7 @@ pub const COLUMN: f32 = 768.;
 
 /// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
 /// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Files {
     pub(super) online: bool,
     pub(super) thumbnails: bool,
@@ -102,11 +103,17 @@ struct MarkdownCache {
     hasher: RandomState,
     /// By whether it was read as GFM, the text's length and its hash.
     parsed: HashMap<(bool, usize, u64), Parsed>,
+    /// The frames swept, counted.
+    frame: u64,
+    /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
+    /// not drawn anew.
+    held: u64,
 }
 
 struct Parsed {
     blocks: Rc<[Block]>,
-    drawn_since_sweep: bool,
+    /// The frame it was last drawn in.
+    drawn: u64,
 }
 
 impl TranscriptCache {
@@ -123,6 +130,7 @@ impl TranscriptCache {
     fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
         let mut cache = self.markdown.borrow_mut();
         let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let frame = cache.frame;
         let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
             blocks: if gfm {
                 markdown::parse(text)
@@ -130,18 +138,29 @@ impl TranscriptCache {
                 markdown::parse_basic(text)
             }
             .into(),
-            drawn_since_sweep: true,
+            drawn: frame,
         });
-        parsed.drawn_since_sweep = true;
+        parsed.drawn = frame;
         parsed.blocks.clone()
     }
 
-    /// Forgets the Markdown not drawn since the last sweep: a text that grew, an entry no longer shown. Once a frame.
-    fn sweep(&self) {
-        self.markdown
-            .borrow_mut()
-            .parsed
-            .retain(|_, parsed| std::mem::replace(&mut parsed.drawn_since_sweep, false));
+    /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
+    /// that grew, an entry no longer shown. Once a frame, before anything is drawn in it.
+    pub(super) fn sweep(&self, conversation: bool) {
+        let mut cache = self.markdown.borrow_mut();
+        let kept_from = if conversation {
+            cache.held.min(cache.frame)
+        } else {
+            cache.frame
+        };
+        cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
+        cache.frame += 1;
+    }
+
+    /// The conversation is drawn anew in this frame.
+    pub(super) fn hold(&self) {
+        let mut cache = self.markdown.borrow_mut();
+        cache.held = cache.frame;
     }
 
     fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
@@ -186,13 +205,25 @@ pub struct View<'a> {
     pub slash: Option<Vec<SkillInfo>>,
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
-    pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub sending: bool,
     pub outside_banner: Option<OutsideBanner>,
-    pub working: Option<Working>,
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
+    pub page_query: Option<Entity<TextInput>>,
+}
+
+/// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
+/// not draw the transcript again.
+pub(super) type WorkingSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// What the transcript shows that the open session's state does not hold.
+pub struct TranscriptView<'a> {
+    pub popover: Option<Popover>,
+    pub chat_text_size: u16,
+    pub pending: &'a [Pending],
+    pub working: Option<(&'a Working, WorkingSlot)>,
+    /// As [`View::page_query`].
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
@@ -212,11 +243,13 @@ fn bubble_ground() -> gpui::Rgba {
     rgba(0xe5e5e51a)
 }
 
+/// `transcript`: [`render_transcript_area`], or the view that draws it.
 pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
     view: View<'_>,
+    transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -242,44 +275,53 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
         })
-        .child(render_conversation(live, detail, inputs[INPUT].clone(), &view, cx))
+        .child(render_conversation(
+            live,
+            detail,
+            inputs[INPUT].clone(),
+            &view,
+            transcript,
+            cx,
+        ))
         .when_some(open, |b, (machine, session)| {
             b.child(footer::render(live, machine, session, view.popover, cx))
         })
 }
 
+/// The transcript over the message box.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
     view: &View<'_>,
+    transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    detail.transcript_cache.sweep();
-    let files = Files::of(live);
-    let scale = chat_scale(view.chat_text_size);
-    let pages = view.page_query.clone().zip(live.shown_turns());
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(match pages {
-            Some((query, turns)) => {
-                session_pages::render(live, detail, turns, query, view.narrow, scale, cx).into_any_element()
-            }
-            None => render_transcript(
-                detail,
-                view.pending,
-                view.working.as_ref(),
-                files,
-                scale,
-                view.popover,
-                cx,
-            )
-            .into_any_element(),
-        })
+        .child(transcript)
         .child(composer::render(live, detail, input, view, cx))
+}
+
+/// The transcript, or the page of its turns where the Beta feature session-paging has them.
+pub(super) fn render_transcript_area(
+    live: &Live,
+    detail: &Detail,
+    view: &TranscriptView<'_>,
+    clock: &Clock,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let files = Files::of(live);
+    let scale = chat_scale(view.chat_text_size);
+    match view.page_query.clone().zip(live.shown_turns()) {
+        Some((query, turns)) => {
+            session_pages::render(live, detail, turns, query, view.narrow, scale, clock, cx).into_any_element()
+        }
+        None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
+    }
 }
 
 pub(super) fn chat_scale(chat_text_size: u16) -> f32 {
@@ -349,13 +391,13 @@ fn first_block(item: &Item) -> Option<usize> {
 
 fn render_transcript(
     detail: &Detail,
-    pending: &[Pending],
-    working: Option<&Working>,
+    view: &TranscriptView<'_>,
     files: Files,
     scale: f32,
-    popover: Option<Popover>,
+    clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let pending = view.pending;
     let transcript = &detail.transcript;
     let anchor = detail
         .prepend_anchor
@@ -417,7 +459,6 @@ fn render_transcript(
     let entries = &transcript.entries;
     let grouped = detail.transcript_cache.rows(transcript);
     let items = &grouped.items;
-    let now = now_ms();
     let rows = div()
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
             let root = cx.entity().downgrade();
@@ -465,7 +506,7 @@ fn render_transcript(
                         number,
                         entries,
                         transcript.start,
-                        now,
+                        clock,
                         detail,
                         files,
                         scale,
@@ -486,8 +527,8 @@ fn render_transcript(
             }
         }))
         .children(pending.iter().map(|p| column(render_pending(p, scale))))
-        .when_some(working, |b, work| {
-            b.child(column(render_working(work, now, scale)).flex_none())
+        .when_some(view.working.clone(), |b, (work, slot)| {
+            b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
         .child(div().flex_none().h(px(32.)))
         .into_any_element();
@@ -510,9 +551,9 @@ fn render_transcript(
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
-            now,
+            clock,
             detail,
-            popover == Some(Popover::SentPrompts),
+            view.popover == Some(Popover::SentPrompts),
             scale,
             cx,
         ))
@@ -579,12 +620,19 @@ fn reading_prompt(
 
 fn render_sent_prompts(
     sent: Rc<[SentPrompt]>,
-    now: f64,
+    clock: &Clock,
     detail: &Detail,
     open: bool,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    // The list says how long ago each was sent, as it is laid out after this.
+    let now = clock.now;
+    if open {
+        for at in sent.iter().filter_map(|item| item.at) {
+            clock.changes_at(relative_time_changes(at, now));
+        }
+    }
     let transcript = detail.scroll.clone();
     let list = detail.sent_prompts_scroll.clone();
     let root = cx.entity().downgrade();
@@ -722,7 +770,19 @@ fn render_sent_prompts(
     .inset_0()
 }
 
-fn render_working(work: &Working, now: f64, scale: f32) -> impl IntoElement {
+/// The work going on, laid out and not drawn: what is drawn over it takes the bounds it is laid out at.
+fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl IntoElement {
+    div()
+        .relative()
+        .child(render_working(work, now, scale).invisible())
+        .child(
+            gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+}
+
+pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -875,7 +935,7 @@ pub(super) fn render_item(
     number: u64,
     entries: &[TranscriptEntry],
     start: u64,
-    now: f64,
+    clock: &Clock,
     detail: &Detail,
     files: Files,
     scale: f32,
@@ -884,7 +944,7 @@ pub(super) fn render_item(
     let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
     match item {
         Item::Message { entry, blocks } => {
-            render_message(&entries[*entry], blocks, number, now, detail, files, scale, cx)
+            render_message(&entries[*entry], blocks, number, clock, detail, files, scale, cx)
         }
         Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
         Item::ToolRun { calls, error_count, .. } => {
@@ -931,7 +991,7 @@ pub(super) fn render_item(
             format!("shell-output-{number}").into(),
             command.as_deref(),
             output.as_ref(),
-            time_of(&entries[*entry], now),
+            time_of(&entries[*entry], clock),
             scale,
         )
         .into_any_element(),
@@ -940,8 +1000,8 @@ pub(super) fn render_item(
 }
 
 /// How long ago an entry was recorded.
-pub(super) fn time_of(entry: &TranscriptEntry, now: f64) -> Option<String> {
-    entry.ts.as_deref().and_then(parse_iso).map(|at| relative_time(at, now))
+pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
+    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.relative(at))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -949,7 +1009,7 @@ fn render_message(
     entry: &TranscriptEntry,
     blocks: &[usize],
     number: u64,
-    now: f64,
+    clock: &Clock,
     detail: &Detail,
     files: Files,
     scale: f32,
@@ -1001,7 +1061,7 @@ fn render_message(
             .text_color(rgb(0xfbbf24))
             .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
             .child("割り込まれました")
-            .children(time_of(entry, now).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
+            .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
     });
     let key = format!("md-{number}");
     match entry.role {
@@ -1025,7 +1085,7 @@ fn render_message(
                         .bg(bubble_ground())
                         .text_size(chat_px(14., scale))
                         .child(body(key))
-                        .children(time_of(entry, now).map(|t| {
+                        .children(time_of(entry, clock).map(|t| {
                             div()
                                 .flex()
                                 .justify_end()
@@ -2609,19 +2669,41 @@ mod cache_tests {
     }
 
     #[test]
-    fn markdown_not_drawn_since_the_last_sweep_is_forgotten() {
+    fn markdown_not_drawn_in_the_last_frame_goes_unless_the_conversation_drawn_from_gpui_s_cache_shows_it() {
         let cache = TranscriptCache::default();
         let kept = |cache: &TranscriptCache| cache.markdown.borrow().parsed.len();
+        // While the conversation is not shown, a frame keeps only what the frame before it drew.
+        cache.sweep(false);
         cache.markdown("前のフレーム");
-        cache.sweep();
-        // Drawn in the frame after it: kept.
+        cache.sweep(false);
         let drawn = cache.markdown("今のフレーム");
         assert_eq!(kept(&cache), 2);
-        cache.sweep();
+        cache.sweep(false);
         assert_eq!(kept(&cache), 1);
         assert!(Rc::ptr_eq(&drawn, &cache.markdown("今のフレーム")));
-        cache.sweep();
-        cache.sweep();
+        cache.sweep(false);
+        cache.sweep(false);
+        assert_eq!(kept(&cache), 0);
+
+        // What the conversation drew last stays while GPUI draws it from its cache, beside what the message box
+        // draws at each frame.
+        cache.sweep(true);
+        cache.hold();
+        cache.markdown("会話");
+        for _ in 0..3 {
+            cache.sweep(true);
+            cache.markdown("計画");
+        }
+        assert_eq!(kept(&cache), 2);
+        // Drawn anew without it, it goes.
+        cache.sweep(true);
+        cache.hold();
+        cache.markdown("次の会話");
+        cache.markdown("計画");
+        cache.sweep(true);
+        assert_eq!(kept(&cache), 2);
+        // And all of it, once the conversation is not shown.
+        cache.sweep(false);
         assert_eq!(kept(&cache), 0);
     }
 
@@ -2810,7 +2892,7 @@ mod attachment_tests {
                         .unwrap(),
                     );
                     let detail = live.detail.as_mut().unwrap();
-                    detail.media.clear();
+                    detail.media.make_mut().clear();
                     detail.transcript.entries = serde_json::from_value(serde_json::json!([
                         {"uuid": "u1", "role": "user", "blocks": [
                             {"type": "text", "text": format!("見て\n@{IMAGE}\n@{NOTES}")}
@@ -2875,6 +2957,7 @@ mod attachment_tests {
                     .as_mut()
                     .unwrap()
                     .media
+                    .make_mut()
                     .insert(IMAGE.into(), MediaEntry::Loaded(image));
 
                 let text = format!("見て\n@{IMAGE}\n@{DIAGRAM}");

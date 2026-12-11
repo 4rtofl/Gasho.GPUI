@@ -430,6 +430,7 @@ mod tests {
                 root.detail_mut()
                     .unwrap()
                     .media
+                    .make_mut()
                     .insert(PATH.into(), MediaEntry::Loaded(image));
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 let detail = root.detail_ref().unwrap();
@@ -479,6 +480,7 @@ mod tests {
                 root.detail_mut()
                     .unwrap()
                     .media
+                    .make_mut()
                     .insert(PATH.into(), MediaEntry::Loaded(image));
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 root.measure_attached_image(Bounds::new(point(px(100.), px(50.)), size(px(40.), px(30.))), cx);

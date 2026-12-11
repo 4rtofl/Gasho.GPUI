@@ -3,13 +3,13 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div,
+    AnyElement, AnyView, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div,
     prelude::*, px, rgb, rgba,
 };
 
 use super::icons::icon;
 use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, border};
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, terminal};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
 
 pub(super) const DEFAULT_WIDTH: f32 = 420.;
 const MIN_WIDTH: f32 = 380.;
@@ -267,7 +267,7 @@ impl Root {
         let detail = live.detail.as_ref()?;
         let body = match &self.panel {
             SidePanel::None => return None,
-            SidePanel::Terminal => terminal::render(self, alone, cx),
+            SidePanel::Terminal => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             SidePanel::Graph { repo } => {
                 if let Some((machine, session)) = live.machines.session(machine, session_id) {
                     graph_panel::render(

@@ -6,6 +6,7 @@ mod attached_image;
 mod auth;
 mod beta;
 mod builtin_plugins;
+mod clock;
 mod composer;
 mod detail;
 mod devices;
@@ -23,6 +24,7 @@ mod launcher;
 mod lazy_rows;
 mod pages;
 mod palette;
+mod parts;
 mod plugins;
 mod session_pages;
 mod session_tabs;
@@ -39,6 +41,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
@@ -77,6 +80,7 @@ use gpui::{
 
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
+use parts::Versioned;
 use theme::{BACKGROUND, FOREGROUND};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
@@ -695,6 +699,8 @@ pub struct Viewer {
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
 struct Detail {
+    /// Tells this session's screen from those opened before it, for [`parts::Parts`] to tell when another is drawn.
+    id: u64,
     transcript: Transcript,
     /// The `transcript.get` not answered yet.
     loading: Option<Loading>,
@@ -727,13 +733,15 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`]).
+    scrolled: u64,
     working_rows: u8,
     sent_prompts_scroll: ScrollHandle,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
-    toggled: HashSet<String>,
+    toggled: Versioned<HashSet<String>>,
     /// The images Claude sent in this session, by their path on the working server.
-    media: HashMap<String, MediaEntry>,
+    media: Versioned<HashMap<String, MediaEntry>>,
     picks: Picks,
     history: History,
     /// What its Claude Code takes after "/", once read.
@@ -793,7 +801,9 @@ enum Loading {
 impl Detail {
     /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
     fn new(machine: &str, session_id: &str, awaiting: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             transcript: Transcript::new(machine, session_id),
             loading: None,
             older_error: None,
@@ -813,10 +823,11 @@ impl Detail {
             notice: None,
             error: None,
             scroll: ScrollHandle::new(),
+            scrolled: 0,
             working_rows: 0,
             sent_prompts_scroll: ScrollHandle::new(),
-            toggled: HashSet::new(),
-            media: HashMap::new(),
+            toggled: Versioned::default(),
+            media: Versioned::default(),
             picks: Picks::default(),
             history: History::default(),
             skills: None,
@@ -845,6 +856,12 @@ impl Detail {
     /// Whether an image is open over the whole window.
     fn viewing(&self) -> bool {
         self.viewer.is_some() || self.attached.is_some()
+    }
+
+    /// Scrolls the transcript to its end, as it is laid out next.
+    fn scroll_to_bottom(&mut self) {
+        self.scroll.scroll_to_bottom();
+        self.scrolled += 1;
     }
 
     /// Whether the transcript is scrolled near its end, so that it follows what comes.
@@ -1274,7 +1291,7 @@ impl Live {
                         .prepend_anchor
                         .set(detail::prepend_anchor(&detail.scroll, &previous, &items, added));
                 } else {
-                    detail.scroll.scroll_to_bottom();
+                    detail.scroll_to_bottom();
                     return true;
                 }
             }
@@ -1302,7 +1319,7 @@ impl Live {
                 let at_bottom = detail.near_end();
                 if detail.transcript.apply_append(&machine, &session_id, entries) {
                     if at_bottom {
-                        detail.scroll.scroll_to_bottom();
+                        detail.scroll_to_bottom();
                     }
                     return true;
                 }
@@ -1483,6 +1500,8 @@ pub struct Root {
     notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
+    /// The work going on in the open session, as the window was last drawn.
+    working: Option<Working>,
     working_tick: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
@@ -1536,6 +1555,7 @@ pub struct Root {
     chat_text_size: u16,
     notify: config::Notify,
     window_active: bool,
+    parts: parts::Parts,
 }
 
 impl Root {
@@ -1586,6 +1606,7 @@ impl Root {
         })
         .detach();
         window.focus(&inputs[CODE].read(cx).focus_handle(cx));
+        cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
             agent: hub::agent(),
             download_agent: hub::download_agent(),
@@ -1610,6 +1631,7 @@ impl Root {
             message: None,
             notice: None,
             task: None,
+            working: None,
             working_tick: None,
             next_request: 0,
             next_media: 0,
@@ -1646,6 +1668,7 @@ impl Root {
             chat_text_size,
             notify,
             window_active: window.is_window_active(),
+            parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
         root.connect(cx);
@@ -2205,7 +2228,7 @@ impl Root {
                     after.media = true;
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
-                            detail.media.remove(&path);
+                            detail.media.make_mut().remove(&path);
                         }
                     }
                 }
@@ -2623,10 +2646,11 @@ impl Root {
 
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && !detail.toggled.remove(key)
-        {
-            detail.toggled.insert(key.to_owned());
+        if let Some(detail) = self.detail_mut() {
+            let toggled = detail.toggled.make_mut();
+            if !toggled.remove(key) {
+                toggled.insert(key.to_owned());
+            }
         }
         cx.notify();
     }
@@ -2683,7 +2707,10 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        detail.media.insert(path.clone(), MediaEntry::Loading(generation));
+        detail
+            .media
+            .make_mut()
+            .insert(path.clone(), MediaEntry::Loading(generation));
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let machine = detail.transcript.machine.clone();
@@ -2720,6 +2747,7 @@ impl Root {
         };
         let Some(slot) = detail
             .media
+            .make_mut()
             .get_mut(path)
             .filter(|e| matches!(e, MediaEntry::Loading(g) if *g == generation))
         else {
@@ -2733,7 +2761,7 @@ impl Root {
         // The image pushes what is below it down: the latest entries stay in view when they were. An image the user
         // sent is shown over the conversation, which it leaves where it was.
         if loaded.is_some() && detail.near_end() && detail.attached.as_ref().is_none_or(|a| a.path != path) {
-            detail.scroll.scroll_to_bottom();
+            detail.scroll_to_bottom();
         }
         self.images.extend(loaded);
         cx.notify();
@@ -2877,7 +2905,7 @@ impl Root {
             match sent {
                 Ok(()) => {
                     detail.error = None;
-                    detail.scroll.scroll_to_bottom();
+                    detail.scroll_to_bottom();
                     detail.paging.show_latest();
                 }
                 Err(e) => {
@@ -3080,34 +3108,36 @@ impl Root {
         .detach();
     }
 
+    /// The work going on in the open session, as its screen shows it under the transcript.
+    fn shown_working(&self) -> Option<Working> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        if !matches!(live.route, Route::Session { .. }) || !matches!(live.link, Link::Online) {
+            return None;
+        }
+        let detail = live.detail.as_ref()?;
+        let (machine, session) = live.open_session()?;
+        working::shown(machine, session, &live.machines.events, &detail.transcript.entries)
+    }
+
     fn sync_working(&mut self, cx: &mut Context<Self>) -> Option<Working> {
-        let mut working = None;
+        let working = self.shown_working();
         if let Screen::Connected(live) = &mut self.screen
             && matches!(live.route, Route::Session { .. })
+            && let Some(detail) = &mut live.detail
         {
-            if matches!(live.link, Link::Online)
-                && let Some(detail) = &live.detail
-                && let Some((machine, session)) = live.open_session()
-            {
-                working = working::shown(machine, session, &live.machines.events, &detail.transcript.entries);
+            let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
+            if rows != detail.working_rows && detail.near_end() {
+                detail.scroll_to_bottom();
             }
-            if let Some(detail) = &mut live.detail {
-                let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
-                if rows != detail.working_rows && detail.near_end() {
-                    detail.scroll.scroll_to_bottom();
-                }
-                detail.working_rows = rows;
-            }
+            detail.working_rows = rows;
         }
         if working.as_ref().is_some_and(|work| work.started_at.is_some()) {
             self.working_tick.get_or_insert_with(|| {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
-                    this.update(cx, |this, cx| {
-                        this.working_tick = None;
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |this, cx| this.tick_working(cx)).ok();
                 })
             });
         } else {
@@ -3648,13 +3678,19 @@ fn default_name() -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_images(cx);
-        let working = self.sync_working(cx);
+        self.working = self.sync_working(cx);
         self.sync_dialog_focus(cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window);
         }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
+        if let Screen::Connected(live) = &self.screen
+            && let Some(detail) = &live.detail
+        {
+            let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
+            detail.transcript_cache.sweep(conversation);
+        }
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -3752,15 +3788,13 @@ impl Render for Root {
                     emoji: self
                         .emoji_matches()
                         .zip(self.emoji_typed.as_ref().map(|t| t.name.len())),
-                    chat_text_size: self.chat_text_size,
                     pending,
                     sending,
                     outside_banner,
-                    working,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
-                    narrow: self.sidebar.narrow,
                 };
-                detail::render(live, detail, &self.inputs, view, cx).into_any_element()
+                let transcript = self.parts.transcript(self.working.is_some());
+                detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -6100,7 +6134,7 @@ impl Root {
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.scroll.scroll_to_bottom();
+            detail.scroll_to_bottom();
         }
         cx.notify();
     }
@@ -6570,6 +6604,7 @@ mod tests {
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
         };
+        cx.observe_self(Root::parts_changed).detach();
         Root {
             agent: hub::agent(),
             download_agent: hub::download_agent(),
@@ -6610,6 +6645,7 @@ mod tests {
             message: None,
             notice: None,
             task: None,
+            working: None,
             working_tick: None,
             next_request: 0,
             next_media: 0,
@@ -6646,6 +6682,7 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             window_active: false,
+            parts: parts::Parts::new(cx),
         }
     }
 
@@ -8605,7 +8642,7 @@ mod tests {
         });
     }
 
-    fn hub_event(json: serde_json::Value) -> ws::Event {
+    pub(super) fn hub_event(json: serde_json::Value) -> ws::Event {
         ws::Event::Message(serde_json::from_value(json).unwrap())
     }
 
@@ -8785,14 +8822,14 @@ mod tests {
                 assert_eq!(media_asked(root), ["/a.png"]);
 
                 // Forgotten (as an image sent again is): a session working does not look for it again.
-                root.detail_mut().unwrap().media.clear();
+                root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_event(s1_status(2, "busy"), cx);
                 assert!(media_asked(root).is_empty());
                 // The working server away and back does.
                 root.ws_events(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
                 assert_eq!(media_asked(root), ["/a.png"]);
 
-                root.detail_mut().unwrap().media.clear();
+                root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
             });
