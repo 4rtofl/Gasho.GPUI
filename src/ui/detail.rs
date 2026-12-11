@@ -5,6 +5,7 @@ use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
+use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::state::{
     ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
     TranscriptRole,
@@ -24,9 +25,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::anim::Motion;
+use super::anim::{self, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -230,7 +231,24 @@ pub struct TranscriptView<'a> {
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
+    /// The layer that draws the parts of the transcript that go on moving, where the transcript is drawn in a cached
+    /// view: without one, they move where they are.
+    pub(super) layer: Option<&'a Slots>,
 }
+
+/// A part of the transcript that goes on moving, where it is laid out.
+pub(super) fn place(motion: Motion, layer: Option<&Slots>) -> AnyElement {
+    match layer {
+        Some(layer) => motion.over(layer).into_any_element(),
+        None => motion.into_any_element(),
+    }
+}
+
+/// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
+/// go (`transcript.tsx`): the opacity by easeOut, as framer-motion hands it to the browser.
+pub(super) const FADE: Tween = Tween::new(160, ease::FRAMER_EASE_OUT);
+/// The same `{ duration: 0.16 }` for a move or a scale, by easeInOut, as framer-motion makes them itself.
+pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
@@ -321,7 +339,8 @@ pub(super) fn render_transcript_area(
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.clone().zip(live.shown_turns()) {
         Some((query, turns)) => {
-            session_pages::render(live, detail, turns, query, view.narrow, scale, clock, cx).into_any_element()
+            session_pages::render(live, detail, turns, query, view.narrow, view.layer, scale, clock, cx)
+                .into_any_element()
         }
         None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
     }
@@ -337,6 +356,78 @@ pub(super) fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
 
 pub(super) fn near_transcript_top(offset: Pixels, viewport_height: Pixels) -> bool {
     viewport_height > px(0.) && -offset <= viewport_height * 2.
+}
+
+/// Chromium's `ease-in-out`, by which it scrolls smoothly from code (`scrollTo({ behavior: "smooth" })`).
+const GLIDE_EASE: CubicBezier = CubicBezier::new(0.42, 0., 0.58, 1.);
+/// Chromium's longest smooth scroll from code, in 60ths of a second (`kDeltaBasedMaxDuration`): 0.7 seconds.
+const GLIDE_MAX_FRAMES: f32 = 42.;
+
+/// The transcript scrolling smoothly, as Chromium scrolls by `scrollTo({ behavior: "smooth" })`: by ease-in-out, over
+/// as many 60ths of a second as the square root of the pixels it goes, at most 0.7 seconds. Scrolled by anything else
+/// meanwhile (the wheel), it stops, as a browser's does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Glide {
+    /// Where it is scrolled, as gpui has it: 0 at the top, below it less than 0.
+    from: Pixels,
+    to: Pixels,
+    start: Instant,
+    duration: Duration,
+    /// Where it last put the transcript.
+    put: Pixels,
+}
+
+impl Glide {
+    pub(super) fn new(from: Pixels, to: Pixels, start: Instant) -> Self {
+        let frames = f32::from((to - from).abs()).sqrt().min(GLIDE_MAX_FRAMES);
+        Self {
+            from,
+            to,
+            start,
+            duration: Duration::from_secs_f32(frames / 60.),
+            put: from,
+        }
+    }
+
+    /// Where it has the transcript at `now`, and whether it goes on after.
+    fn at(&self, now: Instant) -> (Pixels, bool) {
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= self.duration {
+            return (self.to, false);
+        }
+        let along = GLIDE_EASE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32());
+        (self.from + (self.to - self.from) * along, true)
+    }
+}
+
+/// Scrolls the transcript on along its glide, if it glides. `true` while it goes on.
+fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) -> bool {
+    let Some(mut gliding) = glide.get() else {
+        return false;
+    };
+    let offset = scroll.offset();
+    if offset.y != gliding.put {
+        glide.set(None);
+        return false;
+    }
+    let (y, on) = gliding.at(now);
+    scroll.set_offset(point(offset.x, y));
+    gliding.put = y;
+    glide.set(on.then_some(gliding));
+    on
+}
+
+/// Moves the transcript along its glide at each frame while it glides, before the transcript is placed in the frame.
+fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, _| {
+            if glide_on(&glide, &scroll, Instant::now()) {
+                window.request_animation_frame();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
 }
 
 fn older_error_message(detail: &Detail) -> Option<String> {
@@ -437,7 +528,11 @@ fn render_transcript(
             .items_center()
             .gap_2();
         if detail.loading == Some(Loading::Older) {
-            row.child(note("前の会話を読み込んでいます…"))
+            row.child(place(
+                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)),
+                view.layer,
+            ))
+            .child(note("前の会話を読み込んでいます…"))
         } else if let Some(message) = older_error_message(detail) {
             row.child(
                 div()
@@ -551,6 +646,8 @@ fn render_transcript(
         .min_h_0()
         .flex()
         .flex_col()
+        // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
+        .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -643,30 +740,32 @@ fn render_sent_prompts(
     gpui::canvas(
         move |bounds, window, cx| {
             let viewport = transcript.bounds();
-            let Some(active) = reading_prompt(&sent, -transcript.offset().y, open, |row| {
+            let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            }) else {
-                if open {
-                    cx.defer(move |cx| {
-                        let _ = root.update(cx, |this, cx| {
-                            if this.popover == Some(Popover::SentPrompts) {
-                                this.close_popover(cx);
-                            }
-                        });
+            });
+            if reading.is_none() && open {
+                let root = root.clone();
+                cx.defer(move |cx| {
+                    let _ = root.update(cx, |this, cx| {
+                        if this.popover == Some(Popover::SentPrompts) {
+                            this.close_popover(cx);
+                        }
                     });
-                }
-                return;
-            };
+                });
+            }
+            let (said, shown) = pill_said(reading.map(|i| sent[i].label.clone()), window);
+            // Shown only once it has come in.
+            let active = reading.filter(|_| shown);
 
             let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN - 48.));
             let row_height = (chat_px(32., scale) + px(12.)).max(px(44.));
             let list_height = (bounds.size.height - chat_px(20., scale) - px(54.)).clamp(px(0.), px(344.));
             let toggle_root = root.clone();
             let toggle_list = list.clone();
-            let list_index = sent.len() - 1 - active;
+            // Drawn while it is hidden as well, for it to come in from there: it takes no pointer then.
             let pill = div()
                 .id("sent-prompts-pill")
                 .flex()
@@ -682,24 +781,46 @@ fn render_sent_prompts(
                 .shadow_lg()
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(FOREGROUND))
-                .cursor_pointer()
-                .block_mouse_except_scroll()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                .on_click(move |_, _, cx| {
-                    let _ = toggle_root.update(cx, |this, cx| {
-                        this.toggle_popover(Popover::SentPrompts, cx);
-                        if this.popover == Some(Popover::SentPrompts) {
-                            let centered = row_height * (list_index as f32 + 0.5) - list_height / 2.;
-                            toggle_list.set_offset(point(px(0.), -centered.max(px(0.))));
-                        }
-                    });
+                .when_some(active, |pill, active| {
+                    let list_index = sent.len() - 1 - active;
+                    pill.cursor_pointer()
+                        .block_mouse_except_scroll()
+                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
+                        .on_click(move |_, _, cx| {
+                            let _ = toggle_root.update(cx, |this, cx| {
+                                this.toggle_popover(Popover::SentPrompts, cx);
+                                if this.popover == Some(Popover::SentPrompts) {
+                                    let centered = row_height * (list_index as f32 + 0.5) - list_height / 2.;
+                                    toggle_list.set_offset(point(px(0.), -centered.max(px(0.))));
+                                }
+                            });
+                        })
                 })
                 .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
-                .child(div().min_w_0().truncate().child(sent[active].label.clone()))
-                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., rgb(MUTED_FG)).flex_none());
+                .child(div().min_w_0().truncate().child(said))
+                .child(div().flex_none().child(anim::chevron(
+                    "sent-prompts-chevron",
+                    Turn::Half,
+                    open,
+                    12.,
+                    rgb(MUTED_FG),
+                    Tween::TRANSITION,
+                )))
+                .with_transition(
+                    "sent-prompts-fade",
+                    if shown { 1. } else { 0. },
+                    FADE,
+                    |pill, opacity| pill.opacity(opacity),
+                );
+            let pill = div().flex().flex_col().max_w_full().child(pill).with_transition(
+                "sent-prompts-rise",
+                if shown { 0. } else { -4. },
+                RISE,
+                |pill, y| pill.relative().top(px(y)),
+            );
 
             let mut overlay = div().w(width).flex().flex_col().items_center().gap_1p5().child(pill);
-            if open {
+            if let Some(active) = active.filter(|_| open) {
                 let dismiss_root = root.clone();
                 overlay = overlay.child(
                     div()
@@ -771,6 +892,33 @@ fn render_sent_prompts(
     )
     .absolute()
     .inset_0()
+}
+
+/// What the pill over the conversation says, and whether it shows ([`pill_shown`]). It asks for the frame in which
+/// it comes in.
+fn pill_said(reading: Option<SharedString>, window: &mut Window) -> (SharedString, bool) {
+    window.with_global_id("sent-prompts-said".into(), |id, window| {
+        window.with_element_state(id, |said: Option<SharedString>, window| {
+            let first = said.is_none();
+            let (said, shown) = pill_shown(said, reading);
+            if first && said.is_some() {
+                window.request_animation_frame();
+            }
+            ((said.clone().unwrap_or_default(), shown), said.unwrap_or_default())
+        })
+    })
+}
+
+/// What the pill says, and whether it shows, from what it said in the last frame (`None` in the conversation's
+/// first): the instruction `reading` is, or while the pill goes, the one it said last. gasho-web finds what is read
+/// once the conversation is on screen, and its pill comes in then: here it is hidden in the conversation's first frame,
+/// and the instruction it is to say (`Some`) comes in in the next.
+fn pill_shown(said: Option<SharedString>, reading: Option<SharedString>) -> (Option<SharedString>, bool) {
+    match (said, reading) {
+        (None, reading) => (reading, false),
+        (Some(_), Some(reading)) => (Some(reading), true),
+        (Some(said), None) => (Some(said), false),
+    }
 }
 
 /// The work going on, laid out and not drawn: what is drawn over it takes the bounds it is laid out at.
@@ -1600,13 +1748,7 @@ fn render_compaction(
                         .gap(px(6.))
                         .child(icon("fold-vertical", 14., rgb(MUTED_FG)))
                         .child("会話を要約しました")
-                        .when(summary.is_some(), |b| {
-                            b.child(icon(
-                                if open { "chevron-down" } else { "chevron-right" },
-                                14.,
-                                rgb(MUTED_FG),
-                            ))
-                        }),
+                        .when(summary.is_some(), |b| b.child(fold_chevron(open))),
                 )
                 .child(line()),
         )
@@ -1751,11 +1893,7 @@ fn tools_fold(
                 .cursor_pointer()
                 .hover(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    14.,
-                    rgb(MUTED_FG),
-                ))
+                .child(fold_chevron(open))
                 .child(icon(
                     "wrench",
                     14.,
@@ -1781,6 +1919,19 @@ fn tools_fold(
                 tool_fold(call, &key, entries, true, detail, scale, cx)
             }))
         })
+}
+
+/// The chevron on a fold's line, turning a quarter as it opens (`transition-transform group-open:rotate-90`). It is
+/// drawn in the line, which has the fold's id: its own id need not tell the folds apart.
+fn fold_chevron(open: bool) -> impl IntoElement {
+    anim::chevron(
+        "fold-chevron",
+        Turn::Quarter,
+        open,
+        14.,
+        rgb(MUTED_FG),
+        Tween::TRANSITION,
+    )
 }
 
 /// A fold: its line, and when open, its labelled parts, each scrolled on its own.
@@ -1819,11 +1970,7 @@ fn fold_box(
                 .cursor_pointer()
                 .hover(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    14.,
-                    rgb(MUTED_FG),
-                ))
+                .child(fold_chevron(open))
                 .child(title),
         )
         .when(open, |b| {
@@ -2659,6 +2806,106 @@ mod markdown_tests {
         assert_eq!(&runs.text[range.clone()], "参照");
         assert_eq!(style.font_style, Some(FontStyle::Italic));
         assert!(style.underline.is_some());
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_glide_takes_a_60th_of_a_second_a_root_pixel_by_ease_in_out_and_at_most_0_7_seconds() {
+        let start = Instant::now();
+        // 400px: √400 = 20 sixtieths of a second.
+        let glide = Glide::new(px(-100.), px(-500.), start);
+        assert_eq!(glide.duration, Duration::from_secs_f32(20. / 60.));
+        assert_eq!(glide.at(start), (px(-100.), true));
+        for part in [0.25, 0.5, 0.75] {
+            let (y, on) = glide.at(start + glide.duration.mul_f32(part));
+            let want = -100. - 400. * GLIDE_EASE.at(part);
+            assert!(on && (f32::from(y) - want).abs() < 1e-3, "{part}: {y:?}");
+        }
+        assert_eq!(glide.at(start + glide.duration), (px(-500.), false));
+        // 10 000px would take √10 000 = 100 sixtieths.
+        let longest = Glide::new(px(0.), px(-10_000.), start).duration;
+        assert!((longest.as_secs_f32() - 0.7).abs() < 1e-6, "{longest:?}");
+        assert_eq!(Glide::new(px(-5.), px(-5.), start).at(start), (px(-5.), false));
+    }
+
+    #[test]
+    fn a_glide_scrolls_the_transcript_frame_by_frame_until_it_is_there_or_scrolled_elsewhere() {
+        let scroll = ScrollHandle::new();
+        let start = Instant::now();
+        let glide = Cell::new(Some(Glide::new(px(0.), px(-400.), start)));
+        assert!(glide_on(&glide, &scroll, start + 100 * MS));
+        let y = scroll.offset().y;
+        assert!(px(-400.) < y && y < px(0.), "{y:?}");
+        assert!(!glide_on(&glide, &scroll, start + 400 * MS));
+        assert_eq!(scroll.offset().y, px(-400.));
+        assert_eq!(glide.get(), None);
+        assert!(!glide_on(&glide, &scroll, start + 450 * MS));
+
+        // The wheel scrolled it meanwhile: it stops where the wheel put it.
+        let glide = Cell::new(Some(Glide::new(px(-400.), px(-800.), start)));
+        assert!(glide_on(&glide, &scroll, start + 50 * MS));
+        scroll.set_offset(point(px(0.), px(-300.)));
+        assert!(!glide_on(&glide, &scroll, start + 100 * MS));
+        assert_eq!(scroll.offset().y, px(-300.));
+        assert_eq!(glide.get(), None);
+    }
+
+    #[test]
+    fn the_pill_comes_in_once_the_conversation_is_on_screen_and_goes_saying_what_it_said() {
+        let said = |text: &str| Some(SharedString::from(text.to_owned()));
+        // The conversation's first frame: hidden, for the pill to come in in the next.
+        assert_eq!(pill_shown(None, said("一つ目")), (said("一つ目"), false));
+        assert_eq!(pill_shown(None, None), (None, false));
+        assert_eq!(pill_shown(said("一つ目"), said("一つ目")), (said("一つ目"), true));
+        assert_eq!(pill_shown(said("一つ目"), said("二つ目")), (said("二つ目"), true));
+        // Read no more: it goes, saying what it said.
+        assert_eq!(pill_shown(said("二つ目"), None), (said("二つ目"), false));
+        // It comes and goes over 160ms: its opacity by easeOut, its move by easeInOut.
+        assert_eq!((FADE.duration, FADE.ease), (160 * MS, ease::FRAMER_EASE_OUT));
+        assert_eq!((RISE.duration, RISE.ease), (160 * MS, ease::FRAMER_EASE_IN_OUT));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod layer_tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// How many moving parts the conversation laid out for the layer over it.
+    fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+        root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
+    }
+
+    #[test]
+    fn the_spinner_of_the_older_conversation_moves_over_the_conversation_and_not_in_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = cx.add_window_view(|_, cx| root_for_test("m1", "s1", cx));
+        assert_eq!(laid_out(&root, cx), 0);
+
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            detail.transcript.loaded = true;
+            detail.transcript.start = 50;
+            detail.loading = Some(Loading::Older);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 1, "the spinner is laid out for the layer to draw");
+
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").loading = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 0, "read, the conversation has nothing moving");
     }
 }
 

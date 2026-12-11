@@ -6,6 +6,7 @@
 //! (4rtofl/Gasho.Epic#322, #405), the skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them.
 
+use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::state::{
     CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
     TranscriptEntry, TranscriptTurn,
@@ -13,11 +14,13 @@ use gasho_gpui::state::{
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::parse_iso;
 use gpui::{
-    AnyElement, Context, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Window, div, point, prelude::*, px,
-    rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, ScrollHandle, SharedString,
+    Window, deferred, div, point, prelude::*, px, rgb, rgba,
 };
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use super::anim::{self, Slots};
 use super::clock::Clock;
 use super::composer::{PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
@@ -44,8 +47,12 @@ pub(super) struct Paging {
     /// The latest turn and its state when the person left it for an earlier page: the pill says when it has ended
     /// since.
     away: Option<(String, TurnState)>,
-    /// The tick under the pointer.
+    /// The tick under the pointer, until the pointer leaves the ticks.
     hover: Option<usize>,
+    /// Which way the pages were last turned (gasho-web's `dir`): none until they are.
+    turned: Option<PageTurn>,
+    /// The turn whose page was drawn last, and when it was first drawn.
+    drawn: RefCell<Option<(String, Instant)>>,
     scroll: ScrollHandle,
     list_scroll: ScrollHandle,
     /// When it last moved to the latest page.
@@ -78,6 +85,37 @@ impl Paging {
 
     pub(super) fn just_moved(&self) -> bool {
         self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
+    }
+
+    /// When the page of turn `uuid` was first drawn: `now`, unless it was the page drawn last.
+    fn drawn_since(&self, uuid: &str, now: Instant) -> Instant {
+        let mut drawn = self.drawn.borrow_mut();
+        match &*drawn {
+            Some((last, since)) if last == uuid => *since,
+            _ => {
+                *drawn = Some((uuid.to_owned(), now));
+                now
+            }
+        }
+    }
+}
+
+/// Which way a page was turned to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageTurn {
+    /// To an earlier turn's page, which comes in from the left.
+    Back,
+    /// To a later turn's page, which comes in from the right.
+    Forward,
+}
+
+impl PageTurn {
+    /// How far to the side a page turned to comes in from (gasho-web's `x: dir * 24`).
+    fn side_x(self) -> f32 {
+        match self {
+            Self::Back => -24.,
+            Self::Forward => 24.,
+        }
     }
 }
 
@@ -205,6 +243,7 @@ impl Root {
         paging.list_open = false;
         paging.hover = None;
         if to != cur {
+            paging.turned = Some(if to < cur { PageTurn::Back } else { PageTurn::Forward });
             if cur == last
                 && let Some(uuid) = latest_uuid
             {
@@ -243,14 +282,13 @@ impl Root {
         }
     }
 
-    fn hover_tick(&mut self, i: usize, hovered: bool, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            let hover = &mut detail.paging.hover;
-            if hovered {
-                *hover = Some(i);
-            } else if *hover == Some(i) {
-                *hover = None;
-            }
+    /// The pointer came onto a tick, or left the ticks: between two of them, it is still on the last one, as on
+    /// gasho-web, and its preview stays up.
+    fn hover_tick(&mut self, hover: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.paging.hover != hover
+        {
+            detail.paging.hover = hover;
             cx.notify();
         }
     }
@@ -426,6 +464,7 @@ pub(super) fn render(
     turns: &[TranscriptTurn],
     query: Entity<TextInput>,
     narrow: bool,
+    layer: Option<&Slots>,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -451,7 +490,8 @@ pub(super) fn render(
     let body = if turns.is_empty() {
         note("まだ会話がありません".into()).into_any_element()
     } else {
-        page_view(detail, turns, cur, &states, skills, files, scale, clock, cx)
+        let page = page_view(detail, turns, cur, &states, skills, files, layer, scale, clock, cx);
+        page_turn(page, paging, &turns[cur].uuid, Instant::now())
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -500,10 +540,43 @@ pub(super) fn render(
                                 ),
                             )
                         })
-                        .child(controls(turns, &states, paging, query, narrow, clock, cx)),
+                        .child(controls(turns, &states, paging, query, narrow, layer, clock, cx)),
                 ),
             )
         })
+}
+
+/// The page of turn `uuid`, coming in from the side it was turned to as it is first drawn ([`turning`]).
+fn page_turn(page: AnyElement, paging: &Paging, uuid: &str, now: Instant) -> AnyElement {
+    // The same id with or without the animation, for the page's own elements to keep theirs.
+    let id = ElementId::from(SharedString::from(format!("page-{uuid}")));
+    let column = div().flex().flex_col().child(page);
+    match turning(paging, uuid, now) {
+        Some(turned) => {
+            let from = turned.side_x();
+            column
+                .with_animation(id, Tween::PAGE_TURN.animation(), move |page, delta| {
+                    let (x, opacity) = page_turned(from, delta);
+                    page.relative().left(px(x)).opacity(opacity)
+                })
+                .into_any_element()
+        }
+        None => column.id(id).into_any_element(),
+    }
+}
+
+/// Which way the page of turn `uuid` comes in, drawn at `now`: gasho-web's page is keyed by its turn, and comes in
+/// each time that changes (a page turned to, or a turn that came while the latest page shows) from the way the pages
+/// were last turned, if they were. Drawn again later, after the session was left, it stays where it is.
+fn turning(paging: &Paging, uuid: &str, now: Instant) -> Option<PageTurn> {
+    let since = paging.drawn_since(uuid, now);
+    paging.turned.filter(|_| now - since < Tween::PAGE_TURN.duration)
+}
+
+/// Where a page turned to is, coming in from `from` pixels to the side, `delta` of the way through
+/// [`Tween::PAGE_TURN`] (eased): how far to the side, and how opaque.
+fn page_turned(from: f32, delta: f32) -> (f32, f32) {
+    (from * (1. - delta), delta)
 }
 
 fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
@@ -547,6 +620,7 @@ fn page_view(
     states: &[TurnState],
     skills: Option<&[SkillInfo]>,
     files: detail::Files,
+    layer: Option<&Slots>,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -634,7 +708,10 @@ fn page_view(
                     .gap_2()
                     .text_size(chat_px(13., scale))
                     .text_color(rgb(MUTED_FG))
-                    .child(icon("loader-circle", 16., rgb(MUTED_FG)))
+                    .child(detail::place(
+                        anim::spinner("page-loading", "loader-circle", 16., rgb(MUTED_FG)),
+                        layer,
+                    ))
                     .child("読み込み中…"),
             })
             .into_any_element();
@@ -706,7 +783,7 @@ fn page_view(
                     .child(user("page-added", at))
             }));
         page = match state {
-            TurnState::Work => page.child(working_view(&parts, entries, &uses, skills.is_some(), scale)),
+            TurnState::Work => page.child(working_view(&parts, entries, &uses, skills.is_some(), layer, scale)),
             TurnState::Wait => page.child(waiting_view(scale)),
             _ => {
                 let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
@@ -961,6 +1038,7 @@ fn working_view(
     entries: &[TranscriptEntry],
     uses: &[SkillUse],
     tags: bool,
+    layer: Option<&Slots>,
     scale: f32,
 ) -> impl IntoElement + use<> {
     let tool = parts
@@ -991,7 +1069,10 @@ fn working_view(
                 .border_1()
                 .border_color(rgba(0x78350f80))
                 .bg(rgb(SURFACE))
-                .child(icon("loader-circle", 20., rgb(0xfbbf24)))
+                .child(detail::place(
+                    anim::spinner("page-working", "loader-circle", 20., rgb(0xfbbf24)),
+                    layer,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -1072,8 +1153,15 @@ fn waiting_view(scale: f32) -> impl IntoElement {
         )
 }
 
-/// A turn's tick: a bar, or a round dot for one that asks; the page shown is taller, ringed.
-fn tick_mark(state: TurnState, current: bool, width: f32) -> impl IntoElement {
+/// A turn's tick: a bar, or a round dot for one that asks; the page shown is taller, ringed. It pulses while its turn
+/// works or waits ([`tick_pulses`]).
+fn tick_mark(
+    id: impl Into<ElementId>,
+    state: TurnState,
+    current: bool,
+    width: f32,
+    layer: Option<&Slots>,
+) -> AnyElement {
     let round = matches!(state, TurnState::Ask | TurnState::Wait);
     let (w, h) = if round {
         let size = if current { 12. } else { 8. };
@@ -1081,14 +1169,26 @@ fn tick_mark(state: TurnState, current: bool, width: f32) -> impl IntoElement {
     } else {
         ((width - 4.).clamp(2., 6.), if current { 24. } else { 14. })
     };
-    div()
-        .flex_none()
-        .w(px(w))
-        .h(px(h))
-        .rounded(px(if round { 6. } else { 2. }))
-        .bg(rgb(state.color()))
-        .opacity(if current { 1. } else { 0.7 })
-        .when(current, |b| b.border_1().border_color(rgb(0xededed)))
+    let mark = move || {
+        div()
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(if round { 6. } else { 2. }))
+            .bg(rgb(state.color()))
+            .when(current, |b| b.border_1().border_color(rgb(0xededed)))
+    };
+    let opacity = if current { 1. } else { 0.7 };
+    if tick_pulses(state, current) {
+        detail::place(anim::pulse(id, opacity, mark), layer)
+    } else {
+        mark().opacity(opacity).into_any_element()
+    }
+}
+
+/// Whether a turn's tick pulses (`animate-pulse`): while the turn works or waits, but for the page shown.
+fn tick_pulses(state: TurnState, current: bool) -> bool {
+    matches!(state, TurnState::Work | TurnState::Wait) && !current
 }
 
 fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -1108,13 +1208,53 @@ fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<R
         .child(icon(name, 18., rgba(0xfafafabf)))
 }
 
+/// How far below its place the preview of a tick's turn comes up from (gasho-web's `y: 6`).
+const PREVIEW_RISE: f32 = 6.;
+
+/// The preview of a tick's turn coming up over the ticks (`TickPreview`): from transparent and [`PREVIEW_RISE`] lower,
+/// on [`Spring::PAGE_PREVIEW`]. framer-motion runs each value on a spring of its own, which comes to rest over the
+/// opacity's 1 later than over the 6px.
+#[derive(Clone, Copy, Debug)]
+struct PreviewRise {
+    opacity: SpringRun,
+    rise: SpringRun,
+}
+
+impl PreviewRise {
+    fn new() -> Self {
+        Self {
+            opacity: Spring::PAGE_PREVIEW.run(1.),
+            rise: Spring::PAGE_PREVIEW.run(PREVIEW_RISE),
+        }
+    }
+
+    fn duration(self) -> Duration {
+        self.opacity.duration().max(self.rise.duration())
+    }
+
+    /// gpui's animation of it, linear: [`Self::at`] gives its delta the springs' curves.
+    fn animation(self) -> Animation {
+        Animation::new(self.duration())
+    }
+
+    /// How opaque the preview is `delta` of the way through its animation, and how far below its place.
+    fn at(self, delta: f32) -> (f32, f32) {
+        let secs = delta * self.duration().as_secs_f32();
+        let along = |run: SpringRun| run.at(secs / run.duration().as_secs_f32());
+        // CSS holds an opacity to 1, which the spring goes a little past.
+        (along(self.opacity).min(1.), PREVIEW_RISE * (1. - along(self.rise)))
+    }
+}
+
 /// The ticks (a thin bar while the window is narrow), the page's number, ‹ › and the list, over the message box.
+#[allow(clippy::too_many_arguments)]
 fn controls(
     turns: &[TranscriptTurn],
     states: &[TurnState],
     paging: &Paging,
     query: Entity<TextInput>,
     narrow: bool,
+    layer: Option<&Slots>,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1129,12 +1269,13 @@ fn controls(
         } else {
             format!("{} 件目 · {}", i + 1, state.label())
         };
-        Some(
+        let rise = PreviewRise::new();
+        // Over the moving parts of the page, which are drawn over the conversation.
+        Some(deferred(
             div()
                 .absolute()
                 .bottom_full()
                 .right_0()
-                .mb_2()
                 .w(px(280.))
                 .px(px(14.))
                 .py_3()
@@ -1158,8 +1299,13 @@ fn controls(
                         .text_color(rgb(MUTED_FG))
                         .line_clamp(2)
                         .child(format!("あなた: {}", turn.prompt)),
-                ),
-        )
+                )
+                // It comes up as the pointer comes onto the ticks, and stays up from one tick to the next.
+                .with_animation("tick-preview", rise.animation(), move |preview, delta| {
+                    let (opacity, below) = rise.at(delta);
+                    preview.mb(px(8. - below)).opacity(opacity)
+                }),
+        ))
     });
     let row = if narrow {
         // A phone's row: a thin bar of the turns' states, the page shown brighter.
@@ -1190,6 +1336,11 @@ fn controls(
             .items_center()
             .justify_end()
             .overflow_hidden()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered {
+                    this.hover_tick(None, cx);
+                }
+            }))
             .when(from > 0, |b| {
                 b.child(
                     div()
@@ -1222,8 +1373,12 @@ fn controls(
                             .justify_center()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.go_page(i, cx)))
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_tick(i, *hovered, cx)))
-                            .child(tick_mark(states[i], i == cur, width)),
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.hover_tick(Some(i), cx);
+                                }
+                            }))
+                            .child(tick_mark(("tick-mark", i), states[i], i == cur, width, layer)),
                     )
             }))
             .into_any_element()
@@ -1239,7 +1394,7 @@ fn controls(
         .bg(rgb(SURFACE))
         .children(preview)
         .when(paging.list_open, |b| {
-            b.child(turn_list(turns, states, paging, query, clock, cx))
+            b.child(turn_list(turns, states, paging, query, layer, clock, cx))
         })
         .child(
             div()
@@ -1296,6 +1451,7 @@ fn turn_list(
     states: &[TurnState],
     paging: &Paging,
     query: Entity<TextInput>,
+    layer: Option<&Slots>,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1379,14 +1535,13 @@ fn turn_list(
                                         .text_color(rgb(MUTED_FG))
                                         .child((i + 1).to_string()),
                                 )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(12.))
-                                        .flex()
-                                        .justify_center()
-                                        .child(tick_mark(state, false, 8.)),
-                                )
+                                .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
+                                    ("listed-tick-mark", i),
+                                    state,
+                                    false,
+                                    8.,
+                                    layer,
+                                )))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1441,4 +1596,149 @@ fn turn_list(
                     )
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gasho_gpui::motion::ease;
+
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn the_tick_of_a_turn_that_works_or_waits_pulses_but_for_the_page_shown() {
+        for state in [TurnState::Work, TurnState::Wait] {
+            assert!(tick_pulses(state, false), "{state:?}");
+            assert!(!tick_pulses(state, true), "{state:?}");
+        }
+        for state in [TurnState::Done, TurnState::Ask, TurnState::Progress, TurnState::None] {
+            assert!(!tick_pulses(state, false), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_comes_in_from_the_side_it_was_turned_to_as_it_is_first_drawn() {
+        let mut paging = Paging::default();
+        let start = Instant::now();
+        // The first page drawn, before any page was turned to, stays where it is.
+        assert_eq!(turning(&paging, "first", start), None);
+
+        // Turned back: the earlier page comes in from the left over the 200ms of the turn, and stays then.
+        paging.turned = Some(PageTurn::Back);
+        let turned = start + 1000 * MS;
+        assert_eq!(turning(&paging, "earlier", turned), Some(PageTurn::Back));
+        assert_eq!(turning(&paging, "earlier", turned + 199 * MS), Some(PageTurn::Back));
+        assert_eq!(turning(&paging, "earlier", turned + 200 * MS), None);
+        // Drawn again after the session was left, it does not come in again.
+        assert_eq!(turning(&paging, "earlier", turned + 10_000 * MS), None);
+
+        // A turn that came while the latest page shows comes in as the pages were last turned.
+        paging.turned = Some(PageTurn::Forward);
+        let came = start + 20_000 * MS;
+        assert_eq!(turning(&paging, "latest", came), Some(PageTurn::Forward));
+
+        assert_eq!((PageTurn::Back.side_x(), PageTurn::Forward.side_x()), (-24., 24.));
+        assert_eq!(page_turned(24., 0.), (24., 0.));
+        assert_eq!(page_turned(-24., 0.5), (-12., 0.5));
+        assert_eq!(page_turned(24., 1.), (0., 1.));
+        assert_eq!(
+            (Tween::PAGE_TURN.duration, Tween::PAGE_TURN.ease),
+            (200 * MS, ease::FRAMER_EASE_OUT)
+        );
+    }
+
+    #[test]
+    fn a_tick_s_preview_comes_up_6px_and_in_each_on_a_spring_of_its_own() {
+        let rise = PreviewRise::new();
+        assert_eq!(rise.at(0.), (0., PREVIEW_RISE));
+        assert_eq!(rise.at(1.), (1., 0.));
+        // The 6px come to rest by the coarser measure of a move of pixels, sooner than the opacity's 1.
+        assert!(rise.rise.duration() < rise.opacity.duration(), "{rise:?}");
+        assert_eq!(rise.duration(), Spring::PAGE_PREVIEW.settle_time(1.));
+        assert_eq!(rise.animation().duration, rise.duration());
+        for secs in [0.016, 0.05, 0.1, 0.2] {
+            let (opacity, below) = rise.at(secs / rise.duration().as_secs_f32());
+            let along = Spring::PAGE_PREVIEW.value(secs);
+            assert!((opacity - along.min(1.)).abs() < 1e-4, "{secs}: {opacity}");
+            assert!((below - PREVIEW_RISE * (1. - along)).abs() < 1e-3, "{secs}: {below}");
+        }
+        // The spring goes a little past its target: the opacity is held to 1.
+        assert!((0..=100).all(|i| rise.at(i as f32 / 100.).0 <= 1.));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod layer_tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    use super::super::Loading;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// How many moving parts the conversation laid out for the layer over it.
+    fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+        root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
+    }
+
+    #[test]
+    fn the_spinner_and_the_pulsing_tick_of_the_pages_move_over_the_conversation_and_not_in_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "busy"}]
+            }]))
+            .unwrap();
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            transcript.loaded = true;
+            transcript.start = 100;
+            transcript.entries = serde_json::from_value(json!(
+                (100..110)
+                    .map(|i| json!({"uuid": format!("e{i}"), "role": "user", "blocks": []}))
+                    .collect::<Vec<_>>()
+            ))
+            .unwrap();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "e0", "prompt": "最初"},
+                {"index": 105, "uuid": "e105", "prompt": "最新"}
+            ]))
+            .unwrap();
+            root
+        });
+        // The latest page, which Claude works on: its spinner. Its tick, the page shown, does not pulse.
+        assert_eq!(laid_out(&root, cx), 1);
+
+        // The first page, whose entries are being read: its spinner, and the tick of the turn Claude works on.
+        root.update(cx, |root, cx| {
+            root.go_page(0, cx);
+            // As if the older entries were asked for (there is no gasho-hub to ask here).
+            let detail = root.detail_mut().unwrap();
+            detail.older_error = None;
+            detail.loading = Some(Loading::Older);
+        });
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 2);
+        let turned = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.turned);
+        assert_eq!(turned, Some(PageTurn::Back));
+
+        root.update(cx, |root, cx| root.go_page(usize::MAX, cx));
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 1);
+        let turned = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.turned);
+        assert_eq!(turned, Some(PageTurn::Forward));
+    }
 }
