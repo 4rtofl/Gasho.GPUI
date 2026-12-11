@@ -346,10 +346,23 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
         timing: impl Into<Timing>,
         animator: impl Fn(Self, f32) -> Self + 'static,
     ) -> Transition<Self> {
+        self.with_transitions(id, [to], [timing.into()], move |element, [value]| {
+            animator(element, value)
+        })
+    }
+
+    /// As [`Self::with_transition`], for values that each go to their `to` by their `timing`.
+    fn with_transitions<const N: usize>(
+        self,
+        id: impl Into<ElementId>,
+        to: [f32; N],
+        timing: [Timing; N],
+        animator: impl Fn(Self, [f32; N]) -> Self + 'static,
+    ) -> Transition<Self, N> {
         Transition {
             id: id.into(),
             to,
-            timing: timing.into(),
+            timing,
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -358,16 +371,16 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
 
 impl<E: IntoElement + 'static> TransitionExt for E {}
 
-/// An element drawn at a value that moves to where it is set ([`TransitionExt::with_transition`]).
-pub(super) struct Transition<E> {
+/// An element drawn at values that move to where they are set ([`TransitionExt::with_transition`]).
+pub(super) struct Transition<E, const N: usize = 1> {
     id: ElementId,
-    to: f32,
-    timing: Timing,
+    to: [f32; N],
+    timing: [Timing; N],
     element: Option<E>,
-    animator: Box<dyn Fn(E, f32) -> E>,
+    animator: Box<dyn Fn(E, [f32; N]) -> E>,
 }
 
-impl<E: IntoElement + 'static> IntoElement for Transition<E> {
+impl<E: IntoElement + 'static, const N: usize> IntoElement for Transition<E, N> {
     type Element = Self;
 
     fn into_element(self) -> Self {
@@ -375,7 +388,7 @@ impl<E: IntoElement + 'static> IntoElement for Transition<E> {
     }
 }
 
-impl<E: IntoElement + 'static> Element for Transition<E> {
+impl<E: IntoElement + 'static, const N: usize> Element for Transition<E, N> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
@@ -396,16 +409,19 @@ impl<E: IntoElement + 'static> Element for Transition<E> {
     ) -> (LayoutId, AnyElement) {
         let now = Instant::now();
         let id = id.expect("a transition has an id");
-        let (value, moving) = window.with_element_state(id, |course: Option<Course>, _| {
-            let mut course = course.unwrap_or_else(|| Course::at(self.to));
-            course.set(self.to, self.timing, now);
-            ((course.value(now), course.moving(now)), course)
+        let (values, moving) = window.with_element_state(id, |courses: Option<[Course; N]>, _| {
+            let mut courses = courses.unwrap_or_else(|| self.to.map(Course::at));
+            for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(self.timing) {
+                course.set(to, timing, now);
+            }
+            let moving = courses.iter().any(|course| course.moving(now));
+            ((courses.map(|course| course.value(now)), moving), courses)
         });
         if moving {
             window.request_animation_frame();
         }
         let element = self.element.take().expect("an element is laid out once");
-        let mut element = (self.animator)(element, value).into_any_element();
+        let mut element = (self.animator)(element, values).into_any_element();
         (element.request_layout(window, cx), element)
     }
 
@@ -763,14 +779,14 @@ mod tests {
     fn a_chevron_turns_a_quarter_or_a_half_of_a_turn_open() {
         let white = gpui::white();
         let quarter = chevron("fold", Turn::Quarter, true, 14., white, Tween::TRANSITION);
-        assert_eq!((quarter.to, quarter.timing), (0.25, Timing::Css(Tween::TRANSITION)));
+        assert_eq!((quarter.to, quarter.timing), ([0.25], [Timing::Css(Tween::TRANSITION)]));
         let half = chevron("menu", Turn::Half, true, 14., white, Tween::TRANSITION.lasting(200));
         assert_eq!(
             (half.to, half.timing),
-            (0.5, Timing::Css(Tween::TRANSITION.lasting(200)))
+            ([0.5], [Timing::Css(Tween::TRANSITION.lasting(200))])
         );
         for turn in [Turn::Quarter, Turn::Half] {
-            assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, 0.);
+            assert_eq!(chevron("shut", turn, false, 14., white, Tween::TRANSITION).to, [0.]);
         }
         assert_eq!(
             (Turn::Quarter.icon(), Turn::Half.icon()),
