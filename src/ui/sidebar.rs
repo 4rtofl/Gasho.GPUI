@@ -17,6 +17,8 @@ use super::theme::{
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 
+pub(super) mod motion;
+
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 360.;
