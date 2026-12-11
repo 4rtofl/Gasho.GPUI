@@ -17,13 +17,14 @@ use gpui::{
 
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
+    anim::Slots,
     clock::Clock,
     dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
     icons::icon,
     input::TextInput,
     theme::{
         AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
-        SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft,
+        SUBTLE_FG, border, border_hover, button, command_line, danger_button, edge, soft, spinning,
     },
 };
 
@@ -580,11 +581,13 @@ impl Clock {
     }
 }
 
+/// The devices' page. What goes on moving in it is laid out `over` [`Root`]'s layer.
 pub(super) fn render(
     live: &Live,
     devices: &Devices,
     idle: bool,
     width: f32,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let enabled = idle && devices.http.as_ref().is_none_or(|http| http.listing);
@@ -630,7 +633,7 @@ pub(super) fn render(
                         ),
                 )
                 .child(pairing_card(live, devices, enabled, clock, cx))
-                .child(updates_card(live, devices, clock, cx))
+                .child(updates_card(live, devices, clock, over, cx))
                 .when_some(devices.error.clone(), |b, error| {
                     b.child(div().text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
                 })
@@ -814,6 +817,19 @@ pub(super) fn small_button(
     enabled: bool,
 ) -> Stateful<Div> {
     let color = if danger { DESTRUCTIVE } else { FOREGROUND };
+    let mark = glyph.map(|glyph| icon(glyph, 14., rgb(color)).into_any_element());
+    small_button_marked(id, label, mark, danger, enabled)
+}
+
+/// [`small_button`] with `mark` before its label.
+fn small_button_marked(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    mark: Option<AnyElement>,
+    danger: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let color = if danger { DESTRUCTIVE } else { FOREGROUND };
     row()
         .id(id)
         .flex_none()
@@ -826,7 +842,7 @@ pub(super) fn small_button(
         .border_color(if danger { edge(DESTRUCTIVE) } else { border() })
         .text_xs()
         .text_color(rgb(color))
-        .when_some(glyph, |b, glyph| b.child(icon(glyph, 14., rgb(color))))
+        .children(mark)
         .child(label.into())
         .when(enabled, |b| {
             b.cursor_pointer()
@@ -907,7 +923,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
         })
 }
 
-fn updates_card(live: &Live, devices: &Devices, clock: &Clock, cx: &Context<Root>) -> Div {
+fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx: &Context<Root>) -> Div {
     let latest = live.machines.latest.as_ref();
     let online = matches!(live.link, Link::Online);
     let checking = latest.is_some_and(|v| v.checking);
@@ -968,14 +984,19 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, cx: &Context<Root
                             ))
                         })
                         .child(
-                            small_button(
+                            small_button_marked(
                                 "devices-latest",
                                 if checking {
                                     "調べています…"
                                 } else {
                                     "今すぐ調べる"
                                 },
-                                Some("refresh-cw"),
+                                // It turns while it checks (`animate-spin`), in the button's half opacity.
+                                Some(if checking {
+                                    spinning("devices-checking", "refresh-cw", 14., rgb(FOREGROUND), 0.5, over)
+                                } else {
+                                    icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+                                }),
                                 false,
                                 checkable,
                             )
@@ -985,7 +1006,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, cx: &Context<Root
                         ),
                 ),
         )
-        .child(update_row(0, hub, devices, clock, cx))
+        .child(update_row(0, hub, devices, clock, over, cx))
         .children(live.machines.list.iter().enumerate().map(|(i, m)| {
             update_row(
                 i + 1,
@@ -1002,6 +1023,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, cx: &Context<Root
                 },
                 devices,
                 clock,
+                over,
                 cx,
             )
         }))
@@ -1048,7 +1070,14 @@ struct UpdateRow<'a> {
     agents: Vec<AgentStateLine>,
 }
 
-fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, clock: &Clock, cx: &Context<Root>) -> Div {
+fn update_row(
+    i: usize,
+    item: UpdateRow<'_>,
+    devices: &Devices,
+    clock: &Clock,
+    over: &Slots,
+    cx: &Context<Root>,
+) -> Div {
     let hub = item.machine.is_none();
     let newer = item
         .published
@@ -1163,8 +1192,22 @@ fn update_row(i: usize, item: UpdateRow<'_>, devices: &Devices, clock: &Clock, c
                     newer.filter(|_| !can_update && item.online && item.update.is_some() && reported.is_none()),
                     |b, v| b.child(note(format!("{v} が公開されています。")).text_color(rgb(FOREGROUND))),
                 )
-                .when(!status.is_empty(), |b| {
-                    b.child(note(status).when(updated, |b| b.text_color(rgb(EMERALD))))
+                // An update on its way spins before its step (gasho-web's `daemon-updates.tsx`).
+                .when(!status.is_empty(), |b| match reported {
+                    Some(_) => b.child(
+                        row()
+                            .gap(px(6.))
+                            .child(spinning(
+                                ("update-progress", i),
+                                "loader-circle",
+                                14.,
+                                rgb(MUTED_FG),
+                                1.,
+                                over,
+                            ))
+                            .child(note(status)),
+                    ),
+                    None => b.child(note(status).when(updated, |b| b.text_color(rgb(EMERALD)))),
                 })
                 .when_some(command, |b, command| {
                     b.child(
@@ -1547,6 +1590,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod dialog_tests {
     use super::*;
+    use crate::ui::anim::Layer;
     use crate::ui::tests::root_for_test;
 
     fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
@@ -1606,6 +1650,47 @@ mod dialog_tests {
     }
 
     #[test]
+    fn a_check_for_versions_and_an_update_on_its_way_turn_while_they_go_on() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let moving = |root: &Root, cx: &Context<Root>| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let over = Slots::default();
+                    let _ = render(live, &root.devices, true, 800., &over, cx);
+                    Layer::new(over).laid_out_ids()
+                };
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                        "update": {"canUpdate": true, "progress": {"version": "1.61.0", "step": "install", "at": 0}}
+                    }))
+                    .unwrap(),
+                ]
+                .into();
+                live.machines.latest = Some(LatestVersions {
+                    checking: true,
+                    ..LatestVersions::default()
+                });
+                assert_eq!(moving(root, cx), ["devices-checking", "update-progress-1"]);
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.latest = Some(LatestVersions::default());
+                live.machines.list[0].update = None;
+                assert_eq!(moving(root, cx), Vec::<String>::new());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
     fn the_clock_draws_the_screen_again_only_once_a_time_shown_reads_otherwise() {
         gpui::Application::headless().run(|cx| {
             let root = cx.new(devices_root);
@@ -1615,7 +1700,7 @@ mod dialog_tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let _ = render(live, &root.devices, true, 800., cx);
+                    let _ = render(live, &root.devices, true, 800., &root.parts.root_motion, cx);
                     root.devices.redraw_at.get()
                 };
                 root.devices.rows = Some(vec![DeviceInfo {

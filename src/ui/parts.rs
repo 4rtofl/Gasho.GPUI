@@ -675,6 +675,7 @@ mod tests {
 
     use gpui::App;
 
+    use gasho_gpui::state::MachineMemory;
     use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
@@ -984,6 +985,77 @@ mod tests {
             root.detail_mut().expect("the session is open").history.reading = Some("r1".into());
         });
         assert_eq!(moving(&root, cx), (vec![], vec!["history-reading".to_owned()]));
+    }
+
+    /// The home of a window serving `session`, with m1's memory `used` of 100.
+    fn home(app: &mut TestAppContext, session: Value, used: f64) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window(app, 1400., |root| {
+            serving(root, session);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines
+                .memory
+                .insert("m1".into(), MachineMemory { total: 100., used });
+            live.route = Route::Home;
+            live.detail = None;
+        });
+        cx.simulate_resize(size(px(1400.), px(3000.)));
+        (root, cx)
+    }
+
+    #[test]
+    fn the_home_pings_a_session_at_work_over_the_window_s_layer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, working(), 20.);
+        let (over_root, _) = moving(&root, cx);
+        assert!(over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+
+        root.update(cx, |root, cx| {
+            serving(root, idle());
+            cx.notify();
+        });
+        let (over_root, _) = moving(&root, cx);
+        assert!(!over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+    }
+
+    #[test]
+    fn a_memory_meter_moves_to_its_new_share_over_500ms() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, idle(), 20.);
+        let fill = |cx: &mut VisualTestContext| cx.debug_bounds("memory-m1").expect("the meter is drawn").size.width;
+        let at_20 = fill(cx);
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines
+                .memory
+                .insert("m1".into(), MachineMemory { total: 100., used: 80. });
+            cx.notify();
+        });
+        // Drawn at once, it is at most a few frames of its way from where it was: the bounds leave room for a
+        // machine slowed down by the other tests, as the time is the clock's.
+        let set_off = fill(cx);
+        assert!(set_off < at_20 * 2., "it sets off from where it was: {set_off:?}");
+
+        std::thread::sleep(Duration::from_millis(100));
+        root.update(cx, |_, cx| cx.notify());
+        let on_its_way = fill(cx);
+        assert!(
+            on_its_way > set_off && on_its_way < at_20 * 4. - px(1.),
+            "{on_its_way:?} after 100ms"
+        );
+
+        std::thread::sleep(Duration::from_millis(400));
+        root.update(cx, |_, cx| cx.notify());
+        // Four times as wide, but for the half pixels the widths are rounded to.
+        let at_80 = fill(cx);
+        assert!(
+            (at_80 - at_20 * 4.).abs() <= px(1.),
+            "at 80%: {at_80:?} against {at_20:?} at 20%"
+        );
     }
 
     #[test]

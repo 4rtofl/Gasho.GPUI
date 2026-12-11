@@ -22,12 +22,14 @@ use gasho_gpui::worktree::{basename, shown_status};
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
     MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div, point,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px, relative, rgb, rgba,
 };
 
+use super::anim::{Slots, TransitionExt};
 use super::icons::icon;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
+    BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, Ping, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
+    state_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
@@ -45,6 +47,8 @@ const NEUTRAL_800: u32 = 0x262626;
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: u32 = 0xf59e0b;
 const METER_EMERALD: u32 = 0x10b981;
+/// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
+const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
 /// The home's content is at most this wide (`max-w-7xl`), with 24 around it.
 const MAX_WIDTH: f32 = 1280.;
@@ -478,6 +482,7 @@ pub fn render_home(
                 now,
                 tile_inner(Size::Large),
                 live.machines.received,
+                &root.parts.root_motion,
                 cx,
             ))
             .into_any_element(),
@@ -747,7 +752,11 @@ fn stat_card(card: StatCard) -> AnyElement {
                         .rounded_full()
                         .overflow_hidden()
                         .bg(alpha(color, 0x29))
-                        .child(div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(color))),
+                        .child(meter_fill(
+                            SharedString::from(format!("meter-{}", card.label)),
+                            share,
+                            color,
+                        )),
                 ),
             )
         })
@@ -799,8 +808,19 @@ fn sparkline(steps: Vec<u64>) -> impl IntoElement {
     .h(px(H))
 }
 
-/// A state as a session card shows it: a dot, or a pill while it waits.
-fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
+/// The fill of a meter, `share` of its track, which moves as the share changes.
+fn meter_fill(id: SharedString, share: f32, color: u32) -> impl IntoElement {
+    div()
+        .debug_selector(|| id.to_string())
+        .h_full()
+        .rounded_full()
+        .bg(rgb(color))
+        .with_transition(id, share, METER, |fill, share| fill.w(relative(share)))
+}
+
+/// A state as a session card shows it: a dot, or a pill while it waits. Its dot pings while it works, waits or comes
+/// back (gasho-web's `StatusBadge`), laid out `over` [`Root`]'s layer.
+fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -809,31 +829,45 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
             .into_any_element();
     }
     let status = shown_status(s);
+    let ping = SharedString::from(format!("home-ping-{}-{}", machine.id, s.session_id));
+    let badge = |label, color, ground, pinging| {
+        pill(
+            label,
+            color,
+            ground,
+            state_dot(ping.clone(), dot_of(color), 6., pinging, Some(over)),
+        )
+    };
     if s.hibernation.as_deref() == Some("resuming") {
-        return pill("再開中", NEUTRAL_400, white(0x0f));
+        return badge("再開中", NEUTRAL_400, white(0x0f), Ping::Pinging);
     }
     match status {
-        SessionStatus::Waiting => pill("確認待ち", AMBER_TEXT, alpha(DOT_AMBER, 0x1a)),
-        SessionStatus::Busy | SessionStatus::Idle => div()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .bg(rgb(if status == SessionStatus::Busy {
-                        DOT_AMBER
-                    } else {
-                        DOT_EMERALD
-                    })),
-            )
-            .into_any_element(),
-        SessionStatus::Unknown => pill("不明", NEUTRAL_400, white(0x0f)),
+        SessionStatus::Waiting => badge("確認待ち", AMBER_TEXT, alpha(DOT_AMBER, 0x1a), Ping::Pinging),
+        SessionStatus::Busy | SessionStatus::Idle => {
+            let busy = status == SessionStatus::Busy;
+            div()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .child(state_dot(
+                    ping.clone(),
+                    if busy { DOT_AMBER } else { DOT_EMERALD },
+                    10.,
+                    Ping::if_working(busy),
+                    Some(over),
+                ))
+                .into_any_element()
+        }
+        SessionStatus::Unknown => badge("不明", NEUTRAL_400, white(0x0f), Ping::Still),
     }
 }
 
-fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
+/// The dot of a pill of `color`'s words.
+fn dot_of(color: u32) -> u32 {
+    if color == AMBER_TEXT { DOT_AMBER } else { color }
+}
+
+fn pill(label: &'static str, color: u32, ground: Rgba, dot: AnyElement) -> AnyElement {
     div()
         .flex_none()
         .whitespace_nowrap()
@@ -847,12 +881,7 @@ fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(color))
-        .child(
-            div()
-                .size(px(6.))
-                .rounded_full()
-                .bg(rgb(if color == AMBER_TEXT { DOT_AMBER } else { color })),
-        )
+        .child(dot)
         .child(label)
         .into_any_element()
 }
@@ -885,6 +914,7 @@ fn render_sessions(
     now: f64,
     width: f32,
     received: bool,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     if rows.is_empty() {
@@ -940,7 +970,7 @@ fn render_sessions(
             div().grid().grid_cols(per_row).gap_3().children(
                 rows[..shown]
                     .iter()
-                    .map(|(m, s)| session_card(m, s, now, card_width, cx)),
+                    .map(|(m, s)| session_card(m, s, now, card_width, over, cx)),
             ),
         )
         .when(rows.len() > SESSIONS_SHOWN, |b| {
@@ -955,7 +985,14 @@ fn render_sessions(
         .into_any_element()
 }
 
-fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx: &Context<Root>) -> AnyElement {
+fn session_card(
+    machine: &MachineInfo,
+    s: &SessionInfo,
+    now: f64,
+    width: f32,
+    over: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
     let waiting = machine.connected && s.status == SessionStatus::Waiting;
     let repo = s
         .github
@@ -1002,7 +1039,7 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
                 .gap_2()
                 .text_xs()
                 .text_color(muted)
-                .child(status_badge(machine, s))
+                .child(status_badge(machine, s, over))
                 .child(
                     div()
                         .flex_none()
@@ -2033,13 +2070,11 @@ fn render_memory(live: &Live) -> AnyElement {
                         .rounded_full()
                         .overflow_hidden()
                         .bg(white(0x0f))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(meter.percent as f32 / 100.))
-                                .rounded_full()
-                                .bg(rgb(color)),
-                        ),
+                        .child(meter_fill(
+                            SharedString::from(format!("memory-{}", m.id)),
+                            meter.percent as f32 / 100.,
+                            color,
+                        )),
                 )
                 .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
         }))

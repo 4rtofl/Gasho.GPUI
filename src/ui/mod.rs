@@ -3825,7 +3825,9 @@ impl Render for Root {
                 pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, layers, cx)
                     .into_any_element()
             }
-            (Route::Devices, _, _) => devices::render(live, &self.devices, idle, main_width, cx).into_any_element(),
+            (Route::Devices, _, _) => {
+                devices::render(live, &self.devices, idle, main_width, &self.parts.root_motion, cx).into_any_element()
+            }
             (Route::Plugins, _, _) => plugins::render(live, &self.plugins, cx).into_any_element(),
             (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
             #[cfg(feature = "just-chat")]
