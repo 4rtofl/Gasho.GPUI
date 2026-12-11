@@ -97,6 +97,9 @@ pub fn over_limit(text: &str) -> bool {
 const USAGE_MAX_AGE_MS: u64 = 5 * 60_000;
 const USAGE_DETAILS_MAX_AGE_MS: u64 = 60_000;
 
+/// How long the skills read are not read again, as gasho-web keeps them.
+const SKILLS_FRESH: Duration = Duration::from_secs(60);
+
 enum Screen {
     /// Checking the saved token at startup.
     Connecting,
@@ -732,6 +735,8 @@ struct Detail {
     history: History,
     /// What its Claude Code takes after "/", once read.
     skills: Option<Vec<SkillInfo>>,
+    /// When `skills` were read; none while they are not, or the last read failed.
+    skills_at: Option<Instant>,
     /// The `requestId` of the `session.skills` not answered yet.
     skills_request: Option<String>,
     /// The row of the "/" list Enter picks.
@@ -811,6 +816,7 @@ impl Detail {
             picks: Picks::default(),
             history: History::default(),
             skills: None,
+            skills_at: None,
             skills_request: None,
             slash_active: 0,
             slash_scroll: ScrollHandle::new(),
@@ -1088,19 +1094,15 @@ impl Live {
         }
     }
 
-    /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (once) and
-    /// the plan usage of its machine, when the machine can tell them.
+    /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (unless
+    /// read within [`SKILLS_FRESH`]) and the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
         let Some((machine, session)) = self.open_session() else {
             return;
         };
-        // The skills and the plan usage are Claude Code's: a session of another agent shows neither.
-        let agent = session.agent();
-        let (id, skills, usage) = (
-            machine.id.clone(),
-            machine.connected && machine.can_list_skills && machine.can_do(agent, "skills"),
-            machine.connected && machine.can_read_usage && agent == CLAUDE,
-        );
+        // The plan usage is Claude Code's, as the skills are: a session of another agent shows neither.
+        let id = machine.id.clone();
+        let usage = machine.connected && machine.can_read_usage && session.agent() == CLAUDE;
         // The usage of the account the session runs with, where it can be read; else the default account's.
         let account = session.account.clone().filter(|_| machine.can_read_account_usage);
         if usage {
@@ -1112,10 +1114,23 @@ impl Live {
             })
             .ok();
         }
+        self.read_skills();
+    }
+
+    /// Asks for the skills of the open session's Claude Code, unless they are being read or were read within
+    /// [`SKILLS_FRESH`].
+    fn read_skills(&mut self) {
+        let Some((machine, session)) = self.open_session() else {
+            return;
+        };
+        if !(machine.connected && machine.can_list_skills && machine.can_do(session.agent(), "skills")) {
+            return;
+        }
+        let id = machine.id.clone();
         let Some(detail) = &self.detail else {
             return;
         };
-        if !skills || detail.skills.is_some() || detail.skills_request.is_some() {
+        if detail.skills_request.is_some() || detail.skills_at.is_some_and(|at| at.elapsed() < SKILLS_FRESH) {
             return;
         }
         let request_id = format!("gpui-skills-{}", detail.transcript.session_id);
@@ -1258,7 +1273,18 @@ impl Live {
                 machine,
                 session_id,
                 turn,
-            } => return detail.transcript.apply_turn(&machine, &session_id, &turn),
+            } => {
+                let before = detail.transcript.turns.as_ref().map_or(0, Vec::len);
+                if !detail.transcript.apply_turn(&machine, &session_id, &turn) {
+                    return false;
+                }
+                // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
+                // does.
+                if detail.transcript.turns.as_ref().map_or(0, Vec::len) > before && self.machines.skill_tags_enabled() {
+                    self.read_skills();
+                }
+                return true;
+            }
             HubToClient::TranscriptAppend {
                 machine,
                 session_id,
@@ -1274,7 +1300,11 @@ impl Live {
             }
             HubToClient::CommandResult { request_id, result, .. } => {
                 if detail.skills_request.take_if(|r| *r == request_id).is_some() {
-                    detail.skills = Some(result.skills.clone().unwrap_or_default());
+                    // A read again that failed keeps the skills read before.
+                    if result.ok || detail.skills.is_none() {
+                        detail.skills = Some(result.skills.clone().unwrap_or_default());
+                    }
+                    detail.skills_at = result.ok.then(Instant::now);
                 } else if detail.forking.take_if(|r| *r == request_id).is_some() {
                     detail.result(&result, "");
                     if let (true, Some(session_id)) = (result.ok, &result.session_id) {
@@ -6575,6 +6605,137 @@ mod tests {
                 live.detail.as_mut().unwrap().paging.show_latest();
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 3);
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(5), 4);
+                if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_skills_are_read_again_as_a_turn_begins_while_their_tags_show() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui::Application::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..3 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let asked =
+                json!({"type": "session.skills", "requestId": "gpui-skills-s1", "machine": "m1", "sessionId": "s1"});
+            let beta = |tags: bool| {
+                let feature = |id: &str, on: bool| {
+                    json!({
+                        "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#405", "status": "trial",
+                        "default": true, "requires": {}, "on": on, "chosen": false, "enabled": on, "missing": []
+                    })
+                };
+                serde_json::from_value(json!({
+                    "channel": "beta",
+                    "features": [feature(SESSION_PAGING, true), feature(gasho_gpui::state::SKILL_TAGS, tags)]
+                }))
+                .unwrap()
+            };
+            let answer = |ok: bool, names: &[&str]| -> HubToClient {
+                serde_json::from_value(json!({
+                    "type": "command.result", "requestId": "gpui-skills-s1", "machine": "m1",
+                    "result": {"ok": ok, "skills": names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>()}
+                }))
+                .unwrap()
+            };
+            let turn = |i: usize| -> HubToClient {
+                serde_json::from_value(json!({
+                    "type": "transcript.turn", "machine": "m1", "sessionId": "s1",
+                    "turn": {"index": i, "uuid": format!("e{i}"), "prompt": "次"}
+                }))
+                .unwrap()
+            };
+            let names = |live: &Live| -> Vec<String> {
+                let skills = live.detail.as_ref().unwrap().skills.as_deref().unwrap();
+                skills.iter().map(|k| k.name.clone()).collect()
+            };
+            // As if the skills were read a minute ago.
+            let age = |live: &mut Live| {
+                let detail = live.detail.as_mut().unwrap();
+                detail.skills_at = detail.skills_at.map(|at| at.checked_sub(SKILLS_FRESH).unwrap());
+            };
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.machines.list = vec![MachineInfo {
+                    id: "m1".into(),
+                    connected: true,
+                    can_list_skills: true,
+                    sessions: vec![SessionInfo {
+                        session_id: "s1".into(),
+                        status: SessionStatus::Idle,
+                        ..SessionInfo::default()
+                    }],
+                    ..MachineInfo::default()
+                }];
+                live.machines.beta = beta(true);
+                live.detail.as_mut().unwrap().transcript.turns = Some(vec![]);
+
+                // Read as the session opens.
+                live.read_extras(USAGE_MAX_AGE_MS);
+                assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), asked);
+                live.message_for_detail(answer(true, &["a"]));
+                assert_eq!(names(live), ["a"]);
+
+                // A turn begun within the minute does not read them again.
+                assert!(live.message_for_detail(turn(0)));
+                assert!(live.detail.as_ref().unwrap().skills_request.is_none());
+
+                // A turn changed, not begun, does not either.
+                age(live);
+                assert!(live.message_for_detail(turn(0)));
+                assert!(live.detail.as_ref().unwrap().skills_request.is_none());
+
+                // A turn begun a minute later does; a read that fails keeps the tags of the skills read before.
+                assert!(live.message_for_detail(turn(1)));
+                assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), asked);
+                live.message_for_detail(answer(false, &[]));
+                assert_eq!(names(live), ["a"]);
+
+                // Without the tags, a turn begun does not read them.
+                live.machines.beta = beta(false);
+                assert!(live.message_for_detail(turn(2)));
+                assert!(live.detail.as_ref().unwrap().skills_request.is_none());
+
+                // With them, the skill added meanwhile is read.
+                live.machines.beta = beta(true);
+                assert!(live.message_for_detail(turn(3)));
+                assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), asked);
+                live.message_for_detail(answer(true, &["a", "b"]));
+                assert_eq!(names(live), ["a", "b"]);
                 if let Some((client, _)) = live.ws.take() {
                     client.join();
                 }
