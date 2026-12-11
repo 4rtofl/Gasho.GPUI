@@ -16,6 +16,7 @@ pub mod image_view;
 pub mod launch;
 pub mod markdown;
 pub mod model;
+pub mod motion;
 pub mod notification_stack;
 pub mod notify;
 pub mod outside;
