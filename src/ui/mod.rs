@@ -736,8 +736,11 @@ struct Detail {
     notice: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
-    /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`]).
+    /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
+    /// [`Self::glide_to_end`]).
     scrolled: u64,
+    /// The transcript scrolling smoothly to its end, while it does.
+    glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
     sent_prompts_scroll: ScrollHandle,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
@@ -827,6 +830,7 @@ impl Detail {
             error: None,
             scroll: ScrollHandle::new(),
             scrolled: 0,
+            glide: Rc::default(),
             working_rows: 0,
             sent_prompts_scroll: ScrollHandle::new(),
             toggled: Versioned::default(),
@@ -864,6 +868,14 @@ impl Detail {
     /// Scrolls the transcript to its end, as it is laid out next.
     fn scroll_to_bottom(&mut self) {
         self.scroll.scroll_to_bottom();
+        self.scrolled += 1;
+    }
+
+    /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`.
+    fn glide_to_end(&mut self, now: Instant) {
+        let from = self.scroll.offset().y;
+        let to = -self.scroll.max_offset().height;
+        self.glide.set(Some(detail::Glide::new(from, to, now)));
         self.scrolled += 1;
     }
 
@@ -6141,7 +6153,7 @@ impl Root {
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.scroll_to_bottom();
+            detail.glide_to_end(Instant::now());
         }
         cx.notify();
     }
