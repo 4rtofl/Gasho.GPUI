@@ -12,10 +12,14 @@
 //!
 //! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
 //! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
-//! `root.parts.popover_motion`, whose layer is deferred after it, and one in the conversation over the conversation's
-//! slots. The panel beside the conversation and what lies over the window (the drawer, the viewers, the accounts) are
-//! views of their own, drawn over `Root` and its layer: a part there is a child, and its frames draw that view again,
-//! and not `Root`.
+//! `root.parts.popover_motion`, whose layer is deferred after it, one in a dialog `Root` draws
+//! `.over(&root.parts.modal_motion)`, and one in the conversation over the conversation's slots. The panel beside the
+//! conversation and what lies over the window (the drawer, the viewers, the accounts) are cached views of their own,
+//! with layers of their own: a part there is laid out `.over(&root.parts.dock_motion)` or
+//! `.over(&root.parts.overlays_motion)`.
+//!
+//! A layer draws a part out of the element it is laid out in, which does not dim it: a part in a disabled button
+//! (`disabled:opacity-50`) is drawn in a [`dimmed`] color.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -172,11 +176,18 @@ impl Element for Held {
 /// out of it: as it reads where the parts are once the view has laid them out, it draws them in the same frame.
 pub(super) struct Layer {
     slots: Slots,
+    /// How many parts it drew in its last frame.
+    #[cfg(all(test, target_os = "linux"))]
+    drew: Rc<Cell<usize>>,
 }
 
 impl Layer {
     pub(super) fn new(slots: Slots) -> Self {
-        Self { slots }
+        Self {
+            slots,
+            #[cfg(all(test, target_os = "linux"))]
+            drew: Rc::default(),
+        }
     }
 }
 
@@ -185,6 +196,8 @@ impl Render for Layer {
         #[cfg(all(test, target_os = "linux"))]
         super::parts::drawn::count(_cx.entity_id());
         let slots = self.slots.clone();
+        #[cfg(all(test, target_os = "linux"))]
+        let drew = self.drew.clone();
         canvas(
             move |_, window, cx| {
                 slots
@@ -200,7 +213,9 @@ impl Render for Layer {
                     })
                     .collect::<Vec<_>>()
             },
-            |_, parts, window, cx| {
+            move |_, parts, window, cx| {
+                #[cfg(all(test, target_os = "linux"))]
+                drew.set(parts.len());
                 for (mut part, clip) in parts {
                     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
                 }
@@ -219,6 +234,11 @@ pub(super) fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, c
             .with_transformation(Transformation::rotate(percentage(turn)))
             .into_any_element()
     })
+}
+
+/// `color` as a disabled button (`disabled:opacity-50`) shows it, for a part a layer draws over the button.
+pub(super) fn dimmed(color: u32) -> Hsla {
+    Hsla::from(rgb(color)).opacity(0.5)
 }
 
 /// The opacity gasho-web starts a ping at (`opacity-60`, or a color at 60%).
@@ -282,6 +302,11 @@ impl Layer {
             .iter()
             .map(|slot| slot.motion.id.to_string())
             .collect()
+    }
+
+    /// How many of them it drew in its last frame.
+    pub(super) fn drew(&self) -> usize {
+        self.drew.get()
     }
 }
 
@@ -587,6 +612,14 @@ mod tests {
             (Turn::Quarter.icon(), Turn::Half.icon()),
             ("chevron-right", "chevron-down")
         );
+    }
+
+    #[test]
+    fn a_part_over_a_disabled_button_is_dimmed_to_half_as_the_button_is() {
+        let full = Hsla::from(rgb(0xa3a3a3));
+        let dim = dimmed(0xa3a3a3);
+        assert_eq!((dim.h, dim.s, dim.l), (full.h, full.s, full.l));
+        assert_eq!(dim.a, 0.5);
     }
 
     #[test]

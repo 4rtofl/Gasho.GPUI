@@ -657,7 +657,9 @@ pub fn render_home(
                 .flex_col()
                 .gap_4()
                 .child(header)
-                .children(launch.map(|launch| launcher::render_home(live, launch, &root.inputs, cx)))
+                .children(
+                    launch.map(|launch| launcher::render_home(live, launch, &root.inputs, &root.parts.root_motion, cx)),
+                )
                 .child(grid),
         )
 }

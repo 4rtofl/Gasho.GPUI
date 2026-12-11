@@ -20,6 +20,7 @@ use gpui::{
     SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use super::anim::{self, Slots};
 use super::devices::{self, DeviceDialog};
 use super::enter;
 use super::fonts::mono_text;
@@ -87,6 +88,16 @@ struct RepoRequest {
 enum RepoAction {
     Register { typed: bool },
     Unregister,
+}
+
+impl Repos {
+    /// The folder being registered with `machine`: typed in, or picked from the list.
+    fn registering(&self, machine: &str, typed: bool) -> Option<&str> {
+        self.busy
+            .as_ref()
+            .filter(|r| r.machine == machine && matches!(r.action, RepoAction::Register { typed: t } if t == typed))
+            .map(|r| r.path.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -601,9 +612,12 @@ pub fn modal(
         overlay,
         rgba(BACKDROP),
     ))
-    .with_priority(2)
+    .with_priority(MODAL_PRIORITY)
     .into_any_element()
 }
+
+/// Where a dialog is drawn among what is deferred: over the popovers (1), under the menus (3) and the palette (4).
+pub(super) const MODAL_PRIORITY: usize = 2;
 
 /// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`).
 pub(super) const BACKDROP: u32 = 0x00000080;
@@ -750,12 +764,25 @@ pub fn render(
     dialog: &Dialog,
     inputs: &[Entity<TextInput>],
     focus: &DialogFocus,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let panel = Some(&focus.panel);
     match dialog {
-        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, inputs, focus, cx), panel, cx),
-        Dialog::Clone(d) => modal("clone", 512., render_clone(live, d, inputs, focus, cx), panel, cx),
+        Dialog::Repos(d) => modal(
+            "repos",
+            576.,
+            render_repos(live, d, inputs, focus, layer, cx),
+            panel,
+            cx,
+        ),
+        Dialog::Clone(d) => modal(
+            "clone",
+            512.,
+            render_clone(live, d, inputs, focus, layer, cx),
+            panel,
+            cx,
+        ),
         Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), None, cx),
         Dialog::WorktreeNames(d) => modal(
             "worktree-names",
@@ -777,6 +804,7 @@ fn render_repos(
     d: &Repos,
     inputs: &[Entity<TextInput>],
     focus: &DialogFocus,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = d.busy.is_some();
@@ -949,12 +977,22 @@ fn render_repos(
                                             .child(mono_text(r.path.clone())),
                                     ),
                             )
-                            .child(
+                            .child(if d.registering(&m.id, false) == Some(r.path.as_str()) {
+                                anim::spinner(
+                                    SharedString::from(format!("offer-spin-{}-{}", m.id, r.path)),
+                                    "loader-circle",
+                                    16.,
+                                    rgb(MUTED_FG),
+                                )
+                                .over(layer)
+                                .into_any_element()
+                            } else {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(MUTED_FG))
-                                    .child(format!("worktree {}", r.worktree_count)),
-                            )
+                                    .child(format!("worktree {}", r.worktree_count))
+                                    .into_any_element()
+                            })
                     }))
                     .into_any_element(),
             };
@@ -976,7 +1014,18 @@ fn render_repos(
                                         .px(px(13.))
                                         .border_1()
                                         .border_color(gpui::transparent_black())
-                                        .child(icon("plus", 16., rgb(PRIMARY_FG))),
+                                        .child(if d.registering(&m.id, true).is_some() {
+                                            anim::spinner(
+                                                "register-typed-spin",
+                                                "loader-circle",
+                                                16.,
+                                                anim::dimmed(PRIMARY_FG),
+                                            )
+                                            .over(layer)
+                                            .into_any_element()
+                                        } else {
+                                            icon("plus", 16., rgb(PRIMARY_FG)).into_any_element()
+                                        }),
                                     focus.get(&Control::Register),
                                     ready,
                                     cx,
@@ -1028,6 +1077,7 @@ fn render_clone(
     d: &CloneRepo,
     inputs: &[Entity<TextInput>],
     focus: &DialogFocus,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = d.running.is_some();
@@ -1202,7 +1252,13 @@ fn render_clone(
                     )
                     .px(px(13.))
                     .border_1()
-                    .border_color(gpui::transparent_black()),
+                    .border_color(gpui::transparent_black())
+                    .when(busy, |b| {
+                        b.flex_row_reverse().gap(px(6.)).child(
+                            anim::spinner("clone-run-spin", "loader-circle", 16., anim::dimmed(PRIMARY_FG))
+                                .over(layer),
+                        )
+                    }),
                     focus.get(&Control::CloneRun),
                     ready,
                     cx,
@@ -2937,6 +2993,36 @@ mod tests {
         assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());
         assert_ne!(open(120., 48.).entrance(), open(120., 80.).entrance());
         assert_ne!(open(120., 48.).entrance(), open(64., 48.).entrance());
+    }
+
+    #[test]
+    fn a_folder_being_registered_turns_a_spinner_where_it_was_asked_for() {
+        use super::{RepoAction, RepoRequest, Repos};
+        let asked = |action| Repos {
+            busy: Some(RepoRequest {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                path: "/repo".into(),
+                action,
+            }),
+            ..Repos::default()
+        };
+        // Typed in: on 「登録する」, and not on a row of the list with the same folder.
+        let typed = asked(RepoAction::Register { typed: true });
+        assert_eq!(typed.registering("m1", true), Some("/repo"));
+        assert_eq!(typed.registering("m1", false), None);
+        assert_eq!(typed.registering("m2", true), None, "another working server's");
+        // Picked from the list: on its row.
+        let picked = asked(RepoAction::Register { typed: false });
+        assert_eq!(picked.registering("m1", false), Some("/repo"));
+        assert_eq!(picked.registering("m1", true), None);
+        // 「解除しています…」 says it in words, as gasho-web does.
+        let removed = asked(RepoAction::Unregister);
+        assert_eq!(
+            (removed.registering("m1", true), removed.registering("m1", false)),
+            (None, None)
+        );
+        assert_eq!(Repos::default().registering("m1", false), None);
     }
 }
 

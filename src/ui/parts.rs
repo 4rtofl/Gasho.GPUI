@@ -32,7 +32,8 @@ use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::theme::{BACKGROUND, FOREGROUND};
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, fonts, sidebar, terminal,
+    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, sidebar,
+    terminal,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -135,15 +136,26 @@ pub(super) struct Parts {
     /// them: [`Self::over_root`] is drawn before anything deferred, under it.
     over_popovers: Entity<Layer>,
     pub(super) popover_motion: Slots,
+    /// The parts of [`Root`]'s dialogs that go on moving. The dialogs are deferred, and drawn over the layer of
+    /// [`Self::root_motion`]: their layer is deferred as they are, and drawn after them, under the menus.
+    over_modals: Entity<Layer>,
+    pub(super) modal_motion: Slots,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
     dock: Entity<Part>,
     dock_spot: Spot,
     /// The room [`Root`] last laid the panel out in.
     dock_room: Cell<f32>,
+    /// The parts of the panel that go on moving, drawn over it: their frames draw it, and not the panel.
+    over_dock: Entity<Layer>,
+    pub(super) dock_motion: Slots,
     /// What lies over the whole window: the drawer of the sidebar while the window is narrow, the viewer of the
     /// images, the accounts.
     overlays: Entity<Part>,
+    /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
+    /// drawer, the viewers and the accounts.
+    over_overlays: Entity<Layer>,
+    pub(super) overlays_motion: Slots,
 }
 
 impl Parts {
@@ -158,6 +170,9 @@ impl Parts {
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
         let popover_motion = Slots::default();
+        let modal_motion = Slots::default();
+        let dock_motion = Slots::default();
+        let overlays_motion = Slots::default();
         Self {
             conversation: part(draw_conversation, cx),
             conversation_spot: Spot::default(),
@@ -172,10 +187,16 @@ impl Parts {
             root_motion,
             over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
             popover_motion,
+            over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
+            modal_motion,
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
+            over_dock: cx.new(|_| Layer::new(dock_motion.clone())),
+            dock_motion,
             overlays: part(draw_overlays, cx),
+            over_overlays: cx.new(|_| Layer::new(overlays_motion.clone())),
+            overlays_motion,
         }
     }
 
@@ -194,6 +215,7 @@ impl Parts {
         self.dock_spot.0.set(None);
         self.root_motion.clear();
         self.popover_motion.clear();
+        self.modal_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -246,15 +268,25 @@ impl Parts {
             }))
     }
 
-    /// The panel beside the conversation, where [`Root`] laid it out.
+    /// The panel beside the conversation, where [`Root`] laid it out, and what moves in it. Its layer is drawn with
+    /// it only: once the panel is not, what it laid out last is not where it lies.
     fn dock_over_root(&self) -> impl IntoElement + use<> {
         let spot = self.dock_spot.clone();
         let dock = self.dock.clone();
-        drawn_at(move || {
-            let place = spot.get()?;
-            let view = AnyView::from(dock).cached(StyleRefinement::default().size_full());
-            Some((view.into_any_element(), place.bounds, place.mask))
-        })
+        let over_dock = (self.dock_spot.clone(), self.over_dock.clone());
+        div()
+            .absolute()
+            .inset_0()
+            .child(drawn_at(move || {
+                let place = spot.get()?;
+                let view = AnyView::from(dock).cached(StyleRefinement::default().size_full());
+                Some((view.into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, layer) = over_dock;
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+            }))
     }
 }
 
@@ -343,8 +375,11 @@ impl Render for Shell {
             .child(parts.over_root.clone())
             .child(parts.dock_over_root())
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            .child(parts.over_overlays.clone())
             // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_popovers.clone()).with_priority(1))
+            // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
+            .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
     }
 }
 
@@ -574,11 +609,13 @@ fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyEl
 }
 
 fn draw_dock(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    root.parts.dock_motion.clear();
     root.docked_panel(root.parts.dock_room.get(), cx)
         .unwrap_or_else(|| Empty.into_any_element())
 }
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    root.parts.overlays_motion.clear();
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
@@ -679,7 +716,9 @@ mod tests {
     use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
-    use super::super::dialogs::{Dialog, Repos};
+    use gasho_gpui::plugin::PluginCatalog;
+
+    use super::super::dialogs::{CloneRepo, CloneStep, Dialog, Repos};
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{INPUT, MediaEntry, Pending, SidePanel};
     use super::*;
@@ -881,6 +920,8 @@ mod tests {
                 ("the conversation's layer", parts.over_conversation.entity_id()),
                 ("the window's layer", parts.over_root.entity_id()),
                 ("the popovers' layer", parts.over_popovers.entity_id()),
+                ("the dialogs' layer", parts.over_modals.entity_id()),
+                ("the layer over the window", parts.over_overlays.entity_id()),
             ]
         });
         assert!(drawn::times(moving[0].1) > 0, "the work going on is shown");
@@ -1277,6 +1318,171 @@ mod tests {
         let middle = cx.debug_bounds("conversation").expect("drawn").center();
         root.update(cx, |root, cx| root.open_drawer(cx));
         assert!(!scrolls(&root, middle, cx), "under the drawer");
+    }
+
+    /// How many moving parts `layer` drew in the window's last frame.
+    fn drew(layer: &Entity<Layer>, cx: &mut VisualTestContext) -> usize {
+        layer.read_with(cx, |layer, _| layer.drew())
+    }
+
+    /// A frame of `layer`, as the animation of what it draws asks for: it draws them again, and neither the window's
+    /// state, nor the conversation, nor `under`, the view they were laid out in.
+    fn a_frame_draws_only(
+        layer: &Entity<Layer>,
+        under: gpui::EntityId,
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+    ) {
+        let (shown, still, under_drawn) = (drew(layer, cx), drawn_times(root, cx), drawn::times(under));
+        let before = drawn::times(layer.entity_id());
+        cx.update(|_, cx| cx.notify(layer.entity_id()));
+        assert_eq!(drawn::times(layer.entity_id()), before + 1);
+        assert_eq!(drew(layer, cx), shown, "it draws them again where they were laid out");
+        assert_eq!(drawn_times(root, cx), still);
+        assert_eq!(drawn::times(under), under_drawn);
+    }
+
+    fn live(root: &mut Root) -> &mut super::super::Live {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live
+    }
+
+    /// Changes `root` as `change` does, and tells it to be drawn again.
+    fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Root)) {
+        root.update(cx, |root, cx| {
+            change(root);
+            cx.notify();
+        });
+    }
+
+    #[test]
+    fn the_arrows_of_a_panel_being_read_turn_over_the_panel() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let (over_dock, over_root, dock) = root.read_with(cx, |root, _| {
+            (
+                root.parts.over_dock.clone(),
+                root.parts.over_root.clone(),
+                root.parts.dock.entity_id(),
+            )
+        });
+
+        type SetLoading = fn(&mut Root, bool);
+        let panels: [(&str, SidePanel, SetLoading); 2] = [
+            ("the Git graph", SidePanel::Graph { repo: None }, |root, loading| {
+                root.graph.loading = loading
+            }),
+            (
+                "the files",
+                SidePanel::Folder { path: "/repo".into() },
+                |root, loading| root.files.loading = loading,
+            ),
+        ];
+        for (name, panel, loading) in panels {
+            change(&root, cx, |root| {
+                root.panel = panel;
+                loading(root, true);
+            });
+            assert!(cx.debug_bounds("dock").is_some(), "{name}: beside the conversation");
+            assert_eq!(drew(&over_dock, cx), 1, "{name}");
+            a_frame_draws_only(&over_dock, dock, &root, cx);
+
+            // Narrow, `Root` draws the panel in the conversation's place: it turns over `Root`, and nothing is left
+            // where the panel was beside the conversation.
+            let dock_layer = drawn::times(over_dock.entity_id());
+            cx.simulate_resize(size(px(700.), px(900.)));
+            assert_eq!(drew(&over_root, cx), 1, "{name} alone");
+            assert_eq!(drawn::times(over_dock.entity_id()), dock_layer, "{name} alone");
+            a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
+
+            change(&root, cx, |root| loading(root, false));
+            assert_eq!(drew(&over_root, cx), 0, "{name} read: nothing moves");
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            assert_eq!(drew(&over_dock, cx), 0, "{name} read: nothing moves");
+        }
+    }
+
+    #[test]
+    fn an_account_waiting_for_its_login_turns_over_what_lies_over_the_window() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let (over_overlays, overlays) = root.read_with(cx, |root, _| {
+            (root.parts.over_overlays.clone(), root.parts.overlays.entity_id())
+        });
+        change(&root, cx, |root| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
+                    "sessions": [idle()],
+                    "accounts": {"codex": {
+                        "accounts": [{"id": "home", "status": "available", "default": true}],
+                        "login": {"loginId": "dev", "url": "https://example.com/device", "needsCode": false}
+                    }}
+                }))
+                .unwrap(),
+            ]
+            .into();
+            root.accounts.sync(&live.machines.list);
+            root.accounts.open = true;
+        });
+        assert_eq!(drew(&over_overlays, cx), 1, "「ログインが終わるのを待っています…」");
+        a_frame_draws_only(&over_overlays, overlays, &root, cx);
+
+        change(&root, cx, |root| root.accounts.open = false);
+        assert_eq!(drew(&over_overlays, cx), 0, "closed, nothing moves");
+    }
+
+    #[test]
+    fn a_dialog_s_spinner_turns_over_it_from_the_frame_it_is_drawn_in() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let over_modals = root.read_with(cx, |root, _| root.parts.over_modals.clone());
+        let cloning = |running| {
+            Dialog::Clone(CloneRepo {
+                machine: "m1".into(),
+                running,
+                cloned: None,
+                error: None,
+                unfinished: None,
+            })
+        };
+        change(&root, cx, |root| {
+            live(root).dialog = Some(cloning(Some((CloneStep::Clone, "r1".into()))));
+        });
+        // The dialogs are deferred: their layer is deferred after them, to read where they laid it out.
+        assert_eq!(drew(&over_modals, cx), 1, "drawn in the frame the dialog is drawn in");
+        a_frame_draws_only(&over_modals, root.entity_id(), &root, cx);
+
+        change(&root, cx, |root| live(root).dialog = Some(cloning(None)));
+        assert_eq!(drew(&over_modals, cx), 0, "cloned, nothing moves");
+    }
+
+    #[test]
+    fn the_plugins_being_read_turn_their_arrows_over_the_window_s_state() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let over_root = root.read_with(cx, |root, _| root.parts.over_root.clone());
+        let catalog = |loading| {
+            Some(PluginCatalog {
+                loading,
+                ..PluginCatalog::default()
+            })
+        };
+        change(&root, cx, |root| {
+            let live = live(root);
+            live.route = Route::Plugins;
+            live.machines.catalog = catalog(true);
+        });
+        assert_eq!(drew(&over_root, cx), 1, "「再読み込み」");
+        a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
+
+        change(&root, cx, |root| live(root).machines.catalog = catalog(false));
+        assert_eq!(drew(&over_root, cx), 0, "read, nothing moves");
     }
 
     #[test]
