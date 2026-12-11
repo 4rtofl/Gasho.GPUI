@@ -34,9 +34,10 @@ mod terminal;
 mod test_hub;
 mod theme;
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,7 @@ use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteItem, shown, step};
 use gasho_gpui::pending;
+use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 use gasho_gpui::session::{self, Connected};
@@ -61,7 +63,7 @@ use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SESSION_PAGING,
     SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, agent_of, display_name,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -1451,6 +1453,8 @@ pub struct Root {
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
+    /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
+    lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
     /// The row of the open command palette that Enter runs.
     palette: Option<usize>,
     /// The search the palette's row was picked in: another one starts from the first row.
@@ -1588,6 +1592,7 @@ impl Root {
             inputs,
             focus: cx.focus_handle(),
             sidebar: SidebarState::restore(&kept),
+            lists: RefCell::new(None),
             palette: None,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
@@ -3723,12 +3728,7 @@ impl Render for Root {
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
-        let all = worktree::worktrees(&live.machines.list);
-        let repos = worktree::repo_choices(&all);
-        let entries = self.sidebar_entries(live, all);
-        let open = open_worktree_key(live, &entries);
-        let open = open.as_deref();
-        let (rows, groups) = self.sidebar_rows(live, &entries, open);
+        let lists = self.lists(live);
         let main_width = self.main_width(window);
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
@@ -3797,12 +3797,11 @@ impl Render for Root {
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
-            let (entries, rows) = self.sidebar_list(live);
-            let items = self.palette_entries(live, &entries, &rows);
-            let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &query);
+            let palette = lists.palette(self, live);
+            let found = palette.found(&query);
             let active = active.min(found.len().saturating_sub(1));
             palette::render(
-                &items,
+                &palette.entries,
                 &found,
                 active,
                 self.inputs[PALETTE].clone(),
@@ -3812,13 +3811,13 @@ impl Render for Root {
             )
         });
         let list = sidebar::List {
-            entries: &entries,
-            rows: &rows,
-            groups: &groups,
+            entries: &lists.entries,
+            rows: &lists.rows,
+            groups: &lists.groups,
             grouping: self.shown_grouping(live),
             manual_offered: headings(live).is_some(),
-            open,
-            repos: &repos,
+            open: lists.open.as_deref(),
+            repos: &lists.repos,
             selection: &self.sidebar.selection,
         };
         let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
@@ -3935,8 +3934,169 @@ impl Root {
     }
 }
 
+/// What the sidebar's rows and the palette's commands are worked out from: [`Lists`] is worked out again once any of
+/// it changes.
+struct ListInputs {
+    machines: u64,
+    headings: Option<Vec<WorktreeHeading>>,
+    plugins: Vec<PluginInfo>,
+    online: bool,
+    route: Route,
+    narrow: bool,
+    collapsed: bool,
+    grouping: Grouping,
+    placing: Vec<(String, Option<String>)>,
+    order: Vec<String>,
+    repos: HashSet<String>,
+    folded: HashSet<String>,
+    folded_groups: BTreeMap<Grouping, Vec<String>>,
+    heading_order: BTreeMap<String, Vec<String>>,
+}
+
+impl ListInputs {
+    fn of(root: &Root, live: &Live) -> Self {
+        let sidebar = &root.sidebar;
+        Self {
+            machines: live.machines.list.version(),
+            headings: headings(live).map(<[_]>::to_vec),
+            plugins: live.machines.plugins.clone(),
+            online: matches!(live.link, Link::Online),
+            route: live.route.clone(),
+            narrow: sidebar.narrow,
+            collapsed: sidebar.collapsed,
+            grouping: sidebar.grouping,
+            placing: sidebar
+                .placing
+                .iter()
+                .map(|p| (p.key.clone(), p.heading.clone()))
+                .collect(),
+            order: sidebar.order.clone(),
+            repos: sidebar.repos.clone(),
+            folded: sidebar.folded.clone(),
+            folded_groups: sidebar.folded_groups.clone(),
+            heading_order: sidebar.heading_order.clone(),
+        }
+    }
+
+    /// Whether `root` and `live` are still as these were taken from them, compared in place, so that nothing is copied
+    /// while they are.
+    fn hold_for(&self, root: &Root, live: &Live) -> bool {
+        let Self {
+            machines,
+            headings: kept_headings,
+            plugins,
+            online,
+            route,
+            narrow,
+            collapsed,
+            grouping,
+            placing,
+            order,
+            repos,
+            folded,
+            folded_groups,
+            heading_order,
+        } = self;
+        let sidebar = &root.sidebar;
+        *machines == live.machines.list.version()
+            && kept_headings.as_deref() == headings(live)
+            && *plugins == live.machines.plugins
+            && *online == matches!(live.link, Link::Online)
+            && *route == live.route
+            && *narrow == sidebar.narrow
+            && *collapsed == sidebar.collapsed
+            && *grouping == sidebar.grouping
+            && placing.len() == sidebar.placing.len()
+            && placing
+                .iter()
+                .zip(&sidebar.placing)
+                .all(|((key, heading), p)| *key == p.key && *heading == p.heading)
+            && *order == sidebar.order
+            && *repos == sidebar.repos
+            && *folded == sidebar.folded
+            && *folded_groups == sidebar.folded_groups
+            && *heading_order == sidebar.heading_order
+    }
+}
+
+/// The sidebar's rows as it shows them, and the palette's commands once it is opened, kept by [`Root::lists`].
+struct Lists {
+    /// The repositories the list can be narrowed to.
+    repos: Vec<String>,
+    entries: Vec<WorktreeEntry>,
+    open: Option<String>,
+    rows: Vec<Row>,
+    groups: Vec<Group>,
+    palette: OnceCell<Palette>,
+}
+
+/// The palette's commands, and the rows of them the last search shows.
+struct Palette {
+    entries: Vec<PaletteEntry>,
+    items: Vec<PaletteItem>,
+    found: RefCell<Option<(String, Vec<usize>)>>,
+}
+
+impl Lists {
+    fn of(root: &Root, live: &Live) -> Self {
+        let all = live.machines.list.worktrees();
+        let repos = worktree::repo_choices(all);
+        let entries = root.sidebar_entries(live, all.to_vec());
+        let open = open_worktree_key(live, &entries);
+        let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref());
+        Self {
+            repos,
+            entries,
+            open,
+            rows,
+            groups,
+            palette: OnceCell::new(),
+        }
+    }
+
+    fn palette(&self, root: &Root, live: &Live) -> &Palette {
+        self.palette.get_or_init(|| {
+            let (entries, rows) = root.sidebar_list(live);
+            let entries = root.palette_entries(live, &entries, &rows);
+            let items = entries.iter().map(|e| e.item.clone()).collect();
+            Palette {
+                entries,
+                items,
+                found: RefCell::new(None),
+            }
+        })
+    }
+}
+
+impl Palette {
+    /// The rows `query` shows, in the palette's order.
+    fn found(&self, query: &str) -> Vec<usize> {
+        let mut found = self.found.borrow_mut();
+        match &*found {
+            Some((kept, rows)) if kept == query => rows.clone(),
+            _ => {
+                let rows = shown(&self.items, query);
+                *found = Some((query.to_owned(), rows.clone()));
+                rows
+            }
+        }
+    }
+}
+
 /// The sidebar, the shortcuts and the command palette.
 impl Root {
+    /// The sidebar's rows and the palette's commands, worked out again only once what they come from changes.
+    fn lists(&self, live: &Live) -> Rc<Lists> {
+        if let Some((inputs, lists)) = &*self.lists.borrow()
+            && inputs.hold_for(self, live)
+        {
+            return lists.clone();
+        }
+        let lists = Rc::new(Lists::of(self, live));
+        *self.lists.borrow_mut() = Some((ListInputs::of(self, live), lists.clone()));
+        lists
+    }
+
     /// The ungrouped rows used by the command palette and by reordering.
     fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
         let entries = worktree::narrow(self.arranged(live), &self.sidebar.repos);
@@ -4290,15 +4450,14 @@ impl Root {
 
     /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.
     fn shown_worktrees(&self, live: &Live) -> (Vec<String>, Option<String>) {
-        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
-        let open = open_worktree_key(live, &entries);
-        let (rows, groups) = self.sidebar_rows(live, &entries, open.as_deref());
-        let keys = rows
+        let lists = self.lists(live);
+        let keys = lists
+            .rows
             .iter()
-            .chain(groups.iter().flat_map(|group| &group.rows))
-            .map(|r| entries[r.index].key.clone())
+            .chain(lists.groups.iter().flat_map(|group| &group.rows))
+            .map(|r| lists.entries[r.index].key.clone())
             .collect();
-        (keys, open)
+        (keys, lists.open.clone())
     }
 
     /// Opens the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the last
@@ -4730,13 +4889,16 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return vec![];
         };
-        let (entries, rows) = self.sidebar_list(live);
-        let items = self.palette_entries(live, &entries, &rows);
+        let lists = self.lists(live);
+        let palette = lists.palette(self, live);
         let query = self.inputs[PALETTE].read(cx).text();
-        let found = shown(&items.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), query);
-        found
+        palette
+            .found(query)
             .into_iter()
-            .map(|i| (items[i].command.clone(), items[i].unavailable.is_none()))
+            .map(|i| {
+                let entry = &palette.entries[i];
+                (entry.command.clone(), entry.unavailable.is_none())
+            })
             .collect()
     }
 
@@ -6429,6 +6591,7 @@ mod tests {
                 selection: HashSet::new(),
                 range_start: None,
             },
+            lists: RefCell::new(None),
             palette: None,
             palette_query: String::new(),
             palette_scroll: ScrollHandle::new(),
@@ -8459,6 +8622,135 @@ mod tests {
         let mut asked: Vec<_> = root.detail_ref().unwrap().media.keys().cloned().collect();
         asked.sort();
         asked
+    }
+
+    /// A snapshot of the working server m1, with a session in each of the folders /a and /b.
+    fn two_folders() -> ws::Event {
+        hub_event(serde_json::json!({
+            "type": "snapshot",
+            "machines": [{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [
+                    {"sessionId": "s1", "cwd": "/a", "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/b", "status": "idle"}
+                ]
+            }]
+        }))
+    }
+
+    fn kept_lists(root: &Root) -> Rc<Lists> {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        let lists = root.lists(live);
+        // Kept, it is what would be worked out now: the same rows, in the same order.
+        let fresh = Lists::of(root, live);
+        let keys = |l: &Lists| l.entries.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
+        let groups = |l: &Lists| {
+            l.groups
+                .iter()
+                .map(|g| (g.id.clone(), g.rows.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&lists), keys(&fresh));
+        assert_eq!(lists.rows, fresh.rows);
+        assert_eq!(groups(&lists), groups(&fresh));
+        assert_eq!((&lists.open, &lists.repos), (&fresh.open, &fresh.repos));
+        lists
+    }
+
+    fn shown_paths(lists: &Lists) -> Vec<&str> {
+        lists
+            .rows
+            .iter()
+            .chain(lists.groups.iter().flat_map(|g| &g.rows))
+            .map(|r| lists.entries[r.index].path.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_sidebar_is_worked_out_again_only_once_what_it_comes_from_changes() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(two_folders(), cx);
+                let kept = kept_lists(root);
+                assert_eq!(shown_paths(&kept), ["/a", "/b"]);
+                assert_eq!(kept.open, Some(worktree::key("m1", "/a")));
+                // Drawn again, or told what is not of the machines: the same.
+                assert!(Rc::ptr_eq(&kept, &kept_lists(root)));
+                root.ws_event(
+                    hub_event(serde_json::json!({"type": "notification.read", "ids": []})),
+                    cx,
+                );
+                assert!(Rc::ptr_eq(&kept, &kept_lists(root)));
+
+                // Each of what the rows come from works them out again.
+                let a = worktree::key("m1", "/a");
+                let b = worktree::key("m1", "/b");
+                let mut last = kept;
+                let mut worked_out_again = |root: &Root, what: &str| {
+                    let now = kept_lists(root);
+                    assert!(!Rc::ptr_eq(&last, &now), "{what}");
+                    last = now;
+                };
+                root.sidebar.order = vec![b.clone(), a.clone()];
+                worked_out_again(root, "order");
+                root.sidebar.folded.insert(a.clone());
+                worked_out_again(root, "folded");
+                root.sidebar.repos.insert("gasho".into());
+                worked_out_again(root, "narrowed");
+                root.sidebar.grouping = Grouping::Status;
+                worked_out_again(root, "grouping");
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.route = Route::Home;
+                worked_out_again(root, "route");
+                root.ws_event(
+                    hub_event(serde_json::json!({
+                        "type": "machine",
+                        "machine": {"id": "m1", "name": "box", "connected": true, "sessions": [
+                            {"sessionId": "s1", "cwd": "/a", "status": "busy"}
+                        ]}
+                    })),
+                    cx,
+                );
+                worked_out_again(root, "machines");
+                assert_eq!(last.open, None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_palette_is_made_once_and_searched_again_for_another_query() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(two_folders(), cx);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!();
+                };
+                let lists = root.lists(live);
+                let palette = lists.palette(root, live);
+                let (entries, rows) = root.sidebar_list(live);
+                let made = root.palette_entries(live, &entries, &rows);
+                assert_eq!(
+                    palette.entries.iter().map(|e| &e.command).collect::<Vec<_>>(),
+                    made.iter().map(|e| &e.command).collect::<Vec<_>>()
+                );
+                assert!(std::ptr::eq(palette, root.lists(live).palette(root, live)));
+
+                let all = palette.found("");
+                assert_eq!(all, shown(&palette.items, ""));
+                let b = palette.found("/b");
+                assert_eq!(b, shown(&palette.items, "/b"));
+                assert!(b.len() < all.len());
+                assert_eq!(palette.found(""), all);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     #[test]
