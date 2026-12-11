@@ -2460,16 +2460,18 @@ mod tests {
                 "card {index}: {card:?}"
             );
         }
+        // Laid by the heights measured in the frame before, not by those measured anew in this one: while the cards
+        // move, each frame draws them across other fractions of a device pixel, which rounds a height by half a pixel.
+        let measured = root.update(cx, |root, _| root.notifications.heights.borrow().clone());
         root.update(cx, |_, cx| cx.notify());
         root.update(cx, |root, _| {
-            let heights = root.notifications.heights.borrow();
             let motion = root.notifications.motion.borrow();
             let mut below = 0.;
             for id in ids {
                 let card = motion.card(id).unwrap();
                 assert!(card.laid, "{id}");
                 assert_eq!(card.place, below, "{id}");
-                below += heights[id] + notification_stack::SPREAD_GAP;
+                below += measured[id] + notification_stack::SPREAD_GAP;
             }
         });
 
