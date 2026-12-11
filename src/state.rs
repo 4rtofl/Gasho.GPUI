@@ -2610,6 +2610,9 @@ pub struct Transcript {
     pub turns: Option<Vec<TranscriptTurn>>,
     /// The latest page was asked for with its turns: a conversation that comes without them has none.
     pub asked_turns: bool,
+    /// Goes up each time [`Self::apply_page`] takes a page or [`Self::apply_append`] adds entries, so that what is drawn
+    /// from the entries is made again only then.
+    pub revision: u64,
     /// The `uuid`s of `entries`, kept with them by the `apply_` methods, so that an append is not checked against all
     /// of them again.
     seen: HashSet<String>,
@@ -2649,6 +2652,7 @@ impl Transcript {
             return true;
         }
         self.error = None;
+        self.revision += 1;
         if prepend && self.loaded {
             let seen = &mut self.seen;
             let mut older: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(seen, e)).collect();
@@ -2704,7 +2708,9 @@ impl Transcript {
         let before = self.entries.len();
         let seen = &mut self.seen;
         self.entries.extend(entries.into_iter().filter(|e| unseen(seen, e)));
-        self.total += (self.entries.len() - before) as u64;
+        let added = self.entries.len() - before;
+        self.total += added as u64;
+        self.revision += u64::from(added > 0);
         true
     }
 

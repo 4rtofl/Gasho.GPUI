@@ -1385,6 +1385,38 @@ fn entries_without_a_uuid_are_never_taken_for_duplicates() {
 }
 
 #[test]
+fn the_revision_goes_up_with_each_page_taken_and_each_entry_added() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", vec![entry("b", "2")], 1, 2, None, false);
+    let taken = t.revision;
+    assert!(taken > 0);
+
+    // A page that failed, entries seen already, those of another session: the entries stay as they were.
+    t.apply_page("m1", "s1", vec![], 0, 2, Some("timeout"), true);
+    t.apply_append("m1", "s1", vec![entry("b", "2")]);
+    t.apply_append("m1", "s2", vec![entry("x", "9")]);
+    t.apply_page("m1", "s2", vec![entry("x", "9")], 0, 1, None, false);
+    assert_eq!(t.revision, taken);
+
+    t.apply_append("m1", "s1", vec![entry("b", "2"), entry("c", "3")]);
+    assert_eq!(t.revision, taken + 1);
+    t.apply_page("m1", "s1", vec![entry("a", "1")], 0, 3, None, true);
+    assert_eq!(t.revision, taken + 2);
+    // The latest page read again, as long as it was: a text in it may have grown.
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![entry("b", "2"), entry("c", "3 and more")],
+        1,
+        3,
+        None,
+        false,
+    );
+    assert_eq!(uuids(&t), ["a", "b", "c"]);
+    assert_eq!(t.revision, taken + 3);
+}
+
+#[test]
 fn reads_the_questions_of_a_permission_request() {
     let request: PermissionRequestInfo = serde_json::from_str(
         r#"{"id":"p1","toolName":"AskUserQuestion","input":"{}","questions":[{"question":"Which?","options":[]}]}"#,

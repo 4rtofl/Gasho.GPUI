@@ -6,7 +6,8 @@ use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
@@ -17,7 +18,9 @@ use gpui::{
     ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
     prelude::*, px, relative, rgb, rgba, size,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -46,6 +49,131 @@ impl Files {
         Self {
             online: live.open_session().is_some_and(|(m, _)| m.connected),
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+        }
+    }
+}
+
+/// What the conversation keeps from one frame to the next: the window is drawn again for a hover, a key or a tick, and
+/// the entries that did not change are not parsed nor grouped again.
+#[derive(Default)]
+pub(super) struct TranscriptCache {
+    markdown: RefCell<MarkdownCache>,
+    /// The items of the whole transcript, with the instructions sent among them.
+    rows: RefCell<Option<(Version, Rc<Rows>)>>,
+    /// The items of the entries of the page shown, while the conversation shows a turn at a time.
+    page: RefCell<Option<PageItems>>,
+}
+
+/// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Version {
+    revision: u64,
+    start: u64,
+    len: usize,
+}
+
+impl Version {
+    fn of(transcript: &Transcript) -> Self {
+        Self {
+            revision: transcript.revision,
+            start: transcript.start,
+            len: transcript.entries.len(),
+        }
+    }
+}
+
+/// The items of a page's entries, by their index among those.
+struct PageItems {
+    of: Version,
+    range: Range<usize>,
+    items: Rc<[Item]>,
+}
+
+/// The items of the transcript, and the instructions the person sent among them.
+struct Rows {
+    items: Vec<Item>,
+    sent: Rc<[SentPrompt]>,
+}
+
+/// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
+/// with no `uuid`, and a text that grew is parsed again.
+#[derive(Default)]
+struct MarkdownCache {
+    hasher: RandomState,
+    /// By whether it was read as GFM, the text's length and its hash.
+    parsed: HashMap<(bool, usize, u64), Parsed>,
+}
+
+struct Parsed {
+    blocks: Rc<[Block]>,
+    drawn_since_sweep: bool,
+}
+
+impl TranscriptCache {
+    /// `text` as the conversation's Markdown.
+    pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, true)
+    }
+
+    /// `text` as [`markdown::parse_basic`] reads it.
+    fn basic_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, false)
+    }
+
+    fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
+        let mut cache = self.markdown.borrow_mut();
+        let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
+            blocks: if gfm {
+                markdown::parse(text)
+            } else {
+                markdown::parse_basic(text)
+            }
+            .into(),
+            drawn_since_sweep: true,
+        });
+        parsed.drawn_since_sweep = true;
+        parsed.blocks.clone()
+    }
+
+    /// Forgets the Markdown not drawn since the last sweep: a text that grew, an entry no longer shown. Once a frame.
+    fn sweep(&self) {
+        self.markdown
+            .borrow_mut()
+            .parsed
+            .retain(|_, parsed| std::mem::replace(&mut parsed.drawn_since_sweep, false));
+    }
+
+    fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
+        let version = Version::of(transcript);
+        let mut rows = self.rows.borrow_mut();
+        match &*rows {
+            Some((of, kept)) if *of == version => kept.clone(),
+            _ => {
+                let items = transcript_group::group(&transcript.entries);
+                let sent = sent_prompts(&items, &transcript.entries).into();
+                let kept = Rc::new(Rows { items, sent });
+                *rows = Some((version, kept.clone()));
+                kept
+            }
+        }
+    }
+
+    /// The items of the entries in `range` (a page's), by their index among those.
+    pub(super) fn page_items(&self, transcript: &Transcript, range: Range<usize>) -> Rc<[Item]> {
+        let version = Version::of(transcript);
+        let mut page = self.page.borrow_mut();
+        match &*page {
+            Some(kept) if kept.of == version && kept.range == range => kept.items.clone(),
+            _ => {
+                let items: Rc<[Item]> = transcript_group::group(&transcript.entries[range.clone()]).into();
+                *page = Some(PageItems {
+                    of: version,
+                    range,
+                    items: items.clone(),
+                });
+                items
+            }
         }
     }
 }
@@ -127,6 +255,7 @@ pub(super) fn render_conversation(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    detail.transcript_cache.sweep();
     let files = Files::of(live);
     let scale = chat_scale(view.chat_text_size);
     let pages = view.page_query.clone().zip(live.shown_turns());
@@ -286,7 +415,8 @@ fn render_transcript(
         div()
     };
     let entries = &transcript.entries;
-    let items = transcript_group::group(entries);
+    let grouped = detail.transcript_cache.rows(transcript);
+    let items = &grouped.items;
     let now = now_ms();
     let rows = div()
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
@@ -379,7 +509,8 @@ fn render_transcript(
         .flex_col()
         .child(rows)
         .child(render_sent_prompts(
-            sent_prompts(&items, entries, now),
+            grouped.sent.clone(),
+            now,
             detail,
             popover == Some(Popover::SentPrompts),
             scale,
@@ -393,10 +524,11 @@ const SENT_GAP: Pixels = px(16.);
 struct SentPrompt {
     row: usize,
     label: SharedString,
-    time: Option<String>,
+    /// When it was recorded.
+    at: Option<f64>,
 }
 
-fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<SentPrompt> {
+fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
     items
         .iter()
         .enumerate()
@@ -424,7 +556,7 @@ fn sent_prompts(items: &[Item], entries: &[TranscriptEntry], now: f64) -> Vec<Se
             (!label.is_empty()).then(|| SentPrompt {
                 row: index + 1, // The loading row is the first child of the scroll box.
                 label: label.into(),
-                time: time_of(entry, now),
+                at: entry.ts.as_deref().and_then(parse_iso),
             })
         })
         .collect()
@@ -446,7 +578,8 @@ fn reading_prompt(
 }
 
 fn render_sent_prompts(
-    sent: Vec<SentPrompt>,
+    sent: Rc<[SentPrompt]>,
+    now: f64,
     detail: &Detail,
     open: bool,
     scale: f32,
@@ -541,11 +674,12 @@ fn render_sent_prompts(
                                 .max_h(list_height)
                                 .overflow_y_scroll()
                                 .track_scroll(&list)
-                                .children(sent.into_iter().enumerate().rev().map(|(index, item)| {
+                                .children(sent.iter().enumerate().rev().map(|(index, item)| {
                                     let root = root.clone();
                                     let transcript = transcript.clone();
+                                    let row = item.row;
                                     div()
-                                        .id(("sent-prompt", item.row))
+                                        .id(("sent-prompt", row))
                                         .h(row_height)
                                         .flex()
                                         .items_center()
@@ -556,17 +690,19 @@ fn render_sent_prompts(
                                         .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
                                         .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                                         .on_click(move |_, _, cx| {
-                                            if let Some(row) = transcript.bounds_for_item(item.row) {
+                                            if let Some(row) = transcript.bounds_for_item(row) {
                                                 let offset = transcript.bounds().top() + SENT_GAP - row.top();
                                                 transcript.set_offset(point(px(0.), offset));
                                             }
                                             let _ = root.update(cx, |this, cx| this.close_popover(cx));
                                         })
-                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label))
-                                        .children(
-                                            item.time
-                                                .map(|time| div().flex_none().text_color(rgb(MUTED_FG)).child(time)),
-                                        )
+                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                                        .children(item.at.map(|at| {
+                                            div()
+                                                .flex_none()
+                                                .text_color(rgb(MUTED_FG))
+                                                .child(relative_time(at, now))
+                                        }))
                                 })),
                         ),
                 );
@@ -783,7 +919,7 @@ pub(super) fn render_item(
                                 .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
                                 .child(if *is_error { "エラー" } else { "ツールの結果" }),
                         ),
-                    vec![(if *is_error { "エラー" } else { "結果" }, content.clone(), *is_error)],
+                    vec![(if *is_error { "エラー" } else { "結果" }, content.as_str(), *is_error)],
                     scale,
                     cx,
                 )
@@ -832,8 +968,14 @@ fn render_message(
                         Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
                     }
                     TranscriptBlock::Text { text } => Some(
-                        markdown_body(&format!("{key}-{b}"), markdown::parse(text), detail, scale, cx)
-                            .into_any_element(),
+                        markdown_body(
+                            &format!("{key}-{b}"),
+                            &detail.transcript_cache.markdown(text),
+                            detail,
+                            scale,
+                            cx,
+                        )
+                        .into_any_element(),
                     ),
                     TranscriptBlock::Image => Some(
                         div()
@@ -935,7 +1077,7 @@ pub(super) fn user_text(
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
                 MessagePart::Text(typed) => {
-                    markdown_body(&key, markdown::parse(&typed), detail, scale, cx).into_any_element()
+                    markdown_body(&key, &detail.transcript_cache.markdown(&typed), detail, scale, cx).into_any_element()
                 }
                 MessagePart::Files(sent) => div()
                     .flex()
@@ -1274,7 +1416,7 @@ fn render_compaction(
                     .text_color(rgba(0xfafafacc))
                     .child(markdown_body(
                         &format!("{key}-md"),
-                        markdown::parse(summary),
+                        &detail.transcript_cache.markdown(summary),
                         detail,
                         scale,
                         cx,
@@ -1324,14 +1466,10 @@ fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str>
 }
 
 /// The labelled parts a tool call opens on: its input and its result.
-fn call_body(call: &Call, input: &str, entries: &[TranscriptEntry]) -> Vec<(&'static str, String, bool)> {
-    let mut parts = vec![("入力", input.to_owned(), false)];
+fn call_body<'a>(call: &Call, input: &'a str, entries: &'a [TranscriptEntry]) -> Vec<(&'static str, &'a str, bool)> {
+    let mut parts = vec![("入力", input, false)];
     if let Some(content) = result_of(call, entries) {
-        parts.push((
-            if call.is_error { "エラー" } else { "結果" },
-            content.to_owned(),
-            call.is_error,
-        ));
+        parts.push((if call.is_error { "エラー" } else { "結果" }, content, call.is_error));
     }
     parts
 }
@@ -1441,7 +1579,7 @@ fn fold_box(
     open: bool,
     nested: bool,
     title: gpui::Div,
-    parts: Vec<(&'static str, String, bool)>,
+    parts: Vec<(&'static str, &str, bool)>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1504,19 +1642,19 @@ fn fold_box(
                             .text_size(chat_px(11., scale))
                             .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
                             // A very long output would take long to lay out; the start of it says what it was.
-                            .child(clip(&text, 20_000)),
+                            .child(clip(text, 20_000)),
                     )
             }))
         })
 }
 
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, markdown::parse_basic(text), detail, 1., cx)
+    markdown_body(key, &detail.transcript_cache.basic_markdown(text), detail, 1., cx)
 }
 
 pub(super) fn markdown_body(
     key: &str,
-    blocks: Vec<Block>,
+    blocks: &[Block],
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
@@ -2337,7 +2475,7 @@ mod tests {
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let sent = sent_prompts(&items, &entries, 0.);
+        let sent = sent_prompts(&items, &entries);
         assert_eq!(
             sent.iter()
                 .rev()
@@ -2352,7 +2490,7 @@ mod tests {
         let sent = [1, 4].map(|row| SentPrompt {
             row,
             label: "".into(),
-            time: None,
+            at: None,
         });
         let edges = |row| match row {
             1 => (px(150.), px(200.)),
@@ -2368,6 +2506,216 @@ mod tests {
         assert_eq!(reading_prompt(&sent, px(450.), false, edges), None);
         assert_eq!(reading_prompt(&sent, px(450.), true, edges), Some(1));
         assert_eq!(reading_prompt(&sent, px(561.), false, edges), Some(1));
+    }
+
+    #[test]
+    fn a_tool_call_s_parts_are_the_text_of_its_entries_not_copies() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\"}"}
+            ]},
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "# README"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::SingleTool(call)] = items.as_slice() else {
+            panic!("expected one tool call: {items:?}");
+        };
+        let (_, _, input) = call_parts(call, &entries).unwrap();
+        let parts = call_body(call, input, &entries);
+
+        assert_eq!(
+            parts,
+            [
+                ("入力", "{\"path\":\"/repo/README.md\"}", false),
+                ("結果", "# README", false)
+            ]
+        );
+        let (TranscriptBlock::ToolUse { input, .. }, TranscriptBlock::ToolResult { content, .. }) =
+            (&entries[0].blocks[0], &entries[1].blocks[0])
+        else {
+            unreachable!();
+        };
+        assert!(std::ptr::eq(parts[0].1, input.as_str()));
+        assert!(std::ptr::eq(parts[1].1, content.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: uuid.into(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+        }
+    }
+
+    fn text_of(entry: &TranscriptEntry) -> &str {
+        match &entry.blocks[0] {
+            TranscriptBlock::Text { text } => text,
+            _ => panic!("expected a text block"),
+        }
+    }
+
+    fn sent(rows: &Rows) -> Vec<(usize, &str)> {
+        rows.sent.iter().map(|s| (s.row, s.label.as_ref())).collect()
+    }
+
+    #[test]
+    fn markdown_drawn_again_is_not_parsed_again_and_a_text_that_grew_is() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("a", TranscriptRole::Assistant, "途中まで")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let first = cache.markdown(text_of(&t.entries[0]));
+        assert!(Rc::ptr_eq(&first, &cache.markdown(text_of(&t.entries[0]))));
+
+        // The latest page read again while Claude was still writing it: the same entry, its text longer.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("a", TranscriptRole::Assistant, "途中まで**書いた**")],
+            0,
+            1,
+            None,
+            false,
+        );
+        let grown = cache.markdown(text_of(&t.entries[0]));
+        assert_eq!(*grown, *markdown::parse("途中まで**書いた**"));
+        assert_ne!(*grown, *first);
+
+        // Texts are told apart by themselves, not by their entry's uuid (some have none), and a text read without GFM
+        // is parsed apart from the same text read with it.
+        let table = "| a |\n|---|\n| 1 |";
+        assert_ne!(*cache.markdown("一つめ"), *cache.markdown("二つめ"));
+        assert!(matches!(*cache.markdown(table), [Block::Table { .. }]));
+        assert!(matches!(*cache.basic_markdown(table), [Block::Paragraph(_)]));
+    }
+
+    #[test]
+    fn markdown_not_drawn_since_the_last_sweep_is_forgotten() {
+        let cache = TranscriptCache::default();
+        let kept = |cache: &TranscriptCache| cache.markdown.borrow().parsed.len();
+        cache.markdown("前のフレーム");
+        cache.sweep();
+        // Drawn in the frame after it: kept.
+        let drawn = cache.markdown("今のフレーム");
+        assert_eq!(kept(&cache), 2);
+        cache.sweep();
+        assert_eq!(kept(&cache), 1);
+        assert!(Rc::ptr_eq(&drawn, &cache.markdown("今のフレーム")));
+        cache.sweep();
+        cache.sweep();
+        assert_eq!(kept(&cache), 0);
+    }
+
+    #[test]
+    fn the_items_and_the_instructions_sent_are_made_again_only_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+            ],
+            1,
+            3,
+            None,
+            false,
+        );
+        let rows = cache.rows(&t);
+        assert_eq!(rows.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&rows), [(1, "最初")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        // Entries seen already add nothing: the rows stay.
+        t.apply_append("m1", "s1", vec![said("a1", TranscriptRole::Assistant, "答え")]);
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+
+        t.apply_append("m1", "s1", vec![said("u2", TranscriptRole::User, "次")]);
+        let added = cache.rows(&t);
+        assert!(!Rc::ptr_eq(&rows, &added));
+        assert_eq!(added.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
+
+        // An older page before them: in order, the rows after it moved down.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![said("u0", TranscriptRole::User, "前")],
+            0,
+            4,
+            None,
+            true,
+        );
+        let older = cache.rows(&t);
+        assert_eq!(older.items, transcript_group::group(&t.entries));
+        assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
+
+        // The latest page read again, as long as it was, with an instruction written differently.
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "最初"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "次の指示"),
+            ],
+            1,
+            4,
+            None,
+            false,
+        );
+        assert_eq!(t.entries.len(), 4);
+        assert_eq!(sent(&cache.rows(&t)), [(1, "前"), (2, "最初"), (4, "次の指示")]);
+    }
+
+    #[test]
+    fn a_page_s_items_are_grouped_again_for_another_page_or_when_the_entries_change() {
+        let cache = TranscriptCache::default();
+        let mut t = Transcript::new("m1", "s1");
+        t.apply_page(
+            "m1",
+            "s1",
+            vec![
+                said("u1", TranscriptRole::User, "一つめ"),
+                said("a1", TranscriptRole::Assistant, "答え"),
+                said("u2", TranscriptRole::User, "二つめ"),
+                said("a2", TranscriptRole::Assistant, "答え"),
+            ],
+            0,
+            4,
+            None,
+            false,
+        );
+        let first = cache.page_items(&t, 0..2);
+        assert_eq!(*first, *transcript_group::group(&t.entries[0..2]));
+        assert!(Rc::ptr_eq(&first, &cache.page_items(&t, 0..2)));
+
+        let second = cache.page_items(&t, 2..4);
+        assert_eq!(*second, *transcript_group::group(&t.entries[2..4]));
+
+        t.apply_append("m1", "s1", vec![said("a3", TranscriptRole::Assistant, "続き")]);
+        let grown = cache.page_items(&t, 2..5);
+        assert_eq!(*grown, *transcript_group::group(&t.entries[2..5]));
     }
 }
 
