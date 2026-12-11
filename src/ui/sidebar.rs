@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
-    rgb, rgba,
+    AnimationExt, AnyElement, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, SharedString, Stateful,
+    Window, deferred, div, prelude::*, px, rgb, rgba,
 };
 
 use super::icons::icon;
@@ -16,6 +16,9 @@ use super::theme::{
     dot, kbd, shortcut,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
+use motion::{BADGE, Drawn, Motion, Part};
+
+pub(super) mod motion;
 
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
@@ -104,19 +107,36 @@ pub fn drawer_width(window_width: f32) -> f32 {
     DRAWER_WIDTH.min(window_width * 0.85)
 }
 
-/// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
-/// `settings`, while the settings are open in categories, takes the place of the logo, the pages and the worktrees.
-pub fn render(
+/// How the rows of the list are drawn in this frame.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    collapsed: bool,
+    /// The labels' opacity: they fade out as the sidebar folds, and in as it unfolds.
+    labels: f32,
+    motion: &'a Motion,
+}
+
+impl Look<'_> {
+    /// Whether the rows have their labels: unfolded, or folded while the labels fade out.
+    fn labelled(self) -> bool {
+        !self.collapsed || self.labels > 0.
+    }
+}
+
+/// The logo, and the list: the pages, the worktrees' title, and the worktrees.
+fn render_list(
     live: &Live,
     state: &SidebarState,
     list: List,
-    drawer: Option<f32>,
-    accounts_open: bool,
-    settings: Option<AnyElement>,
+    look: Look,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let collapsed = state.collapsed && drawer.is_none();
-    let width = drawer.unwrap_or(if collapsed { COLLAPSED } else { state.width });
+    let Look {
+        collapsed,
+        labels,
+        motion,
+    } = look;
+    let labelled = look.labelled();
     let header = div()
         .h(px(56.))
         .flex_none()
@@ -131,33 +151,40 @@ pub fn render(
     let unread = live.machines.unread();
     let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
         let active = route_page(&live.route) == Some(id);
-        nav_row(SharedString::from(format!("nav-{id}")), active, collapsed)
+        item_row(SharedString::from(format!("nav-{id}")), Part::Fixed, active, motion, cx)
             .child(slot(icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))))
-            .when(!collapsed, |b| {
-                b.child(div().flex_1().min_w_0().truncate().child(label))
-                    .when_some(badge, |b, badge| b.child(count(badge)))
+            .when(labelled, |b| {
+                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
             })
+            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
     };
-    let pages = div().flex().flex_col().gap(px(2.)).px_2().pt_2().child(page(
-        "home",
-        "ホーム",
-        "home",
-        Route::Home,
-        (unread > 0).then(|| unread.to_string()),
-    ));
+    let pages = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px_2()
+        .pt_2()
+        .child(motion.marks(Part::Fixed))
+        .child(page(
+            "home",
+            "ホーム",
+            "home",
+            Route::Home,
+            (unread > 0).then(|| unread.to_string()),
+        ));
     #[cfg(feature = "just-chat")]
     let pages = pages.when(live.has_chat(), |b| {
         let active = route_page(&live.route) == Some("chat");
         b.child(
-            nav_row("nav-chat", active, collapsed)
+            item_row("nav-chat", Part::Fixed, active, motion, cx)
                 .child(slot(icon(
                     "message-circle",
                     18.,
                     rgb(if active { FOREGROUND } else { ROW_TEXT }),
                 )))
-                .when(!collapsed, |b| {
-                    b.child(div().flex_1().min_w_0().truncate().child("Chat"))
+                .when(labelled, |b| {
+                    b.child(div().flex_1().min_w_0().truncate().opacity(labels).child("Chat"))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
         )
@@ -241,7 +268,7 @@ pub fn render(
     let several = live.machines.list.len() > 1;
     let flat = list.grouping == Grouping::Flat;
     let manual = list.grouping == Grouping::Manual;
-    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, collapsed, several, cx);
+    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, cx);
     let rows =
         div()
             .id("worktrees")
@@ -254,6 +281,7 @@ pub fn render(
             .px_2()
             .pt(px(2.))
             .pb_2()
+            .child(motion.marks(Part::List))
             .when(list.entries.is_empty() && !collapsed, |b| {
                 b.child(div().px(px(10.)).py_2().text_xs().text_color(rgb(SUBTLE_FG)).child(
                     if !live.machines.received {
@@ -277,7 +305,7 @@ pub fn render(
                         .gap(px(2.))
                         .when(!collapsed, |b| {
                             b.child(
-                                nav_row(SharedString::from(format!("group-{id}")), false, false)
+                                item_row(SharedString::from(format!("group-{id}")), Part::List, false, motion, cx)
                                     .py_1()
                                     .gap_2()
                                     .text_xs()
@@ -324,6 +352,48 @@ pub fn render(
                         .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
                 }))
             });
+    div().flex_1().min_h_0().flex().flex_col().child(header).child(
+        list_area("sidebar-list", cx)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(pages)
+            .child(heading)
+            .child(rows),
+    )
+}
+
+/// The sidebar: beside the page, or, given its width (`drawer`), opened over it unfolded, without the edge to drag.
+/// `settings`, while the settings are open in categories, takes the place of the logo, the pages and the worktrees.
+pub fn render(
+    live: &Live,
+    state: &SidebarState,
+    list: List,
+    drawer: Option<f32>,
+    accounts_open: bool,
+    settings: Option<AnyElement>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let collapsed = state.collapsed && drawer.is_none();
+    let (width, labels) = match drawer {
+        Some(width) => (width, 1.),
+        None => (state.motion.width(), state.motion.labels()),
+    };
+    let content = match settings {
+        Some(settings) => settings,
+        None => {
+            state
+                .motion
+                .draw(if drawer.is_some() { Drawn::Drawer } else { Drawn::Beside });
+            let look = Look {
+                collapsed,
+                labels,
+                motion: &state.motion,
+            };
+            render_list(live, state, list, look, cx).into_any_element()
+        }
+    };
     // In the drawer, it closes the drawer.
     let footer = div()
         .flex_none()
@@ -331,7 +401,7 @@ pub fn render(
         .border_color(rgb(SIDEBAR_BORDER))
         .p_2()
         .child(
-            nav_row("sidebar-accounts", accounts_open, collapsed)
+            button_row("sidebar-accounts", accounts_open)
                 .child(slot(
                     div()
                         .relative()
@@ -344,7 +414,7 @@ pub fn render(
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_accounts(cx))),
         )
         .child(
-            nav_row("fold", false, collapsed)
+            button_row("fold", false)
                 .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
                 .when(!collapsed, |b| {
                     b.child(div().flex_1().child(if drawer.is_some() { "閉じる" } else { "畳む" }))
@@ -364,10 +434,7 @@ pub fn render(
         .border_color(rgb(SIDEBAR_BORDER))
         .bg(rgb(SIDEBAR_BG))
         .text_sm()
-        .map(|b| match settings {
-            Some(settings) => b.child(settings),
-            None => b.child(header).child(pages).child(heading).child(rows),
-        })
+        .child(content)
         .child(footer)
         .when(!collapsed && drawer.is_none(), |b| {
             b.child(
@@ -428,9 +495,15 @@ pub fn render_top_bar(cx: &Context<Root>) -> impl IntoElement + use<> {
         )
 }
 
-/// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width) over the page, on a ground that closes it
-/// when pressed.
-pub fn render_drawer(sidebar: AnyElement, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width, `width`) over the page, on a ground that
+/// closes it when pressed: `shown` of the sidebar in the window, slid in from its left edge, on the ground's `backdrop`
+/// opacity ([`Motion::drawer`]). It holds the page off while it slides out too, as gasho-web's does.
+pub fn render_drawer(
+    sidebar: AnyElement,
+    width: f32,
+    (shown, backdrop): (f32, f32),
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     div()
         .id("drawer")
         .absolute()
@@ -443,9 +516,18 @@ pub fn render_drawer(sidebar: AnyElement, cx: &Context<Root>) -> impl IntoElemen
                 .inset_0()
                 // gasho-web's neutral-950/40.
                 .bg(rgba(0x0a0a0a66))
+                .opacity(backdrop)
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_drawer(cx))),
         )
-        .child(div().absolute().top_0().left_0().h_full().shadow_2xl().child(sidebar))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(-(1. - shown) * width))
+                .h_full()
+                .shadow_2xl()
+                .child(sidebar),
+        )
 }
 
 /// Which page of the sidebar a route is, if one.
@@ -462,8 +544,9 @@ fn route_page(route: &Route) -> Option<&'static str> {
     }
 }
 
-/// A row of the sidebar: 36 high, its icon in a 20 square, the open one on a ground of its own.
-pub(super) fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: bool) -> gpui::Stateful<gpui::Div> {
+/// A row of the sidebar: 36 high, its icon in a 20 square, the open one's text brighter. Folded, it keeps its
+/// padding, and the icon stays where it was, as the sidebar narrows.
+fn nav_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
     div()
         .id(id)
         .min_h(px(36.))
@@ -473,12 +556,51 @@ pub(super) fn nav_row(id: impl Into<gpui::ElementId>, active: bool, collapsed: b
         .px(px(10.))
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .when(collapsed, |b| b.justify_center().px_0())
         .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
+}
+
+/// A row of the sidebar's top or foot, the open one and the hovered one on a ground of their own.
+pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    nav_row(id, active)
         .when(active, |b| b.bg(rgb(SECONDARY)))
         .when(!active, |b| {
             b.hover(|b| b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND)))
         })
+}
+
+/// A row of the sidebar's list, `id` in `part`. Its part's highlight goes under it as the mouse comes over it, and
+/// the ground glides to it once it is picked (`active`), after which it is its own.
+pub(super) fn item_row(
+    id: impl Into<ElementId>,
+    part: Part,
+    active: bool,
+    motion: &Motion,
+    cx: &Context<Root>,
+) -> Stateful<Div> {
+    let id = id.into();
+    let gliding = active && motion.pick(&id);
+    let hovered = id.clone();
+    nav_row(id.clone(), active)
+        .when(active && !gliding, |b| b.bg(rgb(SECONDARY)))
+        .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+        // Not while a row is dragged, as gasho-web's.
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            if *over && !cx.has_active_drag() {
+                this.sidebar.motion.hover(Some(hovered.clone()));
+                cx.notify();
+            }
+        }))
+        .child(motion.lay(id, part))
+}
+
+/// The sidebar's list, `id`, of the rows of [`item_row`]: the mouse leaving it fades the highlights where they are.
+pub(super) fn list_area(id: &'static str, cx: &Context<Root>) -> Stateful<Div> {
+    div().id(id).on_hover(cx.listener(|this, over: &bool, _, cx| {
+        if !*over {
+            this.sidebar.motion.hover(None);
+            cx.notify();
+        }
+    }))
 }
 
 pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
@@ -491,6 +613,7 @@ pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
         .child(child)
 }
 
+/// A badge at the right of a row, which fades in as it comes.
 fn count(label: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex_none()
@@ -500,6 +623,7 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
         .text_size(px(11.))
         .text_color(rgb(0xd4d4d4))
         .child(label.into())
+        .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
 }
 
 /// A button at the right of the list's title.
@@ -530,10 +654,11 @@ fn render_row(
     list: &List,
     row: &Row,
     group: Option<&str>,
-    collapsed: bool,
+    look: Look,
     several: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let collapsed = look.collapsed;
     let grouping = list.grouping;
     let entry = &list.entries[row.index];
     let open = list.open == Some(entry.key.as_str());
@@ -557,7 +682,7 @@ fn render_row(
     let key = entry.key.clone();
     let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
-    let button = nav_row(id, open, collapsed)
+    let button = item_row(id, Part::List, open, look.motion, cx)
         .py_1()
         .when(grouping == Grouping::Flat, |b| {
             let parent = row.under.map(|i| list.entries[i].key.clone());
@@ -623,13 +748,14 @@ fn render_row(
             )
         })
         .child(slot(dot(status_color(entry.status()))))
-        .when(!collapsed, |b| {
+        .when(look.labelled(), |b| {
             b.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .opacity(look.labels)
                     .child(div().truncate().child(entry.title().to_owned()))
                     .when_some(description, |b, description| {
                         b.child(
@@ -642,8 +768,8 @@ fn render_row(
                         )
                     }),
             )
-            .when_some(badge, |b, badge| b.child(count(badge)))
         })
+        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
             if event.modifiers().shift {
                 this.select_worktrees_to(&key, cx);
@@ -822,6 +948,7 @@ fn render_filter(
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     use gasho_gpui::config;
     use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus};
@@ -1130,6 +1257,94 @@ mod tests {
                 root.start_resize(2, cx);
                 assert_eq!(root.sidebar.width, WIDTH);
                 assert_eq!(saved(&path).width, None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn folding_moves_the_width_by_the_spring_and_dragging_the_edge_moves_it_at_once() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let t0 = Instant::now();
+                let ms = Duration::from_millis;
+                let frame = |root: &mut Root, at: Duration| root.sidebar.follow(1024., t0 + at);
+                root.sidebar.fit(1024.);
+                frame(root, ms(0));
+                assert!(!root.sidebar.motion.moving(), "as it was left, nothing moves");
+
+                root.toggle_sidebar(cx);
+                frame(root, ms(16));
+                assert!(root.sidebar.motion.moving());
+                frame(root, ms(100));
+                let width = root.sidebar.motion.width();
+                assert!(COLLAPSED < width && width < WIDTH, "{width}");
+                frame(root, ms(16 + 450));
+                assert_eq!(root.sidebar.motion.width(), COLLAPSED);
+                assert!(!root.sidebar.motion.moving());
+
+                root.toggle_sidebar(cx);
+                frame(root, ms(1000));
+                frame(root, ms(1000 + 450));
+                assert_eq!(root.sidebar.motion.width(), WIDTH);
+                let drag = |x: f32| MouseMoveEvent {
+                    position: point(px(x), px(10.)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Default::default(),
+                };
+                root.start_resize(1, cx);
+                root.resize_to(&drag(300.), cx);
+                frame(root, ms(2000));
+                assert_eq!(root.sidebar.motion.width(), 300.);
+                assert!(!root.sidebar.motion.moving());
+                root.stop_resize(cx);
+                frame(root, ms(2016));
+                assert!(!root.sidebar.motion.moving());
+                // Pressed twice, it springs back to its own width.
+                root.start_resize(2, cx);
+                frame(root, ms(2032));
+                frame(root, ms(2132));
+                let width = root.sidebar.motion.width();
+                assert!(WIDTH < width && width < 300., "{width}");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_drawer_closed_by_esc_slides_out_before_it_is_gone() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let t0 = Instant::now();
+                let ms = Duration::from_millis;
+                let frame = |root: &mut Root, at: Duration| root.sidebar.follow(700., t0 + at);
+                root.sidebar.fit(700.);
+                frame(root, ms(0));
+                assert_eq!(root.sidebar.motion.drawer(), (0., 0.));
+
+                root.open_drawer(cx);
+                frame(root, ms(16));
+                frame(root, ms(166));
+                let (shown, backdrop) = root.sidebar.motion.drawer();
+                assert!(
+                    0. < shown && shown < 1. && 0. < backdrop && backdrop < 1.,
+                    "{shown} {backdrop}"
+                );
+                frame(root, ms(16 + 450));
+                assert_eq!(root.sidebar.motion.drawer(), (1., 1.));
+
+                assert!(root.escape_last(false, cx));
+                assert!(!root.sidebar.drawer);
+                frame(root, ms(1000));
+                frame(root, ms(1100));
+                let (shown, _) = root.sidebar.motion.drawer();
+                assert!(0. < shown && shown < 1., "{shown}");
+                assert!(root.sidebar.motion.moving());
+                frame(root, ms(1000 + 450));
+                assert_eq!(root.sidebar.motion.drawer(), (0., 0.));
+                assert!(!root.sidebar.motion.moving());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });

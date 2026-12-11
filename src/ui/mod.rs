@@ -180,6 +180,8 @@ pub struct SidebarState {
     selection: HashSet<String>,
     /// The row a range of them starts from: the one opened last from the sidebar.
     range_start: Option<String>,
+    /// How it moves to how it is drawn, as gasho-web's.
+    motion: sidebar::motion::Motion,
 }
 
 /// A worktree's row dropped under another heading: `worktree.place` was sent.
@@ -193,11 +195,12 @@ impl SidebarState {
     /// The sidebar as it was left: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is brought within
     /// them.
     fn restore(kept: &config::Sidebar) -> Self {
+        let width = kept.width.map_or(sidebar::WIDTH, |w| {
+            f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
+        });
         Self {
             collapsed: kept.collapsed,
-            width: kept.width.map_or(sidebar::WIDTH, |w| {
-                f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
-            }),
+            width,
             resizing: false,
             filter_open: false,
             repos: kept.repos.iter().cloned().collect(),
@@ -211,6 +214,12 @@ impl SidebarState {
             drawer: false,
             selection: HashSet::new(),
             range_start: None,
+            motion: sidebar::motion::Motion::new(sidebar::motion::Rest {
+                width: if kept.collapsed { sidebar::COLLAPSED } else { width },
+                folded: kept.collapsed,
+                dragged: false,
+                drawer: None,
+            }),
         }
     }
 
@@ -221,6 +230,18 @@ impl SidebarState {
         if !self.narrow {
             self.drawer = false;
         }
+    }
+
+    /// Starts the frame drawn at `now`, in a window `window_width` wide: what changed since the last one sets off to
+    /// how it is now drawn.
+    fn follow(&mut self, window_width: f32, now: Instant) {
+        let rest = sidebar::motion::Rest {
+            width: if self.collapsed { sidebar::COLLAPSED } else { self.width },
+            folded: self.collapsed,
+            dragged: self.resizing,
+            drawer: self.narrow.then(|| (sidebar::drawer_width(window_width), self.drawer)),
+        };
+        self.motion.follow(rest, now);
     }
 }
 
@@ -3688,6 +3709,7 @@ impl Render for Root {
         }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
+        self.sidebar.follow(window_width, Instant::now());
         if let Screen::Connected(live) = &self.screen
             && let Some(detail) = &live.detail
         {
@@ -3883,7 +3905,7 @@ impl Render for Root {
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         let page = if !self.sidebar.narrow {
-            let settings = settings::sidebar(&self.settings_page(live), self.sidebar.collapsed, cx);
+            let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
             page.child(sidebar::render(
                 live,
                 &self.sidebar,
@@ -3894,16 +3916,21 @@ impl Render for Root {
                 cx,
             ))
             .child(main)
-        } else if self.sidebar.drawer {
+        } else if self.sidebar.drawer || self.sidebar.motion.drawer() != (0., 0.) {
             let width = sidebar::drawer_width(window_width);
             page.child(main).child(sidebar::render_drawer(
                 sidebar::render(live, &self.sidebar, list, Some(width), self.accounts.open, None, cx)
                     .into_any_element(),
+                width,
+                self.sidebar.motion.drawer(),
                 cx,
             ))
         } else {
             page.child(main)
         };
+        if self.sidebar.motion.moving() {
+            window.request_animation_frame();
+        }
         page.children(viewer)
             .when(self.accounts.open, |b| {
                 b.child(accounts::render(self, live, window, cx))
@@ -6635,6 +6662,12 @@ mod tests {
                 drawer: false,
                 selection: HashSet::new(),
                 range_start: None,
+                motion: sidebar::motion::Motion::new(sidebar::motion::Rest {
+                    width: sidebar::WIDTH,
+                    folded: false,
+                    dragged: false,
+                    drawer: None,
+                }),
             },
             lists: RefCell::new(None),
             palette: None,
