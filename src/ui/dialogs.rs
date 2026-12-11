@@ -159,7 +159,7 @@ impl PlannedName {
 /// What `search` replaced with `replacement` makes of the names of the worktrees, as the working servers have them now:
 /// once some were renamed and others failed, those renamed show as they are.
 pub fn plan_names(live: &Live, d: &WorktreeNames, search: &str, replacement: &str) -> Vec<PlannedName> {
-    let entries = worktree::worktrees(&live.machines.list);
+    let entries = live.machines.list.worktrees();
     d.keys
         .iter()
         .filter_map(|key| entries.iter().find(|e| e.key == *key))
@@ -516,11 +516,9 @@ pub struct OpenMenu {
 impl Menu {
     pub(super) fn target_exists(&self, live: &Live) -> bool {
         match self {
-            Self::Worktree(key) => worktree::worktrees(&live.machines.list)
-                .iter()
-                .any(|entry| entry.key == *key),
+            Self::Worktree(key) => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
             Self::Worktrees(keys) => {
-                let entries = worktree::worktrees(&live.machines.list);
+                let entries = live.machines.list.worktrees();
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
@@ -1644,7 +1642,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
     let separator = || div().mx_1().my_1().h(px(1.)).bg(border());
     let content = match &open.menu {
         Menu::Worktree(key) => {
-            let entries = worktree::worktrees(&live.machines.list);
+            let entries = live.machines.list.worktrees();
             let Some(entry) = entries.iter().find(|e| e.key == *key) else {
                 return div().into_any_element();
             };
@@ -2210,8 +2208,7 @@ impl Root {
         let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
-        let entries = worktree::worktrees(&live.machines.list);
-        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+        let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
             return;
         };
         self.set_value(WORKTREE_NAME, entry.name.as_deref().unwrap_or(""), cx);
@@ -2351,8 +2348,7 @@ impl Root {
         let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
-        let entries = worktree::worktrees(&live.machines.list);
-        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+        let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
             return;
         };
         let Some(machine) = live.machines.list.iter().find(|m| m.id == entry.machine_id) else {
@@ -2498,9 +2494,12 @@ impl Root {
             if !viewing_ended {
                 return;
             }
-            worktree::worktrees(&live.machines.list)
-                .into_iter()
+            live.machines
+                .list
+                .worktrees()
+                .iter()
                 .find(|e| e.key == worktree_key)
+                .cloned()
         };
         let next_session = next_entry.and_then(|mut entry| {
             let non_pending: Vec<_> = entry
@@ -2930,7 +2929,8 @@ mod root_tests {
                     })),
                     machine(json!({"id": "m2", "name": "away", "connected": false, "repos": [{"path": "/x"}]})),
                     machine(json!({"id": "m3", "name": "other", "connected": true, "folderRepos": []})),
-                ];
+                ]
+                .into();
                 live.dialog = Some(Dialog::Repos(Repos {
                     target: "m1".into(),
                     ..Repos::default()
@@ -2987,6 +2987,7 @@ mod root_tests {
                             "id": id, "name": id, "connected": true, "daemonVersion": "0.10.0", "folders": folders
                         }))
                     })
+                    .to_vec()
                     .into();
                 live.dialog = Some(Dialog::Clone(CloneRepo {
                     machine: "m1".into(),

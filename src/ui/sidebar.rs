@@ -841,7 +841,7 @@ mod tests {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let entries = root.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let entries = root.sidebar_entries(live, live.machines.list.worktrees().to_vec());
         let (rows, groups) = root.sidebar_rows(live, &entries, None);
         assert!(rows.is_empty());
         groups
@@ -934,7 +934,7 @@ mod tests {
         let mut root = root_for_test("m1", "sb", cx);
         root.path = Ok(path.clone());
         if let Screen::Connected(live) = &mut root.screen {
-            live.machines.list = machines();
+            live.machines.list = machines().into();
         }
         (root, path)
     }
@@ -1151,7 +1151,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen")
                     };
-                    root.sidebar_entries(live, worktree::worktrees(&live.machines.list))[0]
+                    root.sidebar_entries(live, live.machines.list.worktrees().to_vec())[0]
                         .path
                         .clone()
                 };

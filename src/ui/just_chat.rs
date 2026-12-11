@@ -1190,7 +1190,8 @@ mod tests {
                 "agents": { "codex": { "status": "available", "canLaunch": true } }
             }))
             .unwrap(),
-        ];
+        ]
+        .into();
         live.machines.plugins = vec![
             serde_json::from_value(json!({
                 "id": "just-chat", "enabled": true, "manifest": { "api": "1.24" },

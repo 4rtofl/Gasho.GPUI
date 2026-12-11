@@ -1952,7 +1952,8 @@ mod tests {
                     "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
                 }))
                 .unwrap(),
-            ];
+            ]
+            .into();
             live.machines.notifications = ids.iter().map(|id| notification(id, "s1")).collect();
             live.route = Route::Home;
             live.detail = None;

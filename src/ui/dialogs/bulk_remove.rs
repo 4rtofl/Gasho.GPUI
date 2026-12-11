@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus, WorktreeChanges};
+use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, SessionStatus, WorktreeChanges};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem, shown_status};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
@@ -73,8 +73,9 @@ fn problem(machines: &[MachineInfo], entry: &WorktreeEntry) -> Option<String> {
 }
 
 impl BulkRemove {
-    pub(super) fn can_remove(machines: &[MachineInfo], keys: &[String]) -> bool {
-        worktree::worktrees(machines)
+    pub(super) fn can_remove(machines: &MachineList, keys: &[String]) -> bool {
+        machines
+            .worktrees()
             .iter()
             .any(|entry| keys.contains(&entry.key) && problem(machines, entry).is_none())
     }
@@ -397,8 +398,9 @@ mod tests {
             ("online", "/first"),
         ]
         .map(|(machine, path)| worktree::key(machine, path));
-        assert!(!BulkRemove::can_remove(&machines, &keys[..3]));
-        assert!(BulkRemove::can_remove(&machines, &keys));
+        let list = MachineList::from(machines.to_vec());
+        assert!(!BulkRemove::can_remove(&list, &keys[..3]));
+        assert!(BulkRemove::can_remove(&list, &keys));
 
         let mut d = BulkRemove::new(&machines, &keys);
         for (target, expected) in d.targets.iter().zip([
@@ -511,7 +513,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 let live = root.live_mut().unwrap();
                 live.route = Route::Home;
-                live.machines.list = vec![machine("online", true, true)];
+                live.machines.list = vec![machine("online", true, true)].into();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 let keys = ["/first", "/repo", "/second"].map(|path| worktree::key("online", path));
                 root.open_bulk_remove(&keys, cx);

@@ -1936,7 +1936,10 @@ impl Root {
             && let Route::Worktree { machine, path } = &live.route
         {
             let key = worktree::key(machine, path);
-            if worktree::worktrees(&live.machines.list)
+            if live
+                .machines
+                .list
+                .worktrees()
                 .iter()
                 .any(|e| e.key == key && !e.sessions.is_empty())
             {
@@ -3759,8 +3762,7 @@ impl Render for Root {
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
-                let all = worktree::worktrees(&live.machines.list);
-                let entry = all.iter().find(|e| e.key == key);
+                let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, cx).into_any_element()
             }
@@ -4000,7 +4002,7 @@ impl Root {
         if self.shown_grouping(live) != Grouping::Manual {
             return;
         }
-        let entries = self.sidebar_entries(live, worktree::worktrees(&live.machines.list));
+        let entries = self.sidebar_entries(live, live.machines.list.worktrees().to_vec());
         let (_, groups) = self.sidebar_rows(live, &entries, None);
         let keys_of = |id: &str| -> Option<Vec<String>> {
             let group = groups.iter().find(|g| g.id == id)?;
@@ -4069,7 +4071,7 @@ impl Root {
 
     /// The worktrees of all working servers, in the order dragged into where there is one.
     fn arranged(&self, live: &Live) -> Vec<WorktreeEntry> {
-        worktree::arrange(worktree::worktrees(&live.machines.list), &self.sidebar.order)
+        worktree::arrange(live.machines.list.worktrees().to_vec(), &self.sidebar.order)
     }
 
     /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
@@ -4255,8 +4257,8 @@ impl Root {
         if live.route != Route::Home || live.launcher.is_some() {
             return;
         }
-        let entries = worktree::worktrees(&live.machines.list);
-        let Some(key) = worktree::to_restore(&entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+        let entries = live.machines.list.worktrees();
+        let Some(key) = worktree::to_restore(entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
             return;
         };
         self.open_worktree(&key, cx);
@@ -4267,8 +4269,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let entries = worktree::worktrees(&live.machines.list);
-        let Some(entry) = entries.iter().find(|e| e.key == key) else {
+        let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
             return;
         };
         // Opened without Shift: the rows selected together are let go, and a range starts from this one.
@@ -6622,7 +6623,8 @@ mod tests {
                         ..SessionInfo::default()
                     }],
                     ..MachineInfo::default()
-                }];
+                }]
+                .into();
                 live.machines.beta = serde_json::from_value(json!({
                     "channel": "beta",
                     "features": [{
@@ -6809,7 +6811,8 @@ mod tests {
                         ..SessionInfo::default()
                     }],
                     ..MachineInfo::default()
-                }];
+                }]
+                .into();
                 live.machines.beta = beta(true);
                 live.detail.as_mut().unwrap().transcript.turns = Some(vec![]);
 
@@ -6909,7 +6912,8 @@ mod tests {
                 };
                 live.machines.list = vec![machine(json!([
                     {"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}
-                ]))];
+                ]))]
+                .into();
                 let beta = |on: bool| {
                     serde_json::from_value(json!({
                         "channel": "beta",
@@ -7007,7 +7011,8 @@ mod tests {
                 live.machines.list = vec![machine(json!([
                     {"id": "p2", "toolName": "AskUserQuestion", "input": "{}",
                      "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}
-                ]))];
+                ]))]
+                .into();
                 root.sync_forms(cx);
                 assert!(root.card_keyed("p2"));
                 assert!(!root.answer_card_key("1", cx));
@@ -7024,7 +7029,8 @@ mod tests {
                 };
                 live.machines.list = vec![machine(json!([
                     {"id": "p3", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画"}
-                ]))];
+                ]))]
+                .into();
                 root.sync_forms(cx);
                 root.toggle_fold("revise-p3", cx);
                 assert!(!root.answer_card_key("escape", cx));
@@ -7045,7 +7051,8 @@ mod tests {
                 };
                 live.machines.list = vec![machine(json!([
                     {"id": "p4", "toolName": "Bash", "input": "{}"}
-                ]))];
+                ]))]
+                .into();
                 assert!(root.card_keyed("p4"));
                 assert!(!root.answer_card_key("2", cx));
 
@@ -7093,7 +7100,8 @@ mod tests {
                         {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]},
                         {"question": "どれ？", "multiSelect": true, "options": [{"label": "C"}, {"label": "D"}]}
                     ]}
-                ]))];
+                ]))]
+                .into();
                 root.sync_forms(cx);
 
                 let option_focus = root.form("p1").unwrap().question.as_ref().unwrap().options.clone();
@@ -7156,7 +7164,8 @@ mod tests {
                     {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
                         {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
                     ]}
-                ]))];
+                ]))]
+                .into();
                 root.header_open = true;
                 root.detail_mut().unwrap().editing_name = true;
                 root.sync_forms(cx);
@@ -7181,7 +7190,7 @@ mod tests {
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
-                live.machines.list = vec![question_session(json!([]))];
+                live.machines.list = vec![question_session(json!([]))].into();
                 root.sync_forms(cx);
                 assert_eq!(root.visible_fields(cx), &[RENAME, INPUT]);
                 assert!(root.question_tab_target(false, Some(&rename), cx).is_none());
@@ -7259,7 +7268,7 @@ mod tests {
                 .unwrap();
                 connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
-                live.machines.list = vec![machine];
+                live.machines.list = vec![machine].into();
                 root.sync_forms(cx);
 
                 assert!(root.form("p1").is_none());
@@ -7776,7 +7785,7 @@ mod tests {
                 .unwrap();
                 let key_repo = worktree::key("m1", "/repo");
                 if let Screen::Connected(live) = &mut root.screen {
-                    live.machines.list = vec![machine];
+                    live.machines.list = vec![machine].into();
                     live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
                         machine: "m1".into(),
                         machine_name: "box".into(),
@@ -7883,7 +7892,7 @@ mod tests {
                 }))
                 .unwrap();
                 if let Screen::Connected(live) = &mut root.screen {
-                    live.machines.list = vec![machine3];
+                    live.machines.list = vec![machine3].into();
                     live.route = Route::Session {
                         machine: "m1".into(),
                         session_id: "ext-1".into(),
