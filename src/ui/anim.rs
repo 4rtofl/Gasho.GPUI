@@ -406,6 +406,25 @@ pub(super) struct Transition<E, const N: usize = 1> {
     animator: Box<dyn Fn(E, [f32; N]) -> E>,
 }
 
+impl<E, const N: usize> Transition<E, N> {
+    /// Its values' courses at `now`: each set to go to its `to` from where `courses` had it, or there at first.
+    fn courses(&self, courses: Option<[Course; N]>, now: Instant) -> [Course; N] {
+        let mut courses = courses.unwrap_or_else(|| self.to.map(Course::at));
+        for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(self.timing) {
+            course.set(to, timing, now);
+        }
+        courses
+    }
+
+    /// Its values `after` it sets off from `from`, as a window draws them once it was drawn at `from`.
+    #[cfg(test)]
+    pub(super) fn drawn_after(&self, from: [f32; N], after: Duration) -> [f32; N] {
+        let start = Instant::now();
+        self.courses(Some(from.map(Course::at)), start)
+            .map(|course| course.value(start + after))
+    }
+}
+
 impl<E: IntoElement + 'static, const N: usize> IntoElement for Transition<E, N> {
     type Element = Self;
 
@@ -436,10 +455,7 @@ impl<E: IntoElement + 'static, const N: usize> Element for Transition<E, N> {
         let now = Instant::now();
         let id = id.expect("a transition has an id");
         let (values, moving) = window.with_element_state(id, |courses: Option<[Course; N]>, _| {
-            let mut courses = courses.unwrap_or_else(|| self.to.map(Course::at));
-            for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(self.timing) {
-                course.set(to, timing, now);
-            }
+            let courses = self.courses(courses, now);
             let moving = courses.iter().any(|course| course.moving(now));
             ((courses.map(|course| course.value(now)), moving), courses)
         });

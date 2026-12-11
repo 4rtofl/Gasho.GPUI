@@ -25,7 +25,7 @@ use gpui::{
     prelude::*, px, relative, rgb, rgba,
 };
 
-use super::anim::{Slots, TransitionExt};
+use super::anim::{Slots, Transition, TransitionExt};
 use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, Ping, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
@@ -811,7 +811,7 @@ fn sparkline(steps: Vec<u64>) -> impl IntoElement {
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
-fn meter_fill(id: SharedString, share: f32, color: u32) -> impl IntoElement {
+fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
     div()
         .debug_selector(|| id.to_string())
         .h_full()
@@ -2287,6 +2287,25 @@ mod tile_order_tests {
     fn drops_removed_unknown_and_duplicate_ids() {
         let saved = ["sessions", "removed-tile", "sessions", "unknown", "busy"].map(str::to_owned);
         assert_eq!(arrange_tiles(&["busy", "sessions"], &saved), ["sessions", "busy"]);
+    }
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::motion::ease;
+
+    use super::{METER_EMERALD, meter_fill};
+
+    #[test]
+    fn a_meter_fills_to_its_new_share_over_500ms_along_tailwind_s_curve() {
+        let fill = meter_fill("meter".into(), 0.8, METER_EMERALD);
+        let at = |millis| fill.drawn_after([0.2], Duration::from_millis(millis))[0];
+        let want = 0.2 + 0.6 * ease::TAILWIND.at(0.2);
+        assert!((at(100) - want).abs() < 1e-5, "{} at 100ms for {want}", at(100));
+        assert!(at(499) < 0.8, "{} at 499ms", at(499));
+        assert_eq!(at(500), 0.8);
     }
 }
 
