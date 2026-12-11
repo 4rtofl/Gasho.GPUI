@@ -4395,6 +4395,24 @@ impl Root {
             )
     }
 
+    /// Esc once nothing before it in [`Self::key_down`] took it, `in_prompt` when the message box has the keys; whether
+    /// it did anything.
+    fn escape_last(&mut self, in_prompt: bool, cx: &mut Context<Self>) -> bool {
+        // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
+        if in_prompt && self.open_busy() {
+            self.interrupt(cx);
+        } else if self.sidebar.drawer {
+            self.close_drawer(cx);
+        } else if self.panel != SidePanel::None && !in_prompt {
+            if !self.cancel_panel_creation(cx) {
+                self.close_panel(cx);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
             return;
@@ -4489,14 +4507,7 @@ impl Root {
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
-            // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
-            "escape" if in_prompt && self.open_busy() => self.interrupt(cx),
-            "escape" if self.sidebar.drawer => self.close_drawer(cx),
-            "escape" if self.panel != SidePanel::None && !in_prompt => {
-                if !self.cancel_panel_creation(cx) {
-                    self.close_panel(cx);
-                }
-            }
+            "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
                 && !viewing
                 && self.palette.is_none()
