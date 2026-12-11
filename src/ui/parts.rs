@@ -728,7 +728,7 @@ mod tests {
 
     use gpui::App;
 
-    use gasho_gpui::state::MachineMemory;
+    use gasho_gpui::state::{MachineMemory, PastConversation};
     use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
@@ -1112,6 +1112,46 @@ mod tests {
             root.detail_mut().expect("the session is open").history.reading = Some("r1".into());
         });
         assert_eq!(moving(&root, cx), (vec![], vec!["history-reading".to_owned()]));
+        let over_popovers = root.read_with(cx, |root, _| root.parts.over_popovers.clone());
+        assert_eq!(
+            drew(&over_popovers, cx),
+            1,
+            "drawn in the frame the popover is drawn in"
+        );
+    }
+
+    #[test]
+    fn the_past_conversation_being_resumed_turns_a_loader_on_its_row_over_the_popovers_layer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.popover = Some(Popover::History);
+            let history = &mut root.detail_mut().expect("the session is open").history;
+            history.list = Some(
+                ["c1", "c2", "c3"]
+                    .map(|id| PastConversation {
+                        session_id: id.into(),
+                        agent: None,
+                        title: Some(format!("{id} の会話")),
+                        cwd: "/repo".into(),
+                        last_activity_at: 0.,
+                    })
+                    .into(),
+            );
+            history.resuming = Some(("r1".into(), "c2".into()));
+        });
+        assert_eq!(moving(&root, cx), (vec![], vec!["history-resuming-c2".to_owned()]));
+        let over_popovers = root.read_with(cx, |root, _| root.parts.over_popovers.clone());
+        assert_eq!(
+            drew(&over_popovers, cx),
+            1,
+            "drawn in the frame the popover is drawn in"
+        );
+
+        change(&root, cx, |root| {
+            root.detail_mut().expect("the session is open").history.resuming = None;
+        });
+        assert_eq!(moving(&root, cx), (vec![], vec![]), "resumed, nothing moves");
     }
 
     /// The home of a window serving `session`, with m1's memory `used` of 100.
