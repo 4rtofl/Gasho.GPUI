@@ -2,7 +2,9 @@
 //! `animate-*`, tw-animate-css's `animate-in`) and of framer-motion (its eases and springs, `lib/motion-tokens.ts`, and
 //! those its components set for themselves), worked out as a browser and framer-motion 14.12 work them out.
 //!
-//! A curve stays within 0..=1, so it goes to gpui as the easing of an [`Animation`].
+//! A curve stays within 0..=1, so it goes to gpui as the easing of an [`Animation`]. A spring can pass its target,
+//! which gpui's easing must not, so a spring's animation runs linearly and its animator asks the spring where it is
+//! ([`SpringRun::at`]).
 
 use std::time::Duration;
 
@@ -161,6 +163,258 @@ impl Tween {
 /// (`zoom-in-95`, `dialog-styles.ts`).
 pub const ENTER_SCALE: f32 = 0.95;
 
+/// A framer-motion spring set by its physics (`{ type: "spring", stiffness, damping, mass }`), set off from rest
+/// towards a target. Its moves are told as parts of the way there: 0 at the start, 1 at the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    stiffness: f64,
+    damping: f64,
+    mass: f64,
+}
+
+/// framer-motion's measure of a spring at rest over a move of under 5 (`restDelta`, `restSpeed`): at most this far
+/// from its target, and at most this fast a second.
+const REST_GRANULAR: (f64, f64) = (0.005, 0.01);
+/// framer-motion's measure of a spring at rest over a longer move, in the moved value's own units (pixels).
+const REST_DEFAULT: (f64, f64) = (0.5, 2.);
+/// framer-motion looks for rest at every 50ms of a spring, and ends it at the first found (`calcGeneratorDuration`).
+const REST_STEP_MILLIS: u64 = 50;
+/// framer-motion stops looking for rest after 20s (`maxGeneratorDuration`).
+const REST_MAX_MILLIS: u64 = 20_000;
+
+impl Spring {
+    /// `motionTransitions.springGentle` (`lib/motion-tokens.ts`): tabs, accordions, dialogs' fades.
+    pub const GENTLE: Self = Self::new(170., 26., 0.9);
+    /// `motionTransitions.springSmooth` (`lib/motion-tokens.ts`).
+    pub const SMOOTH: Self = Self::new(200., 28., 0.85);
+    /// `motionTransitions.springSnappy` (`lib/motion-tokens.ts`): buttons, hover marks.
+    pub const SNAPPY: Self = Self::new(380., 30., 0.5);
+    /// `motionTransitions.springMorph` (`lib/motion-tokens.ts`): a shared layout's moves, as a tab's background.
+    pub const MORPH: Self = Self::new(220., 32., 1.);
+    /// `motionTransitions.springResponsive` (`lib/motion-tokens.ts`): the home's stack of notifications. It goes
+    /// about 1.5% past its target.
+    pub const RESPONSIVE: Self = Self::new(320., 24., 0.7);
+    /// `motionTransitions.springSoft` (`lib/motion-tokens.ts`).
+    pub const SOFT: Self = Self::new(150., 22., 0.9);
+    /// The sidebar's width, its drawer, and its marks of the picked and the hovered row moving (`sidebar.tsx`).
+    pub const SIDEBAR: Self = Self::new(420., 36., 0.8);
+    /// A dragged row's neighbours making way, and the row settling (`SORT_SPRING`, `lib/sortable.ts`).
+    pub const SORT: Self = Self::new(520., 44., 0.8);
+    /// A list's one highlight gliding to the active row: the command palette's (`command-palette.tsx`,
+    /// `clone-palette.tsx`), a combobox's (`combobox-list.tsx`) and the composer's suggestions' (`glide`,
+    /// `prompt-input.tsx`).
+    pub const GLIDE: Self = Self::new(520., 40., 0.6);
+    /// A sheet sliding in from the edge (`sheet.tsx`).
+    pub const SHEET: Self = Self::new(380., 38., 0.9);
+    /// The preview of a session's page over its tick (`TickPreview`, `session-pages.tsx`).
+    pub const PAGE_PREVIEW: Self = Self::new(520., 36., 1.);
+    /// A phone's list of a session's pages, from the bottom of the screen (`PhoneSheet`, `session-pages.tsx`).
+    pub const PAGE_SHEET: Self = Self::new(420., 40., 1.);
+
+    /// framer-motion's `mass` is 1 where gasho-web leaves it out.
+    pub const fn new(stiffness: f64, damping: f64, mass: f64) -> Self {
+        Self {
+            stiffness,
+            damping,
+            mass,
+        }
+    }
+
+    /// Below 1 the spring goes past its target and back; at 1 and above it comes to it without passing it.
+    pub fn damping_ratio(self) -> f64 {
+        self.damping / (2. * (self.stiffness * self.mass).sqrt())
+    }
+
+    /// The part of the way the spring has come `secs` seconds after setting off.
+    pub fn value(self, secs: f32) -> f32 {
+        self.motion(f64::from(secs)).0 as f32
+    }
+
+    /// How long framer-motion runs the spring over `distance`, in the moved value's own units: until it is at rest,
+    /// found at every 50ms. A move of under 5 (opacity, scale) is held to a finer measure of rest than a longer one
+    /// (pixels). A move of 0 takes no time, and is not to be animated.
+    pub fn settle_time(self, distance: f32) -> Duration {
+        let distance = f64::from(distance.abs());
+        let (rest_delta, rest_speed) = if distance < 5. { REST_GRANULAR } else { REST_DEFAULT };
+        let mut millis = 0;
+        while millis < REST_MAX_MILLIS {
+            let (along, speed) = self.motion(millis as f64 / 1000.);
+            if (distance * (1. - along)).abs() <= rest_delta && (distance * speed).abs() <= rest_speed {
+                break;
+            }
+            millis += REST_STEP_MILLIS;
+        }
+        Duration::from_millis(millis)
+    }
+
+    /// The spring run over `distance` as framer-motion runs it.
+    pub fn run(self, distance: f32) -> SpringRun {
+        SpringRun {
+            spring: self,
+            duration: self.settle_time(distance),
+        }
+    }
+
+    /// The part of the way come `t` seconds after setting off from rest, and how fast it is coming, in parts a second.
+    /// framer-motion's closed forms (motion-dom `generators/spring.mjs`).
+    fn motion(self, t: f64) -> (f64, f64) {
+        let undamped = (self.stiffness / self.mass).sqrt();
+        let ratio = self.damping_ratio();
+        let decay = ratio * undamped;
+        if ratio < 1. {
+            let damped = undamped * (1. - ratio * ratio).sqrt();
+            let envelope = (-decay * t).exp();
+            let (sin, cos) = (damped * t).sin_cos();
+            (
+                1. - envelope * (decay / damped * sin + cos),
+                envelope * undamped * undamped / damped * sin,
+            )
+        } else if ratio == 1. {
+            let envelope = (-undamped * t).exp();
+            (1. - envelope * (1. + undamped * t), envelope * undamped * undamped * t)
+        } else {
+            // framer-motion cuts a physics spring short once a damped frequency of over 1000 rad/s has turned 300 rad;
+            // Gasho's springs' are under 40 rad/s.
+            let damped = undamped * (ratio * ratio - 1.).sqrt();
+            let (slow, fast) = (decay - damped, decay + damped);
+            let p = decay / damped;
+            let (slow_part, fast_part) = ((1. + p) / 2., (1. - p) / 2.);
+            let (slow_left, fast_left) = ((-slow * t).exp(), (-fast * t).exp());
+            (
+                1. - slow_part * slow_left - fast_part * fast_left,
+                slow * slow_part * slow_left + fast * fast_part * fast_left,
+            )
+        }
+    }
+}
+
+/// A framer-motion spring set by its time and bounce (`{ type: "spring", duration, bounce }`): it ends at `duration`
+/// whatever the distance, bouncing more the higher `bounce` is (0 does not pass the target).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DurationSpring {
+    secs: f64,
+    bounce: f64,
+}
+
+/// How far a duration spring has left to go at its duration (framer-motion's `safeMin`).
+const DURATION_SPRING_LEFT: f64 = 0.001;
+/// framer-motion keeps a spring set by bounce this damped at the least (`minDamping`).
+const MIN_DAMPING_RATIO: f64 = 0.05;
+/// framer-motion holds a spring's duration within 0.01s..=10s (`minDuration`, `maxDuration`).
+const DURATION_SPRING_SECS: (f64, f64) = (0.01, 10.);
+
+impl DurationSpring {
+    /// The editor's height gliding to its text's (`prompt-input.tsx`).
+    pub const COMPOSER_HEIGHT: Self = Self::new(0.34, 0.);
+    /// The row of attached files opening and closing (`prompt-input.tsx`).
+    pub const ATTACHMENTS: Self = Self::new(0.35, 0.);
+    /// An attached file's chip coming and going (`prompt-input.tsx`).
+    pub const ATTACHMENT: Self = Self::new(0.3, 0.1);
+    /// The send button's corners rounding into the stop button's and back (`prompt-input.tsx`).
+    pub const SEND_BUTTON: Self = Self::new(0.35, 0.25);
+    /// The send button's arrow going as the stop button comes, and coming back (`prompt-input.tsx`).
+    pub const SEND_ARROW: Self = Self::new(0.35, 0.2);
+    /// The stop button's square coming in the send button, and going (`prompt-input.tsx`).
+    pub const STOP_SQUARE: Self = Self::new(0.35, 0.3);
+
+    /// The spring framer-motion writes `{ type: "spring", duration: secs, bounce }`. A negative `bounce` comes
+    /// to the target more slowly at first, and arrives at the same time.
+    pub const fn new(secs: f64, bounce: f64) -> Self {
+        Self { secs, bounce }
+    }
+
+    /// The physics framer-motion finds for it (`findSpring`): the stiffness at which the spring has
+    /// [`DURATION_SPRING_LEFT`] left to go at its duration, with a mass of 1.
+    pub fn spring(self) -> Spring {
+        let ratio = if self.bounce < 0. {
+            1. / (1. + self.bounce).max(MIN_DAMPING_RATIO)
+        } else {
+            (1. - self.bounce).max(MIN_DAMPING_RATIO)
+        };
+        let secs = self.duration().as_secs_f64();
+        let critical = if ratio < 1. {
+            let height = ratio / (1. - ratio * ratio).sqrt();
+            approximate_root(
+                |freq| DURATION_SPRING_LEFT - height * (-freq * ratio * secs).exp(),
+                |freq| height * ratio * secs * (-freq * ratio * secs).exp(),
+                5. / secs,
+            )
+        } else {
+            approximate_root(
+                |freq| (-freq * secs).exp() * (freq * secs + 1.) - DURATION_SPRING_LEFT,
+                |freq| -(-freq * secs).exp() * freq * secs * secs,
+                5. / secs,
+            )
+        };
+        let undamped = critical * overdamped_freq_scale(ratio, critical * secs);
+        let stiffness = undamped * undamped;
+        Spring::new(stiffness, ratio * 2. * stiffness.sqrt(), 1.)
+    }
+
+    /// How long framer-motion runs it.
+    pub fn duration(self) -> Duration {
+        let (min, max) = DURATION_SPRING_SECS;
+        Duration::from_secs_f64(self.secs.clamp(min, max))
+    }
+
+    /// The spring run as framer-motion runs it: for its duration, from rest.
+    pub fn run(self) -> SpringRun {
+        SpringRun {
+            spring: self.spring(),
+            duration: self.duration(),
+        }
+    }
+}
+
+/// framer-motion's Newton's method: eleven steps from `guess`, converged or not (`approximateRoot`).
+fn approximate_root(f: impl Fn(f64) -> f64, slope: impl Fn(f64) -> f64, guess: f64) -> f64 {
+    (1..12).fold(guess, |x, _| x - f(x) / slope(x))
+}
+
+/// How much faster an overdamped duration spring's undamped frequency is than the critically damped one's, for it to
+/// have as far left to go at its duration (`overdampedFreqScale`).
+fn overdamped_freq_scale(ratio: f64, critical_freq_time: f64) -> f64 {
+    if ratio <= 1. {
+        return 1.;
+    }
+    let root = (ratio * ratio - 1.).sqrt();
+    let (slow, fast) = (ratio - root, ratio + root);
+    let target = 2. * root * (-critical_freq_time).exp() * (1. + critical_freq_time);
+    approximate_root(
+        |freq_time| fast * (-slow * freq_time).exp() - slow * (-fast * freq_time).exp() - target,
+        |freq_time| (-fast * freq_time).exp() - (-slow * freq_time).exp(),
+        critical_freq_time,
+    ) / critical_freq_time
+}
+
+/// A spring run for as long as framer-motion runs it: gpui's [`Animation`] of it, and where the spring is at each
+/// delta of that animation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringRun {
+    spring: Spring,
+    duration: Duration,
+}
+
+impl SpringRun {
+    pub fn duration(self) -> Duration {
+        self.duration
+    }
+
+    /// gpui's animation of the run, linear: [`Self::at`] gives its delta the spring's curve.
+    pub fn animation(self) -> Animation {
+        Animation::new(self.duration)
+    }
+
+    /// The part of the way the spring has come `delta` of the way through the run: past 1 on the way where it
+    /// bounces, and 1 at the end, where framer-motion puts it at its target.
+    pub fn at(self, delta: f32) -> f32 {
+        if delta >= 1. {
+            return 1.;
+        }
+        self.spring.value(delta * self.duration.as_secs_f32())
+    }
+}
+
 /// Tailwind's `animate-spin` (`spin 1s linear infinite`): its delta is the part of a turn made.
 pub fn spin() -> Animation {
     Animation::new(Duration::from_secs(1)).repeat()
@@ -313,6 +567,185 @@ mod tests {
         let longer = Tween::TRANSITION.lasting(200);
         assert_eq!(longer.duration, Duration::from_millis(200));
         assert_eq!(longer.ease, ease::TAILWIND);
+    }
+
+    /// The spring's motion found step by step from its forces (m·x'' = −k·(x − 1) − c·x', by Runge–Kutta), apart from
+    /// the closed forms.
+    fn integrated(spring: Spring, until: f64) -> (f64, f64) {
+        let Spring {
+            stiffness,
+            damping,
+            mass,
+        } = spring;
+        let force = |x: f64, v: f64| (-stiffness * (x - 1.) - damping * v) / mass;
+        let step = 1e-4;
+        let (mut x, mut v) = (0., 0.);
+        for _ in 0..(until / step).round() as usize {
+            let (x1, v1) = (v, force(x, v));
+            let (x2, v2) = (v + v1 * step / 2., force(x + x1 * step / 2., v + v1 * step / 2.));
+            let (x3, v3) = (v + v2 * step / 2., force(x + x2 * step / 2., v + v2 * step / 2.));
+            let (x4, v4) = (v + v3 * step, force(x + x3 * step, v + v3 * step));
+            x += step / 6. * (x1 + 2. * x2 + 2. * x3 + x4);
+            v += step / 6. * (v1 + 2. * v2 + 2. * v3 + v4);
+        }
+        (x, v)
+    }
+
+    #[test]
+    fn a_spring_moves_as_its_forces_move_it() {
+        let springs = [
+            Spring::RESPONSIVE,
+            Spring::SIDEBAR,
+            Spring::SNAPPY,
+            Spring::GENTLE,
+            DurationSpring::COMPOSER_HEIGHT.spring(),
+            DurationSpring::SEND_BUTTON.spring(),
+            DurationSpring::new(0.3, -0.5).spring(),
+        ];
+        for spring in springs {
+            for until in [0.016, 0.05, 0.1, 0.2, 0.4] {
+                let (along, speed) = spring.motion(until);
+                let (want_along, want_speed) = integrated(spring, until);
+                assert!(
+                    (along - want_along).abs() < 1e-6,
+                    "{spring:?} at {until}s: {along} for {want_along}"
+                );
+                assert!(
+                    (speed - want_speed).abs() < 1e-4,
+                    "{spring:?} at {until}s: {speed} for {want_speed}"
+                );
+            }
+            assert_eq!(spring.value(0.), 0.);
+        }
+    }
+
+    /// The farthest the spring goes over its first two seconds.
+    fn farthest(spring: Spring) -> f32 {
+        (0..2000).map(|ms| spring.value(ms as f32 / 1000.)).fold(0., f32::max)
+    }
+
+    #[test]
+    fn a_spring_passes_its_target_only_when_it_is_underdamped() {
+        // Underdamped by 0.80, it passes by exp(−π·ζ/√(1 − ζ²)): about 1.5%.
+        let ratio = Spring::RESPONSIVE.damping_ratio();
+        assert!(ratio < 1.);
+        let overshoot = (-std::f64::consts::PI * ratio / (1. - ratio * ratio).sqrt()).exp() as f32;
+        assert!((farthest(Spring::RESPONSIVE) - 1. - overshoot).abs() < 1e-4);
+        assert!((overshoot - 0.015).abs() < 1e-3, "{overshoot}");
+
+        for spring in [
+            Spring::SNAPPY,
+            Spring::GENTLE,
+            Spring::MORPH,
+            Spring::SORT,
+            Spring::GLIDE,
+        ] {
+            assert!(spring.damping_ratio() > 1., "{spring:?}");
+            assert!(farthest(spring) <= 1., "{spring:?}");
+        }
+        assert_eq!(DurationSpring::COMPOSER_HEIGHT.spring().damping_ratio(), 1.);
+        assert!(farthest(DurationSpring::COMPOSER_HEIGHT.spring()) <= 1.);
+        assert!(farthest(DurationSpring::SEND_BUTTON.spring()) > 1.);
+    }
+
+    /// Whether framer-motion has the spring at rest at `secs` over `distance`.
+    fn at_rest(spring: Spring, distance: f64, secs: f64) -> bool {
+        let (rest_delta, rest_speed) = if distance < 5. { REST_GRANULAR } else { REST_DEFAULT };
+        let (along, speed) = spring.motion(secs);
+        (distance * (1. - along)).abs() <= rest_delta && (distance * speed).abs() <= rest_speed
+    }
+
+    #[test]
+    fn a_spring_ends_at_the_first_50ms_framer_motion_finds_it_at_rest() {
+        for spring in [
+            Spring::SNAPPY,
+            Spring::RESPONSIVE,
+            Spring::GENTLE,
+            Spring::SIDEBAR,
+            Spring::SORT,
+        ] {
+            for distance in [1., 6., 100., 256.] {
+                let time = spring.settle_time(distance);
+                let millis = time.as_millis() as u64;
+                assert_eq!(millis % REST_STEP_MILLIS, 0, "{spring:?} over {distance}: {time:?}");
+                let secs = time.as_secs_f64();
+                assert!(
+                    at_rest(spring, f64::from(distance), secs),
+                    "{spring:?} over {distance}: {time:?}"
+                );
+                assert!(
+                    !at_rest(spring, f64::from(distance), secs - 0.05),
+                    "{spring:?} over {distance}: {time:?}"
+                );
+                assert_eq!(spring.settle_time(-distance), time);
+            }
+        }
+        // A short move of pixels is done by a coarse measure; a long one by a finer one than opacity's.
+        let gentle = |distance| Spring::GENTLE.settle_time(distance);
+        assert!(gentle(6.) < gentle(1.), "{:?} {:?}", gentle(6.), gentle(1.));
+        assert!(gentle(1.) <= gentle(256.), "{:?} {:?}", gentle(1.), gentle(256.));
+        assert_eq!(Spring::SNAPPY.settle_time(0.), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_spring_run_ends_at_its_target() {
+        let run = Spring::SIDEBAR.run(256.);
+        assert_eq!(run.duration(), Spring::SIDEBAR.settle_time(256.));
+        assert_eq!(run.animation().duration, run.duration());
+        assert_eq!(run.at(0.), 0.);
+        assert_eq!(run.at(1.), 1.);
+        let halfway = run.duration().as_secs_f32() / 2.;
+        assert_eq!(run.at(0.5), Spring::SIDEBAR.value(halfway));
+
+        let bouncing = DurationSpring::SEND_BUTTON.run();
+        assert!((0..100).any(|i| bouncing.at(i as f32 / 100.) > 1.));
+        assert_eq!(bouncing.at(1.), 1.);
+    }
+
+    /// How far the spring has left to go at its duration, if framer-motion found its physics right.
+    fn left_at_end(spring: DurationSpring) -> f64 {
+        1. - spring.spring().motion(spring.duration().as_secs_f64()).0
+    }
+
+    #[test]
+    fn a_duration_spring_has_almost_arrived_at_its_duration() {
+        // Without bounce it is critically damped and comes to 0.001 short of its target.
+        for spring in [DurationSpring::COMPOSER_HEIGHT, DurationSpring::ATTACHMENTS] {
+            assert_eq!(spring.spring().damping_ratio(), 1.);
+            assert!((left_at_end(spring) - DURATION_SPRING_LEFT).abs() < 1e-9, "{spring:?}");
+        }
+        // With bounce its damping ratio is 1 − bounce, and by then its swings have died down to framer-motion's
+        // measure of them: ζ/√(1 − ζ²)·e^(−ζ·ω·t) = 0.001.
+        for spring in [
+            DurationSpring::ATTACHMENT,
+            DurationSpring::SEND_BUTTON,
+            DurationSpring::SEND_ARROW,
+            DurationSpring::STOP_SQUARE,
+        ] {
+            let physics = spring.spring();
+            assert!(
+                (physics.damping_ratio() - (1. - spring.bounce)).abs() < 1e-12,
+                "{spring:?}"
+            );
+            assert_eq!(physics.mass, 1.);
+            let ratio = physics.damping_ratio();
+            let swing = ratio / (1. - ratio * ratio).sqrt() * (-ratio * physics.stiffness.sqrt() * spring.secs).exp();
+            assert!((swing - DURATION_SPRING_LEFT).abs() < 1e-9, "{spring:?}: {swing}");
+        }
+        // A negative bounce is overdamped, and has as far left to go then as no bounce has.
+        let slow = DurationSpring::new(0.3, -0.5);
+        assert!((slow.spring().damping_ratio() - 2.).abs() < 1e-12);
+        assert!((left_at_end(slow) - left_at_end(DurationSpring::new(0.3, 0.))).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_duration_spring_runs_for_its_duration_within_framer_motions_limits() {
+        assert_eq!(
+            DurationSpring::COMPOSER_HEIGHT.run().duration(),
+            Duration::from_millis(340)
+        );
+        assert_eq!(DurationSpring::new(0., 0.).duration(), Duration::from_millis(10));
+        assert_eq!(DurationSpring::new(12., 0.).duration(), Duration::from_secs(10));
     }
 
     #[test]
