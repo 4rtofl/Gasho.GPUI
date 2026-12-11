@@ -7704,8 +7704,11 @@ mod tests {
                     machine: "m1".into(),
                     session_id: "s1".into(),
                 };
-                let panels: [fn() -> SidePanel; 2] = [
+                let panels: [fn() -> SidePanel; 3] = [
                     || SidePanel::Folder { path: "/repo".into() },
+                    || SidePanel::File {
+                        path: "/repo/README.md".into(),
+                    },
                     || SidePanel::Graph { repo: None },
                 ];
                 for panel in panels {
