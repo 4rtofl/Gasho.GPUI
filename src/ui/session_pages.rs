@@ -926,7 +926,7 @@ fn answers(
     let answer = |at: usize, mark: bool| {
         let text = texts(&entries[at]);
         let text = if mark { turns::without_mark_line(&text) } else { &text };
-        div().text_size(chat_px(14., scale)).child(detail::markdown_body(
+        div().text_size(chat_px(14., scale)).child(detail::reply_body(
             &format!("page-answer-{}", first + at as u64),
             &detail.transcript_cache.markdown(text),
             detail,

@@ -6,6 +6,7 @@ use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
+use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
     ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
     TranscriptRole,
@@ -114,7 +115,14 @@ struct MarkdownCache {
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
     /// not drawn anew.
     held: u64,
+    /// The `gasho-ui` blocks of the replies read, by the code's length and its hash: none for one not read.
+    visuals: HashMap<(usize, u64), ReadVisual>,
+    /// Whether the replies' `gasho-ui` blocks are tables (the Beta feature reply-visuals).
+    reply_visuals: bool,
 }
+
+/// A `gasho-ui` block read (none when it does not read), and the frame it was last drawn in.
+type ReadVisual = (Option<Rc<Visual>>, u64);
 
 struct Parsed {
     blocks: Rc<[Block]>,
@@ -150,6 +158,31 @@ impl TranscriptCache {
         parsed.blocks.clone()
     }
 
+    /// The `gasho-ui` block `code` of a reply as a title and a table, when the Beta feature reply-visuals is on and it
+    /// reads.
+    fn visual(&self, lang: Option<&str>, code: &str) -> Option<Rc<Visual>> {
+        if lang != Some(reply_visual::LANG) {
+            return None;
+        }
+        let mut cache = self.markdown.borrow_mut();
+        if !cache.reply_visuals {
+            return None;
+        }
+        let key = (code.len(), cache.hasher.hash_one(code));
+        let frame = cache.frame;
+        let (visual, drawn) = cache
+            .visuals
+            .entry(key)
+            .or_insert_with(|| (reply_visual::read(code).map(Rc::new), frame));
+        *drawn = frame;
+        visual.clone()
+    }
+
+    /// Whether the replies' `gasho-ui` blocks are drawn as tables: once a frame, before anything is drawn in it.
+    pub(super) fn set_reply_visuals(&self, on: bool) {
+        self.markdown.borrow_mut().reply_visuals = on;
+    }
+
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
     /// that grew, an entry no longer shown. Once a frame, before anything is drawn in it.
     pub(super) fn sweep(&self, conversation: bool) {
@@ -160,6 +193,7 @@ impl TranscriptCache {
             cache.frame
         };
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
+        cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
         cache.frame += 1;
     }
 
@@ -1344,7 +1378,7 @@ fn render_message(
                         Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
                     }
                     TranscriptBlock::Text { text } => Some(
-                        markdown_body(
+                        reply_body(
                             &format!("{key}-{b}"),
                             &detail.transcript_cache.markdown(text),
                             detail,
@@ -2034,15 +2068,44 @@ pub(super) fn markdown_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    md_body(key, blocks, false, detail, scale, cx)
+}
+
+/// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
+pub(super) fn reply_body(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    md_body(key, blocks, true, detail, scale, cx)
+}
+
+fn md_body(
+    key: &str,
+    blocks: &[Block],
+    reply: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     div().min_w_0().flex().flex_col().gap_3().children(
         blocks
             .iter()
             .enumerate()
-            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, scale, cx)),
+            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, reply, detail, scale, cx)),
     )
 }
 
-fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+fn render_md_block(
+    key: &str,
+    block: &Block,
+    reply: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     match block {
         Block::Paragraph(spans) => div()
             .min_w_0()
@@ -2060,6 +2123,9 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
             .child(styled(key, spans))
             .into_any_element(),
         Block::CodeBlock { lang, code } => {
+            if reply && let Some(visual) = detail.transcript_cache.visual(lang.as_deref(), code) {
+                return render_visual(key, &visual, code, detail, scale, cx);
+            }
             let copied = detail.copied.as_deref() == Some(key);
             let (copy_key, copy_code) = (key.to_owned(), code.clone());
             div()
@@ -2199,10 +2265,146 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
                 blocks
                     .iter()
                     .enumerate()
-                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, scale, cx)),
+                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, reply, detail, scale, cx)),
             )
             .into_any_element(),
     }
+}
+
+/// A `gasho-ui` block as its title, caption and table, where it came from, and that the Web screen draws the chart.
+fn render_visual(
+    key: &str,
+    visual: &Visual,
+    code: &str,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let copied = detail.copied.as_deref() == Some(key);
+    let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
+    let table = &visual.table;
+    let columns = table.head.len().max(1);
+    let row = |cells: &[String], head: bool, last: bool| {
+        div()
+            .flex()
+            .when(head, |b| b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD))
+            .when(!last, |b| b.border_b_1().border_color(border()))
+            .children(cells.iter().enumerate().map(|(col, cell)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .when(col + 1 < columns, |b| b.border_r_1().border_color(border()))
+                    .when(table.numeric.get(col) == Some(&true), |b| {
+                        b.text_align(TextAlign::Right)
+                    })
+                    .child(cell.clone())
+            }))
+    };
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(CARD))
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .px_3()
+                .py_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(14. * scale))
+                        .text_color(rgb(FOREGROUND))
+                        .child(visual.title.clone()),
+                )
+                .when_some(visual.caption.clone(), |b, caption| {
+                    b.child(
+                        div()
+                            .text_size(px(12. * scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(caption),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{key}-visual")))
+                .min_w_0()
+                .overflow_x_scroll()
+                .border_t_1()
+                .border_color(border())
+                .child(
+                    div()
+                        .min_w(px(96. * scale * columns as f32))
+                        .flex()
+                        .flex_col()
+                        .text_size(px(13. * scale))
+                        .text_color(rgb(FOREGROUND))
+                        .child(row(&table.head, true, table.rows.is_empty()))
+                        .children(
+                            table
+                                .rows
+                                .iter()
+                                .enumerate()
+                                .map(|(i, cells)| row(cells, false, i + 1 == table.rows.len())),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(border())
+                .bg(rgb(SURFACE_RAISED))
+                .text_size(px(12. * scale))
+                .text_color(rgb(MUTED_FG))
+                .when_some(table.note.clone(), |b, note| b.child(note))
+                .when_some(visual.source.clone(), |b, source| {
+                    b.child(format!("出どころ：{source}"))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(reply_visual::WEB_NOTICE))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("copy-{key}")))
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(RADIUS_SM))
+                                .cursor_pointer()
+                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
+                                .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
+                                .child(if copied {
+                                    "コピーしました"
+                                } else {
+                                    "JSON をコピー"
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
 /// GPUI wraps the whole line and uses the same byte ranges to draw marks and hit-test links.
@@ -3115,6 +3317,42 @@ mod cache_tests {
 
     fn sent(rows: &Rows) -> Vec<(usize, &str)> {
         rows.sent.iter().map(|s| (s.row, s.label.as_ref())).collect()
+    }
+
+    #[test]
+    fn a_reply_s_gasho_ui_block_is_a_table_only_while_reply_visuals_is_on_and_it_reads() {
+        let cache = TranscriptCache::default();
+        let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
+        // Off: the code block it was.
+        assert!(cache.visual(Some("gasho-ui"), block).is_none());
+
+        cache.set_reply_visuals(true);
+        let visual = cache.visual(Some("gasho-ui"), block).unwrap();
+        assert_eq!(visual.title, "内訳");
+        // Read once while it is drawn.
+        assert!(Rc::ptr_eq(&visual, &cache.visual(Some("gasho-ui"), block).unwrap()));
+        // Another language, a block not JSON, a component a reply cannot use: the code block they were.
+        assert!(cache.visual(Some("json"), block).is_none());
+        assert!(cache.visual(None, block).is_none());
+        assert!(
+            cache
+                .visual(Some("gasho-ui"), r#"{"component": "donut-chart", "data": ["#)
+                .is_none()
+        );
+        assert!(
+            cache
+                .visual(Some("gasho-ui"), r#"{"component": "live-line-chart", "points": []}"#)
+                .is_none()
+        );
+
+        cache.set_reply_visuals(false);
+        assert!(cache.visual(Some("gasho-ui"), block).is_none());
+
+        // Forgotten once not drawn.
+        cache.set_reply_visuals(true);
+        cache.sweep(false);
+        cache.sweep(false);
+        assert!(cache.markdown.borrow().visuals.is_empty());
     }
 
     #[test]
