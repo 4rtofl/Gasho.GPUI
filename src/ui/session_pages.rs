@@ -1006,6 +1006,7 @@ fn typed_skill(typed: &SkillUse, scale: f32) -> impl IntoElement + use<> {
                         .mt(px(6.))
                         .line_clamp(2)
                         .text_size(chat_px(12., scale))
+                        .leading_relaxed()
                         .text_color(rgb(MUTED_FG))
                         .child(description)
                 }),

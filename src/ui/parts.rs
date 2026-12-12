@@ -31,7 +31,7 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
-use super::theme::{BACKGROUND, FOREGROUND};
+use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
     sidebar, terminal,
@@ -387,12 +387,7 @@ impl Render for Shell {
             .relative()
             .size_full()
             .bg(rgb(BACKGROUND))
-            .font_family(fonts::sans())
-            .text_color(rgb(FOREGROUND))
-            // 14px, on gpui's own line (1.618 times the size) rather than tw_text_sm's 20/14: the conversation's text is
-            // sized in px with no Tailwind size above it, and so set on this line, close to the leading-relaxed (1.625)
-            // gasho-web sets it on.
-            .text_size(rems(0.875))
+            .map(window_text)
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -713,6 +708,15 @@ impl Root {
         self.tick_each_second(super::timed(self.working.as_ref()), cx);
         self.parts.working.update(cx, |_, cx| cx.notify());
     }
+}
+
+/// The text of the whole window where nothing sets its own: 14px, on gasho-web's `html`'s lines (1.5 times the size)
+/// rather than gpui's own (1.618 times it).
+fn window_text<E: Styled>(el: E) -> E {
+    el.font_family(fonts::sans())
+        .text_color(rgb(FOREGROUND))
+        .text_size(rems(0.875))
+        .leading_normal()
 }
 
 /// A window drawing the [`Root`] that `root` makes, as the app draws it.
@@ -2089,6 +2093,23 @@ mod tests {
         assert_ne!(route(&root, cx), open);
         cx.simulate_keystrokes("ctrl-k");
         assert!(palette(cx));
+    }
+
+    /// Text that sets no line of its own is on lines 1.5 times its size, as under gasho-web's `html`, whatever size it
+    /// is: the window's 14px, or a size of its own.
+    #[test]
+    fn text_that_sets_no_line_is_on_gasho_web_s_html_s_lines() {
+        let line = |inner: Option<gpui::Div>| {
+            let mut style = gpui::TextStyle::default().refined(window_text(gpui::div()).text_style().clone());
+            if let Some(mut inner) = inner {
+                style.refine(inner.text_style());
+            }
+            let rem = px(16.);
+            (style.font_size.to_pixels(rem), style.line_height_in_pixels(rem))
+        };
+        assert_eq!(line(None), (px(14.), px(21.)));
+        assert_eq!(line(Some(gpui::div().text_size(px(12.)))), (px(12.), px(18.)));
+        assert_eq!(line(Some(gpui::div().text_size(px(20.)))), (px(20.), px(30.)));
     }
 
     // gasho-web's notices above the page: `px-3 md:px-4`, closed with their ×. A gasho-hub of another protocol is

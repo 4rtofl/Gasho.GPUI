@@ -919,8 +919,8 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                                 .when(seconds == 0, |b| b.text_color(rgb(DESTRUCTIVE))),
                             ),
                     )
-                    .child(note("• ブラウザ：新しい端末で Gasho を開き、このコードを入力する"))
-                    .child(note("• working server：そのマシンで次を実行する"))
+                    .child(note("• ブラウザ：新しい端末で Gasho を開き、このコードを入力する").leading_relaxed())
+                    .child(note("• working server：そのマシンで次を実行する").leading_relaxed())
                     .child(command_line("pairing-command", command)),
             )
         })

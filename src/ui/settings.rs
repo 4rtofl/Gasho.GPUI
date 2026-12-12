@@ -929,7 +929,7 @@ fn heading_list(
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+        .child(div().tw_text_xs().leading_relaxed().text_color(rgb(MUTED_FG)).child(concat!(
             "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
             "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
             "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
@@ -1107,7 +1107,7 @@ fn text_size(size: u16, cx: &Context<Root>) -> Div {
             .child(step("+", size + 1, size < CHAT_TEXT_MAX)))
         .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
             // leading-relaxed, as gasho-web's conversation and its sample
-            .flex().flex_col().gap_3().text_size(px(f32::from(size))).line_height(relative(1.625))
+            .flex().flex_col().gap_3().text_size(px(f32::from(size))).leading_relaxed()
             .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
             .child(
                 div()

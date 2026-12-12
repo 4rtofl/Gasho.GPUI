@@ -1693,6 +1693,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
     let kinds = div().flex().flex_col().gap_3().child(whole).child(legend).child(
         div()
             .text_size(px(11.))
+            .leading_relaxed()
             .text_color(rgb(MUTED_FG))
             .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
     );

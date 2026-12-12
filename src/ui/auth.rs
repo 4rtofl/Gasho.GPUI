@@ -104,7 +104,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .flex_col()
                     .gap_1()
                     .tw_text_xs()
-                    .line_height(px(19.5))
+                    .leading_relaxed()
                     .text_color(rgb(MUTED_FG))
                     .child("登録コードは、次のどちらかで発行します。コードは10分間有効で、1回だけ使えます。")
                     .child(bullet(
