@@ -7,8 +7,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Size, Style, Window, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    Size, Style, Window, point, px, relative, size,
 };
 
 /// `count` rows, each made by `rows` while it is in view. They are as high as the first row, and as wide as the box.
@@ -55,14 +55,6 @@ fn rows_between(top: Pixels, bottom: Pixels, height: Pixels, count: usize) -> Ra
     let first = (top.max(px(0.)) / height).floor() as usize;
     let end = ((bottom / height).ceil() as usize).min(count);
     first.min(end)..end
-}
-
-impl IntoElement for LazyRows {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for LazyRows {

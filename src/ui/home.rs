@@ -568,10 +568,10 @@ pub fn render_home(
             let scroll = root.home_scroll.clone();
             grid.on_children_prepainted(move |_, window, _| {
                 let (focus, scroll) = (focus.clone(), scroll.clone());
-                window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| {
                     if focus.handle.is_focused(window) {
                         let before = scroll.offset();
-                        focus.focus(None, &scroll, window);
+                        focus.focus(None, &scroll, window, cx);
                         if scroll.offset() != before {
                             window.refresh();
                         }
@@ -668,7 +668,7 @@ fn tile_surface() -> gpui::Div {
     div()
         // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
         .w_full()
-        .flex_grow()
+        .flex_grow(1.)
         .min_w_0()
         .flex()
         .flex_col()
@@ -920,7 +920,7 @@ fn render_sessions(
 ) -> AnyElement {
     if rows.is_empty() {
         return div()
-            .flex_grow()
+            .flex_grow(1.)
             .min_h(px(160.))
             .flex()
             .flex_col()
@@ -1180,17 +1180,17 @@ impl Root {
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| stops.get(i)) {
-                focus.focus(None, &self.home_scroll, window);
+                focus.focus(None, &self.home_scroll, window, cx);
                 return true;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
 
         let edge = if m.shift { stops[stops.len() - 1] } else { stops[0] }.clone();
         // Continue into the tiles when the existing notification tab order runs out.
         self.notification_key(key, false, cx);
         if self.notifications.focused.is_none() {
-            edge.focus(None, &self.home_scroll, window);
+            edge.focus(None, &self.home_scroll, window, cx);
         }
         true
     }
@@ -1233,7 +1233,7 @@ impl Root {
 
     fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.set_home_tile_order(TILE_IDS.to_vec(), cx) && self.home_tiles.reset.handle.is_focused(window) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -1661,7 +1661,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                 .filter(|(n, _)| **n > 0)
                 .map(|(n, (_, color))| {
                     div()
-                        .flex_grow()
+                        .flex_grow(1.)
                         .flex_basis(px(*n as f32 / tokens.total as f32 * width))
                         .bg(rgb(color))
                 }),
@@ -2350,7 +2350,7 @@ mod tests {
         .unwrap()
     }
 
-    fn key(source: &str) -> Keystroke {
+    fn key(source: &'static str) -> Keystroke {
         Keystroke::parse(source).unwrap()
     }
 
@@ -2562,7 +2562,7 @@ mod tests {
 
     #[test]
     fn a_notification_is_opened_by_a_click_but_not_by_a_drag_and_read_by_its_x() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let (root, read) = home_with_notifications(&["n1", "n2"], cx);
             root.update(cx, |root, cx| {
                 let from = point(px(10.), px(10.));
@@ -2600,13 +2600,13 @@ mod tests {
                     }
                 );
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn notifications_are_spread_read_by_a_drag_or_their_x_and_opened_by_the_keys() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let (root, read) = home_with_notifications(&["n1", "n2", "n3", "n4"], cx);
             root.update(cx, |root, cx| {
                 // Spread, then stacked again.
@@ -2700,7 +2700,7 @@ mod tests {
                 // Off the home, the keys are not the notifications'.
                 assert!(!root.notification_key(&key("tab"), false, cx));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

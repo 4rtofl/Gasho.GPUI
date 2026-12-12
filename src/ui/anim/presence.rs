@@ -152,14 +152,6 @@ impl<T, const N: usize> Presence<T, N> {
     }
 }
 
-impl<T: 'static, const N: usize> IntoElement for Presence<T, N> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<T: 'static, const N: usize> Element for Presence<T, N> {
     type RequestLayoutState = Option<AnyElement>;
     type PrepaintState = ();
@@ -337,14 +329,6 @@ impl<T, const N: usize> PresenceList<T, N> {
 struct Shown<T, const N: usize> {
     items: Vec<Keyed<T, N>>,
     generation: u64,
-}
-
-impl<T: 'static, const N: usize> IntoElement for PresenceList<T, N> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl<T: 'static, const N: usize> Element for PresenceList<T, N> {

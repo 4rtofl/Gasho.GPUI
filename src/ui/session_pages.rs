@@ -268,9 +268,9 @@ impl Root {
         if detail.paging.list_open {
             detail.paging.list_scroll.set_offset(point(px(0.), px(0.)));
             self.set_value(PAGE_QUERY, "", cx);
-            window.focus(&self.focus(PAGE_QUERY, cx));
+            window.focus(&self.focus(PAGE_QUERY, cx), cx);
         } else {
-            window.focus(&self.focus(INPUT, cx));
+            window.focus(&self.focus(INPUT, cx), cx);
         }
         cx.notify();
     }
@@ -325,7 +325,7 @@ impl Root {
         };
         if detail.paging.list_open {
             detail.paging.list_open = false;
-            window.focus(&self.focus(INPUT, cx));
+            window.focus(&self.focus(INPUT, cx), cx);
             cx.notify();
             true
         } else if detail.paging.current(count) != count - 1 {
@@ -341,7 +341,7 @@ impl Root {
     pub(super) fn write_instead(&mut self, permission_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.paging.put_card_aside(permission_id);
-            window.focus(&self.focus(INPUT, cx));
+            window.focus(&self.focus(INPUT, cx), cx);
             cx.notify();
         }
     }
@@ -402,7 +402,7 @@ impl Root {
 
     /// A question's card that takes the place of the message box takes the keys as it shows: its first option has the
     /// focus, for ↑↓ to move among the options and Enter to answer.
-    pub(super) fn focus_keyed_card(&mut self, window: &mut Window) {
+    pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -429,7 +429,7 @@ impl Root {
             .map(|o| o.handle.clone());
         detail.paging.keyed = Some(id);
         if let Some(first) = first {
-            window.focus(&first);
+            window.focus(&first, cx);
         }
     }
 
@@ -1524,7 +1524,7 @@ fn turn_list(
                                 .when(i != cur, |b| b.hover(|b| b.bg(rgba(0xffffff0a))))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_page(i, cx);
-                                    window.focus(&this.focus(INPUT, cx));
+                                    window.focus(&this.focus(INPUT, cx), cx);
                                 }))
                                 .child(
                                     div()

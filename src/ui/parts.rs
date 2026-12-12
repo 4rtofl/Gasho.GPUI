@@ -8,7 +8,7 @@
 //! was laid out. So are the parts of the conversation that go on moving ([`super::anim::Motion::over`]).
 //!
 //! The window's view is [`Shell`], which draws [`Root`] cached, so that what goes on moving in a part does not draw
-//! [`Root`] again on each of its frames. gpui 0.2.2 draws a cached view drawn again with every cached view in it drawn
+//! [`Root`] again on each of its frames. GPUI draws a cached view drawn again with every cached view in it drawn
 //! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
 //! The conversation is laid out after [`Root`], which says where it goes, and painted under it, as it was painted in
@@ -419,14 +419,6 @@ struct Beneath {
     under: AnyElement,
 }
 
-impl IntoElement for Beneath {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Beneath {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -757,7 +749,7 @@ mod tests {
     use gpui::App;
 
     use gasho_gpui::state::{MachineMemory, PastConversation};
-    use gpui::{Focusable, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{Focusable, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
 
     use gasho_gpui::plugin::PluginCatalog;
@@ -786,7 +778,7 @@ mod tests {
 
     #[test]
     fn the_conversation_is_drawn_again_only_once_what_it_is_drawn_from_changes() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let drawn = Rc::new(Cell::new(0));
             let _counted = cx.observe(&root.read(cx).parts.conversation.clone(), {
@@ -856,7 +848,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(busy, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
             assert!(!drawn_again(&root, &drawn, cx, |_, _| {}));
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -872,7 +864,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_what_moves_over_the_conversation_draws_it_and_not_the_conversation() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let over = root.read(cx).parts.over_conversation.clone();
             let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
@@ -885,13 +877,13 @@ mod tests {
             assert_eq!(drawn.get(), 1);
             assert_eq!(conversation.get(), 0);
             assert_eq!(parts_changed.get(), 0, "the window's state is not looked over");
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_second_of_the_work_going_on_draws_what_it_says_and_not_the_conversation() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
             let (working, _counting) = counter(&root.read(cx).parts.working.clone(), cx);
@@ -901,7 +893,7 @@ mod tests {
             assert_eq!(working.get(), 1);
             assert_eq!(conversation.get(), 0);
             assert_eq!(parts_changed.get(), 0, "the window's state is not looked over");
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1577,7 +1569,10 @@ mod tests {
         root.update(cx, |_, cx| cx.notify());
         assert_eq!(drawn_times(&root, cx), (window_state + 1, conversation));
 
-        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx)));
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        // GPUI refreshes the window once when switching from mouse to keyboard input.
+        cx.simulate_keystrokes("left");
+        let (_, conversation) = drawn_times(&root, cx);
         cx.simulate_input("abc");
         assert_eq!(
             root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
@@ -1648,7 +1643,7 @@ mod tests {
             ]);
             detail.paging.list_open = true;
         });
-        cx.update(|window, cx| window.focus(&root.read(cx).focus(PAGE_QUERY, cx)));
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(PAGE_QUERY, cx), cx));
 
         cx.simulate_input("abc");
         assert_eq!(
@@ -1678,7 +1673,7 @@ mod tests {
         });
         root.update(cx, |root, cx| root.sync_forms(cx));
         let field = root.read_with(cx, |root, _| root.form("p1").unwrap().fields[0].clone());
-        cx.update(|window, cx| window.focus(&field.read(cx).focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&field.read(cx).focus_handle(cx), cx));
 
         cx.simulate_input("xyz");
         assert_eq!(field.read_with(cx, |field, _| field.text().to_owned()), "xyz");
@@ -1689,7 +1684,7 @@ mod tests {
         let offset =
             |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.offset());
         let before = offset(cx);
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
             ..Default::default()

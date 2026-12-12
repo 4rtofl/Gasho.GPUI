@@ -72,7 +72,7 @@ impl Root {
             self.terminal = Some(Panel::new(plugin));
             self.open_panel(SidePanel::Terminal, cx);
         }
-        window.focus(&self.terminal_focus);
+        window.focus(&self.terminal_focus, cx);
     }
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
@@ -382,12 +382,12 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|root, _, window, cx| {
-                        window.focus(&root.terminal_focus);
+                        window.focus(&root.terminal_focus, cx);
                         cx.stop_propagation();
                     }),
                 )
                 .on_key_down(cx.listener(key_down))
-                .on_scroll_wheel(cx.listener(|root, event: &gpui::ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, _, cx| {
                     if let Some(panel) = &mut root.terminal {
                         let rows = event.delta.pixel_delta(ROW_HEIGHT).y / ROW_HEIGHT;
                         panel.terminal.scroll(rows.round() as isize);
@@ -419,7 +419,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                             |root, _, window, cx| {
                                 if let Some(panel) = &mut root.terminal {
                                     panel.terminal.retry();
-                                    window.focus(&root.terminal_focus);
+                                    window.focus(&root.terminal_focus, cx);
                                     root.sync_terminal(cx);
                                     root.terminal_changed(cx);
                                 }
@@ -439,7 +439,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
     let modifiers = key.modifiers;
     let panel = root.terminal.as_ref().unwrap();
     let screen = panel.terminal.screen();
-    if key.key == "v" && modifiers.secondary() && !modifiers.alt && (modifiers.platform || modifiers.shift) {
+    if key.key == "v" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
             let text = if screen.bracketed_paste() {
@@ -684,7 +684,7 @@ fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut 
     window
         .text_system()
         .shape_line(text.to_owned().into(), FONT_SIZE, &runs, None)
-        .paint(origin, ROW_HEIGHT, window, cx)
+        .paint(origin, ROW_HEIGHT, gpui::TextAlign::Left, None, window, cx)
         .ok();
 }
 
@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn the_terminal_s_output_draws_the_terminal_and_not_the_conversation() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let mut panel = Panel::new(TERMINAL_TEST);
@@ -803,7 +803,7 @@ mod tests {
             assert_eq!(terminal.get(), 1);
             assert_eq!(conversation.get(), 0);
             assert_eq!(window_state.get(), 0, "the window's state is not looked over");
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

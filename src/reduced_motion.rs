@@ -1,5 +1,5 @@
 //! Whether the OS asks apps for less motion: what CSS's `prefers-reduced-motion: reduce` tells gasho-web, and
-//! gpui 0.2.2 reads nowhere. Each OS is asked where its browsers ask it: GNOME's `enable-animations` through the
+//! GPUI 0.3.0 reads nowhere. Each OS is asked where its browsers ask it: GNOME's `enable-animations` through the
 //! desktop portal (Chromium and Firefox read it as GTK's `gtk-enable-animations`), macOS's "Reduce motion", and
 //! Windows' "Animation effects" (`SPI_GETCLIENTAREAANIMATION`).
 

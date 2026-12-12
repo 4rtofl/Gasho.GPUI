@@ -88,7 +88,7 @@ impl HoverColors {
             style.background = Some(at(bg).into());
         }
         if let Some(text) = self.text {
-            style.text.get_or_insert_default().color = Some(at(text));
+            style.text.color = Some(at(text));
         }
         if let Some(border) = self.border {
             style.border_color = Some(at(border));
@@ -159,14 +159,6 @@ impl Default for HoverState {
             hovered: Rc::default(),
             course: Course::at(0.),
         }
-    }
-}
-
-impl<E: Element + Styled + 'static> IntoElement for Hovered<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -344,7 +336,7 @@ pub(in crate::ui) mod frames {
 mod tests {
     use std::time::Duration;
 
-    use gpui::{Context, Modifiers, Render, TestAppContext, div, prelude::*, rgb, rgba};
+    use gpui::{Context, Modifiers, Render, TestAppContext, div, rgb, rgba};
 
     use super::*;
     use crate::ui::theme::{CARD, FOREGROUND, MUTED_FG, SECONDARY};
@@ -397,14 +389,14 @@ mod tests {
             style.border_color,
             Some(mix_oklab(rgba(0xffffff1a).into(), rgba(0xffffff38).into(), 0.3))
         );
-        assert_eq!(style.text, None, "its text keeps the color it was given");
+        assert_eq!(style.text.color, None, "its text keeps the color it was given");
         assert!(colors.change());
 
         let mut style = StyleRefinement::default();
         HoverColors::default()
             .text(rgb(MUTED_FG), rgb(FOREGROUND))
             .put(&mut style, 1.);
-        assert_eq!(style.text.and_then(|text| text.color), Some(rgb(FOREGROUND).into()));
+        assert_eq!(style.text.color, Some(rgb(FOREGROUND).into()));
         assert!(!HoverColors::default().bg(rgb(0x262626), rgb(0x262626)).change());
     }
 

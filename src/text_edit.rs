@@ -1,6 +1,7 @@
 //! The text of an input field and what editing does to it, apart from drawing: what `gpui::EntityInputHandler`
 //! needs of a field, in the UTF-16 offsets the platform's IME speaks.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// The text of a field, its selection and the IME's text not committed yet.
@@ -9,6 +10,7 @@ use std::ops::Range;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextBuffer {
     text: String,
+    utf16_len: usize,
     /// Changes each time the text does, and only then: a field's text is redrawn from what it was shaped into until
     /// it changes.
     version: u64,
@@ -101,6 +103,9 @@ impl TextBuffer {
 
     /// The UTF-8 offset of a UTF-16 one: back to the start of the character it falls in, and to the end past it.
     pub fn offset_from_utf16(&self, offset: usize) -> usize {
+        if offset >= self.utf16_len {
+            return self.text.len();
+        }
         let mut utf8 = 0;
         let mut utf16 = 0;
         for c in self.text.chars() {
@@ -115,6 +120,9 @@ impl TextBuffer {
 
     /// The UTF-16 offset of a UTF-8 one: back to the start of the character it falls in, and to the end past it.
     pub fn offset_to_utf16(&self, offset: usize) -> usize {
+        if offset >= self.text.len() {
+            return self.utf16_len;
+        }
         let mut utf8 = 0;
         let mut utf16 = 0;
         for c in self.text.chars() {
@@ -128,12 +136,20 @@ impl TextBuffer {
     }
 
     pub fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let (start, end) = (self.offset_from_utf16(range.start), self.offset_from_utf16(range.end));
+        let start = self.offset_from_utf16(range.start);
+        if range.start == range.end {
+            return start..start;
+        }
+        let end = self.offset_from_utf16(range.end);
         start.min(end)..start.max(end)
     }
 
     pub fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let (start, end) = (self.offset_to_utf16(range.start), self.offset_to_utf16(range.end));
+        let start = self.offset_to_utf16(range.start);
+        if range.start == range.end {
+            return start..start;
+        }
+        let end = self.offset_to_utf16(range.end);
         start.min(end)..start.max(end)
     }
 
@@ -300,22 +316,27 @@ impl TextBuffer {
         }
     }
 
-    fn clean(&self, text: &str) -> String {
-        if self.keep_controls {
-            crate::file_text::normalize_newlines(text).into_owned()
-        } else if self.multiline {
-            text.replace("\r\n", "\n")
-                .chars()
-                .map(|c| if c == '\r' { '\n' } else { c })
-                .filter(|&c| c == '\n' || !c.is_control())
-                .collect()
+    fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let mut text = if self.multiline || self.keep_controls {
+            crate::file_text::normalize_newlines(text)
         } else {
-            text.chars().filter(|c| !c.is_control()).collect()
+            Cow::Borrowed(text)
+        };
+        let keep = |c: char| !c.is_control() || (self.multiline && c == '\n');
+        if !self.keep_controls && text.chars().any(|c| !keep(c)) {
+            text.to_mut().retain(keep);
         }
+        text
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {
         if self.text[range.clone()] != *text {
+            if range.start == 0 && range.end == self.text.len() {
+                self.utf16_len = text.encode_utf16().count();
+            } else {
+                self.utf16_len -= self.text[range.clone()].encode_utf16().count();
+                self.utf16_len += text.encode_utf16().count();
+            }
             self.text.replace_range(range, text);
             self.version += 1;
         }

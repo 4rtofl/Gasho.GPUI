@@ -935,7 +935,7 @@ fn render_sent_prompts(
                 cx,
             );
             let origin = point(bounds.left() + (bounds.size.width - width) / 2., bounds.top() + px(6.));
-            window.defer_draw(overlay, origin, 1);
+            window.defer_draw(overlay, origin, 1, None);
         },
         |_, (), _, _| {},
     )
@@ -1149,7 +1149,7 @@ fn paint_shine(word: &SharedString, bounds: Bounds<Pixels>, phase: f32, window: 
         let strip = Bounds::from_corners(point(from, clip.top()), point(to, clip.bottom()));
         window
             .with_content_mask(Some(ContentMask { bounds: strip }), |window| {
-                line.paint(bounds.origin, line_height, window, cx)
+                line.paint(bounds.origin, line_height, gpui::TextAlign::Left, None, window, cx)
             })
             .ok();
     };
@@ -1174,14 +1174,6 @@ struct AnchorElement {
     child: AnyElement,
     layout: Rc<Cell<Option<LayoutId>>>,
     restore: Option<(ScrollHandle, Pixels)>,
-}
-
-impl IntoElement for AnchorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for AnchorElement {
@@ -3283,7 +3275,7 @@ mod attachment_tests {
 
     #[test]
     fn an_image_is_a_picture_only_with_the_beta_feature_and_its_chip_when_it_cannot_be_read() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                 .to_image_data(cx.svg_renderer())
                 .unwrap();
@@ -3317,13 +3309,13 @@ mod attachment_tests {
                 attachment_shown("notes.txt", Some(&loaded), on),
                 AttachmentShown::Chip
             ));
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_images_sent_are_read_only_with_the_beta_feature_while_the_server_is_connected() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let set = |root: &mut Root, connected: bool, channel: &str, on: bool| {
@@ -3383,14 +3375,14 @@ mod attachment_tests {
                 root.fetch_media(cx);
                 assert!(asked(root).is_empty(), "nothing is asked of a server away");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_click_on_a_picture_sent_opens_that_image_by_its_path_and_name() {
         const DIAGRAM: &str = "/home/me/gasho/attachments/s1/20261210T123456-3-diagram.png";
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -3460,7 +3452,7 @@ mod attachment_tests {
                 assert_eq!(opened(root), Some((DIAGRAM.into(), "diagram.png".into())));
                 assert_eq!(media(root, DIAGRAM), "loading");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

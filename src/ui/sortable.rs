@@ -248,7 +248,7 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
         if let Some(scroller) = &shared.scroller {
             let step = scroll_step(scroller.bounds(), d.point.y);
             let offset = scroller.offset();
-            let lowest = -scroller.max_offset().height;
+            let lowest = -scroller.max_offset().y;
             let to = (offset.y - px(step)).max(lowest).min(px(0.));
             if to != offset.y {
                 scroller.set_offset(point(offset.x, to));
@@ -424,14 +424,6 @@ impl Place {
     }
 }
 
-impl<L: Clone + Eq + Hash + 'static> IntoElement for Sortable<L> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
     type RequestLayoutState = ();
     type PrepaintState = bool;
@@ -511,7 +503,7 @@ impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
         )));
         let mut child = self.child.take().expect("prepainted once");
         if lifted {
-            window.defer_draw(child, window.element_offset() + offset, 0);
+            window.defer_draw(child, window.element_offset() + offset, 0, None);
         } else {
             window.with_element_offset(offset, |window| child.prepaint(window, cx));
             self.child = Some(child);
@@ -544,14 +536,6 @@ struct Lifted<L> {
     shared: Rc<RefCell<Shared<L>>>,
     lift: Lift,
     child: AnyElement,
-}
-
-impl<L: 'static> IntoElement for Lifted<L> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl<L: 'static> Element for Lifted<L> {
@@ -590,7 +574,7 @@ impl<L: 'static> Element for Lifted<L> {
             return None;
         };
         let outer = std::mem::replace(&mut self.shared.borrow_mut().around, around);
-        window.with_content_mask(Some(mask.clone()), |window| self.child.prepaint(window, cx));
+        window.with_content_mask(Some(mask), |window| self.child.prepaint(window, cx));
         self.shared.borrow_mut().around = outer;
         Some(mask)
     }
@@ -605,7 +589,7 @@ impl<L: 'static> Element for Lifted<L> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_content_mask(mask.clone(), |window| self.child.paint(window, cx));
+        window.with_content_mask(*mask, |window| self.child.paint(window, cx));
     }
 }
 

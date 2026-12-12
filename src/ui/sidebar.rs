@@ -868,7 +868,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
             } else if event.modifiers().shift {
                 this.select_worktrees_to(&key, cx);
                 // The keys come to the sidebar, as to Web's row pressed: Esc lets the rows go.
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
             } else {
                 this.pick_worktree(&key, cx)
             }
@@ -1188,7 +1188,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_opens_as_it_was_left_with_its_width_within_bounds() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let cases = [
                 (Some(50), MIN_WIDTH),
                 (Some(1000), MAX_WIDTH),
@@ -1222,13 +1222,13 @@ mod tests {
                     assert_eq!(root.selected.as_deref(), Some("k1"));
                 });
             }
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_file_without_the_sidebar_opens_it_as_new() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let path = config_file(&paired());
             let kept = config::load(&path).unwrap().unwrap().sidebar;
             let root = cx.new(|cx| root_for_test("m1", "s0", cx));
@@ -1243,13 +1243,13 @@ mod tests {
                 assert!(root.last_opened.is_empty());
                 assert_eq!(root.selected, None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn its_own_width_is_not_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1268,13 +1268,13 @@ mod tests {
                 root.toggle_sidebar(cx);
                 assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_file_is_left_alone_while_the_sidebar_stays_as_kept() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1287,13 +1287,13 @@ mod tests {
                 root.toggle_sidebar(cx);
                 assert!(root.notice.is_some(), "the file was read again");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn folding_the_sidebar_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1303,13 +1303,13 @@ mod tests {
                 assert!(!saved(&path).collapsed);
                 assert!(written(&path).is_null(), "a sidebar as new leaves no trace");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn narrowing_the_list_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1321,13 +1321,13 @@ mod tests {
                 root.pick_repo(None, cx);
                 assert!(saved(&path).repos.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn folding_a_worktree_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1338,13 +1338,13 @@ mod tests {
                 root.toggle_fold_worktree(&b, cx);
                 assert_eq!(saved(&path).folded, [a]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn its_width_is_written_once_dragged() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1371,13 +1371,13 @@ mod tests {
                 assert_eq!(root.sidebar.width, WIDTH);
                 assert_eq!(saved(&path).width, None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn folding_moves_the_width_by_the_spring_and_dragging_the_edge_moves_it_at_once() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let t0 = Instant::now();
@@ -1421,13 +1421,13 @@ mod tests {
                 let width = root.sidebar.motion.width();
                 assert!(WIDTH < width && width < 300., "{width}");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_drawer_closed_by_esc_slides_out_before_it_is_gone() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let t0 = Instant::now();
@@ -1459,13 +1459,13 @@ mod tests {
                 assert_eq!(root.sidebar.motion.drawer(), (0., 0.));
                 assert!(!root.sidebar.motion.moving());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn reordering_the_worktrees_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 root.pick_grouping(Grouping::Flat, cx);
@@ -1489,13 +1489,13 @@ mod tests {
                 root.pick_grouping(Grouping::Flat, cx);
                 assert_eq!(first(root), "/c");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_headings_show_only_with_a_gasho_hub_that_keeps_them() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1512,13 +1512,13 @@ mod tests {
                 );
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_order_within_a_heading_is_kept_on_this_device() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1560,7 +1560,7 @@ mod tests {
                 assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1670,7 +1670,7 @@ mod tests {
 
     #[test]
     fn the_rows_selected_go_with_the_one_dropped_under_another_heading_and_stay_there_while_the_list_is_held() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1709,13 +1709,13 @@ mod tests {
                 server.join().unwrap();
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_list_keeps_its_order_while_the_pointer_is_over_it_and_shows_the_latest_once_it_leaves() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1754,13 +1754,13 @@ mod tests {
                 assert_eq!(shown_groups(root), status(&["/b", "/c"], &["/a"]));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_order_of_the_last_use_comes_back_and_the_folded_categories_stay_folded() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1802,7 +1802,7 @@ mod tests {
                 assert!(root.has_order(Grouping::Flat));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1810,7 +1810,7 @@ mod tests {
     fn a_row_dropped_under_another_heading_is_put_there_on_gasho_hub() {
         use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -1912,13 +1912,13 @@ mod tests {
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_grouping_and_each_modes_folds_survive_a_restart() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1940,13 +1940,13 @@ mod tests {
                 assert_eq!(kept.folded_groups, [(Grouping::Repo, vec![repo.into()])].into());
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn opening_a_session_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1956,7 +1956,7 @@ mod tests {
                 assert_eq!(kept.last_opened.get(&c).map(String::as_str), Some("sc"));
                 assert_eq!(kept.selected.as_deref(), Some(c.as_str()));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1970,7 +1970,7 @@ mod tests {
 
     #[test]
     fn shift_selects_the_worktrees_from_the_one_opened_to_the_one_pressed() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 root.pick_grouping(Grouping::Flat, cx);
@@ -2000,7 +2000,7 @@ mod tests {
                 root.open_worktree_menu(&c, at, cx);
                 assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::Worktree(key), .. }) if *key == c));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2008,7 +2008,7 @@ mod tests {
     fn renaming_the_worktrees_selected_shows_each_before_and_after_and_sends_only_once_applied() {
         use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2160,7 +2160,7 @@ mod tests {
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2182,7 +2182,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_opens_over_a_narrow_window_and_closes_once_widened() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -2214,13 +2214,13 @@ mod tests {
                 root.toggle_sidebar(cx);
                 assert!(root.sidebar.collapsed && !root.sidebar.drawer);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_sidebar_command_opens_the_drawer_when_narrow_and_folds_or_unfolds_when_wide() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -2257,13 +2257,13 @@ mod tests {
                 assert!(!root.sidebar.collapsed && !root.sidebar.drawer && !saved(&path).collapsed);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn picking_a_row_in_the_drawer_opens_it_and_closes_the_drawer() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 root.sidebar.fit(700.);
@@ -2283,13 +2283,13 @@ mod tests {
                 assert!(!root.sidebar.drawer);
                 assert_eq!(route(root), Route::Settings);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn esc_closes_the_drawer_after_stopping_the_work_and_before_the_panel() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -2322,13 +2322,13 @@ mod tests {
                 assert!(root.panel == SidePanel::None);
                 assert!(!root.escape_last(false, cx));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn alt_up_and_down_move_the_row_or_heading_pressed_last_and_ctrl_alt_opens_the_next() {
-        let key = |s: &str| Keystroke::parse(s).unwrap();
+        let key = |s: &'static str| Keystroke::parse(s).unwrap();
         assert_eq!(sort_key(&key("alt-up")), Some(-1));
         assert_eq!(sort_key(&key("alt-down")), Some(1));
         assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
@@ -2341,7 +2341,7 @@ mod tests {
             assert_eq!(sort_key(&key(other)), None, "{other}");
         }
 
-        gpui::Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 root.pick_grouping(Grouping::Flat, cx);
@@ -2371,7 +2371,7 @@ mod tests {
                 // The ungrouped order stays the ungrouped list's.
                 assert_eq!(saved(&path).order, keys);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

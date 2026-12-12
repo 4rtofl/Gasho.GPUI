@@ -2571,6 +2571,15 @@ impl Machines {
             if m.sessions_seq.is_none_or(|s| s + 1 != seq) {
                 return None;
             }
+            if sessions.len() <= 1 && ids.iter().eq(m.sessions.iter().map(|s| &s.session_id)) {
+                if let Some(changed) = sessions.into_iter().next()
+                    && let Some(slot) = m.sessions.iter_mut().find(|s| s.session_id == changed.session_id)
+                {
+                    *slot = changed;
+                }
+                m.sessions_seq = Some(seq);
+                return Some(());
+            }
             // Where each id is among the sessions told, then those known: all found before any is moved.
             let order = {
                 let mut at = HashMap::with_capacity(sessions.len() + m.sessions.len());

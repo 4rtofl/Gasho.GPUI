@@ -1231,7 +1231,7 @@ mod tests {
 
     #[test]
     fn a_result_ends_the_wait_and_a_failure_is_kept_for_the_plugin() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "github", "r1", Op::Install, cx);
@@ -1252,13 +1252,13 @@ mod tests {
                 root.plugins_result("r3", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.pending.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_lost_connection_ends_every_wait_with_an_error() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "a", "r1", Op::Update, cx);
@@ -1268,26 +1268,26 @@ mod tests {
                 assert_eq!(root.plugins.errors["a"], "接続が切れました。");
                 assert_eq!(root.plugins.errors["b"], "接続が切れました。");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_command_that_cannot_be_sent_says_so_and_waits_for_nothing() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
                 assert!(root.plugins.errors["github"].starts_with("変えられませんでした。"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_plugin_waits_for_one_command_at_a_time() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "github", "r1", Op::Update, cx);
@@ -1296,13 +1296,13 @@ mod tests {
                 assert_eq!(root.plugins.pending["github"].request_id, "r1");
                 assert!(root.plugins.errors.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn opening_the_settings_makes_inputs_for_the_text_and_number_settings_of_the_server() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
@@ -1323,13 +1323,13 @@ mod tests {
                 root.toggle_plugin_settings("github", cx);
                 assert!(!root.plugins.open.contains("github") && root.plugins.fields.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn removing_a_plugin_forgets_its_open_settings() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
@@ -1338,7 +1338,7 @@ mod tests {
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1371,7 +1371,7 @@ mod tests {
 
     #[test]
     fn update_all_goes_on_past_a_plugin_that_failed() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1386,13 +1386,13 @@ mod tests {
                 assert!(all.failures["c"].starts_with("1.3.0 に更新できませんでした。"));
                 assert!(all.is_finished());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn update_all_says_which_plugins_it_updated() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1402,13 +1402,13 @@ mod tests {
                 assert_eq!(all.done["a"], "1.1.0");
                 assert!(!all.failures.contains_key("a"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_lost_connection_fails_the_plugin_being_updated_and_starts_no_other() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1419,13 +1419,13 @@ mod tests {
                 assert!(all.is_finished() && all.failures.len() == 1);
                 assert!(root.plugins.errors.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn its_own_update_waits_for_update_all_and_then_forgets_how_the_run_went() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1440,13 +1440,13 @@ mod tests {
                 // Its own update says on the card why it could not be sent.
                 assert!(root.plugins.errors["b"].starts_with("更新できませんでした。"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_sidebar_counts_the_updates_this_gasho_can_run() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1464,7 +1464,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(update_count(live), 1);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

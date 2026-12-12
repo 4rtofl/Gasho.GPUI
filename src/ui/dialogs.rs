@@ -621,7 +621,7 @@ pub fn modal(
 pub(super) const MODAL_PRIORITY: usize = 2;
 
 /// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`). gasho-web's also
-/// blurs what is under it by 2px (`backdrop-blur-[2px]`), which gpui 0.2.2 cannot: its renderer draws each thing
+/// blurs what is under it by 2px (`backdrop-blur-[2px]`), which GPUI 0.3.0 cannot: its renderer draws each thing
 /// over what is drawn and never reads that back (it blurs only shadows).
 pub(super) const BACKDROP: u32 = 0x00000080;
 
@@ -1827,7 +1827,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         move |this, _, window, cx| {
                             this.menu = None;
                             if this.open_worktree_names(rename_keys.clone(), cx) {
-                                window.focus(&this.focus(NAMES_SEARCH, cx));
+                                window.focus(&this.focus(NAMES_SEARCH, cx), cx);
                             }
                         },
                     )),
@@ -2071,7 +2071,7 @@ impl Root {
 
     /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
     /// order they show, round the ends, never out of the dialog. False when neither is open (under the palette).
-    pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+    pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         if self.palette.is_some() {
             return false;
         }
@@ -2084,14 +2084,14 @@ impl Root {
         });
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
         match next_stop(&usable, at, back).map(|next| &stops[next].0) {
-            Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx)),
+            Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx), cx),
             Some(Stop::Control(c)) => {
                 if let Some(focus) = self.dialog_focus.get(c) {
                     let list = match c {
                         Control::Offer(machine, _) => self.dialog_focus.lists.get(machine),
                         _ => None,
                     };
-                    focus.focus(list, &self.dialog_focus.panel, window);
+                    focus.focus(list, &self.dialog_focus.panel, window, cx);
                 }
             }
             None => {}
@@ -2161,7 +2161,7 @@ impl Root {
         );
         self.dialog_opener = opener;
         if self.visible_fields(cx).contains(&REPO_PATH) {
-            window.focus(&self.focus(REPO_PATH, cx));
+            window.focus(&self.focus(REPO_PATH, cx), cx);
         }
     }
 
@@ -2171,7 +2171,7 @@ impl Root {
         {
             d.target = machine.to_owned();
             if self.visible_fields(cx).contains(&REPO_PATH) {
-                window.focus(&self.focus(REPO_PATH, cx));
+                window.focus(&self.focus(REPO_PATH, cx), cx);
             }
         }
         cx.notify();
@@ -2273,7 +2273,7 @@ impl Root {
         );
         self.dialog_opener = opener;
         if self.visible_fields(cx).contains(&CLONE_REPO) {
-            window.focus(&self.focus(CLONE_REPO, cx));
+            window.focus(&self.focus(CLONE_REPO, cx), cx);
         }
     }
 
@@ -2360,7 +2360,7 @@ impl Root {
             }),
             cx,
         );
-        window.focus(&self.focus(WORKTREE_NAME, cx));
+        window.focus(&self.focus(WORKTREE_NAME, cx), cx);
     }
 
     /// Names the worktree as written, or with `clear`, takes its name away.
@@ -3089,12 +3089,12 @@ mod root_tests {
     }
 
     fn quit(cx: &mut gpui::App) {
-        cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
     }
 
     #[test]
     fn tab_goes_through_the_registering_dialog_in_the_order_it_shows() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -3153,7 +3153,7 @@ mod root_tests {
 
     #[test]
     fn tab_goes_through_the_clone_dialog_and_passes_over_what_waits() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let folders = vec!["/home/me/repos/a".to_owned()];
@@ -3228,7 +3228,7 @@ mod root_tests {
 
     #[test]
     fn the_focus_goes_back_to_the_opener_once_the_dialog_or_the_palette_closes() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let (opener, in_dialog) = (cx.focus_handle(), cx.focus_handle());

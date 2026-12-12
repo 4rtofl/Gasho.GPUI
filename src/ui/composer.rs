@@ -1009,7 +1009,7 @@ fn render_question(
                                             &keyboard_id,
                                             (q, o, multi),
                                             event,
-                                            |focus, inner, outer| focus.focus(Some(inner), outer, window),
+                                            |focus, inner, outer, cx| focus.focus(Some(inner), outer, window, cx),
                                             cx,
                                         );
                                     }))
@@ -2453,7 +2453,7 @@ mod send_tests {
 
     #[test]
     fn a_button_let_go_draws_the_window_s_state_again_only_where_it_held_the_send_button_down() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let notified = Rc::new(Cell::new(0));
             let _counting = cx.observe(&root, {
@@ -2470,7 +2470,7 @@ mod send_tests {
             press(true, cx);
             press(false, cx);
             assert_eq!(notified.get(), 2);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

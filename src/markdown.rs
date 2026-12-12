@@ -104,6 +104,26 @@ pub enum Inline {
 
 /// `text` as react-markdown with remark-gfm and remark-breaks reads it.
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
+    if !text.is_empty()
+        && !text.starts_with('\u{feff}')
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || !b.is_ascii())
+    {
+        return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+    }
+    if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
+        && lang.bytes().all(|b| b.is_ascii_alphanumeric())
+        && let Some(code) = body.strip_suffix('\n').unwrap_or(body).strip_suffix("\n```")
+        && !code.contains(['\r', '\0', '`'])
+    {
+        return vec![Block::CodeBlock {
+            lang: code_language(Some(lang)),
+            code: code.to_owned(),
+        }];
+    }
+    parse_gfm(text, html)
+}
+
+fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     let options = ParseOptions::gfm();
     let mut source = Cow::Borrowed(text);
     loop {
@@ -112,7 +132,9 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
             return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
         };
         let mut cut = Vec::new();
-        find_cut_rows(&source, &root.children, &mut cut);
+        if source.contains('|') {
+            find_cut_rows(&source, &root.children, &mut cut);
+        }
         if cut.is_empty() {
             let mut reader = Reader {
                 html,
@@ -120,7 +142,9 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
                 notes: HashMap::new(),
                 cited: RefCell::default(),
             };
-            reader.collect_definitions(&root.children);
+            if source.contains('[') {
+                reader.collect_definitions(&root.children);
+            }
             let mut blocks = reader.blocks(root.children);
             blocks.extend(reader.footnotes());
             return blocks;
@@ -340,7 +364,7 @@ impl Reader {
     }
 
     fn inlines(&self, nodes: Vec<mdast::Node>) -> Vec<Inline> {
-        let mut spans = Vec::new();
+        let mut spans = Vec::with_capacity(nodes.len());
         for node in nodes {
             self.inline(node, &mut spans);
         }
@@ -349,6 +373,14 @@ impl Reader {
 
     fn inline(&self, node: mdast::Node, spans: &mut Vec<Inline>) {
         match node {
+            mdast::Node::Text(text)
+                if !matches!(spans.last(), Some(Inline::Text(_)))
+                    && !text.value.is_empty()
+                    && !text.value.contains(['\n', '\r', '\t', '\x0c'])
+                    && !text.value.contains("  ") =>
+            {
+                spans.push(Inline::Text(text.value));
+            }
             mdast::Node::Text(text) => push_lines(spans, &text.value),
             mdast::Node::Break(_) => spans.push(Inline::Break),
             mdast::Node::InlineCode(code) => spans.push(Inline::Code(code.value)),
@@ -506,4 +538,28 @@ pub fn image_label(alt: &str, url: &str) -> String {
         alt.to_owned()
     };
     format!("画像：{shown}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_match_gfm() {
+        for source in [
+            "日本語。",
+            "abc123",
+            "\u{feff}先頭",
+            "a\u{feff}b",
+            "a &amp; b",
+            "www.example.org",
+            "```rs\nlet x = 1;\n```",
+            "```\n\n```\n",
+            "```rust\n\t行\n\n```",
+            "```\n\0\n```",
+            "```\n```\n\n```",
+        ] {
+            assert_eq!(parse(source, Html::Skip), parse_gfm(source, Html::Skip), "{source:?}");
+        }
+    }
 }

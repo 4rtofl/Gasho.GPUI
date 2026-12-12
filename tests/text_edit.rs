@@ -467,3 +467,17 @@ fn the_version_changes_with_the_text_and_only_then() {
     buffer.set_text_at("", 0);
     assert_ne!(buffer.version(), deleted);
 }
+
+#[test]
+fn utf16_end_tracks_edits_including_surrogate_pairs() {
+    let mut input = multi("あ🦀b");
+    input.replace_text_in_range(Some(1..3), "🐈猫");
+    input.backspace();
+    input.insert("語");
+    assert_eq!(input.text(), "あ🐈語b");
+    assert_eq!(input.offset_to_utf16(input.text().len()), 5);
+    assert_eq!(input.offset_from_utf16(5), input.text().len());
+    assert_eq!(input.offset_from_utf16(2), "あ".len());
+    input.clear();
+    assert_eq!(input.offset_to_utf16(1), 0);
+}

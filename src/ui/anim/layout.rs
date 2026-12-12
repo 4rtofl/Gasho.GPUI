@@ -90,14 +90,6 @@ impl Tall {
     }
 }
 
-impl IntoElement for Height {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Height {
     type RequestLayoutState = (AnyElement, LayoutId);
     type PrepaintState = ();
@@ -243,14 +235,6 @@ impl Offset {
 
     fn moving(&self, now: Instant) -> bool {
         self.x.moving(now) || self.y.moving(now)
-    }
-}
-
-impl IntoElement for Slide {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

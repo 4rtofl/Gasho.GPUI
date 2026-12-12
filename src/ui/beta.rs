@@ -448,7 +448,7 @@ mod tests {
         let event = |message| ws::Event::Message(serde_json::from_value(message).unwrap());
         let id = "session-accounts";
 
-        gpui::Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.go(Route::Home, cx);
@@ -533,7 +533,7 @@ mod tests {
                 root.go(Route::Beta, cx);
                 assert!(matches!(&root.screen, Screen::Connected(live) if live.route == Route::Home));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
         server.join().unwrap();
     }

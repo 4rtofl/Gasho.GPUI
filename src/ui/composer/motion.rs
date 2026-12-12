@@ -226,14 +226,6 @@ impl DropTarget {
     }
 }
 
-impl IntoElement for DropTarget {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for DropTarget {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -507,12 +499,13 @@ fn paint_glow(bounds: Bounds<Pixels>, opacity: f32, window: &mut Window) {
                 bottom_left: corner(bottom && left),
             };
             let shadow = BoxShadow {
+                inset: false,
                 color: color.into(),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(GLOW_BLUR),
                 spread_radius: px(0.),
             };
-            window.paint_shadows(at, corners, &[shadow]);
+            window.paint_drop_shadows(at, corners, &[shadow]);
         }
     }
 }
@@ -584,14 +577,6 @@ impl Glow {
             busy,
             layer: layer.clone(),
         }
-    }
-}
-
-impl IntoElement for Glow {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

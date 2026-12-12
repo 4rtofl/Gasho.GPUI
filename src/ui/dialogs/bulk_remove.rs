@@ -508,7 +508,7 @@ mod tests {
             }
         }
 
-        gpui::Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| root_for_test("online", "outside", cx));
             root.update(cx, |root, cx| {
                 let live = root.live_mut().unwrap();
@@ -566,7 +566,7 @@ mod tests {
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
         server.join().unwrap();
     }

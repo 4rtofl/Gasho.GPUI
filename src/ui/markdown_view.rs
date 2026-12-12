@@ -590,14 +590,6 @@ impl Element for TableFit {
     }
 }
 
-impl IntoElement for TableFit {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
 fn words(text: &str) -> Vec<Range<usize>> {
     let mut words = Vec::new();

@@ -4,7 +4,7 @@
 //! goes as framer-motion's `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid
 //! out changes ([`fit_height`], framer-motion's `layout`).
 //!
-//! gpui 0.2.2 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
+//! GPUI 0.3.0 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
 //! (`Window::mark_view_dirty`). An animation that goes on in a cached view would so draw that whole view again on each
 //! frame, and so would one in a view of its own drawn in it. A [`Motion`] in a cached view is therefore laid out there
@@ -149,14 +149,6 @@ impl Motion {
     }
 }
 
-impl IntoElement for Motion {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Motion {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -279,14 +271,6 @@ impl Slots {
 struct Held {
     still: AnyElement,
     at: At,
-}
-
-impl IntoElement for Held {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Held {
@@ -604,14 +588,6 @@ impl<E, const N: usize> Transition<E, N> {
         let start = Instant::now();
         self.courses(Some(from.map(Course::at)), start)
             .map(|course| course.value(start + after))
-    }
-}
-
-impl<E: IntoElement + 'static, const N: usize> IntoElement for Transition<E, N> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 
