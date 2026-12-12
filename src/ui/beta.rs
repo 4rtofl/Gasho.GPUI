@@ -3,6 +3,7 @@ use std::time::Duration;
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult};
 use gpui::{Context, Div, FontWeight, SharedString, Task, div, prelude::*, px, rgb};
 
+use super::theme::TwText;
 use super::{
     Link, Live, Root, Route, Screen, failed,
     theme::{AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_2XL, border, quiet_button},
@@ -102,7 +103,7 @@ pub(super) fn render(live: &Live, cx: &Context<Root>) -> impl IntoElement + use<
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
+            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
             .when_some(note, |page, note| page.child(card().child(detail(note))))
             .when(note.is_none(), |page| {
                 page.child(detail(
@@ -131,7 +132,7 @@ fn card() -> Div {
 }
 
 fn detail(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(rgb(MUTED_FG)).child(text.into())
+    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.into())
 }
 
 fn on_off(value: bool) -> &'static str {
@@ -184,7 +185,7 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
         )))
         .child(
             div()
-                .text_xs()
+                .tw_text_xs()
                 .flex()
                 .flex_wrap()
                 .gap_x_2()

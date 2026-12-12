@@ -14,7 +14,8 @@ use gpui::{
 use super::anim::{self, Slots};
 use super::input::{InputEvent, TextInput};
 use super::theme::{
-    DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, border, command_line, quiet_button,
+    DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, TwText, border, command_line,
+    quiet_button,
 };
 use super::{Link, Live, Root, Screen, sidebar};
 
@@ -538,7 +539,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(m.name.clone())
                                         .when(!m.connected, |b| {
-                                            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
+                                            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
                                         }),
                                 )
                                 .children(AGENTS.map(|agent| {
@@ -555,7 +556,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                 .when(!m.can_manage_accounts && m.connected, |b| {
                                     b.child(
                                         div()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(MUTED_FG))
                                             .child("この gasho-daemon は画面からのアカウント管理に対応していません。"),
                                     )
@@ -624,11 +625,11 @@ fn render_agent(
                     },
                 ),
         )
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(status_label(status)))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(status_label(status)))
         .when(!machine.can_manage_accounts && status == Some("loginRequired"), |b| {
             b.child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .child("working server でこのコマンドを実行してください。"),
             )
             .child(command_line(
@@ -658,7 +659,7 @@ fn render_agent(
                         .min_w_0()
                         .child(div().truncate().child(account_name(a).to_owned()))
                         .child(
-                            div().text_xs().text_color(rgb(MUTED_FG)).child(
+                            div().tw_text_xs().text_color(rgb(MUTED_FG)).child(
                                 [
                                     a.is_default.then_some("既定"),
                                     a.plan.as_deref(),
@@ -670,7 +671,9 @@ fn render_agent(
                                 .join(" · "),
                             ),
                         )
-                        .children(usage.map(|usage| div().text_xs().text_color(rgb(MUTED_FG)).child(usage))),
+                        .children(usage.map(|usage| {
+                            div().tw_text_xs().tabular_nums().text_color(rgb(MUTED_FG)).child(usage)
+                        })),
                 )
                 .when(!a.is_default && a.status == "available", |b| {
                     let switching = pending.is_some_and(|(_, op)| matches!(op, Operation::Switch(id) if *id == a.id));
@@ -734,17 +737,17 @@ fn render_agent(
                     .when(invalid_url, |b| {
                         b.child(
                             div()
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(DESTRUCTIVE))
                                 .child("認証ページの URL が正しくありません。"),
                         )
                     })
                     .when_some(l.user_code.as_ref(), |b, code| {
-                        b.child(div().text_xs().child("認証ページで次のコードを入力してください。"))
+                        b.child(div().tw_text_xs().child("認証ページで次のコードを入力してください。"))
                             .child(command_line("device-code", code.clone()))
                     })
                     .when_some(code, |b, field| {
-                        b.child(div().text_xs().child("認証ページに出たコードを貼り付けてください。"))
+                        b.child(div().tw_text_xs().child("認証ページに出たコードを貼り付けてください。"))
                             .child(
                                 div()
                                     .flex()
@@ -766,7 +769,7 @@ fn render_agent(
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .text_xs()
+                                .tw_text_xs()
                                 .child(
                                     anim::spinner("waiting-spin", "loader-circle", 12., rgb(FOREGROUND)).over(layer),
                                 )
@@ -776,7 +779,7 @@ fn render_agent(
                     .when(l.error.is_some() && ui.is_none_or(|r| r.notice.is_none()), |b| {
                         b.child(
                             div()
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(DESTRUCTIVE))
                                 .child(l.error.clone().unwrap_or_default()),
                         )
@@ -832,7 +835,7 @@ fn render_agent(
                 }
                 _ => unreachable!(),
             };
-            b.child(div().text_xs().child(text)).child(
+            b.child(div().tw_text_xs().child(text)).child(
                 div()
                     .flex()
                     .justify_end()
@@ -852,14 +855,14 @@ fn render_agent(
             )
         })
         .when_some(pending, |b, (_, op)| {
-            b.child(div().text_xs().text_color(rgb(FOREGROUND)).child(op.busy_label()))
+            b.child(div().tw_text_xs().text_color(rgb(FOREGROUND)).child(op.busy_label()))
         })
         .when_some(ui.and_then(|row| row.notice.as_ref()), |b, notice| {
             let (text, color) = match notice {
                 Ok(text) => (text, EMERALD),
                 Err(text) => (text, DESTRUCTIVE),
             };
-            b.child(div().text_xs().text_color(rgb(color)).child(text.clone()))
+            b.child(div().tw_text_xs().text_color(rgb(color)).child(text.clone()))
         })
 }
 

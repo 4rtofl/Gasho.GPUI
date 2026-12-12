@@ -165,14 +165,14 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             .child(t.entry.title().to_owned())
                             .child(
                                 div()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(format!("{} · {}", t.entry.machine_name, t.entry.path)),
                             )
                             .when(!t.sessions.is_empty() && !excluded && t.outcome.retryable(), |b| {
                                 b.child(
                                     div()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(MUTED_FG))
                                         .child(format!("終了するセッション {} 件", t.sessions.len())),
                                 )
@@ -180,7 +180,7 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             .when_some(t.outcome.label(d.started), |b, label| {
                                 b.child(
                                     div()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(if matches!(t.outcome, Outcome::Failed(..)) {
                                             DESTRUCTIVE
                                         } else {
@@ -192,12 +192,12 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                     }),
             )
     };
-    let heading = |text| div().mt_3().text_xs().text_color(rgb(MUTED_FG)).child(text);
+    let heading = |text| div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
 
     div()
         .flex()
         .flex_col()
-        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(if busy {
+        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(if busy {
             "worktree を削除しています…".to_owned()
         } else if showing_results {
             "worktree の削除結果".to_owned()

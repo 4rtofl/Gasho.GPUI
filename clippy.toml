@@ -1,0 +1,11 @@
+# gpui's text sizes set the size alone and leave the line at 1.618 times it; gasho-web's Tailwind sizes come with
+# their line heights. `TwText` in src/ui/theme.rs gives both.
+disallowed-methods = [
+    { path = "gpui::Styled::text_xs", reason = "sets no line height: use TwText::tw_text_xs (Tailwind's text-xs)" },
+    { path = "gpui::Styled::text_sm", reason = "sets no line height: use TwText::tw_text_sm (Tailwind's text-sm)" },
+    { path = "gpui::Styled::text_base", reason = "sets no line height: use TwText::tw_text_base (Tailwind's text-base)" },
+    { path = "gpui::Styled::text_lg", reason = "sets no line height: use TwText::tw_text_lg (Tailwind's text-lg)" },
+    { path = "gpui::Styled::text_xl", reason = "sets no line height: use TwText::tw_text_xl (Tailwind's text-xl)" },
+    { path = "gpui::Styled::text_2xl", reason = "sets no line height: add Tailwind's text-2xl (24px on lines of 32px) to TwText" },
+    { path = "gpui::Styled::text_3xl", reason = "sets no line height: use TwText::tw_text_3xl (Tailwind's text-3xl)" },
+]

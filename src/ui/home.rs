@@ -28,19 +28,13 @@ use gpui::{
 use super::anim::{Slots, Transition, TransitionExt};
 use super::icons::icon;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, Ping, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
-    state_dot,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, Ping,
+    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha, state_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
 /// The accent of a single series (`CHART_BLUE`).
 pub const CHART_BLUE: u32 = 0x3987e5;
-/// Tailwind 4's amber-500 and emerald-500, of the state dots.
-const DOT_AMBER: u32 = 0xfe9a00;
-const DOT_EMERALD: u32 = 0x00bc7d;
-/// amber-400: a count or a text that asks for attention.
-const AMBER_TEXT: u32 = 0xffb900;
-const NEUTRAL_400: u32 = 0xa3a3a3;
 const NEUTRAL_500: u32 = 0x737373;
 const NEUTRAL_600: u32 = 0x525252;
 const NEUTRAL_800: u32 = 0x262626;
@@ -327,10 +321,6 @@ fn white(alpha: u8) -> Rgba {
     rgba(0xffffff00 | alpha as u32)
 }
 
-fn alpha(color: u32, alpha: u8) -> Rgba {
-    rgba((color << 8) | alpha as u32)
-}
-
 pub fn render_home(
     live: &Live,
     root: &Root,
@@ -365,8 +355,8 @@ pub fn render_home(
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
-                .child(div().text_sm().text_color(rgb(MUTED_FG)).child(format!(
+                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
+                .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(format!(
                     "{} 台の working server・{} セッション",
                     machines.len(),
                     rows.len()
@@ -382,16 +372,25 @@ pub fn render_home(
                     b.child(
                         div()
                             .id("home-reset-order")
+                            .group("home-reset-order")
                             .track_focus(&root.home_tiles.reset.handle)
                             .track_scroll(&root.home_tiles.reset.layout)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
                             .rounded(px(RADIUS_LG))
-                            .px_3()
+                            .px(px(10.))
                             .py(px(6.))
-                            .text_sm()
+                            .tw_text_sm()
                             .text_color(rgb(MUTED_FG))
                             .cursor_pointer()
                             .hover(|b| b.text_color(rgb(FOREGROUND)))
                             .focus(|b| b.bg(rgb(SURFACE)).text_color(rgb(FOREGROUND)))
+                            .child({
+                                let lit = root.home_tiles.reset.handle.is_focused(window);
+                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND } else { MUTED_FG }))
+                                    .group_hover("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
+                            })
                             .child("並びを元に戻す")
                             .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -416,7 +415,7 @@ pub fn render_home(
                             .rounded(px(RADIUS_LG))
                             .bg(rgb(PRIMARY))
                             .text_color(rgb(PRIMARY_FG))
-                            .text_sm()
+                            .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .hover(|b| b.opacity(0.9))
@@ -432,7 +431,7 @@ pub fn render_home(
             label,
             icon: name,
             value: count.count.to_string(),
-            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_TEXT),
+            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
             period: count.names.clone(),
             meter: Some((count.count, summary.online, color)),
             trend: None,
@@ -844,7 +843,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
         return badge("再開中", NEUTRAL_400, white(0x0f), Ping::Pinging);
     }
     match status {
-        SessionStatus::Waiting => badge("確認待ち", AMBER_TEXT, alpha(DOT_AMBER, 0x1a), Ping::Pinging),
+        SessionStatus::Waiting => badge("確認待ち", AMBER_400, alpha(AMBER, 0x1a), Ping::Pinging),
         SessionStatus::Busy | SessionStatus::Idle => {
             let busy = status == SessionStatus::Busy;
             div()
@@ -853,7 +852,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
                 .items_center()
                 .child(state_dot(
                     ping.clone(),
-                    if busy { DOT_AMBER } else { DOT_EMERALD },
+                    if busy { AMBER } else { EMERALD },
                     10.,
                     Ping::if_working(busy),
                     Some(over),
@@ -866,7 +865,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
 
 /// The dot of a pill of `color`'s words.
 fn dot_of(color: u32) -> u32 {
-    if color == AMBER_TEXT { DOT_AMBER } else { color }
+    if color == AMBER_400 { AMBER } else { color }
 }
 
 fn pill(label: &'static str, color: u32, ground: Rgba, dot: AnyElement) -> AnyElement {
@@ -880,7 +879,7 @@ fn pill(label: &'static str, color: u32, ground: Rgba, dot: AnyElement) -> AnyEl
         .px(px(10.))
         .rounded_full()
         .bg(ground)
-        .text_xs()
+        .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(color))
         .child(dot)
@@ -933,7 +932,7 @@ fn render_sessions(
             .border_1()
             .border_dashed()
             .border_color(white(0x1a))
-            .child(div().text_sm().text_color(rgb(MUTED_FG)).child(if received {
+            .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(if received {
                 "Gasho から起動したセッションはまだありません。"
             } else {
                 "一覧を待っています…"
@@ -949,7 +948,7 @@ fn render_sessions(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(white(0x1a))
-                    .text_sm()
+                    .tw_text_sm()
                     .cursor_pointer()
                     .hover(|b| b.border_color(white(0x38)))
                     .child(icon("rocket", 16., rgb(FOREGROUND)))
@@ -979,7 +978,7 @@ fn render_sessions(
             b.child(
                 div()
                     .mt_3()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child(format!("ほか {} 件", rows.len() - SESSIONS_SHOWN)),
             )
@@ -1022,9 +1021,9 @@ fn session_card(
         .border_1()
         .map(|b| {
             if waiting {
-                b.bg(alpha(METER_AMBER, 0x0f))
-                    .border_color(alpha(METER_AMBER, 0x66))
-                    .hover(|b| b.border_color(alpha(METER_AMBER, 0x99)))
+                b.bg(alpha(AMBER, 0x0f))
+                    .border_color(alpha(AMBER, 0x66))
+                    .hover(|b| b.border_color(alpha(AMBER, 0x99)))
             } else {
                 b.bg(white(0x08))
                     .border_color(white(0x0f))
@@ -1039,7 +1038,7 @@ fn session_card(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(muted)
                 .child(status_badge(machine, s, over))
                 .child(
@@ -1058,15 +1057,15 @@ fn session_card(
                     div()
                         .w_full()
                         .truncate()
-                        .text_sm()
+                        .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .child(session_label(s)),
                 )
-                .child(div().w_full().truncate().text_xs().text_color(muted).child(place)),
+                .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
         )
         .when(waiting, |b| {
-            b.child(div().text_xs().text_color(rgb(AMBER_TEXT)).child(waiting_text(s)))
+            b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(waiting_text(s)))
         })
         .child(
             div()
@@ -1085,18 +1084,22 @@ fn session_card(
                     b.child(chip(effort, white(0x0f), MUTED_FG))
                 })
                 .when(s.ultracode, |b| {
-                    b.child(chip("Ultracode", alpha(0x8b5cf6, 0x26), 0xddd6fe))
+                    b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
                 })
                 .when(s.pending_inputs > 0, |b| {
                     b.child(chip(
                         format!("送信待ち {}", s.pending_inputs),
-                        alpha(METER_AMBER, 0x1a),
-                        0xfcd34d,
+                        alpha(AMBER, 0x1a),
+                        AMBER_300,
                     ))
                 })
                 .child(div().flex_1())
-                .when_some(tokens, |b, t| b.child(format!("{} トークン", compact(t))))
-                .when_some(s.cost_usd, |b, cost| b.child(format!("${cost:.2}"))),
+                .when_some(tokens, |b, t| {
+                    b.child(div().tabular_nums().child(format!("{} トークン", compact(t))))
+                })
+                .when_some(s.cost_usd, |b, cost| {
+                    b.child(div().tabular_nums().child(format!("${cost:.2}")))
+                }),
         )
         .into_any_element()
 }
@@ -1414,7 +1417,7 @@ fn render_notifications(
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_xs()
+                .tw_text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(NEUTRAL_400))
                 .child(icon("bell", 14., rgb(NEUTRAL_600)))
@@ -1452,7 +1455,7 @@ fn render_notifications(
         let pose = card.pose(frame);
         let (icon_name, color) = match n.kind.as_str() {
             "done" => ("check", FOREGROUND),
-            "permission" | "error" => ("triangle-alert", AMBER_TEXT),
+            "permission" | "error" => ("triangle-alert", AMBER_400),
             _ => ("message-circle-question", 0xe5e5e5),
         };
         let dragging = state.drag.as_ref().is_some_and(|d| d.id == n.id && d.started);
@@ -1544,7 +1547,7 @@ fn render_notifications(
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(0xfafafa))
                                         .child(n.title.clone()),
@@ -1601,7 +1604,7 @@ fn render_notifications(
             .border_1()
             .border_color(rgb(NEUTRAL_800))
             .bg(rgb(SURFACE))
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(NEUTRAL_500))
             .child("新しい通知はありません")
             // It fades in each time it comes, by framer-motion's own transition for opacity.
@@ -1634,7 +1637,7 @@ fn render_notifications(
 fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
     if tokens.total == 0 {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("過去24時間に使ったトークンはありません。")
             .into_any_element();
@@ -1667,7 +1670,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .text_xs()
+        .tw_text_xs()
         .children(kinds.iter().zip(TOKEN_KINDS).map(|(n, (name, color))| {
             div()
                 .flex()
@@ -1682,12 +1685,13 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .text_color(rgb(MUTED_FG))
                         .child(name),
                 )
-                .child(div().text_color(rgb(FOREGROUND)).child(compact(*n)))
+                .child(div().tabular_nums().text_color(rgb(FOREGROUND)).child(compact(*n)))
                 .child(
                     div()
                         .w(px(64.))
                         .flex()
                         .justify_end()
+                        .tabular_nums()
                         .text_color(rgb(MUTED_FG))
                         .child(share(*n, tokens.total)),
                 )
@@ -1708,7 +1712,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                     .flex()
                     .justify_between()
                     .gap_2()
-                    .text_xs()
+                    .tw_text_xs()
                     .child(
                         div()
                             .flex_1()
@@ -1717,7 +1721,13 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                             .text_color(rgb(MUTED_FG))
                             .child(t.label.clone()),
                     )
-                    .child(div().flex_none().text_color(rgb(FOREGROUND)).child(compact(t.total))),
+                    .child(
+                        div()
+                            .flex_none()
+                            .tabular_nums()
+                            .text_color(rgb(FOREGROUND))
+                            .child(compact(t.total)),
+                    ),
             )
             .child(
                 div().h(px(8.)).rounded_r(px(4.)).bg(white(0x0a)).child(
@@ -1746,7 +1756,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
 }
 
 fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> AnyElement {
-    let text = |t: &'static str| div().text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
+    let text = |t: &'static str| div().tw_text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
     };
@@ -1823,15 +1833,18 @@ fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> Any
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums()
                         .text_color(rgb(0xf5f5f5))
                         .child(summary),
                 )
                 .when_some(map.best.clone(), |b, (date, value)| {
-                    b.child(div().text_size(px(12.)).text_color(rgb(NEUTRAL_500)).child(format!(
-                        "最も多い日 {} · {}",
-                        japanese_date(&date),
-                        compact(value)
-                    )))
+                    b.child(
+                        div()
+                            .text_size(px(12.))
+                            .tabular_nums()
+                            .text_color(rgb(NEUTRAL_500))
+                            .child(format!("最も多い日 {} · {}", japanese_date(&date), compact(value))),
+                    )
                 }),
         )
         .child(months)
@@ -1870,7 +1883,7 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
     let items = recent_operations(&live.machines.operations, OPERATIONS_SHOWN);
     if items.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("まだ操作はありません。")
             .into_any_element();
@@ -1915,14 +1928,14 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .tw_text_sm()
                                 .text_color(rgb(FOREGROUND))
                                 .child(operation_text(e)),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
                                 .child(format!("{place} · {}", ago(e.at, now))),
                         ),
@@ -1944,7 +1957,7 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
 fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
     if machines.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("登録された working server はありません。")
             .into_any_element();
@@ -1979,7 +1992,7 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
                         .size(px(8.))
                         .flex_none()
                         .rounded_full()
-                        .bg(rgb(if m.connected { DOT_EMERALD } else { NEUTRAL_600 })),
+                        .bg(rgb(if m.connected { EMERALD } else { NEUTRAL_600 })),
                 )
                 .child(
                     div()
@@ -1988,12 +2001,12 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(FOREGROUND))
                                 .child(m.name.clone()),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(facts)),
+                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(facts)),
                 )
         }))
         .into_any_element()
@@ -2003,7 +2016,7 @@ fn render_memory(live: &Live) -> AnyElement {
     let machines = &live.machines.list;
     if machines.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("登録された working server はありません。")
             .into_any_element();
@@ -2017,7 +2030,7 @@ fn render_memory(live: &Live) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(FOREGROUND))
                 .child(m.name.clone());
@@ -2031,7 +2044,7 @@ fn render_memory(live: &Live) -> AnyElement {
                     .child(
                         div()
                             .flex_none()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child(if m.connected { "未対応" } else { "オフライン" }),
                     );
@@ -2039,7 +2052,7 @@ fn render_memory(live: &Live) -> AnyElement {
             let meter = memory_meter(memory);
             let (color, text): (u32, Hsla) = match meter.level {
                 MemoryLevel::Normal => (CHART_BLUE, rgb(FOREGROUND).into()),
-                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_TEXT).into()),
+                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_400).into()),
                 MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
             };
             div()
@@ -2058,10 +2071,11 @@ fn render_memory(live: &Live) -> AnyElement {
                                 .flex()
                                 .items_baseline()
                                 .gap(px(6.))
-                                .text_sm()
+                                .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
+                                .tabular_nums()
                                 .text_color(text)
-                                .when_some(meter.level.word(), |b, word| b.child(div().text_xs().child(word)))
+                                .when_some(meter.level.word(), |b, word| b.child(div().tw_text_xs().child(word)))
                                 .child(format!("{}%", meter.percent)),
                         ),
                 )
@@ -2078,7 +2092,14 @@ fn render_memory(live: &Live) -> AnyElement {
                             color,
                         )),
                 )
-                .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
+                .child(
+                    div()
+                        .mt_1()
+                        .tw_text_xs()
+                        .tabular_nums()
+                        .text_color(rgb(MUTED_FG))
+                        .child(meter.amount),
+                )
         }))
         .into_any_element()
 }

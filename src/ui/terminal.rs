@@ -15,6 +15,7 @@ use gpui::{
     fill, font, point, prelude::*, px, rgb, size,
 };
 
+use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
@@ -342,7 +343,13 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                 .border_b_1()
                 .border_color(border())
                 .when(alone, |b| b.child(dock_panel::back_to_session("terminal-back", cx)))
-                .child(div().flex_1().text_sm().text_color(rgb(FOREGROUND)).child("ターミナル"))
+                .child(
+                    div()
+                        .flex_1()
+                        .tw_text_sm()
+                        .text_color(rgb(FOREGROUND))
+                        .child("ターミナル"),
+                )
                 .when(open, |b| {
                     b.child(quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(
                         |root, _, _, _| {
@@ -406,7 +413,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                     .p_2()
                     .border_t_1()
                     .border_color(border())
-                    .child(div().text_sm().text_color(rgb(MUTED_FG)).child(status))
+                    .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(status))
                     .when(retry, |b| {
                         b.child(quiet_button("terminal-retry", "開き直す", true).on_click(cx.listener(
                             |root, _, window, cx| {

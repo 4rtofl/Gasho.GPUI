@@ -24,7 +24,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString, Size, Style,
-    StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, prelude::*, rgb,
+    StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, prelude::*, rems, rgb,
 };
 
 use super::anim::{Layer, Slots};
@@ -386,7 +386,10 @@ impl Render for Shell {
             .bg(rgb(BACKGROUND))
             .font_family(fonts::sans())
             .text_color(rgb(FOREGROUND))
-            .text_sm()
+            // 14px, on gpui's own line (1.618 times the size) rather than tw_text_sm's 20/14: the conversation's text is
+            // sized in px with no Tailwind size above it, and so set on this line, close to the leading-relaxed (1.625)
+            // gasho-web sets it on.
+            .text_size(rems(0.875))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())

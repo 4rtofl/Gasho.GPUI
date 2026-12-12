@@ -1,8 +1,29 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, relative, rems, rgb};
 
 use crate::Key;
+
+/// Tailwind 4's text sizes with the line heights Tailwind gives them, as the app's own `TwText`: gpui's `text_xs()`
+/// and the like set the size alone and leave the line at 1.618 times it.
+trait TwText: Styled + Sized {
+    /// `text-xs`: 12px on lines of 16px.
+    fn tw_text_xs(self) -> Self {
+        self.text_size(rems(0.75)).line_height(relative(1. / 0.75))
+    }
+
+    /// `text-sm`: 14px on lines of 20px.
+    fn tw_text_sm(self) -> Self {
+        self.text_size(rems(0.875)).line_height(relative(1.25 / 0.875))
+    }
+
+    /// `text-lg`: 18px on lines of 28px.
+    fn tw_text_lg(self) -> Self {
+        self.text_size(rems(1.125)).line_height(relative(1.75 / 1.125))
+    }
+}
+
+impl<E: Styled> TwText for E {}
 
 pub struct Theme {
     pub foreground: u32,
@@ -177,7 +198,7 @@ impl Page {
                         div()
                             .px_2()
                             .py_1()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(theme.error))
                             .child(message)
                     }))
@@ -206,7 +227,7 @@ impl Page {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(theme.muted))
                                     .child(row.subtitle),
                             )
@@ -257,7 +278,7 @@ struct View<'a> {
 impl View<'_> {
     fn note(&self, text: impl Into<SharedString>, error: bool) -> gpui::Div {
         div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(if error { self.theme.error } else { self.theme.muted }))
             .child(text.into())
     }
@@ -280,7 +301,7 @@ impl View<'_> {
             .items_center()
             .rounded(px(8.))
             .bg(rgb(bg))
-            .text_sm()
+            .tw_text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(foreground))
             .when(!enabled, |b| b.opacity(0.5))
@@ -319,7 +340,7 @@ impl View<'_> {
                             .when(back, |b| b.child(self.back()))
                             .child(
                                 div()
-                                    .text_lg()
+                                    .tw_text_lg()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("新しいチャット"),
                             ),
@@ -357,7 +378,7 @@ impl View<'_> {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().text_color(rgb(self.theme.muted)).child(label))
+            .child(div().tw_text_xs().text_color(rgb(self.theme.muted)).child(label))
             .child(
                 div()
                     .id(label)
@@ -460,7 +481,7 @@ impl View<'_> {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_lg()
+                                    .tw_text_lg()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(chat.title),
                             )

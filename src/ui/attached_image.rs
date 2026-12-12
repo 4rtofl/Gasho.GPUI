@@ -9,6 +9,7 @@ use gpui::{
     ScrollWheelEvent, SharedString, canvas, div, img, prelude::*, px, rgba,
 };
 
+use super::theme::TwText;
 use super::{MediaEntry, Root, Screen, enter, icons::icon, theme::quiet_button};
 
 /// What is said while the working server is away and the image was not read before.
@@ -277,7 +278,7 @@ pub(super) fn render(
                     div()
                         .max_w(px(560.))
                         .text_center()
-                        .text_sm()
+                        .tw_text_sm()
                         .text_color(rgba(0xffffffb3))
                         .child(why),
                 )
@@ -310,7 +311,7 @@ pub(super) fn render(
                         .min_w_0()
                         .truncate()
                         .px_1()
-                        .text_sm()
+                        .tw_text_sm()
                         .child(SharedString::from(viewer.name.clone())),
                 )
                 .child(
@@ -336,7 +337,8 @@ pub(super) fn render(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
-                .text_xs()
+                .tw_text_xs()
+                .tabular_nums()
                 .text_color(rgba(0xffffff99))
                 .child(format!("{} × {} px", natural.width, natural.height))
                 .child(div().ml_auto().child(format!("{}%", (view.scale * 100.).round())))

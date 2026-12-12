@@ -42,16 +42,16 @@ pub(super) fn render_worktree(
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
-            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().text_sm().text_color(rgb(MUTED_FG))
+            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(rgb(MUTED_FG))
                 .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()
-                    .text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
+                    .tw_text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
                     .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
                     .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
                 .when_none(&entry, |b| {
                     if machine.is_some() {
                         b.child(div().min_w_0()
-                            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
-                            .child(div().text_xs().child(fallback_place)))
+                            .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
+                            .child(div().tw_text_xs().child(fallback_place)))
                             .child("この worktree に開いているセッションはありません。")
                             .child(div().flex().flex_wrap().gap_2()
                                 .child(launch_button(live, can_launch, layers.root, cx))
@@ -67,8 +67,8 @@ pub(super) fn render_worktree(
                 })
                 .when_some(entry, |b, entry| {
                     b.child(div().min_w_0()
-                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
-                        .child(div().text_xs().child(worktree_place(entry))))
+                        .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
+                        .child(div().tw_text_xs().child(worktree_place(entry))))
                         .child("この worktree にセッションはありません。")
                         .child(div().flex().flex_wrap().gap_2()
                             .child(launch_button(live, can_launch, layers.root, cx))
@@ -129,7 +129,7 @@ fn band(narrow: bool) -> Div {
         .border_b_1()
         .border_color(rgba(BAND_BORDER))
         .bg(rgba(BAND_BG))
-        .text_xs()
+        .tw_text_xs()
 }
 
 /// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app is updated

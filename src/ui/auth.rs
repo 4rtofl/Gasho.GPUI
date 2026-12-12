@@ -7,8 +7,8 @@ use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px, rgb, rg
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, border, button,
-    quiet_button,
+    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, TwText, border,
+    button, quiet_button,
 };
 use super::{CODE, NAME, Root, Screen, URL};
 
@@ -26,7 +26,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
     let error = root
         .message
         .clone()
-        .map(|message| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(message));
+        .map(|message| div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(message));
     let card = match screen {
         Screen::Connecting | Screen::Connected(_) => card.child(
             div()
@@ -84,7 +84,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .rounded(px(RADIUS_MD))
                     .bg(rgb(PRIMARY))
                     .text_color(rgb(PRIMARY_FG))
-                    .text_sm()
+                    .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .when(!ready, |b| b.opacity(0.5))
                     .when(ready, |b| {
@@ -103,7 +103,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_xs()
+                    .tw_text_xs()
                     .line_height(px(19.5))
                     .text_color(rgb(MUTED_FG))
                     .child("登録コードは、次のどちらかで発行します。コードは10分間有効で、1回だけ使えます。")
@@ -128,7 +128,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                         .flex()
                         .items_center()
                         .gap_1()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .child(
                             div()
@@ -172,12 +172,12 @@ fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::Shared
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_lg()
+                .tw_text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(icon(name, 20., rgb(FOREGROUND)))
                 .child(title),
         )
-        .child(div().text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
+        .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
 }
 
 fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
@@ -185,7 +185,7 @@ fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(label))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(label))
         .child(input.clone())
 }
 

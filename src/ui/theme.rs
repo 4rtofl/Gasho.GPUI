@@ -2,9 +2,11 @@
 //! screen is drawn with: neutral grounds, white text, a white primary button, and amber, emerald, sky and violet only
 //! for the states of sessions.
 
+use std::sync::{Arc, LazyLock};
+
 use gpui::{
-    AnyElement, ClipboardItem, ElementId, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, div,
-    prelude::*, px, rgb, rgba,
+    AnyElement, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled,
+    div, prelude::*, px, relative, rems, rgb, rgba,
 };
 
 use super::anim::{self, Slots};
@@ -47,14 +49,46 @@ pub const SIDEBAR_BG: u32 = 0x0a0a0a;
 /// `dark:border-neutral-800`
 pub const SIDEBAR_BORDER: u32 = 0x262626;
 
-/// Working, waiting for an answer.
-pub const AMBER: u32 = 0xf59e0b;
-/// Idle, online.
-pub const EMERALD: u32 = 0x10b981;
-/// A question (AskUserQuestion), work in the background.
-pub const SKY: u32 = 0x0ea5e9;
-/// A plan (ExitPlanMode).
-pub const VIOLET: u32 = 0x8b5cf6;
+/// amber-500: working, waiting for an answer.
+pub const AMBER: u32 = 0xfe9a00;
+/// emerald-500: idle, online.
+pub const EMERALD: u32 = 0x00bc7d;
+/// sky-500: a question (AskUserQuestion), work in the background.
+pub const SKY: u32 = 0x00a6f4;
+/// violet-500: a plan (ExitPlanMode).
+pub const VIOLET: u32 = 0x8e51ff;
+
+// The other shades of Tailwind 4's palette gasho-web draws with: `tailwindcss/theme.css` 4.3.5, its oklch in sRGB.
+pub const AMBER_50: u32 = 0xfffbeb;
+pub const AMBER_100: u32 = 0xfef3c6;
+pub const AMBER_200: u32 = 0xfee685;
+pub const AMBER_300: u32 = 0xffd230;
+pub const AMBER_400: u32 = 0xffb900;
+pub const AMBER_900: u32 = 0x7b3306;
+pub const EMERALD_300: u32 = 0x5ee9b5;
+pub const EMERALD_400: u32 = 0x00d492;
+pub const EMERALD_700: u32 = 0x007a55;
+pub const EMERALD_950: u32 = 0x002c22;
+pub const SKY_200: u32 = 0xb8e6fe;
+pub const SKY_300: u32 = 0x74d4ff;
+pub const SKY_400: u32 = 0x00bcff;
+pub const SKY_600: u32 = 0x0084d1;
+pub const SKY_900: u32 = 0x024a70;
+pub const SKY_950: u32 = 0x052f4a;
+pub const VIOLET_200: u32 = 0xddd6ff;
+pub const VIOLET_300: u32 = 0xc4b4ff;
+pub const VIOLET_400: u32 = 0xa684ff;
+pub const VIOLET_600: u32 = 0x7f22fe;
+pub const INDIGO_600: u32 = 0x4f39f6;
+// red-400 is DESTRUCTIVE.
+pub const RED_300: u32 = 0xffa2a2;
+pub const RED_500: u32 = 0xfb2c36;
+pub const RED_600: u32 = 0xe7000b;
+pub const ROSE_500: u32 = 0xff2056;
+pub const ROSE_600: u32 = 0xec003f;
+pub const ORANGE_700: u32 = 0xca3500;
+/// neutral-400, of the same gray as [`MUTED_FG`].
+pub const NEUTRAL_400: u32 = MUTED_FG;
 /// No session (neutral-500).
 pub const NEUTRAL_DOT: u32 = 0x737373;
 /// A state not known, as while its working server is offline (neutral-700).
@@ -67,6 +101,52 @@ pub const RADIUS_XL: f32 = 14.0;
 pub const RADIUS_2XL: f32 = 18.0;
 /// The message box of the session screen.
 pub const RADIUS_COMPOSER: f32 = 24.0;
+
+/// Tailwind 4's text utilities as gasho-web uses them. Its sizes `text-xs` … `text-3xl` each come with their line
+/// height (`--text-xs--line-height` …, `tailwindcss/theme.css`), where gpui's `text_xs()` and the like set the size
+/// alone and leave the line at gpui's 1.618 times it. The line height is a ratio of the size, unitless as Tailwind's
+/// is, so text sized in px under it is set on lines of the same ratio, as in CSS.
+pub trait TwText: Styled + Sized {
+    /// `text-xs`: 12px on lines of 16px.
+    fn tw_text_xs(self) -> Self {
+        self.text_size(rems(0.75)).line_height(relative(1. / 0.75))
+    }
+
+    /// `text-sm`: 14px on lines of 20px.
+    fn tw_text_sm(self) -> Self {
+        self.text_size(rems(0.875)).line_height(relative(1.25 / 0.875))
+    }
+
+    /// `text-base`: 16px on lines of 24px.
+    fn tw_text_base(self) -> Self {
+        self.text_size(rems(1.)).line_height(relative(1.5))
+    }
+
+    /// `text-lg`: 18px on lines of 28px.
+    fn tw_text_lg(self) -> Self {
+        self.text_size(rems(1.125)).line_height(relative(1.75 / 1.125))
+    }
+
+    /// `text-xl`: 20px on lines of 28px.
+    fn tw_text_xl(self) -> Self {
+        self.text_size(rems(1.25)).line_height(relative(1.75 / 1.25))
+    }
+
+    /// `text-3xl`: 30px on lines of 36px.
+    fn tw_text_3xl(self) -> Self {
+        self.text_size(rems(1.875)).line_height(relative(2.25 / 1.875))
+    }
+
+    /// `tabular-nums`: every digit as wide as the others (OpenType `tnum`), so numbers keep their places in a column
+    /// and as they change.
+    fn tabular_nums(mut self) -> Self {
+        static TNUM: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+        self.text_style().get_or_insert_with(Default::default).font_features = Some(TNUM.clone());
+        self
+    }
+}
+
+impl<E: Styled> TwText for E {}
 
 /// White at 10%.
 pub fn border() -> Rgba {
@@ -83,14 +163,19 @@ pub fn input_border() -> Rgba {
     rgba(0xffffff26)
 }
 
-/// A color at about 10%, for the ground of a mark in it.
-pub fn soft(color: u32) -> Rgba {
-    rgba((color << 8) | 0x1a)
+/// `color` at `alpha` of 255, as Tailwind's `/10` … (`bg-amber-500/30` is `alpha(AMBER, 0x4d)`).
+pub fn alpha(color: u32, alpha: u8) -> Rgba {
+    rgba((color << 8) | u32::from(alpha))
 }
 
-/// A color at about 40%, for the border of a card in it.
+/// A color at 10%, for the ground of a mark in it.
+pub fn soft(color: u32) -> Rgba {
+    alpha(color, 0x1a)
+}
+
+/// A color at 40%, for the border of a card in it.
 pub fn edge(color: u32) -> Rgba {
-    rgba((color << 8) | 0x66)
+    alpha(color, 0x66)
 }
 
 /// A monospace font each platform has; GPUI falls back to its own when it is missing.
@@ -120,7 +205,7 @@ fn button_base(
         .gap_1()
         .when(marked, |b| b.gap(px(6.)))
         .rounded(px(RADIUS_MD))
-        .text_sm()
+        .tw_text_sm()
         .font_weight(gpui::FontWeight::MEDIUM)
         .children(mark)
         .child(label.into())
@@ -303,5 +388,139 @@ pub fn shortcut(key: &str) -> String {
         format!("⌘{key}")
     } else {
         format!("Ctrl+{key}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Refineable, TextStyle, TextStyleRefinement};
+
+    use super::*;
+
+    /// The text style of what is drawn in each of `nested`, outermost first, as gpui lays it out: each refines what it
+    /// is in.
+    fn text_in(nested: Vec<gpui::Div>) -> TextStyle {
+        nested.into_iter().fold(TextStyle::default(), |style, mut el| {
+            style.refined(el.text_style().clone().unwrap_or_else(TextStyleRefinement::default))
+        })
+    }
+
+    /// The size and the line height of `style`, in px, at gpui's rem of 16px.
+    fn size_and_line(style: &TextStyle) -> (f32, f32) {
+        let rem = px(16.);
+        (
+            f32::from(style.font_size.to_pixels(rem)),
+            f32::from(style.line_height_in_pixels(rem)),
+        )
+    }
+
+    #[test]
+    fn text_sizes_are_tailwind_s_with_their_line_heights() {
+        let sizes = [
+            ("text-xs", div().tw_text_xs(), (12., 16.)),
+            ("text-sm", div().tw_text_sm(), (14., 20.)),
+            ("text-base", div().tw_text_base(), (16., 24.)),
+            ("text-lg", div().tw_text_lg(), (18., 28.)),
+            ("text-xl", div().tw_text_xl(), (20., 28.)),
+            ("text-3xl", div().tw_text_3xl(), (30., 36.)),
+        ];
+        for (name, el, want) in sizes {
+            assert_eq!(size_and_line(&text_in(vec![el])), want, "{name}");
+        }
+    }
+
+    /// Tailwind's line heights are unitless, so text sized in px under one is set on lines of the same ratio.
+    #[test]
+    fn text_sized_in_px_takes_the_ratio_of_the_size_it_is_in() {
+        let small = text_in(vec![div().tw_text_sm(), div().text_size(px(10.))]);
+        assert_eq!(size_and_line(&small), (10., (10. * 20. / 14_f32).round()));
+        let xs = text_in(vec![div().tw_text_sm(), div().tw_text_xs(), div().text_size(px(24.))]);
+        assert_eq!(size_and_line(&xs), (24., 32.));
+    }
+
+    #[test]
+    fn a_size_in_a_size_takes_its_own_line_height() {
+        let style = text_in(vec![div().tw_text_xl(), div().tw_text_xs()]);
+        assert_eq!(size_and_line(&style), (12., 16.));
+    }
+
+    /// An oklch color of CSS in sRGB, 0xRRGGBB, each channel clipped as browsers draw one out of sRGB's gamut.
+    fn oklch(l: f64, c: f64, h: f64) -> u32 {
+        let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+        let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+        let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+        let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+        let linear = [
+            4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_,
+            -1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_,
+            -0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701 * s_,
+        ];
+        linear.iter().fold(0, |rgb, &x| {
+            let x = x.clamp(0., 1.);
+            let encoded = if x <= 0.003_130_8 {
+                12.92 * x
+            } else {
+                1.055 * x.powf(1. / 2.4) - 0.055
+            };
+            (rgb << 8) | (encoded * 255.).round() as u32
+        })
+    }
+
+    /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css` and gasho-web's `.dark` of `index.css`.
+    #[test]
+    fn colors_are_gasho_web_s() {
+        let colors = [
+            ("background", BACKGROUND, (0.145, 0., 0.)),
+            ("foreground", FOREGROUND, (0.985, 0., 0.)),
+            ("surface", SURFACE, (0.18, 0., 0.)),
+            ("card", CARD, (0.205, 0., 0.)),
+            ("surface-raised", SURFACE_RAISED, (0.22, 0., 0.)),
+            ("surface-hover", SURFACE_HOVER, (0.26, 0., 0.)),
+            ("secondary", SECONDARY, (0.269, 0., 0.)),
+            ("muted-foreground", MUTED_FG, (0.708, 0., 0.)),
+            ("neutral-500", SUBTLE_FG, (0.556, 0., 0.)),
+            ("primary", PRIMARY, (0.922, 0., 0.)),
+            ("destructive", DESTRUCTIVE, (0.704, 0.191, 22.216)),
+            ("amber-50", AMBER_50, (0.987, 0.022, 95.277)),
+            ("amber-100", AMBER_100, (0.962, 0.059, 95.617)),
+            ("amber-200", AMBER_200, (0.924, 0.12, 95.746)),
+            ("amber-300", AMBER_300, (0.879, 0.169, 91.605)),
+            ("amber-400", AMBER_400, (0.828, 0.189, 84.429)),
+            ("amber-500", AMBER, (0.769, 0.188, 70.08)),
+            ("amber-900", AMBER_900, (0.414, 0.112, 45.904)),
+            ("emerald-300", EMERALD_300, (0.845, 0.143, 164.978)),
+            ("emerald-400", EMERALD_400, (0.765, 0.177, 163.223)),
+            ("emerald-500", EMERALD, (0.696, 0.17, 162.48)),
+            ("emerald-700", EMERALD_700, (0.508, 0.118, 165.612)),
+            ("emerald-950", EMERALD_950, (0.262, 0.051, 172.552)),
+            ("sky-200", SKY_200, (0.901, 0.058, 230.902)),
+            ("sky-300", SKY_300, (0.828, 0.111, 230.318)),
+            ("sky-400", SKY_400, (0.746, 0.16, 232.661)),
+            ("sky-500", SKY, (0.685, 0.169, 237.323)),
+            ("sky-600", SKY_600, (0.588, 0.158, 241.966)),
+            ("sky-900", SKY_900, (0.391, 0.09, 240.876)),
+            ("sky-950", SKY_950, (0.293, 0.066, 243.157)),
+            ("violet-200", VIOLET_200, (0.894, 0.057, 293.283)),
+            ("violet-300", VIOLET_300, (0.811, 0.111, 293.571)),
+            ("violet-400", VIOLET_400, (0.702, 0.183, 293.541)),
+            ("violet-500", VIOLET, (0.606, 0.25, 292.717)),
+            ("violet-600", VIOLET_600, (0.541, 0.281, 293.009)),
+            ("indigo-600", INDIGO_600, (0.511, 0.262, 276.966)),
+            ("red-300", RED_300, (0.808, 0.114, 19.571)),
+            ("red-500", RED_500, (0.637, 0.237, 25.331)),
+            ("red-600", RED_600, (0.577, 0.245, 27.325)),
+            ("rose-500", ROSE_500, (0.645, 0.246, 16.439)),
+            ("rose-600", ROSE_600, (0.586, 0.253, 17.585)),
+            ("orange-700", ORANGE_700, (0.553, 0.195, 38.402)),
+        ];
+        for (name, color, (l, c, h)) in colors {
+            assert_eq!(format!("{color:06x}"), format!("{:06x}", oklch(l, c, h)), "{name}");
+        }
+    }
+
+    #[test]
+    fn tabular_nums_sets_the_tnum_feature() {
+        let style = text_in(vec![div().tabular_nums(), div().tw_text_sm()]);
+        assert_eq!(style.font_features.tag_value_list(), [("tnum".to_owned(), 1)]);
     }
 }

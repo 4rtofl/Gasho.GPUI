@@ -22,8 +22,8 @@ use super::devices::{card, note, row, small_button};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::theme::{
-    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, border,
-    button, quiet_button,
+    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, TwText,
+    border, button, quiet_button,
 };
 use super::{Link, Live, Root, Route, Screen};
 
@@ -559,7 +559,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
+                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
                                 .child(catalog_status(catalog, now)),
                         )
                         .child(
@@ -570,7 +570,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context
                                 .when(all_shown, |b| {
                                     b.child(
                                         button("plugins-update-all", all_label, all_enabled)
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .when(progress.is_some(), |b| {
                                                 b.flex_row_reverse().gap(px(6.)).child(
                                                     anim::spinner(
@@ -688,7 +688,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .text_xs()
+                                                    .tw_text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(MUTED_FG))
                                                     .child(name.clone().unwrap_or_else(|| "ジャンルなし".into())),
@@ -732,7 +732,7 @@ fn choice_pair(
             quiet_button(id, label, enabled)
         };
         let pick = pick.clone();
-        button.h_7().text_xs().when(enabled && !on, |b| {
+        button.h_7().tw_text_xs().when(enabled && !on, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| pick(this, value, cx)))
         })
     }))
@@ -743,7 +743,7 @@ fn section(title: &'static str) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(title))
 }
 
 /// Which repository the catalog is read from, when it was last read, and why it could not be read.
@@ -786,15 +786,16 @@ fn title_line(name: &str, version: &str) -> Div {
         .flex_wrap()
         .gap_x_2()
         .gap_y_1()
-        .text_sm()
+        .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(icon("puzzle", 16., rgb(MUTED_FG)))
         .child(name.to_owned())
         .when(!version.is_empty(), |b| {
             b.child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .font_weight(FontWeight::NORMAL)
+                    .tabular_nums()
                     .text_color(rgb(MUTED_FG))
                     .child(version.to_owned()),
             )
@@ -843,7 +844,7 @@ fn installed_card(
                                 .when_some(update, |b, u| {
                                     b.child(
                                         div()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .font_weight(FontWeight::NORMAL)
                                             .text_color(rgb(if can_update.is_some() { SKY } else { MUTED_FG }))
                                             .child(if can_update.is_some() {
@@ -980,7 +981,7 @@ fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
                 .flex_wrap()
                 .gap_x_4()
                 .gap_y_1()
-                .text_xs()
+                .tw_text_xs()
                 .child(div().text_color(rgb(MUTED_FG)).child("working server"))
                 .children(machines.iter().map(|m| {
                     let state = info.daemon.get(&m.id).map(|d| d.state);
@@ -1066,7 +1067,7 @@ fn setting_row(
                         quiet_button(SharedString::from(format!("{id}-{i}")), label.clone(), enabled)
                     };
                     let (plugin_id, key, value) = (plugin_id.clone(), key_owned.clone(), option.value.clone());
-                    button.h_7().text_xs().when(enabled && !picked, |b| {
+                    button.h_7().tw_text_xs().when(enabled && !picked, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
                             this.set_plugin_setting(&plugin_id, &key, Value::String(value.clone()), cx)
                         }))
@@ -1119,7 +1120,7 @@ fn setting_row(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_sm().child(if setting.label.is_empty() {
+        .child(div().tw_text_sm().child(if setting.label.is_empty() {
             key.to_owned()
         } else {
             setting.label.clone()

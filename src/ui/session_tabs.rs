@@ -48,7 +48,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
         .border_b_1()
         .border_color(border())
         .bg(rgb(SURFACE))
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(div().flex_1().min_w_0().child(text))
         .child(if is_notice {
@@ -355,7 +355,7 @@ fn tab_bar(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(DESTRUCTIVE))
                             .debug_selector(|| "tabs-launch-error".into())
                             .child(error),
@@ -393,7 +393,7 @@ fn render_tab(
         .max_w(px(224.))
         .flex()
         .items_center()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
         .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
         .on_mouse_down(
@@ -443,7 +443,7 @@ fn render_tab(
                     b.child(loader(
                         SharedString::from(format!("tab-background-{id}")),
                         12.,
-                        0x38bdf8,
+                        SKY_400,
                         1.,
                         over,
                     ))
@@ -575,7 +575,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                                             .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                                     ),
                             )
-                            .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
                                 "{} · {}",
                                 relative_time(c.last_activity_at, now),
                                 c.cwd
@@ -617,7 +617,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
             .border_color(border())
             .bg(rgb(SURFACE))
             .shadow_lg()
-            .text_sm()
+            .tw_text_sm()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .child(
@@ -625,7 +625,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                     .px_2()
                     .pt_1()
                     .pb(px(6.))
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("過去の会話"),
             )
@@ -635,7 +635,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                     div()
                         .px_2()
                         .pt(px(6.))
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(DESTRUCTIVE))
                         .child(error),
                 )
@@ -679,8 +679,7 @@ pub fn render_header(
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_xs()
-                .line_height(px(16.))
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
                 .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -703,8 +702,7 @@ pub fn render_header(
                         .child(
                             div()
                                 .truncate()
-                                .text_lg()
-                                .line_height(px(28.))
+                                .tw_text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(name),
                         )
@@ -714,8 +712,7 @@ pub fn render_header(
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .text_xs()
-                                .line_height(px(16.))
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
                                 .children(mark)
                                 .children(account.map(|name| {
@@ -762,7 +759,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> A
         return div()
             .flex_none()
             .whitespace_nowrap()
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(MUTED_FG))
             .child("オフライン")
             .into_any_element();
@@ -778,7 +775,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> A
             .px(px(10.))
             .rounded_full()
             .bg(soft(color))
-            .text_xs()
+            .tw_text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(color))
             .child(state_dot("header-ping", color, 6., ping, Some(over)))
@@ -868,13 +865,12 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
         .items_center()
         .gap_x_4()
         .gap_y_1()
-        .text_xs()
-        .line_height(px(16.))
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
-                    .text_color(rgb(0xfbbf24))
+                    .text_color(rgb(AMBER_400))
                     .child(session.waiting_for.clone().unwrap_or_else(|| "確認待ち".into())),
             )
         })
@@ -978,7 +974,7 @@ fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(DESTRUCTIVE))
                 .child("このセッションを終了して一覧から削除します。よろしいですか？"),
         )
