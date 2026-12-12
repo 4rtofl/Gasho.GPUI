@@ -1253,7 +1253,7 @@ impl Root {
         let result = save();
         cx.notify();
         if let Err(e) = result {
-            self.message = Some(format!("ホームの並びを保存できませんでした。{e}").into());
+            self.notice = Some(format!("ホームの並びを保存できませんでした。{e}").into());
             return false;
         }
         self.home_tiles.ids = order;

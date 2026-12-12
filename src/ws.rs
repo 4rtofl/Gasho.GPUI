@@ -70,7 +70,9 @@ pub enum Event {
     },
     /// gasho-hub does not know the token (close 4401, or 401 at the handshake). The thread has ended.
     Unauthorized,
-    ProtocolMismatch(ProtocolMismatch),
+    /// gasho-hub's protocol, read before each connection of a client started with [`Client::start_checked`]: whether
+    /// this app cannot use it. The connection goes on either way, as gasho-web's.
+    Protocol(Option<ProtocolMismatch>),
 }
 
 /// What waits to be sent on the connection, in order.
@@ -221,7 +223,6 @@ fn tls_config() -> rustls::ClientConfig {
 enum End {
     Stopped,
     Unauthorized,
-    ProtocolMismatch(ProtocolMismatch),
     /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
     /// that a gasho-hub that cuts every connection at once is not asked again each second.
     Lost(String, bool),
@@ -267,10 +268,6 @@ impl Worker {
                     self.emit(Event::Unauthorized);
                     return;
                 }
-                End::ProtocolMismatch(mismatch) => {
-                    self.emit(Event::ProtocolMismatch(mismatch));
-                    return;
-                }
                 End::Lost(error, settled) => {
                     if settled {
                         backoff = self.options.min_backoff;
@@ -300,18 +297,24 @@ impl Worker {
         }
     }
 
+    /// gasho-hub's protocol, when the client checks it: whether this app cannot use it.
+    fn check_health(&self) -> Result<Option<ProtocolMismatch>, End> {
+        let Some((agent, server)) = &self.health_check else {
+            return Ok(None);
+        };
+        let mismatch = match hub::check_health(agent, server) {
+            Ok(()) => None,
+            Err(Error::Protocol(mismatch)) => Some(mismatch),
+            Err(error) => return Err(End::Lost(error.to_string(), false)),
+        };
+        if self.stopped() {
+            return Err(End::Stopped);
+        }
+        Ok(mismatch)
+    }
+
     fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
         let lost = |e: String| End::Lost(e, false);
-        if let Some((agent, server)) = &self.health_check {
-            match hub::check_health(agent, server) {
-                Ok(()) => {}
-                Err(Error::Protocol(mismatch)) => return Err(End::ProtocolMismatch(mismatch)),
-                Err(error) => return Err(lost(error.to_string())),
-            }
-            if self.stopped() {
-                return Err(End::Stopped);
-            }
-        }
         let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
@@ -333,6 +336,10 @@ impl Worker {
 
     /// One connection, from the handshake until it ends.
     fn connect(&mut self) -> End {
+        let mismatch = match self.check_health() {
+            Ok(mismatch) => mismatch,
+            Err(end) => return end,
+        };
         let mut socket = match self.open() {
             Ok(opened) => opened,
             Err(end) => return end,
@@ -348,6 +355,9 @@ impl Worker {
         // Queued by a sender that saw the last connection open just before it ended.
         self.discard_outbox();
         self.online.store(true, Ordering::SeqCst);
+        if self.health_check.is_some() {
+            self.emit(Event::Protocol(mismatch));
+        }
         self.emit(Event::Connected);
         let mut settled = false;
         // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
