@@ -54,8 +54,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
-#[cfg(feature = "just-chat")]
-use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
@@ -1120,14 +1118,17 @@ impl Live {
             .collect()
     }
 
+    /// Whether Chat is offered (the sidebar's item, the palette's, and opening it): Just Chat is installed and
+    /// enabled, as gasho-web shows an enabled plugin's sidebar items. Its page tells why a working server cannot start
+    /// one.
     #[cfg(feature = "just-chat")]
     fn has_chat(&self) -> bool {
-        matches!(self.link, Link::Online)
-            && self
-                .machines
-                .list
-                .iter()
-                .any(|machine| chat_availability(&self.machines.plugins, machine).is_ok())
+        gasho_gpui::plugin::installed_builtin(
+            &self.machines.plugins,
+            gasho_gpui_just_chat::JustChat::ID,
+            gasho_gpui_just_chat::JustChat::API,
+        )
+        .is_ok()
     }
 
     fn modal_busy(&self) -> bool {
