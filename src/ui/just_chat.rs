@@ -1214,7 +1214,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn chat_entry_opens_the_latest_chat_or_the_new_chat_form() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
@@ -1248,14 +1248,14 @@ mod tests {
                 root.chat_sync(cx);
                 assert!(root.chat_live().unwrap().chat.page == Page::New);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn one_palette_entry_and_the_machine_picker_use_the_same_availability() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, _| {
                 let live = prepare(root);
@@ -1294,14 +1294,14 @@ mod tests {
                         .any(|entry| entry.item.label.contains("Chat"))
                 );
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn failed_launch_keeps_created_chat_selected_and_retries_in_the_same_directory() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
@@ -1333,14 +1333,14 @@ mod tests {
                 assert_eq!(live.chat.lists["machine"].as_ref().unwrap().len(), 1);
                 assert!(live.chat.chat(&key).unwrap().session_id.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_session_is_resumed_only_once_until_explicitly_reopened() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
@@ -1377,7 +1377,7 @@ mod tests {
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before + 2);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

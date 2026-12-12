@@ -8,9 +8,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, SharedString, StyledText, TextAlign, TextLayout, TextRun, TextStyle, Window, fill, font,
-    point, px, rgb, size,
+    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    SharedString, StyledText, TextAlign, TextLayout, TextRun, TextStyle, Window, fill, font, point, px, rgb, size,
 };
 
 use super::fonts::cjk_in_sans;
@@ -248,14 +247,6 @@ impl Element for RichText {
                 cx.open_url(href);
             }
         });
-    }
-}
-
-impl IntoElement for RichText {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

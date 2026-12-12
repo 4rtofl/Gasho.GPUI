@@ -211,7 +211,7 @@ pub fn token_trend(rows: &[(&MachineInfo, &SessionInfo)], now: f64) -> TokenTren
         }
     }
     // Stable: sessions that used as much keep the order they are shown in.
-    by_session.sort_by(|a, b| b.total.cmp(&a.total));
+    by_session.sort_by_key(|s| std::cmp::Reverse(s.total));
     TokenTrend {
         total: usage_total(&by_kind),
         steps,

@@ -1521,7 +1521,7 @@ fn device_row(
                 let device = device.clone();
                 b.on_click(cx.listener(move |this, _, window, cx| {
                     if this.open_device_rename(&device, cx) {
-                        window.focus(&this.focus(DEVICE_NAME, cx));
+                        window.focus(&this.focus(DEVICE_NAME, cx), cx);
                     }
                 }))
             }),
@@ -1661,7 +1661,7 @@ mod dialog_tests {
 
     #[test]
     fn a_check_for_versions_and_an_update_on_its_way_turn_while_they_go_on() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let moving = |root: &Root, cx: &Context<Root>| {
@@ -1696,13 +1696,13 @@ mod dialog_tests {
                 live.machines.list[0].update = None;
                 assert_eq!(moving(root, cx), Vec::<String>::new());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_update_of_all_turns_a_loader_on_its_button_until_it_is_done() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let moving = |root: &Root, cx: &Context<Root>| {
@@ -1732,13 +1732,13 @@ mod dialog_tests {
                 assert!(all.answered("r1", true, None));
                 assert_eq!(moving(root, cx), Vec::<String>::new());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_clock_draws_the_screen_again_only_once_a_time_shown_reads_otherwise() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let now = now_ms();
@@ -1794,13 +1794,13 @@ mod dialog_tests {
                 }
                 assert!(!root.devices_tick(now + 60_000.));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn renames_another_device_in_a_dialog_that_keeps_a_refusal() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let build = device("dev2", "build", "machine", false);
@@ -1855,13 +1855,13 @@ mod dialog_tests {
                 assert!(dialog(root).is_none());
                 assert_eq!(names(root), ["この Mac", "ci"]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn revokes_another_device_in_a_dialog_that_keeps_a_refusal() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let build = device("dev2", "build", "machine", false);
@@ -1895,7 +1895,7 @@ mod dialog_tests {
                 assert!(dialog(root).is_none());
                 assert_eq!(names(root), ["この Mac"]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

@@ -6,7 +6,7 @@
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, RenderImage,
-    ScrollWheelEvent, SharedString, canvas, div, img, prelude::*, px, rgba,
+    ScrollEvent, SharedString, canvas, div, img, prelude::*, px, rgba,
 };
 
 use super::theme::TwText;
@@ -146,7 +146,7 @@ impl Root {
         }
     }
 
-    fn zoom_attached_image(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn zoom_attached_image(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
         self.move_attached_image(wheel_factor(up), event.position, Point::default(), cx);
     }
@@ -250,7 +250,7 @@ pub(super) fn render(
                             .object_fit(ObjectFit::Fill),
                     )
                 })
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_attached_image(event, cx);
                     cx.stop_propagation();
                 }))
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_sent_image_opens_over_the_conversation_is_read_and_closes_back_to_where_it_was() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 connect(root, true);
@@ -413,13 +413,13 @@ mod tests {
                 assert!(!detail.viewing());
                 assert_eq!(detail.scroll.offset(), at);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn an_image_not_read_says_why_and_one_read_before_opens_while_the_server_is_away() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 connect(root, false);
@@ -448,7 +448,7 @@ mod tests {
                 assert!(matches!(detail.media.get(PATH), Some(MediaEntry::Loaded(_))));
                 assert_eq!(stand_in(detail.media.get(PATH), false), None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn the_wheel_zooms_a_drag_moves_and_fitting_shows_the_whole_image() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
@@ -505,7 +505,7 @@ mod tests {
 
                 // Turned up hard over the stage's middle, the image is twice as large about that point.
                 root.zoom_attached_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 30.)),
                         ..Default::default()
@@ -547,7 +547,7 @@ mod tests {
 
                 // Opened again, it is shown whole.
                 root.zoom_attached_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 3.)),
                         ..Default::default()
@@ -559,7 +559,7 @@ mod tests {
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 assert!(viewer(root).unwrap().view.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

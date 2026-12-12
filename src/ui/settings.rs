@@ -402,7 +402,7 @@ impl Root {
     fn start_heading_rename(&mut self, heading: &WorktreeHeading, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.renaming = Some(heading.id.clone());
         self.set_value(HEADING_TITLE, &heading.title, cx);
-        window.focus(&self.focus(HEADING_TITLE, cx));
+        window.focus(&self.focus(HEADING_TITLE, cx), cx);
         cx.notify();
     }
 
@@ -1730,7 +1730,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -1837,7 +1837,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1851,7 +1851,7 @@ mod tests {
 
         use super::super::{Route, tests::root_for_test};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -1951,7 +1951,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1965,7 +1965,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2069,7 +2069,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2083,7 +2083,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2122,15 +2122,13 @@ mod tests {
             cx.spawn(async move |cx| {
                 let confirm = |answer: Result<usize, ()>, cx: &mut gpui::AsyncApp| {
                     root.update(cx, |root, cx| root.stable_once_confirmed(async move { answer }, cx))
-                        .unwrap()
                 };
                 // 「キャンセル」, and the dialog closed unanswered: nothing is sent.
                 for answer in [Ok(1), Err(())] {
                     confirm(answer, cx).await;
                     root.read_with(cx, |root, _| {
                         assert!(root.settings.channel.pending.is_none(), "{answer:?}")
-                    })
-                    .unwrap();
+                    });
                 }
                 // 「Off にする」: Stable.
                 confirm(Ok(0), cx).await;
@@ -2138,7 +2136,6 @@ mod tests {
                     .read_with(cx, |root, _| {
                         root.settings.channel.pending.as_ref().map(|p| p.request_id.clone())
                     })
-                    .unwrap()
                     .expect("Stable is sent once Off is chosen");
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
@@ -2152,11 +2149,10 @@ mod tests {
                     {
                         client.join();
                     }
-                })
-                .unwrap();
+                });
                 server.join().unwrap();
                 assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
-                cx.update(|cx| cx.quit()).unwrap();
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });
@@ -2295,7 +2291,7 @@ mod tests {
 
         use super::super::{Route, tests::root_for_test};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2397,7 +2393,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

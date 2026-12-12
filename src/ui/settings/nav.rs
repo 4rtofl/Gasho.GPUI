@@ -740,7 +740,7 @@ mod tests {
         use super::super::super::{Screen, tests::root_for_test};
         use super::super::{render as render_page, sidebar};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -819,7 +819,7 @@ mod tests {
                 assert_eq!(root.visible_fields(cx), [HEADING_NEW]);
                 assert!(!draws(root, cx));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

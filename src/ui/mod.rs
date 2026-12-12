@@ -299,10 +299,18 @@ fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
     }
 }
 
+fn secondary_modifier(m: gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
+    }
+}
+
 /// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
 fn worktree_key(keystroke: &Keystroke) -> Option<isize> {
     let m = keystroke.modifiers;
-    (m.secondary() && m.alt && !m.shift)
+    (secondary_modifier(m) && m.alt && !m.shift)
         .then(|| arrow_step(keystroke))
         .flatten()
 }
@@ -317,7 +325,7 @@ fn sort_key(keystroke: &Keystroke) -> Option<isize> {
 
 fn remove_session_key(keystroke: &Keystroke) -> bool {
     let m = keystroke.modifiers;
-    keystroke.key == "w" && m.secondary() && m.alt && m.number_of_modifiers() == 2
+    keystroke.key == "w" && secondary_modifier(m) && m.alt && m.number_of_modifiers() == 2
 }
 
 fn alt_shortcut(key: &str) -> SharedString {
@@ -569,7 +577,7 @@ impl ScrollFocus {
         }
     }
 
-    fn focus(&self, inner: Option<&ScrollHandle>, outer: &ScrollHandle, window: &mut Window) {
+    fn focus(&self, inner: Option<&ScrollHandle>, outer: &ScrollHandle, window: &mut Window, cx: &mut App) {
         let mut bounds = self.layout.bounds();
         // Reveal the control in the question list first, then in the list of cards.
         for scroll in inner.into_iter().chain([outer]) {
@@ -580,12 +588,12 @@ impl ScrollFocus {
             } else {
                 (viewport.bottom() - bounds.bottom()).min(px(0.))
             };
-            let y = (offset.y + delta).clamp(-scroll.max_offset().height, px(0.));
+            let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
             bounds.origin.y += y - offset.y;
             offset.y = y;
             scroll.set_offset(offset);
         }
-        window.focus(&self.handle);
+        window.focus(&self.handle, cx);
     }
 }
 
@@ -954,7 +962,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`.
     fn glide_to_end(&mut self, now: Instant) {
         let from = self.scroll.offset().y;
-        let to = -self.scroll.max_offset().height;
+        let to = -self.scroll.max_offset().y;
         self.glide.set(Some(detail::Glide::new(from, to, now)));
         self.scrolled += 1;
     }
@@ -962,7 +970,7 @@ impl Detail {
     /// Whether the transcript is scrolled near its end, so that it follows what comes.
     fn near_end(&self) -> bool {
         let scroll = &self.scroll;
-        scroll.offset().y <= -scroll.max_offset().height + px(FOLLOW)
+        scroll.offset().y <= -scroll.max_offset().y + px(FOLLOW)
     }
 
     fn can_load_older(&self) -> bool {
@@ -1701,7 +1709,7 @@ impl Root {
         })
         .detach();
         anim::read_reduced_motion(cx);
-        window.focus(&inputs[CODE].read(cx).focus_handle(cx));
+        window.focus(&inputs[CODE].read(cx).focus_handle(cx), cx);
         cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
             agent: hub::agent(),
@@ -1800,9 +1808,9 @@ impl Root {
     /// Gives the focus back to `opener` if the frame drawn last still showed it. Otherwise it goes where a screen change
     /// leaves it (the first field shown, or the window's keys, see `render`), as gasho-web leaves it to Radix once
     /// what had it has left the page.
-    fn focus_back(&self, opener: &FocusHandle, window: &mut Window) {
+    fn focus_back(&self, opener: &FocusHandle, window: &mut Window, cx: &mut App) {
         if self.focus.contains(opener, window) {
-            window.focus(opener);
+            window.focus(opener, cx);
         }
     }
 
@@ -1915,7 +1923,7 @@ impl Root {
     /// Opens the server's URL on the pairing form, to change it.
     fn show_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_server = true;
-        window.focus(&self.focus(URL, cx));
+        window.focus(&self.focus(URL, cx), cx);
         cx.notify();
     }
 
@@ -2022,10 +2030,8 @@ impl Root {
         let task = cx.spawn(async move |this, cx| {
             while let Ok(event) = rx.recv().await {
                 // Those that came meanwhile are taken with it, so that what they leave to do is done once.
-                let mut events = vec![event];
-                while let Ok(event) = rx.try_recv() {
-                    events.push(event);
-                }
+                let queued = rx.len();
+                let events = std::iter::once(event).chain((0..queued).filter_map(|_| rx.try_recv().ok()));
                 if this.update(cx, |this, cx| this.ws_events(events, cx)).is_err() {
                     return;
                 }
@@ -2042,7 +2048,7 @@ impl Root {
 
     /// Takes the events in order, then does once what they leave to do: what follows the messages of gasho-hub, after
     /// each run of them, and what follows any event, after the last.
-    fn ws_events(&mut self, events: Vec<ws::Event>, cx: &mut Context<Self>) {
+    fn ws_events(&mut self, events: impl IntoIterator<Item = ws::Event>, cx: &mut Context<Self>) {
         let mut after = AfterEvents::default();
         for event in events {
             if !matches!(event, ws::Event::Message(_)) {
@@ -2528,7 +2534,7 @@ impl Root {
         targets.into_iter().nth(next)
     }
 
-    fn tab_questions(&self, back: bool, window: &mut Window, cx: &App) -> bool {
+    fn tab_questions(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let focused = window.focused(cx);
         let Some((handle, question)) = self.question_tab_target(back, focused.as_ref(), cx) else {
             return false;
@@ -2536,9 +2542,9 @@ impl Root {
         if let Some((focus, scroll)) = question
             && let Some(detail) = self.detail_ref()
         {
-            focus.focus(scroll, &detail.permission_scroll, window);
+            focus.focus(scroll, &detail.permission_scroll, window, cx);
         } else {
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
         true
     }
@@ -2559,7 +2565,7 @@ impl Root {
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             InputEvent::Edited => {}
-            InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.clone(), cx),
+            InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
@@ -2570,7 +2576,7 @@ impl Root {
                 } else {
                     (at + 1) % visible.len()
                 };
-                window.focus(&self.focus(visible[next], cx));
+                window.focus(&self.focus(visible[next], cx), cx);
             }
         }
     }
@@ -2595,7 +2601,7 @@ impl Root {
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 PAGE_QUERY => {
                     if self.pick_listed(cx) {
-                        window.focus(&self.focus(INPUT, cx));
+                        window.focus(&self.focus(INPUT, cx), cx);
                     }
                 }
                 #[cfg(feature = "just-chat")]
@@ -3426,12 +3432,8 @@ impl Root {
                 attachment::read_local_batch(&paths, existing_count, existing_bytes, &existing_dedup);
             let loaded: Vec<(IncomingFile, Option<Arc<gpui::RenderImage>>)> = accepted
                 .into_iter()
-                .map(|file| {
-                    let thumb = decode_thumbnail(file.mime.as_deref(), &file.bytes, |fmt, bytes| {
-                        gpui::Image::from_bytes(fmt, bytes)
-                            .to_image_data(svg_renderer.clone())
-                            .ok()
-                    });
+                .map(|mut file| {
+                    let thumb = decode_thumbnail(file.mime.as_deref(), &mut file.bytes, &svg_renderer);
                     (file, thumb)
                 })
                 .collect();
@@ -3478,7 +3480,7 @@ impl Root {
             let mut total_bytes = existing_bytes;
             let mut accepted = Vec::new();
             let mut pre_errors = Vec::new();
-            for image in images {
+            for mut image in images {
                 let ext = image_extension(image.format);
                 let size = image.bytes.len();
                 if size > attachment::MAX_FILE_BYTES {
@@ -3494,11 +3496,7 @@ impl Root {
                     continue;
                 }
                 let mime = image.format.mime_type().to_owned();
-                let thumb = decode_thumbnail(Some(&mime), &image.bytes, |fmt, bytes| {
-                    gpui::Image::from_bytes(fmt, bytes)
-                        .to_image_data(svg_renderer.clone())
-                        .ok()
-                });
+                let thumb = decode_thumbnail(Some(&mime), &mut image.bytes, &svg_renderer);
                 count += 1;
                 total_bytes += size;
                 accepted.push((ext, mime, image.bytes, thumb));
@@ -3788,7 +3786,7 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.sync_dialog_focus(cx);
         if let Some(opener) = self.closed_opener() {
-            self.focus_back(&opener, window);
+            self.focus_back(&opener, window, cx);
         }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.fit(window_width);
@@ -3806,7 +3804,7 @@ impl Render for Root {
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
-        self.focus_keyed_card(window);
+        self.focus_keyed_card(window, cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -3821,9 +3819,9 @@ impl Render for Root {
             && !self.dialog_control_focused(window)
         {
             match visible.first() {
-                Some(&first) => window.focus(&self.focus(first, cx)),
+                Some(&first) => window.focus(&self.focus(first, cx), cx),
                 // No field: the window's keys come here, for the shortcuts.
-                None if !self.focus.is_focused(window) => window.focus(&self.focus),
+                None if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 None => {}
             }
         }
@@ -4878,7 +4876,7 @@ impl Root {
         }
         let keystroke = &event.keystroke;
         let m = keystroke.modifiers;
-        let only_secondary = m.secondary() && !m.alt && !m.shift;
+        let only_secondary = m.secondary(cx) && !m.alt && !m.shift;
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke);
         let sorting = sort_key(keystroke);
@@ -4977,14 +4975,7 @@ impl Root {
                 && self.can_attach_open() =>
             {
                 if let Some(item) = cx.read_from_clipboard() {
-                    let images: Vec<gpui::Image> = item
-                        .entries()
-                        .iter()
-                        .filter_map(|entry| match entry {
-                            gpui::ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image.clone()),
-                            _ => None,
-                        })
-                        .collect();
+                    let images = input::clipboard_images(item);
                     if !images.is_empty() {
                         self.paste_images(images, cx);
                     } else {
@@ -5011,7 +5002,7 @@ impl Root {
         self.palette = Some(0);
         self.palette_scroll = ScrollHandle::new();
         self.set_value(PALETTE, "", cx);
-        window.focus(&self.focus(PALETTE, cx));
+        window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
     }
 
@@ -5080,7 +5071,7 @@ impl Root {
         self.palette = None;
         // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
         if let Some(opener) = self.palette_opener.take() {
-            self.focus_back(&opener, window);
+            self.focus_back(&opener, window, cx);
         }
         match command {
             Command::Sidebar => self.run_sidebar_command(cx),
@@ -5604,7 +5595,7 @@ impl Root {
         detail.editing_name = true;
         detail.confirm_remove = false;
         self.set_value(RENAME, &name, cx);
-        window.focus(&self.focus(RENAME, cx));
+        window.focus(&self.focus(RENAME, cx), cx);
         cx.notify();
     }
 
@@ -5823,7 +5814,7 @@ impl Root {
         permission_id: &str,
         (question, option, multi): (usize, usize, bool),
         event: &KeyDownEvent,
-        focus_option: impl FnOnce(&ScrollFocus, &ScrollHandle, &ScrollHandle),
+        focus_option: impl FnOnce(&ScrollFocus, &ScrollHandle, &ScrollHandle, &mut App),
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.modifiers.modified() {
@@ -5852,7 +5843,7 @@ impl Root {
             _ => return,
         };
         if selected != option {
-            focus_option(&options[selected], &controls.scroll, &detail.permission_scroll);
+            focus_option(&options[selected], &controls.scroll, &detail.permission_scroll, cx);
         }
         if multi || !form.draft.is_picked(question, selected) {
             self.toggle_option(permission_id, question, selected, cx);
@@ -6518,14 +6509,17 @@ impl Root {
 
 fn decode_thumbnail(
     mime: Option<&str>,
-    bytes: &[u8],
-    decode: impl Fn(gpui::ImageFormat, Vec<u8>) -> Option<Arc<gpui::RenderImage>>,
+    bytes: &mut Vec<u8>,
+    renderer: &gpui::SvgRenderer,
 ) -> Option<Arc<gpui::RenderImage>> {
     if !attachment::should_decode_thumbnail(mime, bytes) {
         return None;
     }
     let format = mime.and_then(gpui::ImageFormat::from_mime_type)?;
-    let full = decode(format, bytes.to_vec())?;
+    let image = gpui::Image::from_bytes(format, std::mem::take(bytes));
+    let decoded = image.to_image_data(renderer.clone());
+    *bytes = image.bytes;
+    let full = decoded.ok()?;
     let size = full.size(0);
     let (w, h) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     if w <= attachment::THUMBNAIL_EDGE_PX && h <= attachment::THUMBNAIL_EDGE_PX {
@@ -6534,7 +6528,9 @@ fn decode_thumbnail(
     let raw = full.as_bytes(0)?;
     let bmp = attachment::downsample_bgra_to_bmp(raw, w, h, attachment::THUMBNAIL_EDGE_PX, theme::SURFACE_RAISED)?;
     drop(full);
-    decode(gpui::ImageFormat::Bmp, bmp)
+    gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bmp)
+        .to_image_data(renderer.clone())
+        .ok()
 }
 
 fn image_extension(format: gpui::ImageFormat) -> &'static str {
@@ -6546,6 +6542,8 @@ fn image_extension(format: gpui::ImageFormat) -> &'static str {
         gpui::ImageFormat::Svg => "svg",
         gpui::ImageFormat::Bmp => "bmp",
         gpui::ImageFormat::Tiff => "tif",
+        gpui::ImageFormat::Ico => "ico",
+        gpui::ImageFormat::Pnm => "pnm",
     }
 }
 
@@ -6613,7 +6611,7 @@ mod tests {
     fn a_gasho_hub_of_another_protocol_is_used_and_told_above_the_screen() {
         use test_hub::{Reply, Server, health, not_found, temp_dir};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
                 let server = Server::start(move |request| match request.path.as_str() {
                     "/api/health" => health(protocol),
@@ -6662,7 +6660,7 @@ mod tests {
                 });
                 std::fs::remove_dir_all(dir).unwrap();
             }
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -6876,7 +6874,7 @@ mod tests {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -6961,7 +6959,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -6970,7 +6968,7 @@ mod tests {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -7110,7 +7108,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7119,7 +7117,7 @@ mod tests {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -7242,7 +7240,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7251,7 +7249,7 @@ mod tests {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -7452,14 +7450,15 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
-    fn question_key(key: &str) -> KeyDownEvent {
+    fn question_key(key: &'static str) -> KeyDownEvent {
         KeyDownEvent {
             keystroke: Keystroke::parse(key).unwrap(),
             is_held: false,
+            prefer_character_input: false,
         }
     }
 
@@ -7478,7 +7477,7 @@ mod tests {
     fn question_keys_select_one_radio_option_and_toggle_checkboxes() {
         use serde_json::json;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -7508,7 +7507,7 @@ mod tests {
                         "p1",
                         (0, current, false),
                         &question_key(key),
-                        |focus, _, _| new_focus = Some(focus.handle.clone()),
+                        |focus, _, _, _| new_focus = Some(focus.handle.clone()),
                         cx,
                     );
                     assert_eq!(root.form("p1").unwrap().draft.picked(0), &[picked], "{key}");
@@ -7529,13 +7528,13 @@ mod tests {
                         "p1",
                         (1, option, true),
                         &question_key(key),
-                        |_, _, _| panic!("checkbox keys should leave focus in place"),
+                        |_, _, _, _| panic!("checkbox keys should leave focus in place"),
                         cx,
                     );
                     assert_eq!(root.form("p1").unwrap().draft.picked(1), picked, "{key}");
                 }
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7543,7 +7542,7 @@ mod tests {
     fn question_tab_cycles_in_both_directions_and_leaves_other_tabs_alone() {
         use serde_json::json;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -7585,7 +7584,7 @@ mod tests {
                 assert!(root.question_tab_target(false, Some(&rename), cx).is_none());
                 assert!(root.question_tab_target(true, Some(&prompt), cx).is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7600,7 +7599,7 @@ mod tests {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(move |cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -7710,7 +7709,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7730,7 +7729,7 @@ mod tests {
 
     #[test]
     fn the_emoji_are_looked_up_once_the_name_typed_changes() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 type_into_prompt(root, ":sm", 3, cx);
@@ -7742,13 +7741,13 @@ mod tests {
                 assert!(root.emoji_found.is_empty());
                 assert_eq!(emoji_names(root), None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_colon_list_shows_picks_and_closes_in_prose_and_in_a_shell_command() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 for before in ["見て ", "!echo "] {
@@ -7800,13 +7799,13 @@ mod tests {
                     assert_eq!(emoji_names(root), None);
                 }
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_colon_list_opens_only_as_a_name_is_typed_and_leaves_the_slash_list_alone() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 // The cursor moved into a name already written does not open it: Enter there breaks the line.
@@ -7827,7 +7826,7 @@ mod tests {
                 type_into_prompt(root, ":zzzzz", 6, cx);
                 assert_eq!(emoji_names(root), None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -7836,7 +7835,7 @@ mod tests {
         use serde_json::json;
         use std::sync::mpsc;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s2", cx));
             root.update(cx, |root, cx| {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7952,13 +7951,13 @@ mod tests {
                 client.join();
                 server.join().unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn remove_command_opens_the_existing_confirmation_and_cancel_keeps_the_session() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -8053,13 +8052,13 @@ mod tests {
                 assert!(root.detail_ref().is_none());
                 assert_eq!(root.next_request, 1);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn handle_input_result_records_history_for_origin_session_after_tab_switch_and_preserves_browse() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             // Session A ("m1", "s1") sent "hello from A", then user switched to Session B ("m1", "s2")
             // before CommandResult arrived.
             let root = cx.new(|cx| root_for_test("m1", "s2", cx));
@@ -8142,7 +8141,7 @@ mod tests {
                 assert!(hb.is_browsing());
                 assert_eq!(hb.recall_down(), Some("unsent before fail"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -8155,7 +8154,7 @@ mod tests {
         assert_eq!(batch2.len(), 5);
         assert!(all_ids.is_empty());
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "ext-b", cx));
             root.update(cx, |root, cx| {
                 let machine: MachineInfo = serde_json::from_value(serde_json::json!({
@@ -8445,7 +8444,7 @@ mod tests {
                     Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
                 );
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -8489,7 +8488,7 @@ mod tests {
 
     #[test]
     fn closing_the_home_launcher_and_the_sidebar_dialog_uses_their_own_placement() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| restoring_root(None, cx));
             root.update(cx, |root, cx| {
                 root.new_session(LaunchPlacement::Home, cx);
@@ -8518,13 +8517,13 @@ mod tests {
                 assert!(root.launcher_mut().is_none());
                 assert_eq!(route_of(root), Route::Home);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_successful_launch_opens_the_conversation_from_either_placement() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| restoring_root(None, cx));
             root.update(cx, |root, cx| {
                 root.ws_event(snapshot_of_m1(true), cx);
@@ -8568,13 +8567,13 @@ mod tests {
                     assert!(!root.modal_open());
                 }
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_files_and_the_graph_take_the_conversation_s_place_while_the_window_is_narrow() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -8642,7 +8641,7 @@ mod tests {
                     root.close_panel(cx);
                 }
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -8666,7 +8665,7 @@ mod tests {
 
     #[test]
     fn esc_closes_the_panel_in_the_conversation_s_place_rather_than_stopping_the_work_behind_it() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -8702,13 +8701,13 @@ mod tests {
                 assert!(root.escape_last(root.in_prompt(true), cx));
                 assert!(stop_asked(root));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn tab_does_not_go_to_the_questions_hidden_behind_the_panel_in_the_conversation_s_place() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -8748,13 +8747,13 @@ mod tests {
                 root.close_panel(cx);
                 assert_eq!(tab(root, &prompt, false, cx), Some(first.clone()));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_first_snapshot_opens_again_the_worktree_and_the_session_open_last() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let key = worktree::key("m1", "/repo");
             let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
             root.update(cx, |root, cx| {
@@ -8779,13 +8778,13 @@ mod tests {
                 assert_eq!(root.selected.as_deref(), Some(key.as_str()));
                 assert_eq!(root.last_opened.get(&key).map(String::as_str), Some("s2"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_session_used_last_opens_when_the_one_open_last_is_gone() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let key = worktree::key("m1", "/repo");
             let root = cx.new(|cx| restoring_root(Some(key.clone()), cx));
             root.update(cx, |root, cx| {
@@ -8797,13 +8796,13 @@ mod tests {
                 };
                 assert_eq!(route_of(root), s2);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_home_opens_when_nothing_is_selected_or_the_worktree_cannot_be_opened() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let cases = [
                 // A gpui.json from before: nothing selected.
                 (None, true),
@@ -8823,7 +8822,7 @@ mod tests {
                     assert_eq!(root.selected, selected);
                 });
             }
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -8914,7 +8913,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_is_worked_out_again_only_once_what_it_comes_from_changes() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.ws_event(two_folders(), cx);
@@ -8981,13 +8980,13 @@ mod tests {
                 root.ws_event(notification("n2", true), cx);
                 assert!(Rc::ptr_eq(&last, &kept_lists(root)));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_palette_is_made_once_and_searched_again_for_another_query() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.ws_event(two_folders(), cx);
@@ -9011,7 +9010,7 @@ mod tests {
                 assert!(b.len() < all.len());
                 assert_eq!(palette.found(""), all);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -9019,7 +9018,7 @@ mod tests {
     fn the_palette_shows_the_dot_of_each_worktree_and_session_and_a_bell_for_one_with_a_notification_not_read() {
         use serde_json::json;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -9086,13 +9085,13 @@ mod tests {
                 }
                 assert_eq!(dots(root), want);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_images_are_looked_for_when_what_they_come_from_changes_not_at_each_message() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.ws_event(numbered_snapshot(true), cx);
@@ -9111,13 +9110,13 @@ mod tests {
                 root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn events_taken_together_leave_what_they_leave_one_by_one() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let events = || {
                 vec![
                     numbered_snapshot(true),
@@ -9157,7 +9156,7 @@ mod tests {
             let uuids: Vec<_> = expected.0.iter().map(|e| e.uuid.as_str()).collect();
             assert_eq!(uuids, ["a", "b"]);
             assert_eq!(expected.1.list[0].sessions[0].status, SessionStatus::Idle);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

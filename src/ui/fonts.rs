@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, SharedString,
-    StyledText, TextRun, Window,
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
+    TextRun, Window,
 };
 
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
@@ -70,7 +70,7 @@ pub(super) fn is_cjk(c: char) -> bool {
 
 /// `runs` of `text` with each stretch of CJK in them set in [`sans`], the rest as it was.
 pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
-    if text.is_ascii() {
+    if text.is_ascii() || runs.iter().all(|run| run.font.family.as_ref() == sans()) {
         return runs;
     }
     let family = sans();
@@ -176,14 +176,6 @@ impl Element for MonoText {
     ) {
         self.styled
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
-    }
-}
-
-impl IntoElement for MonoText {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

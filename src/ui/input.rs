@@ -15,6 +15,15 @@ use gpui::{
 use super::fonts::cjk_in_sans;
 use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
 
+pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
+    item.into_entries()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
     /// Enter (in a field that sends with a modifier: Ctrl+Enter, ⌘+Enter on macOS), the IME not composing.
@@ -28,7 +37,7 @@ pub enum InputEvent {
     /// User directly edited the text (typing, paste, backspace/delete, newline): exits history browsing.
     Edited,
     /// Images pasted from the clipboard into the prompt box.
-    PasteImages(Vec<Image>),
+    PasteImages(RefCell<Vec<Image>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -619,7 +628,7 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
-        let secondary = modifiers.secondary();
+        let secondary = modifiers.secondary(cx);
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -725,20 +734,15 @@ impl TextInput {
             }
             "v" if secondary => {
                 if let Some(item) = cx.read_from_clipboard() {
-                    if self.prompt {
-                        let images: Vec<Image> = item
+                    if self.prompt
+                        && item
                             .entries()
                             .iter()
-                            .filter_map(|entry| match entry {
-                                ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image.clone()),
-                                _ => None,
-                            })
-                            .collect();
-                        if !images.is_empty() {
-                            cx.emit(InputEvent::PasteImages(images));
-                            cx.stop_propagation();
-                            return;
-                        }
+                            .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()))
+                    {
+                        cx.emit(InputEvent::PasteImages(RefCell::new(clipboard_images(item))));
+                        cx.stop_propagation();
+                        return;
                     }
                     if let Some(text) = item.text() {
                         self.buffer.paste(&text);
@@ -777,7 +781,7 @@ impl TextInput {
         } else if at.y < view.top() {
             offset.y += view.top() - at.y + px(8.);
         }
-        let lowest = -self.scroll.max_offset().height;
+        let lowest = -self.scroll.max_offset().y;
         if offset.y < lowest {
             offset.y = lowest;
         }
@@ -790,7 +794,7 @@ impl TextInput {
             } else if at.x < view.left() {
                 offset.x += view.left() - at.x + px(8.);
             }
-            offset.x = offset.x.clamp(-self.scroll.max_offset().width, px(0.));
+            offset.x = offset.x.clamp(-self.scroll.max_offset().x, px(0.));
         }
         if offset != before {
             self.scroll.set_offset(offset);
@@ -799,7 +803,7 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
         self.mouse_to(event.position, event.modifiers.shift, cx);
@@ -1068,14 +1072,6 @@ struct Prepaint {
     cursor: Option<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = Prepaint;
@@ -1213,22 +1209,31 @@ impl Element for TextElement {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{Application, Keystroke};
+    use gpui::Keystroke;
 
     use super::*;
 
-    fn key(keystroke: &str) -> KeyDownEvent {
+    #[test]
+    fn clipboard_images_keep_the_original_bytes() {
+        let image = Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]);
+        let bytes = image.bytes.as_ptr();
+        let images = clipboard_images(image.into());
+        assert_eq!(images[0].bytes.as_ptr(), bytes);
+    }
+
+    fn key(keystroke: &'static str) -> KeyDownEvent {
         KeyDownEvent {
             keystroke: Keystroke::parse(keystroke).unwrap(),
             is_held: false,
+            prefer_character_input: false,
         }
     }
 
     fn with_editor(test: impl FnOnce(&mut TextInput, &mut Context<TextInput>) + 'static) {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let editor = cx.new(|cx| TextInput::editor("text", true, cx));
             editor.update(cx, test);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1256,7 +1261,7 @@ mod tests {
 
     #[test]
     fn question_submit_waits_for_a_fresh_shortcut_after_ime_commit() {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "", "", cx).question());
             let submits = std::rc::Rc::new(std::cell::Cell::new(0));
             let count = submits.clone();
@@ -1284,7 +1289,7 @@ mod tests {
             assert_eq!(submits.get(), 0);
             field.update(cx, |field, cx| field.key_down(&key("ctrl-enter"), cx));
             assert_eq!(submits.get(), 1);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1307,7 +1312,7 @@ mod tests {
 
     #[test]
     fn the_text_is_shaped_again_only_once_what_it_is_painted_from_changes() {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "ab\nc", "", cx));
             field.update(cx, |field, cx| {
                 let shaped = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, usize)>::new()));
@@ -1360,7 +1365,7 @@ mod tests {
                 shape(field, 16., Some(200.));
                 assert_eq!(count(), 6, "another font size");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1401,7 +1406,7 @@ mod tests {
     ) {
         let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<&'static str>::new()));
         let text = text.to_owned();
-        Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let prompt = cx.new(|cx| TextInput::new(true, &text, "", cx).prompt());
             let log = events.clone();
             cx.subscribe(&prompt, move |_, event: &InputEvent, _| {
@@ -1417,7 +1422,7 @@ mod tests {
             })
             .detach();
             test(prompt, cx, events);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

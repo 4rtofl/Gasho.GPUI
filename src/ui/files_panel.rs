@@ -23,8 +23,8 @@ use gasho_gpui::{
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, Image, ImageFormat,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage,
-    ScrollHandle, ScrollWheelEvent, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*,
-    px, relative, rgb, rgba,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*, px,
+    relative, rgb, rgba,
 };
 
 use super::theme::TwText;
@@ -502,7 +502,7 @@ impl Root {
         }
     }
 
-    fn zoom_panel_image(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn zoom_panel_image(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
         self.move_panel_image(wheel_factor(up), event.position, Point::default(), cx);
     }
@@ -572,12 +572,12 @@ impl Root {
         if std::mem::take(&mut self.files.focus_image)
             && let Some(focus) = &self.files.image_focus
         {
-            window.focus(focus);
+            window.focus(focus, cx);
         }
         if std::mem::take(&mut self.files.focus_editor)
             && let Some(input) = self.panel_file_input()
         {
-            window.focus(&input.read(cx).focus_handle(cx));
+            window.focus(&input.read(cx).focus_handle(cx), cx);
         }
     }
 
@@ -608,7 +608,7 @@ impl Root {
                 this.create_panel_file(cx);
             }
         });
-        window.focus(&input.read(cx).focus_handle(cx));
+        window.focus(&input.read(cx).focus_handle(cx), cx);
         self.files.create = Some(CreateForm {
             input,
             _submitted: submitted,
@@ -1586,14 +1586,12 @@ mod svg_tests {
     /// The picture of the file at `path` once it is drawn: `None` when the panel shows no picture of it.
     async fn drawn(root: &Entity<Root>, path: &'static str, cx: &mut gpui::AsyncApp) -> Option<bool> {
         loop {
-            let picture = root
-                .read_with(cx, |root, _| match root.files.picture(path) {
-                    Some(PreviewImage::Loading) => None,
-                    Some(PreviewImage::Ready(_)) => Some(Some(true)),
-                    Some(PreviewImage::Failed(_)) => Some(Some(false)),
-                    None => Some(None),
-                })
-                .unwrap();
+            let picture = root.read_with(cx, |root, _| match root.files.picture(path) {
+                Some(PreviewImage::Loading) => None,
+                Some(PreviewImage::Ready(_)) => Some(Some(true)),
+                Some(PreviewImage::Failed(_)) => Some(Some(false)),
+                None => Some(None),
+            });
             if let Some(picture) = picture {
                 return picture;
             }
@@ -1611,7 +1609,7 @@ mod svg_tests {
 
     #[test]
     fn an_svg_shows_the_picture_drawn_from_its_text_or_the_text_and_a_png_only_its_picture() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 // gasho-daemon sends an SVG as text, and it may start with a BOM.
@@ -1619,16 +1617,15 @@ mod svg_tests {
             });
             cx.spawn(async move |cx| {
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 shows the picture");
-                root.update(cx, |root, _| root.files.source = true).unwrap();
+                root.update(cx, |root, _| root.files.source = true);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, None, "テキスト shows the text");
-                root.update(cx, |root, _| root.files.source = false).unwrap();
+                root.update(cx, |root, _| root.files.source = false);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 again");
                 // As a save leaves the text written in the file read.
                 root.update(cx, |root, cx| {
                     root.files.file.as_mut().unwrap().text = Some("<svg".into());
                     root.draw_panel_picture(None, cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "logo.svg", cx).await,
                     Some(false),
@@ -1637,14 +1634,12 @@ mod svg_tests {
 
                 root.update(cx, |root, cx| {
                     root.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(drawn(&root, "notes.md", cx).await, None, "Markdown has no picture");
 
                 root.update(cx, |root, cx| {
                     root.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "empty.svg", cx).await,
                     None,
@@ -1657,15 +1652,14 @@ mod svg_tests {
                         read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
                         cx,
                     );
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "dot.png", cx).await,
                     Some(true),
                     "a PNG shows its picture whatever is picked"
                 );
 
-                cx.update(|cx| cx.quit()).unwrap();
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });
@@ -1742,7 +1736,7 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                     )
                 })
                 // The wheel zooms the image, and does not scroll the panel.
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_panel_image(event, cx);
                     cx.stop_propagation();
                 }))
@@ -1878,7 +1872,7 @@ mod tests {
 
     #[test]
     fn a_text_is_worked_out_as_it_is_read_and_saved_and_dropped_with_its_file() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("notes.md".into(), cx);
@@ -1946,13 +1940,13 @@ mod tests {
                 );
                 assert!(root.files.shown.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_folder_lists_its_folders_first_in_the_order_read() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_folder("src".into(), cx);
@@ -1995,7 +1989,7 @@ mod tests {
                     .collect();
                 assert_eq!(names, ["ui", "bin", "b.rs", "a.rs", "link"]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2009,7 +2003,7 @@ mod tests {
     /// A gray BMP of `width` × `height`, as gasho-daemon would send one.
     #[test]
     fn an_image_goes_on_to_the_other_images_of_its_folder() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_folder("pics".into(), cx);
@@ -2039,13 +2033,13 @@ mod tests {
                 assert!(!root.step_panel_image(-1, cx));
                 assert_eq!(open_path(root), "solo/only.png");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_wheel_zooms_a_drag_moves_and_fitting_shows_the_whole_image() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
@@ -2064,7 +2058,7 @@ mod tests {
 
                 // Turned up hard over the stage's middle, the image is twice as large about that point.
                 root.zoom_panel_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 30.)),
                         ..Default::default()
@@ -2106,7 +2100,7 @@ mod tests {
 
                 // The next image is shown whole.
                 root.zoom_panel_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 3.)),
                         ..Default::default()
@@ -2117,7 +2111,7 @@ mod tests {
                 root.open_file("pics/b.bmp".into(), cx);
                 assert!(root.files.image_view.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

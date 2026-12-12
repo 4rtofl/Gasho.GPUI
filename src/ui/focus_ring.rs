@@ -111,14 +111,6 @@ impl<E: ParentElement> ParentElement for Ringed<E> {
     }
 }
 
-impl<E: Styled + IntoElement + 'static> IntoElement for Ringed<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
     type RequestLayoutState = (AnyElement, CornersRefinement<AbsoluteLength>);
     type PrepaintState = ();
@@ -214,7 +206,7 @@ pub(super) mod drawn {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, div, point, prelude::*, size};
+    use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, div, point, size};
 
     use super::*;
 
@@ -268,7 +260,7 @@ mod tests {
         assert_eq!(rings(cx), 0, "clicked");
 
         cx.simulate_keystrokes("tab");
-        cx.update(|window, cx| window.focus(&button.read(cx).focus));
+        cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
         assert_eq!(rings(cx), 1, "by the keyboard");
 
         cx.simulate_click(at, Modifiers::none());

@@ -141,7 +141,7 @@ pub trait TwText: Styled + Sized {
     /// and as they change.
     fn tabular_nums(mut self) -> Self {
         static TNUM: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
-        self.text_style().get_or_insert_with(Default::default).font_features = Some(TNUM.clone());
+        self.text_style().font_features = Some(TNUM.clone());
         self
     }
 }
@@ -349,7 +349,7 @@ pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, ov
     match dot {
         StatusDot::Dot { color, ping } => state_dot(id, color, size, ping, over),
         StatusDot::Bell => {
-            let bell = anim::shaking_bell(ElementId::NamedChild(Box::new(id.into()), "bell".into()), size);
+            let bell = anim::shaking_bell(ElementId::NamedChild(Arc::new(id.into()), "bell".into()), size);
             match over {
                 Some(layer) => bell.over(layer).into_any_element(),
                 None => bell.into_any_element(),
@@ -406,7 +406,7 @@ pub fn shortcut(key: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Refineable, TextStyle, TextStyleRefinement};
+    use gpui::{Refineable, TextStyle};
 
     use super::*;
 
@@ -414,7 +414,7 @@ mod tests {
     /// is in.
     fn text_in(nested: Vec<gpui::Div>) -> TextStyle {
         nested.into_iter().fold(TextStyle::default(), |style, mut el| {
-            style.refined(el.text_style().clone().unwrap_or_else(TextStyleRefinement::default))
+            style.refined(el.text_style().clone())
         })
     }
 

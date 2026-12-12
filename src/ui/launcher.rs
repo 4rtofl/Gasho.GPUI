@@ -841,8 +841,8 @@ impl Root {
         launcher.tool_error = None;
         let open = launcher.tool;
         match open {
-            Some(Tool::Folder) => window.focus(&self.focus(FOLDER_NAME, cx)),
-            Some(Tool::Clone) => window.focus(&self.focus(CLONE_REPO, cx)),
+            Some(Tool::Folder) => window.focus(&self.focus(FOLDER_NAME, cx), cx),
+            Some(Tool::Clone) => window.focus(&self.focus(CLONE_REPO, cx), cx),
             None => {}
         }
         cx.notify();
