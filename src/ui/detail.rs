@@ -753,12 +753,15 @@ fn render_transcript(
                 row.into_any_element()
             }
         }))
-        .children(
-            pending
-                .iter()
-                .enumerate()
-                .map(|(i, p)| column(render_pending(&format!("pending-{i}"), p, detail, scale, cx))),
-        )
+        .children(pending.iter().map(|p| {
+            column(render_pending(
+                &format!("pending-{}", p.request_id),
+                p,
+                detail,
+                scale,
+                cx,
+            ))
+        }))
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
@@ -1009,7 +1012,6 @@ fn render_sent_prompts(
                 .bg(rgb(SURFACE))
                 .shadow_xl();
             let centered_list = list.clone();
-            let center = center.clone();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(
                 "sent-prompts-menu-enter",
@@ -1174,9 +1176,9 @@ pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
 
 /// The row of the transcript of the message sent highlighted in the list of them.
 pub(super) fn highlighted_sent_row(detail: &Detail) -> Option<usize> {
-    let sent = detail.transcript_cache.rows(&detail.transcript).sent.clone();
-    let at = sent.len().checked_sub(detail.sent_highlight? + 1)?;
-    Some(sent[at].row)
+    let rows = detail.transcript_cache.rows(&detail.transcript);
+    let at = rows.sent.len().checked_sub(detail.sent_highlight? + 1)?;
+    Some(rows.sent[at].row)
 }
 
 /// Where the transcript is scrolled, as gpui has it, to show the row at `top` (from the top of what it scrolls)
