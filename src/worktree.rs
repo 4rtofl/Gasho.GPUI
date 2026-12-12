@@ -550,22 +550,65 @@ pub fn remember_order(order: Vec<String>, saved: &[String]) -> Vec<String> {
     order.into_iter().chain(rest).collect()
 }
 
-/// The repositories of these worktrees, by name, for narrowing the list to.
-pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<String> {
-    let mut names: Vec<String> = entries.iter().filter_map(|e| e.repo.clone()).collect();
-    names.sort();
-    names.dedup();
-    names
+/// A repository the list can be narrowed to: one a worktree is in, on one working server (gasho-web's `RepoChoice`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoChoice {
+    /// [`key`] of the working server and the repository's folder, which [`repo_key`] gives a worktree.
+    pub key: String,
+    pub name: String,
+    pub machine_name: String,
 }
 
-/// The worktrees in the repositories `picked`, in the order given; all of them when none is picked.
-pub fn narrow(entries: Vec<WorktreeEntry>, picked: &HashSet<String>) -> Vec<WorktreeEntry> {
-    if picked.is_empty() {
+/// The repository `entry` is in, as [`RepoChoice::key`]: none outside a git repository.
+pub fn repo_key(entry: &WorktreeEntry) -> Option<String> {
+    entry.repo_folder.as_ref().map(|folder| key(&entry.machine_id, folder))
+}
+
+/// The repositories of these worktrees, by name, then by their working server's name (gasho-web's `repoChoices`).
+pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<RepoChoice> {
+    let mut choices: Vec<RepoChoice> = Vec::new();
+    for entry in entries {
+        let Some(key) = repo_key(entry) else {
+            continue;
+        };
+        if choices.iter().any(|c| c.key == key) {
+            continue;
+        }
+        let folder = entry.repo_folder.as_deref().unwrap_or_default();
+        choices.push(RepoChoice {
+            key,
+            name: entry.repo.clone().unwrap_or_else(|| basename(folder).to_owned()),
+            machine_name: entry.machine_name.clone(),
+        });
+    }
+    choices.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_name(&a.machine_name, &b.machine_name)));
+    choices
+}
+
+/// Names in the order of the browser's `localeCompare`, as far as the names of repositories and machines go: letters
+/// whatever their case, then a small letter before its capital.
+fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
+}
+
+/// The keys of `picked` that are among `choices` (gasho-web's `narrowed`): a repository picked before that no worktree
+/// is in now is left out, and the list is not narrowed by it.
+pub fn narrowed(choices: &[RepoChoice], picked: &HashSet<String>) -> HashSet<String> {
+    choices
+        .iter()
+        .filter(|c| picked.contains(&c.key))
+        .map(|c| c.key.clone())
+        .collect()
+}
+
+/// The worktrees in the repositories `narrowed` ([`narrowed`]), in the order given; all of them when none is.
+pub fn narrow(entries: Vec<WorktreeEntry>, narrowed: &HashSet<String>) -> Vec<WorktreeEntry> {
+    if narrowed.is_empty() {
         return entries;
     }
     entries
         .into_iter()
-        .filter(|e| e.repo.as_ref().is_some_and(|r| picked.contains(r)))
+        .filter(|e| repo_key(e).is_some_and(|k| narrowed.contains(&k)))
         .collect()
 }
 

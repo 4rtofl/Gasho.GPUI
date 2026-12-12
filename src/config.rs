@@ -68,8 +68,12 @@ pub struct Sidebar {
     pub collapsed: bool,
     /// Its width in px when dragged off its own; `None` for its own.
     pub width: Option<u16>,
-    /// The repositories the list is narrowed to.
+    /// The repositories the list is narrowed to, by their working server's id and their folder (gasho-web's
+    /// `RepoChoice.key`). Those of a file written before then, by name, narrow nothing.
     pub repos: Vec<String>,
+    /// The worktrees are not nested under those they were started from (gasho-web's `worktreeNesting` off).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unnested: bool,
     /// The worktrees' keys in the order they were dragged into.
     pub order: Vec<String>,
     /// The worktrees whose nested worktrees are folded, by key.

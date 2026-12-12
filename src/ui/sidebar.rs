@@ -4,16 +4,15 @@
 use std::collections::HashSet;
 
 use gasho_gpui::worktree::grouping::{Group, Grouping};
-use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
+use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
     AnimationExt, AnyElement, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    SharedString, Stateful, deferred, div, prelude::*, px, rgb, rgba,
+    SharedString, Stateful, div, prelude::*, px, rgb, rgba,
 };
 
 use gasho_gpui::motion::Tween;
 
-use super::anim::{self, Slots, Turn};
-use super::enter;
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
@@ -21,10 +20,11 @@ use super::theme::{
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, alpha, dot, kbd, shortcut,
     status_dot,
 };
-use super::{LaunchPlacement, Live, Root, Route, SidebarState};
+use super::{Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
 use sorting::SortList;
 
+mod filter;
 pub(super) mod motion;
 pub(super) mod sorting;
 
@@ -61,12 +61,32 @@ pub struct List<'a> {
     pub manual_offered: bool,
     /// The key of the worktree open on the right.
     pub open: Option<&'a str>,
-    /// The repositories it can be narrowed to.
-    pub repos: &'a [String],
+    /// The repositories it can be narrowed to, and the keys of those it is narrowed to.
+    pub repos: &'a [RepoChoice],
+    pub narrowed: &'a HashSet<String>,
+    /// There are several working servers.
+    pub several: bool,
     /// The worktrees selected together, by key.
     pub selection: &'a HashSet<String>,
     /// The order shown is one dragged into: 「最後に使った順に戻す」 shows.
     pub ordered: bool,
+}
+
+impl List<'_> {
+    /// The worktrees' title: with the repositories it is narrowed to, in the menu's order.
+    fn title(&self) -> String {
+        let narrowed: Vec<&str> = self
+            .repos
+            .iter()
+            .filter(|c| self.narrowed.contains(&c.key))
+            .map(|c| c.name.as_str())
+            .collect();
+        if narrowed.is_empty() {
+            "worktree".to_owned()
+        } else {
+            format!("worktree · {}", narrowed.join("、"))
+        }
+    }
 }
 
 pub fn is_narrow(window_width: f32) -> bool {
@@ -229,16 +249,18 @@ fn render_list(
             .bg(rgb(SIDEBAR_BORDER))
             .into_any_element()
     } else {
-        let title = if state.repos.is_empty() {
-            "worktree".to_owned()
-        } else {
-            let mut picked: Vec<&String> = state.repos.iter().collect();
-            picked.sort();
-            format!(
-                "worktree · {}",
-                picked.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("、")
-            )
-        };
+        let title = list.title();
+        let filter = state.filter_open.then_some(filter::Filter {
+            choices: list.repos,
+            narrowed: list.narrowed,
+            several: list.several,
+            grouping: list.grouping,
+            manual_offered: list.manual_offered,
+            nested: !state.unnested,
+            // The sidebar of a narrow window is the drawer.
+            below: state.narrow,
+            window_height: state.window_height,
+        });
         div()
             .relative()
             .flex()
@@ -257,14 +279,12 @@ fn render_list(
                     .text_color(rgb(SUBTLE_FG))
                     .child(title),
             )
-            .child(
-                section_button(
-                    "repo-filter",
-                    "list-filter",
-                    state.filter_open || !state.repos.is_empty(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
-            )
+            // Bright while the list is narrowed or grouped, as gasho-web's.
+            .child(filter::button(
+                !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
+                filter,
+                cx,
+            ))
             .child(
                 section_button("repo-clone", "book-open", false).on_click(cx.listener(|this, _, window, cx| {
                     this.close_drawer(cx);
@@ -276,15 +296,6 @@ fn render_list(
                     section_button("order-reset", "list-restart", false)
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
                 )
-            })
-            .child(
-                section_button("launch", "plus", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.close_drawer(cx);
-                    this.new_session(LaunchPlacement::Modal, cx);
-                })),
-            )
-            .when(state.filter_open, |b| {
-                b.child(render_filter(state, list.repos, list.manual_offered, cx))
             })
             .into_any_element()
     };
@@ -636,10 +647,13 @@ pub fn render_drawer(
         )
         .child(
             div()
+                .id("drawer-panel")
                 .absolute()
                 .top_0()
                 .left(px(-(1. - shown) * width))
                 .h_full()
+                // A press in it is not one on the backdrop, which closes it.
+                .occlude()
                 .shadow_2xl()
                 .child(sidebar),
         )
@@ -748,9 +762,12 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
 }
 
 /// A button at the right of the list's title.
-fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+/// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
+/// under the pointer, on a ground that comes in.
+fn section_button(id: &'static str, name: &'static str, on: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
+        .group(id)
         .flex_none()
         .size(px(24.))
         .flex()
@@ -758,9 +775,11 @@ fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::State
         .justify_center()
         .rounded(px(RADIUS_SM))
         .cursor_pointer()
-        .when(on, |b| b.bg(rgb(SECONDARY)))
-        .hover(|b| b.bg(rgb(SECONDARY)))
-        .child(icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG })))
+        .child(
+            icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG }))
+                .group_hover(id, |b| b.text_color(rgb(FOREGROUND))),
+        )
+        .hover_colors(HoverColors::default().bg(alpha(SECONDARY, 0), rgb(SECONDARY)))
 }
 
 fn status_color(status: WorktreeStatus) -> u32 {
@@ -915,134 +934,6 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
         .child(button)
         .children(fold)
         .into_any_element()
-}
-
-/// The menu for grouping and narrowing the list.
-fn render_filter(
-    state: &SidebarState,
-    repos: &[String],
-    manual_offered: bool,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let item = |id: SharedString, label: String, mark: Option<(&'static str, u32)>| {
-        div()
-            .id(id)
-            .h(px(32.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .rounded(px(RADIUS_SM))
-            .cursor_pointer()
-            .hover(|b| b.bg(rgb(SECONDARY)))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when_some(mark, |b, (name, color)| b.child(icon(name, 14., rgb(color)))),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(label))
-    };
-    let check = |checked: bool| checked.then_some(("check", FOREGROUND));
-    let body = div()
-        .id("repo-filter-menu")
-        .occlude()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_1()
-        // The face draws the border: this keeps its place.
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .flex()
-        .flex_col()
-        .tw_text_sm()
-        .text_color(rgb(FOREGROUND))
-        .child(
-            div()
-                .px_2()
-                .py_1()
-                .tw_text_xs()
-                .text_color(rgb(SUBTLE_FG))
-                .child("worktree の分け方"),
-        )
-        .children(
-            [
-                (Grouping::Flat, "group-flat", "分けない"),
-                (Grouping::Repo, "group-repo", "リポジトリ別"),
-                (Grouping::Status, "group-status", "作業状態別"),
-                (Grouping::Manual, "group-manual", "手で決めた状態"),
-            ]
-            .into_iter()
-            // Not offered with an older gasho-hub, which keeps no headings, unless it is the one picked.
-            .filter(|(grouping, ..)| *grouping != Grouping::Manual || manual_offered || state.grouping == *grouping)
-            .map(|(grouping, id, label)| {
-                item(id.into(), label.into(), check(state.grouping == grouping))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
-            }),
-        )
-        .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
-        .child(
-            div()
-                .px_2()
-                .py_1()
-                .tw_text_xs()
-                .text_color(rgb(SUBTLE_FG))
-                .child("リポジトリで絞り込む"),
-        )
-        .child(
-            item("repo-all".into(), "すべて".into(), check(state.repos.is_empty()))
-                .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
-        )
-        .when(repos.is_empty(), |b| {
-            b.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .tw_text_xs()
-                    .text_color(rgb(SUBTLE_FG))
-                    .child("リポジトリの worktree はありません"),
-            )
-        })
-        .children(repos.iter().map(|repo| {
-            let picked = repo.clone();
-            item(
-                SharedString::from(format!("repo-{repo}")),
-                repo.clone(),
-                check(state.repos.contains(repo)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&picked), cx)))
-        }))
-        .child(div().flex_none().mx_1().my_1().h(px(1.)).bg(rgb(SIDEBAR_BORDER)))
-        .child(
-            item(
-                "repo-manage".into(),
-                "リポジトリを登録・解除…".into(),
-                Some(("folder-git-2", SUBTLE_FG)),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx))),
-        );
-    deferred(
-        div().absolute().top(px(40.)).right(px(8.)).child(enter::panel(
-            "repo-filter-enter",
-            div()
-                .w(px((state.width - 16.).min(224.)))
-                .max_h(px(320.))
-                .flex()
-                .flex_col(),
-            div()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(rgb(SIDEBAR_BORDER))
-                .bg(rgb(super::theme::POPOVER))
-                .shadow_lg(),
-            body,
-        )),
-    )
-    .with_priority(1)
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1307,22 +1198,254 @@ mod tests {
         });
     }
 
+    /// The repository /r1 on m1 (box) with its worktree /r1-wt started from it, and /r2 (Tools); /r1 on m2 (alpha) too.
+    fn repo_machines() -> Vec<MachineInfo> {
+        let session = |id: &str, path: &str, repo: &str, last: f64| {
+            serde_json::json!({
+                "sessionId": id, "cwd": path, "status": "idle", "lastActivityAt": last,
+                "worktree": {"path": path, "repo": repo, "branch": id},
+                "github": {"owner": "o", "name": if repo == "/r1" { "gasho" } else { "Tools" }},
+            })
+        };
+        let mut child = session("s2", "/r1-wt", "/r1", 250.);
+        child["launchedBy"] = serde_json::json!({"sessionId": "s1", "cwd": "/r1"});
+        serde_json::from_value(serde_json::json!([
+            {"id": "m1", "name": "box", "connected": true, "sessions": [
+                session("s1", "/r1", "/r1", 300.), child, session("s3", "/r2", "/r2", 200.)
+            ]},
+            {"id": "m2", "name": "alpha", "connected": true, "sessions": [session("t1", "/r1", "/r1", 100.)]}
+        ]))
+        .unwrap()
+    }
+
+    fn shown(root: &Root) -> Vec<(String, String)> {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!()
+        };
+        root.lists(live)
+            .entries
+            .iter()
+            .map(|e| (e.machine_id.clone(), e.path.clone()))
+            .collect()
+    }
+
+    // gasho-web's `repoChoices`, `narrowed` and its title: a repository is told apart by its working server and its
+    // folder, and the list is narrowed to those picked that a worktree is in now.
     #[test]
-    fn narrowing_the_list_is_written() {
+    fn narrowing_to_a_repository_of_one_working_server_is_written_and_shows_them_all_once_it_is_gone() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                root.pick_repo(Some("rb"), cx);
-                root.pick_repo(Some("ra"), cx);
-                assert_eq!(saved(&path).repos, ["ra", "rb"]);
-                root.pick_repo(Some("rb"), cx);
-                assert_eq!(saved(&path).repos, ["ra"]);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = repo_machines().into();
+                }
+                let (r1, r2) = (worktree::key("m1", "/r1"), worktree::key("m1", "/r2"));
+                let pair = |m: &str, p: &str| (m.to_owned(), p.to_owned());
+                root.pick_repo(Some(&r2), cx);
+                root.pick_repo(Some(&r1), cx);
+                assert_eq!(saved(&path).repos, [r1.clone(), r2.clone()]);
+                assert_eq!(
+                    shown(root),
+                    [pair("m1", "/r1"), pair("m1", "/r1-wt"), pair("m1", "/r2")]
+                );
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                let lists = root.lists(live);
+                assert_eq!(root.shown_list(live, &lists).title(), "worktree · gasho、Tools");
+                root.pick_repo(Some(&r1), cx);
+                assert_eq!(saved(&path).repos, [r2.as_str()]);
+
+                // Picked before, a repository no worktree is in, or one of a file written by name, narrows nothing, and
+                // goes once another is checked.
+                root.sidebar.repos = ["gone".to_owned(), "gasho".to_owned()].into();
+                assert_eq!(shown(root).len(), 4);
+                root.pick_repo(Some(&r1), cx);
+                assert_eq!(saved(&path).repos, [r1.as_str()]);
                 root.pick_repo(None, cx);
                 assert!(saved(&path).repos.is_empty());
+
+                // Its worktree removed, the list narrowed to /r2 shows them all.
+                root.pick_repo(Some(&r2), cx);
+                assert_eq!(shown(root), [pair("m1", "/r2")]);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].sessions.retain(|s| s.session_id != "s3");
+                }
+                root.forget_worktree(&r2);
+                assert_eq!(shown(root).len(), 3);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // gasho-web's `worktreeNesting`: on unless turned off.
+    #[test]
+    fn the_worktrees_are_nested_unless_turned_off_which_is_written() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = repo_machines().into();
+                }
+                root.pick_grouping(Grouping::Flat, cx);
+                let nested = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    let lists = root.lists(live);
+                    lists.rows.iter().filter(|r| r.under.is_some()).count()
+                };
+                assert_eq!(nested(root), 1, "/r1-wt under /r1");
+                root.toggle_nesting(cx);
+                assert_eq!(nested(root), 0);
+                assert_eq!(written(&path)["unnested"], true);
+                root.toggle_nesting(cx);
+                assert_eq!(nested(root), 1);
+                assert_eq!(written(&path).get("unnested"), None);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    // gasho-web's `RepoFilter`: at the right of its button beside the page, below it in the drawer; the repositories,
+    // then 分け方, 表示 and registering; a press outside it or on its button closes it.
+    #[test]
+    fn the_filter_opens_beside_its_button_in_the_order_of_gasho_web_and_closes_when_pressed_outside_or_on_it() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = repo_machines().into();
+            }
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let at = |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector);
+        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.filter_open);
+        let press = |cx: &mut VisualTestContext, point| {
+            cx.simulate_mouse_down(point, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(point, MouseButton::Left, Modifiers::none());
+        };
+        let button = at(cx, "repo-filter").expect("the filter's button");
+        assert!(at(cx, "repo-filter-menu").is_none());
+        press(cx, button.center());
+        assert!(open(cx));
+        let menu = at(cx, "repo-filter-menu").expect("the menu opens");
+        assert_eq!(menu.left(), button.right() + px(4.));
+        assert_eq!(menu.top(), button.top());
+
+        let tops: Vec<_> = [
+            "repo-all",
+            "repo-filter-repos",
+            "group-flat",
+            "group-repo",
+            "group-status",
+            "nest",
+            "repo-manage",
+        ]
+        .into_iter()
+        .map(|s| at(cx, s).unwrap_or_else(|| panic!("{s} is drawn")).top())
+        .collect();
+        assert!(tops.is_sorted(), "{tops:?}");
+        assert!(at(cx, "group-manual").is_none(), "gasho-hub keeps no headings");
+        let mark = format!("repo-machine-{}", worktree::key("m2", "/r1")).leak();
+        assert!(
+            at(cx, mark).is_some(),
+            "several working servers: each repository tells its own"
+        );
+        let alpha = format!("repo-{}", worktree::key("m2", "/r1")).leak();
+        let box_ = format!("repo-{}", worktree::key("m1", "/r1")).leak();
+        assert!(
+            at(cx, alpha).unwrap().top() < at(cx, box_).unwrap().top(),
+            "by name, then by working server"
+        );
+
+        // Checking leaves it open; a grouping picked closes it.
+        let nest = at(cx, "nest").unwrap().center();
+        press(cx, nest);
+        assert!(open(cx) && root.read_with(cx, |root, _| root.sidebar.unnested));
+        let by_repo = at(cx, "group-repo").unwrap().center();
+        press(cx, by_repo);
+        assert!(!open(cx));
+        assert_eq!(root.read_with(cx, |root, _| root.sidebar.grouping), Grouping::Repo);
+
+        // Its button again, or a press outside, closes it. (gpui keeps the bounds of what is no longer drawn: the state
+        // tells.)
+        press(cx, button.center());
+        assert!(open(cx));
+        press(cx, button.center());
+        assert!(!open(cx));
+        press(cx, button.center());
+        press(cx, point(px(900.), px(450.)));
+        assert!(!open(cx));
+
+        // In the drawer: below its button, at its right edge.
+        cx.simulate_resize(size(px(700.), px(900.)));
+        root.update(cx, |root, cx| root.open_drawer(cx));
+        // Once it has slid in.
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        root.update(cx, |_, cx| cx.notify());
+        let button = at(cx, "repo-filter").expect("the drawer's filter");
+        assert!(button.left() > px(0.), "{button:?}");
+        press(cx, button.center());
+        assert!(open(cx));
+        let menu = at(cx, "repo-filter-menu").expect("the menu opens");
+        assert_eq!(menu.top(), button.bottom() + px(4.));
+        assert_eq!(menu.right(), button.right());
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `max-h-64 min-h-8` box of the repositories, in a menu no taller than the window allows.
+    #[test]
+    fn the_repositories_scroll_in_a_box_of_about_eight_rows_which_shrinks_first_on_a_low_window() {
+        use gpui::{Modifiers, MouseButton, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            let sessions: Vec<serde_json::Value> = (0..12)
+                .map(|i| {
+                    let path = format!("/repo{i:02}");
+                    serde_json::json!({"sessionId": format!("s{i}"), "cwd": path, "status": "idle",
+                        "worktree": {"path": path, "repo": path, "branch": "main"}})
+                })
+                .collect();
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = vec![
+                    serde_json::from_value(
+                        serde_json::json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions}),
+                    )
+                    .unwrap(),
+                ]
+                .into();
+            }
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let button = cx.debug_bounds("repo-filter").unwrap();
+        cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+        let repos = cx.debug_bounds("repo-filter-repos").unwrap();
+        assert_eq!(repos.size.height, px(256.));
+
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        let menu = cx.debug_bounds("repo-filter-menu").unwrap();
+        let repos = cx.debug_bounds("repo-filter-repos").unwrap();
+        assert!(menu.size.height <= px(400. - 16.), "{menu:?}");
+        assert!(menu.top() >= px(8.) && menu.bottom() <= px(392.), "{menu:?}");
+        assert!(
+            repos.size.height < px(256.) && repos.size.height >= px(32.),
+            "{repos:?}"
+        );
+        let manage = cx.debug_bounds("repo-manage").unwrap();
+        assert!(manage.bottom() <= menu.bottom(), "the parts under it show whole");
+        let _ = root;
     }
 
     #[test]

@@ -164,8 +164,15 @@ pub struct SidebarState {
     resizing: bool,
     /// The repositories to narrow the list to are being picked.
     filter_open: bool,
-    /// The repositories the list is narrowed to; none narrows nothing.
+    /// The press under way began on the filter's button: it is not one outside its menu.
+    filter_pressed: bool,
+    /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
+    /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
     repos: HashSet<String>,
+    /// The worktrees are not nested under those they were started from ("worktree を入れ子にする" is off).
+    unnested: bool,
+    /// The window's height when last drawn, which the filter's menu fits in.
+    window_height: f32,
     /// The worktrees whose nested worktrees are folded, by key.
     folded: HashSet<String>,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
@@ -231,7 +238,10 @@ impl SidebarState {
             width,
             resizing: false,
             filter_open: false,
+            filter_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
+            unnested: kept.unnested,
+            window_height: 0.,
             folded: kept.folded.iter().cloned().collect(),
             order: kept.order.clone(),
             grouping: kept.grouping,
@@ -3841,6 +3851,7 @@ impl Render for Root {
             self.focus_back(&opener, window, cx);
         }
         let window_width = f32::from(window.viewport_size().width);
+        self.sidebar.window_height = f32::from(window.viewport_size().height);
         self.sidebar.fit(window_width);
         self.sidebar.follow(window_width, Instant::now());
         if let Screen::Connected(live) = &self.screen
@@ -4146,6 +4157,7 @@ struct ListInputs {
     placing: Vec<(String, Option<String>)>,
     order: Vec<String>,
     repos: HashSet<String>,
+    unnested: bool,
     folded: HashSet<String>,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
     group_order: BTreeMap<Grouping, Vec<String>>,
@@ -4174,6 +4186,7 @@ impl ListInputs {
                 .collect(),
             order: sidebar.order.clone(),
             repos: sidebar.repos.clone(),
+            unnested: sidebar.unnested,
             folded: sidebar.folded.clone(),
             folded_groups: sidebar.folded_groups.clone(),
             group_order: sidebar.group_order.clone(),
@@ -4200,6 +4213,7 @@ impl ListInputs {
             placing,
             order,
             repos,
+            unnested,
             folded,
             folded_groups,
             group_order,
@@ -4223,6 +4237,7 @@ impl ListInputs {
                 .all(|((key, heading), p)| *key == p.key && *heading == p.heading)
             && *order == sidebar.order
             && *repos == sidebar.repos
+            && *unnested == sidebar.unnested
             && *folded == sidebar.folded
             && *folded_groups == sidebar.folded_groups
             && *group_order == sidebar.group_order
@@ -4237,8 +4252,9 @@ impl ListInputs {
 
 /// The sidebar's rows as it shows them, and the palette's commands once it is opened, kept by [`Root::lists`].
 struct Lists {
-    /// The repositories the list can be narrowed to.
-    repos: Vec<String>,
+    /// The repositories the list can be narrowed to, and the keys of those it is narrowed to.
+    repos: Vec<worktree::RepoChoice>,
+    narrowed: HashSet<String>,
     entries: Vec<WorktreeEntry>,
     open: Option<String>,
     rows: Vec<Row>,
@@ -4257,11 +4273,13 @@ impl Lists {
     fn of(root: &Root, live: &Live) -> Self {
         let all = live.machines.list.worktrees();
         let repos = worktree::repo_choices(all);
+        let narrowed = worktree::narrowed(&repos, &root.sidebar.repos);
         let entries = root.sidebar_entries(live, all.to_vec());
         let open = open_worktree_key(live, &entries);
         let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref());
         Self {
             repos,
+            narrowed,
             entries,
             open,
             rows,
@@ -4315,10 +4333,28 @@ impl Root {
 
     /// The ungrouped rows used by the command palette and by reordering.
     fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
-        let entries = worktree::narrow(self.arranged(live), &self.sidebar.repos);
+        let entries = self.nested(worktree::narrow(self.arranged(live), &self.narrowed(live)));
         let open = open_worktree_key(live, &entries);
         let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
         (entries, rows)
+    }
+
+    /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
+    fn narrowed(&self, live: &Live) -> HashSet<String> {
+        worktree::narrowed(
+            &worktree::repo_choices(live.machines.list.worktrees()),
+            &self.sidebar.repos,
+        )
+    }
+
+    /// `entries`, not nested under those they were started from while "worktree を入れ子にする" is off.
+    fn nested(&self, mut entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+        if self.sidebar.unnested {
+            for entry in &mut entries {
+                entry.launched_from = None;
+            }
+        }
+        entries
     }
 
     /// The sidebar's rows, from `lists`.
@@ -4331,6 +4367,8 @@ impl Root {
             manual_offered: headings(live).is_some(),
             open: lists.open.as_deref(),
             repos: &lists.repos,
+            narrowed: &lists.narrowed,
+            several: live.machines.list.len() > 1,
             selection: &self.sidebar.selection,
             ordered: self.has_order(self.shown_grouping(live)),
         }
@@ -4360,7 +4398,7 @@ impl Root {
         } else {
             entries
         };
-        worktree::narrow(entries, &self.sidebar.repos)
+        self.nested(worktree::narrow(entries, &self.narrowed(live)))
     }
 
     /// `entries` as held, then in the order dragged into.
@@ -4464,7 +4502,8 @@ impl Root {
         };
         live.machines.list.keep(kept.clone());
         self.sidebar.kept = kept;
-        self.keep_sidebar();
+        // Not written, they are kept while the app runs, as gasho-web keeps them for the page's view.
+        self.write_sidebar().ok();
     }
 
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
@@ -4476,11 +4515,18 @@ impl Root {
             live.machines.list.keep(kept.clone());
         }
         self.sidebar.kept = kept;
-        self.keep_sidebar();
+        self.write_sidebar().ok();
     }
 
-    /// Keeps how the sidebar was left, so that the app opens it the same next time.
+    /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
     fn keep_sidebar(&mut self) {
+        if let Err(e) = self.write_sidebar() {
+            self.notice = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+        }
+    }
+
+    /// Writes how the sidebar was left into `gpui.json`, unless it is written so already.
+    fn write_sidebar(&mut self) -> Result<(), String> {
         let sorted = |set: &HashSet<String>| {
             let mut keys: Vec<String> = set.iter().cloned().collect();
             keys.sort();
@@ -4490,6 +4536,7 @@ impl Root {
             collapsed: self.sidebar.collapsed,
             width: (self.sidebar.width != sidebar::WIDTH).then_some(self.sidebar.width.round() as u16),
             repos: sorted(&self.sidebar.repos),
+            unnested: self.sidebar.unnested,
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
             grouping: self.sidebar.grouping,
@@ -4502,7 +4549,7 @@ impl Root {
             selected: self.selected.clone(),
         };
         if self.kept_sidebar.as_ref() == Some(&sidebar) {
-            return;
+            return Ok(());
         }
         let save = |sidebar: &config::Sidebar| -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -4515,10 +4562,9 @@ impl Root {
             saved.sidebar = sidebar.clone();
             config::save(path, &saved).map_err(|e| e.to_string())
         };
-        match save(&sidebar) {
-            Ok(()) => self.kept_sidebar = Some(sidebar),
-            Err(e) => self.notice = Some(format!("サイドバーの状態を保存できませんでした。{e}").into()),
-        }
+        save(&sidebar)?;
+        self.kept_sidebar = Some(sidebar);
+        Ok(())
     }
 
     /// What the settings screen is drawn from.
@@ -4769,6 +4815,13 @@ impl Root {
         cx.notify();
     }
 
+    fn close_filter(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.filter_open {
+            self.sidebar.filter_open = false;
+            cx.notify();
+        }
+    }
+
     fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         self.sidebar.grouping = grouping;
         self.sidebar.filter_open = false;
@@ -4793,14 +4846,25 @@ impl Root {
 
     /// Narrows the list to a repository too, or no longer; `None` shows them all.
     fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
-        match repo {
-            None => self.sidebar.repos.clear(),
-            Some(repo) => {
-                if !self.sidebar.repos.remove(repo) {
-                    self.sidebar.repos.insert(repo.to_owned());
-                }
-            }
-        }
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        // As gasho-web's: those checked now, of the repositories offered; one picked before that is not among them goes.
+        self.sidebar.repos = match repo {
+            None => HashSet::new(),
+            Some(repo) => worktree::repo_choices(live.machines.list.worktrees())
+                .into_iter()
+                .filter(|c| (c.key == repo) != self.sidebar.repos.contains(&c.key))
+                .map(|c| c.key)
+                .collect(),
+        };
+        self.keep_sidebar();
+        cx.notify();
+    }
+
+    /// Nests the worktrees under those they were started from, or no longer.
+    fn toggle_nesting(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.unnested = !self.sidebar.unnested;
         self.keep_sidebar();
         cx.notify();
     }
@@ -9178,6 +9242,8 @@ mod tests {
                 worked_out_again(root, "folded");
                 root.sidebar.repos.insert("gasho".into());
                 worked_out_again(root, "narrowed");
+                root.sidebar.unnested = true;
+                worked_out_again(root, "nesting");
                 root.sidebar.grouping = Grouping::Status;
                 worked_out_again(root, "grouping");
                 let Screen::Connected(live) = &mut root.screen else {

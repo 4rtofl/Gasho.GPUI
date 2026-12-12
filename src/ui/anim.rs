@@ -47,7 +47,7 @@ mod presence;
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
-pub(super) use hover::{HoverColors, HoverColorsExt, Hovered};
+pub(super) use hover::{HoverColors, HoverColorsExt, Hovered, mix_oklab};
 pub(super) use layout::{fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list};
 

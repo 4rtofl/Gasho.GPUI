@@ -6,8 +6,8 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui::worktree::{
-    self, Kept, MAX_PARENTS, MAX_REMEMBERED, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, parents,
-    remember_order, reorder_shown, repo_choices, rows, to_restore, worktrees, worktrees_with,
+    self, Kept, MAX_PARENTS, MAX_REMEMBERED, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, narrowed,
+    parents, remember_order, reorder_shown, repo_choices, rows, to_restore, worktrees, worktrees_with,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -324,7 +324,7 @@ fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
     assert_eq!(status[2].rows.len(), 1);
     assert_eq!((status[2].rows[0].index, status[2].rows[0].under), (0, None));
 
-    let narrowed = narrow(entries.clone(), &HashSet::from(["tool".to_owned()]));
+    let narrowed = narrow(entries.clone(), &HashSet::from([key("a", "/tool")]));
     let repo = groups(
         Grouping::Repo,
         &narrowed,
@@ -618,33 +618,60 @@ fn a_worktree_shows_its_given_name_then_its_branch_then_its_folder() {
     assert_eq!(basename("C:\\a\\b"), "b");
 }
 
+// gasho-web's `repoChoices`, `narrowed` and `narrowWorktrees`.
 #[test]
-fn narrowing_keeps_the_worktrees_of_the_repositories_picked_by_their_exact_name() {
+fn the_repositories_are_told_apart_by_their_working_server_and_folder_and_one_gone_narrows_nothing() {
     let github = |name: &str| GitHubRepo {
         owner: "o".into(),
         name: name.into(),
         url: String::new(),
     };
-    let mut s1 = in_worktree(session("s1", "/r/a", Some(3.)), "/r/a", "/r/a", Some("main"));
-    s1.github = Some(github("Gasho"));
-    let mut s2 = in_worktree(session("s2", "/r/b", Some(2.)), "/r/b", "/r/b", Some("main"));
+    let mut s1 = in_worktree(session("s1", "/r/a", Some(4.)), "/r/a", "/r/a", Some("main"));
+    s1.github = Some(github("gasho"));
+    let mut s2 = in_worktree(session("s2", "/r/b", Some(3.)), "/r/b", "/r/b", Some("main"));
     s2.github = Some(github("Gasho.GPUI"));
-    let mut s3 = in_worktree(session("s3", "/r/c", Some(1.)), "/r/c", "/r/c", Some("dev"));
-    s3.github = Some(github("Other"));
-    let s4 = session("s4", "/loose", Some(0.));
-    let list = worktrees(&[machine("a", vec![s1, s2, s3, s4])]);
-    assert_eq!(repo_choices(&list), ["Gasho", "Gasho.GPUI", "Other"]);
-
-    assert_eq!(narrow(list.clone(), &HashSet::new()).len(), 4);
-    let picked = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<HashSet<_>>();
-    let one = narrow(list.clone(), &picked(&["Gasho"]));
-    assert_eq!(one.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/r/a"]);
-    let two = narrow(list.clone(), &picked(&["Gasho.GPUI", "Other"]));
+    let s3 = in_worktree(session("s3", "/r/b-wt", Some(2.)), "/r/b-wt", "/r/b", Some("dev"));
+    let s4 = session("s4", "/loose", Some(1.));
+    // The same repository's folder on another working server is another repository.
+    let mut other = in_worktree(session("o1", "/r/a", Some(0.)), "/r/a", "/r/a", Some("main"));
+    other.github = Some(github("gasho"));
+    let mut z = machine("z", vec![other]);
+    z.name = "alpha".into();
+    let list = worktrees(&[machine("a", vec![s1, s2, s3, s4]), z]);
+    let choices = repo_choices(&list);
     assert_eq!(
-        two.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
-        ["/r/b", "/r/c"]
+        choices
+            .iter()
+            .map(|c| (c.name.as_str(), c.machine_name.as_str()))
+            .collect::<Vec<_>>(),
+        [("gasho", "a-name"), ("gasho", "alpha"), ("Gasho.GPUI", "a-name")],
+        "by name whatever the case, then by the working server's name"
     );
-    assert!(narrow(list, &picked(&["gasho"])).is_empty());
+    assert_eq!(choices[0].key, key("a", "/r/a"));
+
+    assert_eq!(narrow(list.clone(), &HashSet::new()).len(), 5);
+    let picked = |keys: &[String]| narrowed(&choices, &keys.iter().cloned().collect());
+    let one = narrow(list.clone(), &picked(&[key("a", "/r/b")]));
+    assert_eq!(
+        one.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        ["/r/b", "/r/b-wt"],
+        "its worktrees on that working server"
+    );
+    let gone = picked(&[key("a", "/r/gone")]);
+    assert!(gone.is_empty());
+    assert_eq!(
+        narrow(list.clone(), &gone).len(),
+        5,
+        "a repository no worktree is in narrows nothing"
+    );
+    let some_gone = picked(&[key("z", "/r/a"), key("a", "/r/gone")]);
+    assert_eq!(
+        narrow(list, &some_gone)
+            .iter()
+            .map(|e| (e.machine_id.as_str(), e.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("z", "/r/a")]
+    );
 }
 
 #[test]

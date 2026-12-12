@@ -248,7 +248,7 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
 
 /// The color `along` of the way from `from` to `to`, as CSS Color 4 mixes colors that are not legacy sRGB ones in a
 /// transition: in Oklab, with premultiplied alpha.
-fn mix_oklab(from: Hsla, to: Hsla, along: f32) -> Hsla {
+pub(in crate::ui) fn mix_oklab(from: Hsla, to: Hsla, along: f32) -> Hsla {
     if along <= 0. {
         return from;
     }
