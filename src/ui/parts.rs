@@ -1291,6 +1291,32 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_left_open_shows_a_bell_as_a_notification_comes_and_a_dot_again_once_it_is_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            live(root).machines.notifications = vec![not_read()];
+            root.palette = Some(0);
+        });
+        let (over_palette, laid_out) = palette_found(&root, cx);
+        let bells = palette_dots().map(|dot| format!("{dot}-bell"));
+        assert_eq!(laid_out, bells);
+        let laid_out = |cx: &mut VisualTestContext| over_palette.read_with(cx, |layer, _| layer.laid_out_ids());
+
+        // The sessions stay as they are: only the notifications change.
+        change(&root, cx, |root| live(root).machines.notifications[0].read = true);
+        assert_eq!(laid_out(cx), palette_dots(), "read");
+        change(&root, cx, |root| {
+            let come = gasho_gpui::state::GashoNotification {
+                id: "n2".into(),
+                ..not_read()
+            };
+            live(root).machines.notifications.push(come);
+        });
+        assert_eq!(laid_out(cx), bells, "another come");
+    }
+
+    #[test]
     fn a_bell_shakes_over_the_window_s_layer_in_place_of_the_dot_of_a_tab_and_a_row_with_a_notification_not_read() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| {
