@@ -9,7 +9,7 @@ use gpui::{
     div, prelude::*, px, relative, rems, rgb, rgba,
 };
 
-use super::anim::{self, Slots};
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::fonts::mono_text;
 use super::icons::icon;
 
@@ -211,7 +211,7 @@ fn button_base(
         .child(label.into())
 }
 
-pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::Stateful<gpui::Div> {
+pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex()
@@ -222,9 +222,8 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::S
         .py_1()
         .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(border())
         .cursor_pointer()
-        .hover(|b| b.border_color(border_hover()))
+        .hover_colors(HoverColors::default().border(border(), border_hover()))
         .child(
             div()
                 .flex_1()
@@ -237,8 +236,13 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> gpui::S
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
 }
 
-/// The primary button: white, with black text.
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> gpui::Stateful<gpui::Div> {
+/// The primary button: white, with black text. Under the pointer it is drawn at 90% at once (gasho-web's
+/// `BUTTON_PRIMARY`, whose `transition-colors` leaves its opacity out).
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     button_marked(id, label, None, enabled)
 }
 
@@ -248,12 +252,14 @@ pub(super) fn button_marked(
     label: impl Into<SharedString>,
     mark: Option<AnyElement>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     button_base(id, label, mark)
         .bg(rgb(PRIMARY))
         .text_color(rgb(PRIMARY_FG))
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0xd4d4d4))))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.opacity(0.9)))
+        // No color of it changes: of a type with the other buttons, it asks for no frames.
+        .hover_colors(HoverColors::default())
 }
 
 /// A secondary button, for what is less often pressed.
@@ -261,12 +267,13 @@ pub fn quiet_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let hovered = if enabled { 0x303030 } else { SECONDARY };
     button_base(id, label, None)
-        .bg(rgb(SECONDARY))
         .text_color(rgb(FOREGROUND))
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0x303030))))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(rgb(SECONDARY), rgb(hovered)))
 }
 
 /// A button that removes or stops something, in red text.
@@ -274,11 +281,17 @@ pub fn danger_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let hovered = if enabled {
+        soft(DESTRUCTIVE)
+    } else {
+        alpha(DESTRUCTIVE, 0)
+    };
     button_base(id, label, None)
         .text_color(rgb(DESTRUCTIVE))
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(soft(DESTRUCTIVE))))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(alpha(DESTRUCTIVE, 0), hovered))
 }
 
 /// A small round mark of a state.

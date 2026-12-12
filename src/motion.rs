@@ -913,6 +913,36 @@ mod tests {
     }
 
     #[test]
+    fn tweens_take_gasho_web_s_times_and_curves() {
+        // As gasho-web's sources and the packages it builds with write them.
+        let tweens = [
+            // tailwindcss 4.3.5 theme.css: --default-transition-duration, --default-transition-timing-function.
+            (Tween::TRANSITION, 150, (0.4, 0., 0.2, 1.)),
+            // tw-animate-css 1.4.0: animate-in's --tw-duration (.15s) and --tw-ease (ease).
+            (Tween::ANIMATE_IN, 150, (0.25, 0.1, 0.25, 1.)),
+            // motion-dom 14.12.0 default-transitions.mjs: `ease`.
+            (Tween::FRAMER_DEFAULT, 300, (0.25, 0.1, 0.35, 1.)),
+            // lib/motion-tokens.ts: easeSoft, easeFast.
+            (Tween::SOFT, 320, (0.22, 1., 0.36, 1.)),
+            (Tween::FAST, 200, (0.2, 0., 0., 1.)),
+            // components/ui/sidebar.tsx: an item's children opening.
+            (Tween::SIDEBAR_UNFOLD, 220, (0.32, 0.72, 0., 1.)),
+            // components/session-pages.tsx: `{ duration: 0.2, ease: "easeOut" }`, with motion-utils 14.7.0's easeOut.
+            (Tween::PAGE_TURN, 200, (0., 0., 0.58, 1.)),
+        ];
+        for (tween, millis, (x1, y1, x2, y2)) in tweens {
+            assert_eq!(tween.duration, Duration::from_millis(millis), "{tween:?}");
+            assert_eq!(tween.ease, CubicBezier::new(x1, y1, x2, y2), "{tween:?}");
+        }
+        // motion-utils 14.7.0 ease.mjs, and the EASE_OUT of panel.tsx, prompt-input.tsx and chart-primitives.tsx.
+        assert_eq!(ease::FRAMER_EASE_IN, CubicBezier::new(0.42, 0., 1., 1.));
+        assert_eq!(ease::FRAMER_EASE_IN_OUT, CubicBezier::new(0.42, 0., 0.58, 1.));
+        assert_eq!(ease::WEB_EASE_OUT, CubicBezier::new(0.23, 1., 0.32, 1.));
+        // tw-animate-css 1.4.0: zoom-in-95 sets --tw-enter-scale to 95%.
+        assert_eq!(ENTER_SCALE, 0.95);
+    }
+
+    #[test]
     fn a_tween_is_animated_over_its_time_by_its_curve() {
         let animation = Tween::TRANSITION.animation();
         assert_eq!(animation.duration, Duration::from_millis(150));
@@ -1045,6 +1075,102 @@ mod tests {
         assert!(gentle(6.) < gentle(1.), "{:?} {:?}", gentle(6.), gentle(1.));
         assert!(gentle(1.) <= gentle(256.), "{:?} {:?}", gentle(1.), gentle(256.));
         assert_eq!(Spring::SNAPPY.settle_time(0.), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_spring_moves_and_rests_as_framer_motion_s_own_spring_does() {
+        // framer-motion 14.12.0's own `spring({ keyframes: [0, distance], stiffness, damping, mass })`, run on
+        // gasho-web's motion-dom: where it is over a move of 1 at 50, 100, 200 and 400ms, and the time
+        // `calcGeneratorDuration` finds it at rest over moves of 1, 6 and 256, in ms.
+        let framer = [
+            (Spring::GENTLE, [0.14863, 0.388401, 0.738145, 0.961668], [800, 450, 800]),
+            (
+                Spring::SMOOTH,
+                [0.174355, 0.435053, 0.779118, 0.971706],
+                [750, 400, 750],
+            ),
+            (
+                Spring::SNAPPY,
+                [0.382106, 0.724367, 0.953472, 0.998766],
+                [450, 300, 500],
+            ),
+            (Spring::MORPH, [0.16542, 0.41789, 0.762116, 0.966547], [800, 400, 800]),
+            (
+                Spring::RESPONSIVE,
+                [0.319824, 0.716658, 1.002953, 1.000892],
+                [450, 250, 500],
+            ),
+            (Spring::SOFT, [0.139641, 0.380764, 0.753028, 0.97865], [650, 400, 650]),
+            (
+                Spring::SIDEBAR,
+                [0.32054, 0.674522, 0.948831, 0.999387],
+                [450, 300, 450],
+            ),
+            (Spring::SORT, [0.349579, 0.690365, 0.941537, 0.998109], [500, 300, 500]),
+            (Spring::GLIDE, [0.402564, 0.737449, 0.954584, 0.998681], [450, 250, 500]),
+            (Spring::SHEET, [0.270814, 0.598638, 0.905827, 0.996052], [550, 300, 550]),
+            (
+                Spring::PAGE_PREVIEW,
+                [0.352285, 0.76247, 1.013977, 1.000027],
+                [450, 250, 450],
+            ),
+            (
+                Spring::PAGE_SHEET,
+                [0.276458, 0.616236, 0.924657, 0.998608],
+                [500, 300, 500],
+            ),
+        ];
+        for (spring, along, rest) in framer {
+            for (secs, want) in [0.05, 0.1, 0.2, 0.4].into_iter().zip(along) {
+                let at = spring.value(secs);
+                assert!((at - want).abs() < 1e-5, "{spring:?} at {secs}s: {at} for {want}");
+            }
+            for (distance, millis) in [1., 6., 256.].into_iter().zip(rest) {
+                assert_eq!(
+                    spring.settle_time(distance),
+                    Duration::from_millis(millis),
+                    "{spring:?} over {distance}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_duration_spring_moves_as_framer_motion_s_own_spring_does() {
+        // framer-motion 14.12.0's own `spring({ keyframes: [0, 1], duration, bounce })`: its `calculatedDuration`, and
+        // where it is at 50, 100, 200 and 300ms.
+        let framer = [
+            (
+                DurationSpring::COMPOSER_HEIGHT,
+                340,
+                [0.393532, 0.754176, 0.97185, 0.997351],
+            ),
+            (
+                DurationSpring::ATTACHMENTS,
+                350,
+                [0.379914, 0.73989, 0.967918, 0.996742],
+            ),
+            (DurationSpring::ATTACHMENT, 300, [0.436928, 0.820974, 0.996828, 1.]),
+            (
+                DurationSpring::SEND_BUTTON,
+                350,
+                [0.446868, 0.877899, 1.024519, 1.000879],
+            ),
+            (DurationSpring::SEND_ARROW, 350, [0.411023, 0.825724, 1.01509, 1.002966]),
+            (
+                DurationSpring::STOP_SQUARE,
+                350,
+                [0.490139, 0.935018, 1.027214, 0.998051],
+            ),
+        ];
+        for (spring, millis, along) in framer {
+            let run = spring.run();
+            assert_eq!(run.duration(), Duration::from_millis(millis), "{spring:?}");
+            for (secs, want) in [0.05, 0.1, 0.2, 0.3].into_iter().zip(along) {
+                let at = run.at(secs / run.duration().as_secs_f32());
+                assert!((at - want).abs() < 1e-5, "{spring:?} at {secs}s: {at} for {want}");
+            }
+        }
     }
 
     #[test]

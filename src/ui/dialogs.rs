@@ -20,9 +20,10 @@ use gpui::{
     SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
-use super::anim::{self, Slots};
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::devices::{self, DeviceDialog};
 use super::enter;
+use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -619,7 +620,9 @@ pub fn modal(
 /// Where a dialog is drawn among what is deferred: over the popovers (1), under the menus (3) and the palette (4).
 pub(super) const MODAL_PRIORITY: usize = 2;
 
-/// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`).
+/// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`). gasho-web's also
+/// blurs what is under it by 2px (`backdrop-blur-[2px]`), which gpui 0.2.2 cannot: its renderer draws each thing
+/// over what is drawn and never reads that back (it blurs only shadows).
 pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
@@ -627,19 +630,46 @@ const FOCUS_RING: u32 = SKY_400;
 
 /// `el`, pressed by a click and, with the focus, by Enter or Space, as a button of gasho-web is; with `focus`, Tab
 /// reaches it, and its border shows the focus. Nothing presses it while it cannot be used.
-fn pressable(
-    el: gpui::Stateful<gpui::Div>,
+fn pressable<E: StatefulInteractiveElement + Styled + IntoElement>(
+    el: E,
     focus: Option<&ScrollFocus>,
     enabled: bool,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
-) -> gpui::Stateful<gpui::Div> {
+) -> E {
+    press_on(el, focus, enabled, cx, press).when(focus.is_some(), |b| b.focus(|b| b.border_color(rgb(FOCUS_RING))))
+}
+
+/// One of the dialog's buttons (`secondary`, `primary`, `danger`), pressed as [`pressable`] is; its focus shows as
+/// gasho-web's `BUTTON` shows it, by the ring around it while the keyboard brought it there.
+fn pressable_button<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+    el: E,
+    focus: Option<&ScrollFocus>,
+    enabled: bool,
+    cx: &Context<Root>,
+    press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> Ringed<E> {
+    press_on(
+        el.focus_ring(focus.map(|focus| &focus.handle)),
+        focus,
+        enabled,
+        cx,
+        press,
+    )
+}
+
+/// `el` pressed as [`pressable`] tells, with nothing drawn for its focus.
+fn press_on<E: StatefulInteractiveElement + Styled + IntoElement>(
+    el: E,
+    focus: Option<&ScrollFocus>,
+    enabled: bool,
+    cx: &Context<Root>,
+    press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> E {
     let press = Rc::new(press);
     let by_key = press.clone();
     el.when_some(focus, |b, focus| {
-        b.track_focus(&focus.handle)
-            .track_scroll(&focus.layout)
-            .focus(|b| b.border_color(rgb(FOCUS_RING)))
+        b.track_focus(&focus.handle).track_scroll(&focus.layout)
     })
     .when(enabled, |b| {
         b.on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
@@ -701,9 +731,11 @@ pub(super) fn secondary(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
-    // Not on `quiet_button`, which has its hover style: gpui asserts that an element is given one.
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    // Not on `quiet_button`, which has its own hover colors.
+    let id = id.into();
     div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .h(px(36.))
         .px(px(14.))
@@ -721,14 +753,18 @@ pub(super) fn secondary(
         .text_color(rgb(FOREGROUND))
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(
+            alpha(SURFACE_RAISED, 0),
+            alpha(SURFACE_RAISED, if enabled { 0xff } else { 0 }),
+        ))
 }
 
 pub(super) fn primary(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
 }
 
@@ -736,7 +772,7 @@ pub(super) fn danger(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .h(px(36.))
@@ -746,13 +782,13 @@ pub(super) fn danger(
         .items_center()
         .justify_center()
         .rounded(px(RADIUS_LG))
-        .bg(rgb(DANGER))
         .text_color(rgb(0xffffff))
         .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(RED_500))))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(rgb(DANGER), rgb(if enabled { RED_500 } else { DANGER })))
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
@@ -891,7 +927,7 @@ fn render_repos(
                                             b.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
                                         }),
                                 )
-                                .child(pressable(
+                                .child(pressable_button(
                                     secondary(
                                         SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
                                         if d.busy.as_ref().is_some_and(|request| {
@@ -1007,13 +1043,10 @@ fn render_repos(
                                 .flex()
                                 .gap_2()
                                 .child(div().flex_1().min_w_0().child(inputs[REPO_PATH].clone()))
-                                .child(pressable(
+                                .child(pressable_button(
                                     primary("register-typed", "登録する", ready)
                                         .gap(px(6.))
                                         .flex_row_reverse()
-                                        .px(px(13.))
-                                        .border_1()
-                                        .border_color(gpui::transparent_black())
                                         .child(if d.registering(&m.id, true).is_some() {
                                             anim::spinner(
                                                 "register-typed-spin",
@@ -1111,7 +1144,7 @@ fn render_clone(
                     })
                     .child(div().tw_text_xs().child(reason.clone())),
             )
-            .child(div().flex().justify_end().child(pressable(
+            .child(div().flex().justify_end().child(pressable_button(
                 secondary("clone-close", "閉じる", true),
                 focus.get(&Control::Cancel),
                 true,
@@ -1233,14 +1266,14 @@ fn render_clone(
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(pressable(
+                .child(pressable_button(
                     secondary("clone-cancel", "やめる", !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
-                .child(pressable(
+                .child(pressable_button(
                     primary(
                         "clone-run",
                         match d.running.as_ref().map(|(s, _)| *s) {
@@ -1250,9 +1283,6 @@ fn render_clone(
                         },
                         ready,
                     )
-                    .px(px(13.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
                     .when(busy, |b| {
                         b.flex_row_reverse().gap(px(6.)).child(
                             anim::spinner("clone-run-spin", "loader-circle", 16., anim::dimmed(PRIMARY_FG))

@@ -7,8 +7,8 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::account_usage_line;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, ClipboardItem, Context, ElementId, Entity, FontWeight, SharedString, Subscription, Window, div,
+    prelude::*, px, rgb,
 };
 
 use super::anim::{self, Slots};
@@ -868,7 +868,7 @@ fn render_agent(
 
 /// `button`, disabled while what it does goes on, with a `LoaderCircle` turning before what it says (`size-3
 /// animate-spin`).
-fn spinning(button: Stateful<Div>, id: impl Into<ElementId>, layer: &Slots) -> Stateful<Div> {
+fn spinning<B: Styled + ParentElement>(button: B, id: impl Into<ElementId>, layer: &Slots) -> B {
     button
         .flex_row_reverse()
         .child(anim::spinner(id, "loader-circle", 12., anim::dimmed(FOREGROUND)).over(layer))

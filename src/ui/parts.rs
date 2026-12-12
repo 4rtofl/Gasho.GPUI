@@ -27,9 +27,10 @@ use gpui::{
     StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, prelude::*, rems, rgb,
 };
 
-use super::anim::{Layer, Slots};
+use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
+use super::focus_ring;
 use super::theme::{BACKGROUND, FOREGROUND};
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
@@ -358,7 +359,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.root.read(cx);
         let parts = &root.parts;
-        div()
+        focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
             .on_key_down(window.listener_for(&self.root, Root::key_down))
@@ -623,11 +624,17 @@ fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> Any
     terminal::render(root, root.panel_alone(), cx)
 }
 
-fn draw_working(root: &mut Root, _: &mut Window, _: &mut Context<Root>) -> AnyElement {
+fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     match &root.working {
         Some(work) => {
             let scale = detail::chat_scale(root.chat_text_size);
-            detail::render_working(work, now_ms(), scale, detail::Shown::Moving).into_any_element()
+            // gasho-web's star and light stand still where the OS asks for less motion (`prefers-reduced-motion`).
+            let shown = if anim::motion_reduced(cx) {
+                detail::Shown::Still
+            } else {
+                detail::Shown::Moving
+            };
+            detail::render_working(work, now_ms(), scale, shown).into_any_element()
         }
         None => Empty.into_any_element(),
     }
@@ -746,7 +753,7 @@ mod tests {
 
     use gasho_gpui::plugin::PluginCatalog;
 
-    use super::super::dialogs::{CloneRepo, CloneStep, Dialog, Repos};
+    use super::super::dialogs::{CloneRepo, CloneStep, Dialog, EndOutside, Repos};
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
     use super::*;
@@ -965,6 +972,66 @@ mod tests {
             assert_eq!(drawn::times(view), before + 1, "{name}");
             assert_eq!(drawn_times(&root, cx), still, "{name}");
         }
+    }
+
+    #[test]
+    fn where_the_os_asks_for_less_motion_the_work_going_on_stands_still() {
+        for (reduce, moving) in [(true, 0), (false, 2)] {
+            let mut app = TestAppContext::single();
+            app.update(|cx| anim::set_motion_reduced(cx, reduce));
+            let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+            let working = root.read_with(cx, |root, _| root.parts.working.entity_id());
+            let before = anim::moving::times(working);
+            cx.update(|_, cx| cx.notify(working));
+            // The star twinkling and the light running over the word, or neither: ✻ and the word in its ink.
+            assert_eq!(anim::moving::times(working) - before, moving, "reduced: {reduce}");
+        }
+    }
+
+    #[test]
+    fn a_button_of_the_window_s_state_under_the_pointer_draws_it_for_its_colors_frames_and_not_the_conversation() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.dialog = Some(Dialog::EndOutside(EndOutside {
+                machine: "m1".into(),
+                machine_name: "box".into(),
+                worktree_path: "/repo".into(),
+                worktree_key: "m1:/repo".into(),
+                sessions: vec![],
+                busy: None,
+                pending: vec![],
+                ended_so_far: vec![],
+                warnings: vec![],
+                error: None,
+            }));
+        });
+        root.update(cx, |_, cx| cx.notify());
+        let cancel = cx
+            .debug_bounds("end-outside-cancel")
+            .expect("the dialog's button is drawn");
+        let view = root.entity_id();
+        let (_, conversation) = drawn_times(&root, cx);
+        let asked = anim::hover_frames::times(view);
+
+        cx.simulate_mouse_move(cancel.center(), None, gpui::Modifiers::none());
+        cx.update(|_, _| {});
+        // The frames asked for, drawn 60 a second until the colors are where they go.
+        let start = std::time::Instant::now();
+        while start.elapsed() < gasho_gpui::motion::Tween::TRANSITION.duration + std::time::Duration::from_millis(50) {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            cx.update(|_, cx| cx.notify(view));
+        }
+        let frames = anim::hover_frames::times(view) - asked;
+        assert!((1..=10).contains(&frames), "{frames} frames");
+        assert_eq!(
+            drawn_times(&root, cx).1,
+            conversation,
+            "the conversation is not drawn again"
+        );
     }
 
     /// The ids of the parts the window's state laid out to move over its layer, and over the layer of its popovers.

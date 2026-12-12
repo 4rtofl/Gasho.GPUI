@@ -20,6 +20,17 @@ url = "2.5"
 vt100 = "0.18.1"
 webpki-roots = "1"
 
+# Whether the OS asks for less motion (src/reduced_motion.rs), read by the crates gpui 0.2.2 already reads the OS with,
+# at its versions and features: gpui reads nothing of it.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["test-support"] }
 
