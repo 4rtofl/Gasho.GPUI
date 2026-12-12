@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
-    AnimationExt, AnyElement, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, SharedString, Stateful,
-    Window, deferred, div, prelude::*, px, rgb, rgba,
+    AnimationExt, AnyElement, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
+    SharedString, Stateful, deferred, div, prelude::*, px, rgb, rgba,
 };
 
 use gasho_gpui::motion::Tween;
@@ -17,13 +17,16 @@ use super::enter;
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
-    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY,
-    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
+    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RADIUS_SM,
+    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, alpha, dot, kbd, shortcut,
+    status_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
+use sorting::SortList;
 
 pub(super) mod motion;
+pub(super) mod sorting;
 
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
@@ -47,48 +50,6 @@ const SELECTED_RING: u32 = 0xffffff40;
 /// `dark:text-amber-400` of a section's notice.
 const SECTION_NOTICE: u32 = 0xffb900;
 
-/// What a dragged row of the list carries: dropped on a sibling, it takes that one's place. Under the headings made
-/// by hand, a row at the top of its category also goes to another heading, dropped on its rows or on the heading.
-#[derive(Clone)]
-struct DraggedWorktree {
-    key: String,
-    /// The key of the worktree it is nested under, if any: it goes among its siblings only.
-    parent: Option<String>,
-    /// The id of the category it shows in, under the headings made by hand.
-    group: Option<String>,
-    title: SharedString,
-}
-
-impl DraggedWorktree {
-    /// Whether it can be dropped in the category `group` (the one of 「手で決めた状態」 a row shows in), on a row nested
-    /// under `parent`: among its siblings in its own category, or at the top of another one.
-    fn goes_in(&self, group: &str, parent: Option<&str>) -> bool {
-        if self.group.as_deref() == Some(group) {
-            self.parent.as_deref() == parent
-        } else {
-            self.parent.is_none() && parent.is_none()
-        }
-    }
-}
-
-/// What follows the pointer while a row is dragged.
-struct DragGhost(SharedString);
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_1()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(rgb(SIDEBAR_BORDER))
-            .bg(rgb(SECONDARY))
-            .tw_text_sm()
-            .text_color(rgb(FOREGROUND))
-            .child(self.0.clone())
-    }
-}
-
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
     pub entries: &'a [WorktreeEntry],
@@ -104,6 +65,8 @@ pub struct List<'a> {
     pub repos: &'a [String],
     /// The worktrees selected together, by key.
     pub selection: &'a HashSet<String>,
+    /// The order shown is one dragged into: 「最後に使った順に戻す」 shows.
+    pub ordered: bool,
 }
 
 pub fn is_narrow(window_width: f32) -> bool {
@@ -302,6 +265,12 @@ fn render_list(
                     this.open_clone(window, cx);
                 })),
             )
+            .when(list.ordered, |b| {
+                b.child(
+                    section_button("order-reset", "list-restart", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
+                )
+            })
             .child(
                 section_button("launch", "plus", false).on_click(cx.listener(|this, _, _, cx| {
                     this.close_drawer(cx);
@@ -332,9 +301,26 @@ fn render_list(
         });
     let manual = list.grouping == Grouping::Manual;
     let unread = Unread::of(&live.machines);
-    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, &unread, cx);
+    let shown = list.shown(|sorted| state.sort.order(sorted));
+    let generation = shown.generation;
+    // A row at the top with those nested under it, dragged as one in `sorted`, if it can be.
+    let block = |rows: &[Row], sorted: Option<SortList>| -> AnyElement {
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(rows.iter().map(|r| render_row(&list, r, look, several, &unread, cx)));
+        match sorted {
+            Some(sorted) => {
+                let key = list.entries[rows[0].index].key.clone();
+                sortable(state, sorted, key, generation, true, body, cx)
+            }
+            None => body.into_any_element(),
+        }
+    };
     let rows = div()
         .id("worktrees")
+        .track_scroll(&state.list_scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -356,12 +342,19 @@ fn render_list(
                 },
             ))
         })
-        .children(list.rows.iter().map(|r| row(r, None)))
+        .children(shown.rows.iter().map(|rows| block(rows, Some(SortList::Worktrees))))
         .when(!flat, |b| {
-            b.children(list.groups.iter().map(|group| {
+            b.children(shown.groups.iter().map(|(group, rows)| {
                 let id = group.id.clone();
-                let (over, target) = (id.clone(), id.clone());
-                div()
+                let (fold, press) = (id.clone(), id.clone());
+                // As gasho-web's: those of 「手で決めた状態」 as one list with the headings in it; those of another
+                // category of more than one row, unfolded, among themselves.
+                let sorted = if manual {
+                    Some(SortList::Moving)
+                } else {
+                    (!group.folded && rows.len() > 1).then(|| SortList::Rows(id.clone()))
+                };
+                let body = div()
                     .flex_none()
                     .flex()
                     .flex_col()
@@ -388,31 +381,26 @@ fn render_list(
                                             )
                                         }),
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx)))
-                                .when(manual, |b| {
-                                    // Dropped on a heading, a row goes first under it.
-                                    b.drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
-                                        if dragged.goes_in(&over, None) {
-                                            style.bg(rgb(SECONDARY))
-                                        } else {
-                                            style
-                                        }
-                                    })
-                                    .on_drop::<DraggedWorktree>(cx.listener(
-                                        move |this, dragged: &DraggedWorktree, _, cx| {
-                                            if dragged.goes_in(&target, None) {
-                                                this.drop_in_heading(&dragged.key, &target, None, cx)
-                                            }
-                                        },
-                                    ))
-                                }),
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                                        this.press_sorted(SortList::Groups, &press, event.position)
+                                    }),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.sidebar.sort.swallows_click() {
+                                        this.toggle_fold_group(&fold, cx)
+                                    }
+                                })),
                         )
                     })
-                    .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
+                    .children(rows.iter().map(|rows| block(rows, sorted.clone())));
+                sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
         });
     div().flex_1().min_h_0().flex().flex_col().child(header).child(
-        list_area("sidebar-list", cx)
+        list_area("sidebar-list", true, cx)
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
             .flex_1()
             .min_h_0()
             .flex()
@@ -422,6 +410,49 @@ fn render_list(
             .children(notice)
             .child(rows),
     )
+}
+
+/// `body`, the item `id` of the list `sorted`, which a press on it drags (or, without `press`, a press on a part of it
+/// that says so). Lifted, it shows on a card with a shadow and a ring, as gasho-web's.
+fn sortable(
+    state: &SidebarState,
+    sorted: SortList,
+    id: String,
+    generation: u64,
+    press: bool,
+    body: Div,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let lifted = state.sort.lifted(&sorted, &id);
+    let pressed = (sorted.clone(), id.clone());
+    let selector = format!("sortable-{id}");
+    let body = body
+        .debug_selector(move || selector)
+        .relative()
+        .rounded(px(RADIUS_LG))
+        .when(lifted, |b| {
+            // `bg-neutral-900 shadow-lg ring-1 ring-white/10`.
+            b.bg(rgb(CARD)).shadow_lg().child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(px(RADIUS_LG + 1.))
+                    .border_1()
+                    .border_color(alpha(0xffffff, 0x1a)),
+            )
+        })
+        .when(press, |b| {
+            b.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position)
+                }),
+            )
+        });
+    state.sort.item(sorted, id, generation, body).into_any_element()
 }
 
 /// The sidebar, drawn at `place`. `settings`, while the settings are open in categories, takes the place of the logo,
@@ -658,7 +689,7 @@ pub(super) fn item_row(
         .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
         // Not while a row is dragged, as gasho-web's.
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-            if *over && !cx.has_active_drag() {
+            if *over && !cx.has_active_drag() && !this.sidebar.sort.dragging() {
                 this.sidebar.motion.hover(Some(hovered.clone()));
                 cx.notify();
             }
@@ -667,8 +698,13 @@ pub(super) fn item_row(
 }
 
 /// The sidebar's list, `id`, of the rows of [`item_row`]: the mouse leaving it fades the highlights where they are.
-pub(super) fn list_area(id: &'static str, cx: &Context<Root>) -> Stateful<Div> {
-    div().id(id).on_hover(cx.listener(|this, over: &bool, _, cx| {
+/// With `holds`, the worktrees in it keep their order while the mouse is over it ([`Root::sorting_frame`]).
+pub(super) fn list_area(id: &'static str, holds: bool, cx: &Context<Root>) -> Stateful<Div> {
+    div().id(id).on_hover(cx.listener(move |this, over: &bool, _, cx| {
+        if holds && this.sidebar.over_list != *over {
+            this.sidebar.over_list = *over;
+            cx.notify();
+        }
         if !*over {
             this.sidebar.motion.hover(None);
             cx.notify();
@@ -747,15 +783,7 @@ pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot 
     }
 }
 
-fn render_row(
-    list: &List,
-    row: &Row,
-    group: Option<&str>,
-    look: Look,
-    several: bool,
-    unread: &Unread,
-    cx: &Context<Root>,
-) -> AnyElement {
+fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
     let grouping = list.grouping;
     let entry = &list.entries[row.index];
@@ -782,56 +810,6 @@ fn render_row(
     let id = SharedString::from(format!("worktree-{}", entry.key));
     let button = item_row(id, Part::List, open, look.motion, cx)
         .py_1()
-        .when(grouping == Grouping::Flat, |b| {
-            let parent = row.under.map(|i| list.entries[i].key.clone());
-            let dragged = DraggedWorktree {
-                key: entry.key.clone(),
-                parent: parent.clone(),
-                group: None,
-                title: entry.title().to_owned().into(),
-            };
-            let (target, over) = (entry.key.clone(), (entry.key.clone(), parent));
-            b.on_drag(dragged, |dragged, _, _, cx| {
-                cx.new(|_| DragGhost(dragged.title.clone()))
-            })
-            .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
-                if dragged.key != over.0 && dragged.parent == over.1 {
-                    style.bg(rgb(SECONDARY))
-                } else {
-                    style
-                }
-            })
-            .on_drop::<DraggedWorktree>(cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
-                this.move_worktree_to(&dragged.key, &target, cx)
-            }))
-        })
-        .when_some(group.filter(|_| grouping == Grouping::Manual), |b, group| {
-            let parent = row.under.map(|i| list.entries[i].key.clone());
-            let dragged = DraggedWorktree {
-                key: entry.key.clone(),
-                parent: parent.clone(),
-                group: Some(group.to_owned()),
-                title: entry.title().to_owned().into(),
-            };
-            let over = (entry.key.clone(), group.to_owned(), parent);
-            let target = over.clone();
-            b.on_drag(dragged, |dragged, _, _, cx| {
-                cx.new(|_| DragGhost(dragged.title.clone()))
-            })
-            .drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
-                if dragged.key != over.0 && dragged.goes_in(&over.1, over.2.as_deref()) {
-                    style.bg(rgb(SECONDARY))
-                } else {
-                    style
-                }
-            })
-            .on_drop::<DraggedWorktree>(cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
-                let (key, group, parent) = &target;
-                if dragged.key != *key && dragged.goes_in(group, parent.as_deref()) {
-                    this.drop_in_heading(&dragged.key, group, Some(key), cx)
-                }
-            }))
-        })
         .when(selected, |b| {
             b.relative().child(
                 div()
@@ -874,7 +852,9 @@ fn render_row(
         })
         .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-            if event.modifiers().shift {
+            if this.sidebar.sort.swallows_click() {
+                // The release of a row dragged, which opens nothing.
+            } else if event.modifiers().shift {
                 this.select_worktrees_to(&key, cx);
                 // The keys come to the sidebar, as to Web's row pressed: Esc lets the rows go.
                 window.focus(&this.focus);
@@ -906,7 +886,9 @@ fn render_row(
             .cursor_pointer()
             .child(fold_chevron(row.folded))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_fold_worktree(&key, cx);
+                if !this.sidebar.sort.swallows_click() {
+                    this.toggle_fold_worktree(&key, cx);
+                }
                 cx.stop_propagation();
             }))
     });
@@ -1068,7 +1050,7 @@ mod tests {
 
     use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
     use super::super::tests::root_for_test;
-    use super::super::{NAMES_SEARCH, Screen, SidePanel, WorktreeKey, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, SidePanel, sort_key, worktree_key};
     use super::*;
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
@@ -1172,6 +1154,18 @@ mod tests {
             live.machines.list = machines().into();
         }
         (root, path)
+    }
+
+    fn moving_ids(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|&k| k.to_owned()).collect()
+    }
+
+    /// The order of [`SortList::Moving`] with the rows `keys` under each heading.
+    fn moving(groups: &[(&str, &[&str])]) -> Vec<String> {
+        groups
+            .iter()
+            .flat_map(|(id, keys)| std::iter::once(format!("\u{1e}heading\u{1e}{id}")).chain(moving_ids(keys)))
+            .collect()
     }
 
     fn order(root: &Root) -> Vec<String> {
@@ -1465,8 +1459,9 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.pick_grouping(Grouping::Flat, cx);
                 let path = root.path.clone().unwrap();
-                let (a, c) = (worktree::key("m1", "/a"), worktree::key("m1", "/c"));
-                root.move_worktree_to(&c, &a, cx);
+                let c = worktree::key("m1", "/c");
+                let (a, b) = (worktree::key("m1", "/a"), worktree::key("m1", "/b"));
+                root.reorder(SortList::Worktrees, moving_ids(&[&c, &a, &b]), cx);
                 assert_eq!(order(root), ["/c", "/a", "/b"]);
                 let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
                 assert_eq!(saved(&path).order, keys);
@@ -1519,7 +1514,12 @@ mod tests {
                 with_headings(root);
                 root.pick_grouping(Grouping::Manual, cx);
                 let (b, c) = (worktree::key("m1", "/b"), worktree::key("m1", "/c"));
-                root.drop_in_heading(&c, grouping::OTHER, Some(&b), cx);
+                let a = worktree::key("m1", "/a");
+                root.reorder(
+                    SortList::Moving,
+                    moving(&[("h1", &[&a]), ("h2", &[]), (grouping::OTHER, &[&c, &b])]),
+                    cx,
+                );
                 assert_eq!(root.sidebar.move_error.as_ref().map(|(text, _)| text), None);
                 assert_eq!(
                     shown_groups(root),
@@ -1527,12 +1527,268 @@ mod tests {
                 );
                 let kept = saved(&path);
                 assert_eq!(kept.grouping, Grouping::Manual);
-                assert_eq!(kept.heading_order[grouping::OTHER], [c.clone(), b.clone()]);
+                assert_eq!(
+                    kept.row_order[&Grouping::Manual][grouping::OTHER],
+                    [c.clone(), b.clone()]
+                );
+
+                assert!(written(&path).get("headingOrder").is_none());
 
                 // Opened again: the same order.
-                root.restore_sidebar(kept);
+                root.restore_sidebar(kept.clone());
                 with_headings(root);
                 assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
+                // From a file written before, which kept it apart.
+                let older: config::Sidebar = serde_json::from_value(serde_json::json!({
+                    "grouping": "manual",
+                    "headingOrder": {(grouping::OTHER): [c, b]},
+                }))
+                .unwrap();
+                root.restore_sidebar(older);
+                with_headings(root);
+                assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn a_row_dragged_by_the_mouse_follows_it_takes_the_place_it_is_let_go_in_and_is_not_opened() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = Grouping::Flat;
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let row = |cx: &mut VisualTestContext, path: &str| {
+            // gpui looks up only a `&'static str`.
+            let selector = format!("sortable-m1\u{1f}{path}").leak();
+            cx.debug_bounds(selector).expect("the row is drawn")
+        };
+        let route = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.route.clone(),
+                _ => unreachable!(),
+            })
+        };
+        let opened = route(cx);
+        let (a, c) = (row(cx, "/a"), row(cx, "/c"));
+        assert!(a.top() < row(cx, "/b").top() && row(cx, "/b").top() < c.top());
+        let none = Modifiers::none();
+        let held = Some(MouseButton::Left);
+        cx.simulate_mouse_down(c.center(), MouseButton::Left, none);
+        // Not yet 4 pixels away: not dragged.
+        cx.simulate_mouse_move(c.center() - point(px(0.), px(3.)), held, none);
+        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        // Over /a: it follows the pointer, no higher than the first row, and takes /a's place at once.
+        let to = a.center() - point(px(0.), px(10.));
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_move(to, held, none);
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert_eq!(row(cx, "/c").top(), a.top());
+        assert_eq!(row(cx, "/c").left(), c.left());
+        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/a", "/b", "/c"]);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
+        let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+        assert_eq!(saved(&path).order, keys);
+        // The button let go on it does not open it.
+        assert_eq!(route(cx), opened);
+
+        // Esc while dragged: back where it was, and nothing written.
+        let (a, b) = (row(cx, "/a"), row(cx, "/b"));
+        cx.simulate_mouse_down(b.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(a.center() + point(px(0.), px(10.)), held, none);
+        cx.simulate_mouse_move(a.center(), held, none);
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        cx.simulate_mouse_up(a.center(), MouseButton::Left, none);
+        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
+        assert_eq!(saved(&path).order, keys);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A gasho-hub on this computer, `root` connected to it, telling the first `messages` sent to it.
+    fn connected_hub(
+        root: &mut Root,
+        messages: usize,
+        cx: &mut Context<Root>,
+    ) -> (
+        std::sync::mpsc::Receiver<serde_json::Value>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sent_tx, sent_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            for _ in 0..messages {
+                let wire: serde_json::Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                sent_tx.send(wire).unwrap();
+            }
+        });
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("expected connected screen");
+        };
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let client = ws::Client::start(
+            &format!("http://{addr}"),
+            &live.connected.device,
+            ws::Options::default(),
+            move |event| {
+                if event == ws::Event::Connected {
+                    let _ = connected_tx.send(());
+                }
+            },
+        )
+        .unwrap();
+        connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        live.ws = Some((client, cx.spawn(async |_, _| {})));
+        (sent_rx, server)
+    }
+
+    #[test]
+    fn the_rows_selected_go_with_the_one_dropped_under_another_heading_and_stay_there_while_the_list_is_held() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                with_headings(root);
+                root.pick_grouping(Grouping::Manual, cx);
+                let (sent, server) = connected_hub(root, 2, cx);
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                root.sidebar.selection = HashSet::from([b.clone(), c.clone()]);
+                root.hold_list(true);
+                root.reorder(
+                    SortList::Moving,
+                    moving(&[("h1", &[&a]), ("h2", &[&b]), (grouping::OTHER, &[&c])]),
+                    cx,
+                );
+                let mut placed: Vec<(String, String)> = (0..2)
+                    .map(|_| {
+                        let wire = sent.recv_timeout(Duration::from_secs(5)).unwrap();
+                        assert_eq!(wire["type"], "worktree.place");
+                        (
+                            wire["path"].as_str().unwrap().into(),
+                            wire["heading"].as_str().unwrap().into(),
+                        )
+                    })
+                    .collect();
+                placed.sort();
+                assert_eq!(placed, [("/b".into(), "h2".into()), ("/c".into(), "h2".into())]);
+                assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+                root.hold_list(false);
+                assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+                server.join().unwrap();
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_list_keeps_its_order_while_the_pointer_is_over_it_and_shows_the_latest_once_it_leaves() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let used = |root: &mut Root, index: usize, at: f64, status: SessionStatus| {
+                    if let Screen::Connected(live) = &mut root.screen {
+                        let session = &mut live.machines.list[0].sessions[index];
+                        session.last_activity_at = Some(at);
+                        session.status = status;
+                    }
+                };
+                root.pick_grouping(Grouping::Flat, cx);
+                root.sidebar.over_list = true;
+                root.hold_list(true);
+                // /c is used and waits: its row stays where it was meanwhile.
+                used(root, 2, 400., SessionStatus::Waiting);
+                assert_eq!(order(root), ["/a", "/b", "/c"]);
+                root.hold_list(false);
+                assert_eq!(order(root), ["/c", "/a", "/b"]);
+
+                // Grouped by status: /b, waiting now, stays among those idle meanwhile, in its place. Every category
+                // shows, an empty one too, as gasho-web's.
+                root.pick_grouping(Grouping::Status, cx);
+                root.hold_list(true);
+                used(root, 1, 500., SessionStatus::Waiting);
+                let status = |waiting: &[&str], idle: &[&str]| {
+                    groups_of(&[
+                        ("waiting", waiting),
+                        ("busy", &[]),
+                        ("idle", idle),
+                        ("offline", &[]),
+                        ("none", &[]),
+                    ])
+                };
+                assert_eq!(shown_groups(root), status(&["/c"], &["/a", "/b"]));
+                root.hold_list(false);
+                assert_eq!(shown_groups(root), status(&["/b", "/c"], &["/a"]));
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_order_of_the_last_use_comes_back_and_the_folded_categories_stay_folded() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                root.pick_grouping(Grouping::Flat, cx);
+                assert!(!root.has_order(Grouping::Flat));
+                root.reorder(SortList::Worktrees, moving_ids(&[&c, &b, &a]), cx);
+                assert!(root.has_order(Grouping::Flat));
+
+                root.pick_grouping(Grouping::Repo, cx);
+                assert!(!root.has_order(Grouping::Repo));
+                let ids = |root: &Root| shown_groups(root).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                let last_used = ids(root);
+                let (ra, rb) = (last_used[0].clone(), last_used[1].clone());
+                assert_eq!(shown_groups(root)[1].1, ["/b", "/c"]);
+                root.reorder(SortList::Groups, vec![rb.clone(), ra.clone()], cx);
+                root.reorder(SortList::Rows(rb.clone()), moving_ids(&[&c, &b]), cx);
+                assert_eq!(
+                    shown_groups(root),
+                    [
+                        (rb.clone(), vec!["/c".to_owned(), "/b".to_owned()]),
+                        (ra.clone(), vec!["/a".to_owned()])
+                    ]
+                );
+                root.toggle_fold_group(&ra, cx);
+                assert!(root.has_order(Grouping::Repo));
+                // Opened again: the same order.
+                root.restore_sidebar(saved(&path));
+                assert_eq!(ids(root), [rb.clone(), ra.clone()]);
+                assert_eq!(shown_groups(root)[0].1, ["/c", "/b"]);
+
+                root.reset_order(cx);
+                assert!(!root.has_order(Grouping::Repo));
+                assert_eq!(ids(root), last_used);
+                let kept = saved(&path);
+                assert!(kept.group_order.is_empty() && kept.row_order.is_empty());
+                assert!(kept.folded_groups[&Grouping::Repo].contains(&ra));
+                // The ungrouped order stays the ungrouped list's own.
+                assert!(root.has_order(Grouping::Flat));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
@@ -1581,8 +1837,13 @@ mod tests {
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
 
                 let (a, b) = (worktree::key("m1", "/a"), worktree::key("m1", "/b"));
+                let c = worktree::key("m1", "/c");
                 // On the empty heading h2: it shows there at once, before gasho-hub answers.
-                root.drop_in_heading(&b, "h2", None, cx);
+                root.reorder(
+                    SortList::Moving,
+                    moving(&[("h1", &[&a]), ("h2", &[&b]), (grouping::OTHER, &[&c])]),
+                    cx,
+                );
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["type"], "worktree.place");
                 assert_eq!(
@@ -1606,7 +1867,11 @@ mod tests {
                 assert_eq!(shown_groups(root)[1].1, ["/b"]);
 
                 // To 「その他」, before /c: put under none. Refused, it goes back.
-                root.drop_in_heading(&a, grouping::OTHER, Some(&worktree::key("m1", "/c")), cx);
+                root.reorder(
+                    SortList::Moving,
+                    moving(&[("h1", &[]), ("h2", &[&b]), (grouping::OTHER, &[&a, &c])]),
+                    cx,
+                );
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["path"], "/a");
                 assert!(wire.get("heading").is_none());
@@ -2051,20 +2316,18 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_alt_shift_up_and_down_move_the_open_worktree() {
-        let key = |s: &str| worktree_key(&Keystroke::parse(s).unwrap());
-        assert_eq!(key("ctrl-alt-shift-up"), Some(WorktreeKey::Shift(-1)));
-        assert_eq!(key("ctrl-alt-shift-down"), Some(WorktreeKey::Shift(1)));
-        assert_eq!(key("ctrl-alt-up"), Some(WorktreeKey::Move(-1)));
-        assert_eq!(key("ctrl-alt-down"), Some(WorktreeKey::Move(1)));
-        for other in [
-            "ctrl-shift-up",
-            "alt-shift-down",
-            "shift-up",
-            "up",
-            "ctrl-alt-shift-left",
-        ] {
-            assert_eq!(key(other), None, "{other}");
+    fn alt_up_and_down_move_the_row_or_heading_pressed_last_and_ctrl_alt_opens_the_next() {
+        let key = |s: &str| Keystroke::parse(s).unwrap();
+        assert_eq!(sort_key(&key("alt-up")), Some(-1));
+        assert_eq!(sort_key(&key("alt-down")), Some(1));
+        assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
+        assert_eq!(worktree_key(&key("ctrl-alt-down")), Some(1));
+        // As gasho-web's: none with Shift (Ctrl+Alt+Shift+↑↓ moved the open worktree here before).
+        for other in ["ctrl-alt-shift-up", "alt-shift-down", "ctrl-alt-left", "shift-up", "up"] {
+            assert_eq!(worktree_key(&key(other)), None, "{other}");
+        }
+        for other in ["ctrl-alt-up", "alt-shift-up", "alt-left", "up"] {
+            assert_eq!(sort_key(&key(other)), None, "{other}");
         }
 
         gpui::Application::headless().run(move |cx| {
@@ -2072,25 +2335,29 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.pick_grouping(Grouping::Flat, cx);
                 let path = root.path.clone().unwrap();
-                let shift = |root: &mut Root, keys: &str, cx: &mut Context<Root>| {
-                    let Some(WorktreeKey::Shift(step)) = key(keys) else {
-                        panic!("{keys} moves no worktree");
-                    };
-                    root.shift_worktree(step, cx);
-                };
-                // sb's worktree /b is open.
+                let c = worktree::key("m1", "/c");
+                // Nothing pressed: the keys move nothing.
+                assert!(!root.step_sorted(-1, cx));
+                root.sidebar.focused = Some((SortList::Worktrees, c.clone()));
                 assert_eq!(order(root), ["/a", "/b", "/c"]);
-                shift(root, "ctrl-alt-shift-up", cx);
-                assert_eq!(order(root), ["/b", "/a", "/c"]);
+                assert!(root.step_sorted(-1, cx));
+                assert_eq!(order(root), ["/a", "/c", "/b"]);
+                assert!(root.step_sorted(-1, cx));
                 // It stops at the ends.
-                shift(root, "ctrl-alt-shift-up", cx);
-                assert_eq!(order(root), ["/b", "/a", "/c"]);
-                shift(root, "ctrl-alt-shift-down", cx);
-                shift(root, "ctrl-alt-shift-down", cx);
-                assert_eq!(order(root), ["/a", "/c", "/b"]);
-                shift(root, "ctrl-alt-shift-down", cx);
-                assert_eq!(order(root), ["/a", "/c", "/b"]);
-                let keys: Vec<String> = ["/a", "/c", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+                assert!(root.step_sorted(-1, cx));
+                assert_eq!(order(root), ["/c", "/a", "/b"]);
+                let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+                assert_eq!(saved(&path).order, keys);
+
+                // A heading moves its category.
+                root.pick_grouping(Grouping::Repo, cx);
+                let ids = |root: &Root| shown_groups(root).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                let (first, second) = (ids(root)[0].clone(), ids(root)[1].clone());
+                root.sidebar.focused = Some((SortList::Groups, first.clone()));
+                assert!(root.step_sorted(1, cx));
+                assert_eq!(ids(root), [second.clone(), first.clone()]);
+                assert_eq!(saved(&path).group_order[&Grouping::Repo], [second, first]);
+                // The ungrouped order stays the ungrouped list's.
                 assert_eq!(saved(&path).order, keys);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();

@@ -79,9 +79,17 @@ pub struct Sidebar {
     /// Category IDs are scoped to the grouping that produced them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub folded_groups: BTreeMap<Grouping, Vec<String>>,
-    /// The worktrees' keys in each heading made by hand (and 「その他」), by its id, in the order dragged into: kept on
-    /// this device, as gasho-web keeps it in each browser. Which heading a worktree is under is gasho-hub's.
+    /// The categories' ids of each grouping, in the order dragged into.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_order: BTreeMap<Grouping, Vec<String>>,
+    /// The worktrees' keys in each category of each grouping, by the category's id, in the order dragged into: kept on
+    /// this device, as gasho-web keeps them in each browser. Which heading made by hand a worktree is under is
+    /// gasho-hub's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
+    /// The order under the headings made by hand, as a file written before `row_order` keeps it: read into
+    /// `row_order`, and not written.
+    #[serde(skip_serializing)]
     pub heading_order: BTreeMap<String, Vec<String>>,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,

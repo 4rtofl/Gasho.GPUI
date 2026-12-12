@@ -35,6 +35,7 @@ mod session_pages;
 mod session_tabs;
 mod settings;
 mod sidebar;
+mod sortable;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
@@ -170,8 +171,20 @@ pub struct SidebarState {
     order: Vec<String>,
     grouping: Grouping,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
-    /// The order dragged into in each heading made by hand ([`config::Sidebar::heading_order`]).
-    heading_order: BTreeMap<String, Vec<String>>,
+    /// The categories' order dragged into, by grouping ([`config::Sidebar::group_order`]).
+    group_order: BTreeMap<Grouping, Vec<String>>,
+    /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
+    row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
+    /// The list as it showed when the pointer came over it, or the drawer opened: it shows so meanwhile.
+    held: Option<sidebar::sorting::Held>,
+    /// The pointer is over the list.
+    over_list: bool,
+    /// The worktrees and categories dragged into another order.
+    sort: sortable::Sorter<sidebar::sorting::SortList>,
+    /// What the worktrees scroll in.
+    list_scroll: ScrollHandle,
+    /// The row or heading pressed last, which Alt+↑↓ moves, until the mouse is pressed outside the list.
+    focused: Option<(sidebar::sorting::SortList, String)>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
     /// Why the last one dropped under another heading could not be put there, told under the worktrees' heading until
@@ -198,6 +211,8 @@ struct Placing {
     request_id: String,
     key: String,
     heading: Option<String>,
+    /// The category it was dropped from.
+    from: String,
 }
 
 impl SidebarState {
@@ -207,6 +222,7 @@ impl SidebarState {
         let width = kept.width.map_or(sidebar::WIDTH, |w| {
             f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
         });
+        let list_scroll = ScrollHandle::new();
         Self {
             collapsed: kept.collapsed,
             width,
@@ -217,7 +233,25 @@ impl SidebarState {
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
-            heading_order: kept.heading_order.clone(),
+            group_order: kept.group_order.clone(),
+            row_order: {
+                let mut rows = kept.row_order.clone();
+                // As a file written before `row_order` keeps the order under the headings made by hand.
+                if !kept.heading_order.is_empty() {
+                    rows.entry(Grouping::Manual)
+                        .or_insert_with(|| kept.heading_order.clone());
+                }
+                rows
+            },
+            held: None,
+            over_list: false,
+            sort: {
+                let sort = sortable::Sorter::new();
+                sort.scroll_in(&list_scroll);
+                sort
+            },
+            list_scroll,
+            focused: None,
             placing: Vec::new(),
             move_error: None,
             narrow: false,
@@ -255,30 +289,29 @@ impl SidebarState {
     }
 }
 
-/// What Ctrl+Alt+↑/↓ (⌘⌥ on macOS) does, Shift with them or not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WorktreeKey {
-    /// Opens the worktree over (-1) or under (1) the open one.
-    Move(isize),
-    /// Moves the open worktree one place up (-1) or down (1).
-    Shift(isize),
+/// The step of ↑ (-1) or ↓ (1).
+fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
+    match keystroke.key.as_str() {
+        "up" => Some(-1),
+        "down" => Some(1),
+        _ => None,
+    }
 }
 
-fn worktree_key(keystroke: &Keystroke) -> Option<WorktreeKey> {
+/// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
+fn worktree_key(keystroke: &Keystroke) -> Option<isize> {
     let m = keystroke.modifiers;
-    let step = match keystroke.key.as_str() {
-        "up" => -1,
-        "down" => 1,
-        _ => return None,
-    };
-    if !(m.secondary() && m.alt) {
-        return None;
-    }
-    Some(if m.shift {
-        WorktreeKey::Shift(step)
-    } else {
-        WorktreeKey::Move(step)
-    })
+    (m.secondary() && m.alt && !m.shift)
+        .then(|| arrow_step(keystroke))
+        .flatten()
+}
+
+/// Alt+↑/↓ alone: the row or heading of the sidebar pressed last moves up (-1) or down (1), as gasho-web's.
+fn sort_key(keystroke: &Keystroke) -> Option<isize> {
+    let m = keystroke.modifiers;
+    (m.alt && !m.control && !m.platform && !m.shift && !m.function)
+        .then(|| arrow_step(keystroke))
+        .flatten()
 }
 
 fn remove_session_key(keystroke: &Keystroke) -> bool {
@@ -3811,6 +3844,17 @@ impl Render for Root {
                 *active = 0;
             }
         }
+        // The sidebar's list beside the page (the drawer's is drawn with the drawer): held while the pointer is over it,
+        // and the row dragged under the pointer.
+        if !self.sidebar.narrow {
+            let list =
+                matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live)));
+            if list {
+                self.sorting_frame(window);
+            } else {
+                self.list_gone();
+            }
+        }
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -4047,7 +4091,9 @@ struct ListInputs {
     repos: HashSet<String>,
     folded: HashSet<String>,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
-    heading_order: BTreeMap<String, Vec<String>>,
+    group_order: BTreeMap<Grouping, Vec<String>>,
+    row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
+    held: Option<sidebar::sorting::Held>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
 }
@@ -4073,7 +4119,9 @@ impl ListInputs {
             repos: sidebar.repos.clone(),
             folded: sidebar.folded.clone(),
             folded_groups: sidebar.folded_groups.clone(),
-            heading_order: sidebar.heading_order.clone(),
+            group_order: sidebar.group_order.clone(),
+            row_order: sidebar.row_order.clone(),
+            held: sidebar.held.clone(),
             unread: session_tabs::unread_notified(&live.machines)
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
@@ -4097,7 +4145,9 @@ impl ListInputs {
             repos,
             folded,
             folded_groups,
-            heading_order,
+            group_order,
+            row_order,
+            held,
             unread,
         } = self;
         let sidebar = &root.sidebar;
@@ -4118,7 +4168,9 @@ impl ListInputs {
             && *repos == sidebar.repos
             && *folded == sidebar.folded
             && *folded_groups == sidebar.folded_groups
-            && *heading_order == sidebar.heading_order
+            && *group_order == sidebar.group_order
+            && *row_order == sidebar.row_order
+            && *held == sidebar.held
             && unread
                 .iter()
                 .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
@@ -4223,6 +4275,7 @@ impl Root {
             open: lists.open.as_deref(),
             repos: &lists.repos,
             selection: &self.sidebar.selection,
+            ordered: self.has_order(self.shown_grouping(live)),
         }
     }
 
@@ -4246,11 +4299,33 @@ impl Root {
             }
         }
         let entries = if grouping == Grouping::Flat {
-            worktree::arrange(entries, &self.sidebar.order)
+            self.in_order(entries)
         } else {
             entries
         };
         worktree::narrow(entries, &self.sidebar.repos)
+    }
+
+    /// `entries` as held, then in the order dragged into.
+    fn in_order(&self, entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+        let held = self.sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
+        worktree::arrange(worktree::arrange(entries, held), &self.sidebar.order)
+    }
+
+    /// What puts the categories of `grouping` and their rows in order: the orders dragged into, and `held`.
+    fn order_of<'a>(
+        &'a self,
+        live: &'a Live,
+        grouping: Grouping,
+        held: Option<&'a [grouping::Held]>,
+    ) -> grouping::Order<'a> {
+        static NONE: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        grouping::Order {
+            headings: headings(live).unwrap_or_default(),
+            categories: self.sidebar.group_order.get(&grouping).map_or(&[], Vec::as_slice),
+            rows: self.sidebar.row_order.get(&grouping).unwrap_or(&NONE),
+            held,
+        }
     }
 
     fn sidebar_rows(&self, live: &Live, entries: &[WorktreeEntry], open: Option<&str>) -> (Vec<Row>, Vec<Group>) {
@@ -4265,78 +4340,18 @@ impl Root {
             self.sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
             &self.sidebar.folded,
             open,
-            grouping::Manual {
-                headings: headings(live).unwrap_or_default(),
-                order: &self.sidebar.heading_order,
-            },
+            self.order_of(
+                live,
+                grouping,
+                self.sidebar
+                    .held
+                    .as_ref()
+                    .and_then(|h| h.categories.as_ref())
+                    .filter(|(held, _)| *held == grouping)
+                    .map(|(_, categories)| categories.as_slice()),
+            ),
         );
         (Vec::new(), groups)
-    }
-
-    /// Drops the worktree `key` in the category `to` of 「手で決めた状態」, in the place of the row `before` (first
-    /// without one). In its own category it only takes that place, kept on this device; in another, gasho-hub is told
-    /// to put it under that heading (`worktree.place`), the same for every client.
-    fn drop_in_heading(&mut self, key: &str, to: &str, before: Option<&str>, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        if self.shown_grouping(live) != Grouping::Manual {
-            return;
-        }
-        let entries = self.sidebar_entries(live, live.machines.list.worktrees().to_vec());
-        let (_, groups) = self.sidebar_rows(live, &entries, None);
-        let keys_of = |id: &str| -> Option<Vec<String>> {
-            let group = groups.iter().find(|g| g.id == id)?;
-            Some(group.rows.iter().map(|r| entries[r.index].key.clone()).collect())
-        };
-        let Some(from) = groups
-            .iter()
-            .find(|g| g.rows.iter().any(|r| entries[r.index].key == key))
-        else {
-            return;
-        };
-        let Some(shown) = keys_of(to) else {
-            return;
-        };
-        let Some(order) = grouping::drop_order(&shown, key, before) else {
-            return;
-        };
-        if from.id != to {
-            let Some(entry) = entries.iter().find(|e| e.key == key) else {
-                return;
-            };
-            let heading = (to != grouping::OTHER).then(|| to.to_owned());
-            let request_id = self.request_id();
-            let Screen::Connected(live) = &self.screen else {
-                return;
-            };
-            let sent = live.send(&ClientToHub::WorktreePlace {
-                request_id: request_id.clone(),
-                machine: entry.machine_id.clone(),
-                path: entry.path.clone(),
-                heading: heading.clone(),
-            });
-            if let Err(e) = sent {
-                self.show_move_error(key, &e.to_string(), cx);
-                cx.notify();
-                return;
-            }
-            self.sidebar.move_error = None;
-            self.sidebar.placing.retain(|p| p.key != key);
-            self.sidebar.placing.push(Placing {
-                request_id,
-                key: key.to_owned(),
-                heading,
-            });
-        }
-        let saved = self.sidebar.heading_order.get(to).map_or(&[][..], Vec::as_slice);
-        let order = worktree::remember_order(order, saved);
-        self.sidebar.heading_order.insert(to.to_owned(), order);
-        // The orders of the headings removed since are of no use: a heading's id is not used again.
-        let ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).chain([grouping::OTHER]).collect();
-        self.sidebar.heading_order.retain(|id, _| ids.contains(id.as_str()));
-        self.keep_sidebar();
-        cx.notify();
     }
 
     /// What gasho-hub answered to a `worktree.place`: the row goes back where it was when it was refused.
@@ -4346,6 +4361,7 @@ impl Root {
         };
         let placing = self.sidebar.placing.remove(at);
         if !result.ok {
+            self.unplace_held(&placing);
             self.show_move_error(&placing.key, result.error.as_deref().unwrap_or("理由は不明です"), cx);
         }
         cx.notify();
@@ -4374,50 +4390,9 @@ impl Root {
         self.sidebar.move_error = Some((text.into(), clear));
     }
 
-    /// The worktrees of all working servers, in the order dragged into where there is one.
+    /// The worktrees of all working servers, as held, and in the order dragged into where there is one.
     fn arranged(&self, live: &Live) -> Vec<WorktreeEntry> {
-        worktree::arrange(live.machines.list.worktrees().to_vec(), &self.sidebar.order)
-    }
-
-    /// Puts the worktree `from` in the place of `to`, a sibling of it: the one dragged onto another.
-    fn move_worktree_to(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        if self.shown_grouping(live) != Grouping::Flat {
-            return;
-        }
-        let all = self.arranged(live);
-        let shown = worktree::narrow(all.clone(), &self.sidebar.repos);
-        let all: Vec<String> = all.into_iter().map(|e| e.key).collect();
-        let Some(order) = worktree::move_among(&all, &worktree::siblings(&shown, from), from, to) else {
-            return;
-        };
-        self.sidebar.order = worktree::remember_order(order, &self.sidebar.order);
-        self.keep_sidebar();
-        cx.notify();
-    }
-
-    /// Moves the open worktree one place up (-1) or down (1) among its siblings, as the sidebar shows them.
-    fn shift_worktree(&mut self, step: isize, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        if self.shown_grouping(live) != Grouping::Flat {
-            return;
-        }
-        let (entries, _) = self.sidebar_list(live);
-        let Some(open) = open_worktree_key(live, &entries) else {
-            return;
-        };
-        let siblings = worktree::siblings(&entries, &open);
-        let at = siblings.iter().position(|k| *k == open);
-        if let Some(to) = at
-            .and_then(|at| at.checked_add_signed(step))
-            .and_then(|i| siblings.get(i))
-        {
-            self.move_worktree_to(&open, &to.clone(), cx);
-        }
+        self.in_order(live.machines.list.worktrees().to_vec())
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time.
@@ -4435,7 +4410,9 @@ impl Root {
             folded: sorted(&self.sidebar.folded),
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
-            heading_order: self.sidebar.heading_order.clone(),
+            group_order: self.sidebar.group_order.clone(),
+            row_order: self.sidebar.row_order.clone(),
+            heading_order: BTreeMap::new(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };
@@ -4899,9 +4876,12 @@ impl Root {
         let only_secondary = m.secondary() && !m.alt && !m.shift;
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke);
+        let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         match keystroke.key.as_str() {
+            // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
+            "escape" if self.cancel_sorted(cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -4942,11 +4922,20 @@ impl Root {
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() && !self.keys_owned() => match worktree {
-                Some(WorktreeKey::Shift(step)) => self.shift_worktree(step, cx),
-                Some(WorktreeKey::Move(step)) => self.move_worktree(step, cx),
-                None => {}
-            },
+            "up" | "down" if worktree.is_some() && !self.keys_owned() => {
+                self.move_worktree(worktree.unwrap_or_default(), cx)
+            }
+            // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
+            // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
+            "up" | "down"
+                if sorting.is_some()
+                    && self.palette.is_none()
+                    && !self.modal_open()
+                    && self.menu.is_none()
+                    && self.popover.is_none()
+                    && !self.sidebar.filter_open
+                    && !self.accounts.open
+                    && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
@@ -6819,30 +6808,7 @@ mod tests {
             screen: Screen::Connected(Box::new(live)),
             inputs,
             focus: cx.focus_handle(),
-            sidebar: SidebarState {
-                collapsed: false,
-                width: sidebar::WIDTH,
-                resizing: false,
-                filter_open: false,
-                repos: HashSet::new(),
-                folded: HashSet::new(),
-                order: vec![],
-                grouping: Grouping::default(),
-                folded_groups: Default::default(),
-                heading_order: Default::default(),
-                placing: vec![],
-                move_error: None,
-                narrow: false,
-                drawer: false,
-                selection: HashSet::new(),
-                range_start: None,
-                motion: sidebar::motion::Motion::new(sidebar::motion::Rest {
-                    width: sidebar::WIDTH,
-                    folded: false,
-                    dragged: false,
-                    drawer: None,
-                }),
-            },
+            sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
             palette: None,
             palette_query: String::new(),

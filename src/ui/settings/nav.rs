@@ -513,7 +513,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
             )
         })
         .child(
-            list_area("settings-categories", cx)
+            list_area("settings-categories", false, cx)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

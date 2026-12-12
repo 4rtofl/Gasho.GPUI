@@ -369,6 +369,7 @@ impl Render for Shell {
                     this.drag_panel_image(event, cx);
                     this.drag_attached_image(event, cx);
                     this.drag_notification(event, cx);
+                    this.drag_sorted(event.position, cx);
                 }),
             )
             .on_mouse_up(
@@ -379,6 +380,7 @@ impl Render for Shell {
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
                     this.release_notification(cx);
+                    this.release_sorted(cx);
                 }),
             )
             .relative()
@@ -641,10 +643,17 @@ fn draw_dock(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElem
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.overlays_motion.clear();
+    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
+    if root.sidebar.narrow && matches!(root.screen, Screen::Connected(_)) {
+        if drawer_shown {
+            root.sorting_frame(window);
+        } else {
+            root.list_gone();
+        }
+    }
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
     let drawer = (root.sidebar.narrow && drawer_shown).then(|| {
         let lists = root.lists(live);
         let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
