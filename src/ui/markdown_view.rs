@@ -1,0 +1,911 @@
+//! Markdown drawn as gasho-web's `MarkdownText` and `UserMarkdown` draw it (`components/markdown.tsx`), with its code
+//! blocks as `CodeBlock` (`components/ui/ai-response.tsx`): the blocks one under another with CSS's margins between
+//! them, the larger of two that meet.
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gpui::{
+    AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle,
+    InspectorElementId, LayoutId, Pixels, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, div,
+    prelude::*, px, relative, rgb,
+};
+
+use super::detail::render_visual;
+use super::fonts::{is_cjk, mono_text};
+use super::icons::icon;
+use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, rich_text, runs_of};
+use super::theme::*;
+use super::{Detail, Root};
+
+/// How long a copy button says it copied (`useCopy`).
+pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
+
+/// The body's line height (`leading-relaxed`), which its blocks keep unless they set their own.
+const LEADING: f32 = 1.625;
+
+/// The room on each side of a table's cell (`px-2.5`).
+const CELL_X: f32 = 10.;
+
+/// Where a text's Markdown is drawn.
+pub(super) struct Md<'a> {
+    pub(super) detail: &'a Detail,
+    pub(super) scale: f32,
+    /// An agent's reply, whose `gasho-ui` blocks are figures while the Beta feature reply-visuals is on.
+    pub(super) reply: bool,
+    pub(super) cx: &'a Context<'a, Root>,
+}
+
+/// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
+pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
+    stack(
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow)),
+    )
+    .0
+    .text_size(px(14. * md.scale))
+    .line_height(relative(LEADING))
+    .into_any_element()
+}
+
+/// A block, and its margins above and under it.
+struct Flowed {
+    element: AnyElement,
+    top: f32,
+    bottom: f32,
+}
+
+impl Flowed {
+    fn new(element: impl IntoElement, top: f32, bottom: f32) -> Self {
+        Self {
+            element: element.into_any_element(),
+            top,
+            bottom,
+        }
+    }
+}
+
+/// Blocks one under another, two margins that meet collapsed to the larger: the first block's top margin and the last
+/// one's bottom margin are the stack's own, to collapse with those around it.
+fn stack(blocks: impl IntoIterator<Item = Flowed>) -> (Div, f32, f32) {
+    let blocks: Vec<Flowed> = blocks.into_iter().collect();
+    let (gaps, top, bottom) = collapse(blocks.iter().map(|block| (block.top, block.bottom)));
+    let mut column = div().min_w_0().flex().flex_col();
+    for (i, block) in blocks.into_iter().enumerate() {
+        if i > 0 {
+            column = column.child(div().flex_none().h(px(gaps[i - 1])));
+        }
+        column = column.child(block.element);
+    }
+    (column, top, bottom)
+}
+
+/// The room between blocks of these margins (above, under), and the margins of them all.
+fn collapse(margins: impl IntoIterator<Item = (f32, f32)>) -> (Vec<f32>, f32, f32) {
+    let mut gaps = Vec::new();
+    let mut first = None;
+    let mut under = 0f32;
+    for (above, below) in margins {
+        if first.is_none() {
+            first = Some(above);
+        } else {
+            gaps.push(under.max(above));
+        }
+        under = below;
+    }
+    (gaps, first.unwrap_or(0.), under)
+}
+
+/// Where a block is: a list's item gives its paragraphs and lists other margins.
+#[derive(Clone, Copy)]
+enum Place {
+    Flow,
+    Item {
+        /// An item of a task list (`task-list-item`): its paragraphs have no margins.
+        task: bool,
+        /// Its list has a blank line in it: its paragraphs are paragraphs, else only their text.
+        loose: bool,
+    },
+}
+
+impl Place {
+    fn paragraph_margin(self) -> f32 {
+        match self {
+            Self::Flow => 8.,
+            Self::Item {
+                task: false,
+                loose: true,
+            } => 4.,
+            Self::Item { .. } => 0.,
+        }
+    }
+
+    fn list_margin(self) -> f32 {
+        match self {
+            Self::Item { task: false, .. } => 4.,
+            _ => 8.,
+        }
+    }
+}
+
+/// How a heading of a level is drawn (`h1` to `h6` of `components/markdown.tsx`).
+#[derive(Debug, PartialEq)]
+struct Heading {
+    /// `text-lg`, `text-base` or `text-sm`: its size, and its line height to it.
+    size: f32,
+    leading: f32,
+    top: f32,
+    bottom: f32,
+    weight: FontWeight,
+    /// `text-muted-foreground` (`h6`).
+    muted: bool,
+}
+
+fn heading(level: u8) -> Heading {
+    let (size, leading, top, bottom) = match level {
+        1 => (18., 1.75 / 1.125, 20., 8.),
+        2 => (16., 1.5, 20., 8.),
+        3 => (14., 1.25 / 0.875, 16., 6.),
+        _ => (14., 1.25 / 0.875, 12., 4.),
+    };
+    Heading {
+        size,
+        leading,
+        top,
+        bottom,
+        weight: if level <= 4 {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        },
+        muted: level == 6,
+    }
+}
+
+/// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
+/// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`).
+fn marker(list: &List, item: usize) -> Option<(String, u32)> {
+    match (list.items[item].checked, list.ordered) {
+        (Some(_), _) => None,
+        (None, true) => Some((format!("{}. ", list.start as usize + item), MUTED_FG)),
+        (None, false) if list.has_tasks() => None,
+        (None, false) => Some(("• ".to_owned(), FOREGROUND)),
+    }
+}
+
+impl Md<'_> {
+    fn block(&self, key: &str, block: &Block, place: Place) -> Flowed {
+        match block {
+            Block::Paragraph(spans) => {
+                let margin = place.paragraph_margin();
+                Flowed::new(self.text(key, spans), margin, margin)
+            }
+            Block::Heading { level, spans } => {
+                let look = heading(*level);
+                let heading = div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_size(px(look.size * self.scale))
+                    .line_height(relative(look.leading))
+                    .font_weight(look.weight)
+                    .when(look.muted, |h| h.text_color(rgb(MUTED_FG)))
+                    .child(self.text(key, spans));
+                Flowed::new(heading, look.top, look.bottom)
+            }
+            Block::CodeBlock { lang, code } => {
+                if self.reply
+                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code)
+                {
+                    return Flowed::new(
+                        render_visual(key, &visual, code, self.detail, self.scale, self.cx),
+                        16.,
+                        16.,
+                    );
+                }
+                Flowed::new(self.code_block(key, lang, code), 16., 16.)
+            }
+            Block::List(list) => self.list(key, list, place),
+            Block::Quote(blocks) => {
+                let (quote, top, bottom) = stack(
+                    blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow)),
+                );
+                let quote = quote
+                    .border_l_2()
+                    .border_color(border())
+                    .pl(px(12.))
+                    .text_color(rgb(MUTED_FG));
+                Flowed::new(quote, top.max(8.), bottom.max(8.))
+            }
+            Block::Table(table) => Flowed::new(self.table(key, table), 12., 12.),
+            Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
+            Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
+        }
+    }
+
+    fn text(&self, key: &str, spans: &[Inline]) -> impl IntoElement + use<> {
+        rich_text(SharedString::from(format!("{key}-text")), Rc::new(inlines(spans)))
+    }
+
+    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped.
+    fn code_block(&self, key: &str, lang: &str, code: &str) -> impl IntoElement + use<> {
+        let scale = self.scale;
+        let copied = self.detail.copied.as_deref() == Some(key);
+        let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
+        let group = SharedString::from(format!("{key}-copy"));
+        let color = if copied { EMERALD } else { MUTED_FG };
+        let button = div()
+            .id(SharedString::from(format!("copy-{key}")))
+            .group(group.clone())
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(RADIUS_MD))
+            .whitespace_nowrap()
+            .text_size(px(11.5 * scale))
+            .text_color(rgb(color))
+            .when(!copied, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+            .on_click(self.cx.listener(move |this, _, _, cx| {
+                this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
+            }))
+            .child(
+                icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
+                    .when(!copied, |i| i.group_hover(group, |i| i.text_color(rgb(FOREGROUND)))),
+            )
+            .child(if copied { "コピーしました" } else { "コピー" });
+        div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(alpha(FOREGROUND, 0x08))
+            .child(
+                div()
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(14.))
+                    .pr(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(11. * scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(mono_text(lang.to_owned())),
+                    )
+                    .child(button),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("{key}-code")))
+                    .flex()
+                    .overflow_x_scroll()
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w_full()
+                            .px(px(14.))
+                            .pt(px(2.))
+                            .pb(px(14.))
+                            .whitespace_nowrap()
+                            .font_family(MONO)
+                            .text_size(px(12.5 * scale))
+                            .line_height(relative(1.7))
+                            .text_color(alpha(FOREGROUND, 0xe6))
+                            .child(mono_text(expand_tabs(code))),
+                    ),
+            )
+    }
+
+    fn list(&self, key: &str, list: &List, place: Place) -> Flowed {
+        let count = list.items.len();
+        let items = list.items.iter().enumerate().map(|(i, item)| {
+            let task = item.checked.is_some();
+            let inside = Place::Item {
+                task,
+                loose: list.loose,
+            };
+            let (content, top, bottom) = stack(
+                item.blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside)),
+            );
+            // An item's marker sits left of it (`list-style-position: outside`); a task's box starts its first line.
+            let marker = marker(list, i);
+            let row = div()
+                .relative()
+                .min_w_0()
+                .flex()
+                .when_some(item.checked, |row, checked| row.child(task_box(checked, self.scale)))
+                .child(content.flex_1())
+                .when_some(marker, |row, (marker, color)| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right(relative(1.))
+                            .whitespace_nowrap()
+                            .text_color(rgb(color))
+                            .child(marker),
+                    )
+                });
+            // `space-y-1`: 4px under each item but the last.
+            Flowed::new(row, top, if i + 1 < count { bottom.max(4.) } else { bottom })
+        });
+        let (column, top, bottom) = stack(items);
+        let margin = place.list_margin();
+        let indent = if list.has_tasks() && !list.ordered { 4. } else { 20. };
+        Flowed::new(column.pl(px(indent)), top.max(margin), bottom.max(margin))
+    }
+
+    fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
+        let cells = |row: &[Vec<Inline>]| row.iter().map(|cell| Rc::new(inlines(cell))).collect();
+        div()
+            .id(SharedString::from(format!("{key}-table")))
+            .min_w_0()
+            .flex()
+            .overflow_x_scroll()
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(border())
+            .text_size(px(13. * self.scale))
+            .child(TableFit {
+                key: SharedString::from(key.to_owned()),
+                aligns: table.aligns.clone(),
+                head: cells(&table.head),
+                rows: table.rows.iter().map(|row| cells(row)).collect(),
+            })
+    }
+}
+
+/// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
+const SPACE_EM: f32 = 0.28125;
+
+/// A task's box (a disabled checkbox, 13px), in the middle of its item's first line, 6px and a space before its text.
+fn task_box(checked: bool, scale: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .h(px(14. * scale * LEADING))
+        .mr(px(6. + 14. * scale * SPACE_EM))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(2.))
+                .map(|b| {
+                    if checked {
+                        b.bg(rgb(MUTED_FG)).child(icon("code-check", 11., rgb(BACKGROUND)))
+                    } else {
+                        b.border_1().border_color(rgb(SUBTLE_FG))
+                    }
+                }),
+        )
+}
+
+/// A table laid out as the browser lays out one 100% wide (`table-layout: auto`): each column between the widest
+/// word of its cells and their widest line, the room beyond the widest lines shared by those widths, the room short of
+/// them taken from the columns by how much they can shrink. Its cells are measured as it is laid out.
+struct TableFit {
+    key: SharedString,
+    aligns: Vec<Option<Alignment>>,
+    head: Vec<Rc<Inlines>>,
+    rows: Vec<Vec<Rc<Inlines>>>,
+}
+
+/// A column's narrowest and widest, with its cells' room.
+#[derive(Clone, Copy, Default)]
+struct Fit {
+    min: f32,
+    max: f32,
+}
+
+impl TableFit {
+    fn fits(&self, window: &mut Window) -> Vec<Fit> {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let mut head_style = style.clone();
+        head_style.font_weight = FontWeight::MEDIUM;
+        let mut fits = vec![Fit::default(); self.aligns.len()];
+        let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
+        for (row, head) in rows {
+            for (fit, cell) in fits.iter_mut().zip(row) {
+                let runs = runs_of(cell, if head { &head_style } else { &style }, None);
+                let line = window.text_system().layout_line(&cell.text, font_size, &runs, None);
+                let max = f32::from(line.width);
+                // `whitespace-nowrap` for the heads.
+                let min = if head {
+                    max
+                } else {
+                    words(&cell.text)
+                        .into_iter()
+                        .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
+                        .fold(0., f32::max)
+                };
+                fit.min = fit.min.max(min + 2. * CELL_X);
+                fit.max = fit.max.max(max + 2. * CELL_X);
+            }
+        }
+        fits
+    }
+
+    fn build(&self, fits: &[Fit]) -> AnyElement {
+        let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
+        let row = |cells: &[Rc<Inlines>], head: bool, r: usize| {
+            div()
+                .flex()
+                .when(head, |row| {
+                    row.bg(rgb(SURFACE_RAISED))
+                        .rounded_t(px(RADIUS_LG - 1.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                })
+                .children(
+                    cells
+                        .iter()
+                        .zip(fits)
+                        .zip(&self.aligns)
+                        .enumerate()
+                        .map(|(c, ((cell, fit), align))| {
+                            let mut cell_box = div()
+                                .min_w(px(fit.min))
+                                .flex_basis(px(fit.max))
+                                .px(px(CELL_X))
+                                .py(px(6.))
+                                .border_b_1()
+                                .border_color(if head { border() } else { border_60() })
+                                .when_some(*align, |b, align| {
+                                    b.text_align(match align {
+                                        Alignment::Left => TextAlign::Left,
+                                        Alignment::Center => TextAlign::Center,
+                                        Alignment::Right => TextAlign::Right,
+                                    })
+                                })
+                                .child(rich_text(
+                                    SharedString::from(format!("{}-{r}-{c}", self.key)),
+                                    cell.clone(),
+                                ));
+                            cell_box.style().flex_grow = Some(fit.max);
+                            cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
+                            cell_box
+                        }),
+                )
+        };
+        div()
+            .flex_1()
+            .min_w(px(narrowest))
+            .flex()
+            .flex_col()
+            .child(row(&self.head, true, 0))
+            .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
+            .into_any_element()
+    }
+}
+
+/// `border-border/60`: a body row's line, white at 6%.
+fn border_60() -> gpui::Rgba {
+    alpha(0xffffff, 0x0f)
+}
+
+impl Element for TableFit {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let fits = self.fits(window);
+        let mut table = self.build(&fits);
+        (table.request_layout(window, cx), table)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        table: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        table.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        table: &mut AnyElement,
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        table.paint(window, cx);
+    }
+}
+
+impl IntoElement for TableFit {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
+fn words(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if c.is_whitespace() {
+            words.push(start..i);
+        } else if is_cjk(c) {
+            words.extend([start..i, i..end]);
+        } else if c == '-' {
+            words.push(start..end);
+        } else {
+            continue;
+        }
+        start = end;
+    }
+    words.push(start..text.len());
+    words
+}
+
+/// Tabs as `pre` shows them: to the next column of four (`tab-size: 4`).
+fn expand_tabs(code: &str) -> String {
+    if !code.contains('\t') {
+        return code.to_owned();
+    }
+    let mut out = String::with_capacity(code.len() + 16);
+    let mut column = 0;
+    for c in code.chars() {
+        match c {
+            '\t' => {
+                let spaces = 4 - column % 4;
+                out.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
+            }
+            '\n' => {
+                out.push(c);
+                column = 0;
+            }
+            _ => {
+                out.push(c);
+                column += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The text of `spans`, and how its parts are drawn.
+pub(super) fn inlines(spans: &[Inline]) -> Inlines {
+    let mut built = Built::default();
+    built.add(spans, HighlightStyle::default());
+    Inlines {
+        text: built.text.into(),
+        pieces: built.pieces,
+        grounds: built.grounds,
+        links: built.links,
+        dotted: built.dotted,
+    }
+}
+
+#[derive(Default)]
+struct Built {
+    text: String,
+    pieces: Vec<Piece>,
+    grounds: Vec<Range<usize>>,
+    links: Vec<Link>,
+    dotted: Vec<Range<usize>>,
+}
+
+impl Built {
+    fn push(&mut self, text: &str, style: HighlightStyle, mono: bool) {
+        let start = self.text.len();
+        self.text.push_str(text);
+        if !text.is_empty() && (mono || style != HighlightStyle::default()) {
+            self.pieces.push(Piece {
+                range: start..self.text.len(),
+                style,
+                mono,
+            });
+        }
+    }
+
+    fn add(&mut self, spans: &[Inline], style: HighlightStyle) {
+        for span in spans {
+            let start = self.text.len();
+            match span {
+                Inline::Text(text) => self.push(text, style, false),
+                Inline::Break => self.text.push('\n'),
+                Inline::Code(code) => {
+                    self.push(CODE_ROOM, style, false);
+                    let code_style = HighlightStyle {
+                        color: Some(rgb(FOREGROUND).into()),
+                        ..style
+                    };
+                    self.push(code, code_style, true);
+                    self.push(CODE_ROOM, style, false);
+                    self.grounds.push(start..self.text.len());
+                }
+                Inline::Strong(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        ..style
+                    },
+                ),
+                Inline::Emphasis(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        font_style: Some(FontStyle::Italic),
+                        ..style
+                    },
+                ),
+                Inline::Strike(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        color: Some(rgb(MUTED_FG).into()),
+                        strikethrough: Some(StrikethroughStyle {
+                            thickness: px(1.),
+                            color: None,
+                        }),
+                        ..style
+                    },
+                ),
+                Inline::Link { label, url } => match markdown::safe_href(url) {
+                    Some(href) => {
+                        self.add(label, underlined(style, Some(rgb(SUBTLE_FG).into())));
+                        self.link(start, &href, true);
+                    }
+                    None => {
+                        self.add(label, style);
+                        if self.text.len() > start {
+                            self.dotted.push(start..self.text.len());
+                        }
+                    }
+                },
+                // `ImageLink`: underlined in the text's color.
+                Inline::Image { alt, url } => {
+                    let label = markdown::image_label(alt, url);
+                    match markdown::safe_href(url) {
+                        Some(href) => {
+                            self.push(&label, underlined(style, None), false);
+                            self.link(start, &href, false);
+                        }
+                        None => self.push(&label, style, false),
+                    }
+                }
+            }
+        }
+    }
+
+    fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
+        if self.text.len() > start {
+            self.links.push(Link {
+                range: start..self.text.len(),
+                href: markdown::opens(href).then(|| href.to_owned().into()),
+                hover_underline,
+            });
+        }
+    }
+}
+
+fn underlined(style: HighlightStyle, color: Option<gpui::Hsla>) -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color,
+            wavy: false,
+        }),
+        ..style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gasho_gpui::markdown::{Html, ListItem, parse};
+    use gpui::{TextStyle, rgb};
+
+    use super::*;
+
+    fn spans_of(text: &str) -> Vec<Inline> {
+        match parse(text, Html::Skip).as_slice() {
+            [Block::Paragraph(spans)] => spans.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn margins_that_meet_collapse_to_the_larger_and_the_outer_ones_go_through() {
+        // h2 (20, 8), p (8, 8), code (16, 16), hr (16, 16)
+        assert_eq!(
+            collapse([(20., 8.), (8., 8.), (16., 16.), (16., 16.)]),
+            (vec![8., 16., 16.], 20., 16.)
+        );
+        assert_eq!(collapse([]), (vec![], 0., 0.));
+    }
+
+    #[test]
+    fn headings_have_gasho_web_s_sizes_line_heights_margins_and_weights() {
+        let h = |size, leading, top, bottom, weight, muted| Heading {
+            size,
+            leading,
+            top,
+            bottom,
+            weight,
+            muted,
+        };
+        assert_eq!(heading(1), h(18., 28. / 18., 20., 8., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(2), h(16., 24. / 16., 20., 8., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(3), h(14., 20. / 14., 16., 6., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(4), h(14., 20. / 14., 12., 4., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(5), h(14., 20. / 14., 12., 4., FontWeight::MEDIUM, false));
+        assert_eq!(heading(6), h(14., 20. / 14., 12., 4., FontWeight::MEDIUM, true));
+    }
+
+    #[test]
+    fn paragraphs_and_lists_in_an_item_have_the_item_s_margins() {
+        assert_eq!(Place::Flow.paragraph_margin(), 8.);
+        let item = |task, loose| Place::Item { task, loose };
+        assert_eq!(item(false, true).paragraph_margin(), 4.);
+        assert_eq!(item(false, false).paragraph_margin(), 0.);
+        assert_eq!(item(true, true).paragraph_margin(), 0.);
+        assert_eq!(Place::Flow.list_margin(), 8.);
+        assert_eq!(item(false, false).list_margin(), 4.);
+        assert_eq!(item(true, false).list_margin(), 8.);
+    }
+
+    #[test]
+    fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s() {
+        let item = |checked| ListItem {
+            checked,
+            blocks: vec![],
+        };
+        let list = |ordered, start, items| List {
+            ordered,
+            start,
+            loose: false,
+            items,
+        };
+        let numbered = list(true, 3, vec![item(None), item(Some(true)), item(None)]);
+        assert_eq!(marker(&numbered, 0), Some(("3. ".into(), MUTED_FG)));
+        assert_eq!(marker(&numbered, 1), None);
+        assert_eq!(marker(&numbered, 2), Some(("5. ".into(), MUTED_FG)));
+        assert_eq!(
+            marker(&list(false, 1, vec![item(None)]), 0),
+            Some(("• ".into(), FOREGROUND))
+        );
+        assert_eq!(marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1), None);
+    }
+
+    #[test]
+    fn inline_code_has_room_on_each_side_on_its_ground_in_the_monospaced_font() {
+        let built = inlines(&spans_of("前`x`後"));
+        assert_eq!(built.text.as_ref(), format!("前{CODE_ROOM}x{CODE_ROOM}後"));
+        let start = "前".len();
+        assert_eq!(built.grounds.len(), 1);
+        assert_eq!(built.grounds[0], start..start + 2 * CODE_ROOM.len() + 1);
+        let code = &built.pieces[0];
+        assert_eq!(&built.text[code.range.clone()], "x");
+        assert!(code.mono);
+        assert_eq!(code.style.color, Some(rgb(FOREGROUND).into()));
+        // 6px at 14px: a thin and a four-per-em space of Gen Interface JP.
+        assert_eq!(CODE_ROOM, "\u{2009}\u{2005}");
+    }
+
+    #[test]
+    fn links_open_only_what_is_safe_and_are_drawn_as_gasho_web_draws_them() {
+        let built = inlines(&spans_of(
+            "[安全](HTTPS://Example.com/a) [相対](/docs) [危ない](javascript:alert(1)) ![図](https://example.com/x.png)",
+        ));
+        let text = |range: &Range<usize>| built.text[range.clone()].to_owned();
+        let links: Vec<_> = built
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    text(&link.range),
+                    link.href.as_ref().map(|h| h.to_string()),
+                    link.hover_underline,
+                )
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("安全".into(), Some("https://example.com/a".into()), true),
+                ("相対".into(), None, true),
+                ("画像：図".into(), Some("https://example.com/x.png".into()), false),
+            ]
+        );
+        assert_eq!(built.dotted.iter().map(text).collect::<Vec<_>>(), ["危ない"]);
+        let underline = |s: &str| {
+            built
+                .pieces
+                .iter()
+                .find(|piece| text(&piece.range) == s)
+                .and_then(|piece| piece.style.underline)
+        };
+        // `decoration-neutral-500`, and the image's in the text's color.
+        assert_eq!(underline("安全").and_then(|u| u.color), Some(rgb(SUBTLE_FG).into()));
+        assert_eq!(underline("画像：図").map(|u| u.color), Some(None));
+        assert_eq!(underline("危ない"), None);
+    }
+
+    #[test]
+    fn a_link_under_the_pointer_is_underlined_in_the_text_s_color() {
+        let built = inlines(&spans_of("前 [a](https://a.test) [b](https://b.test)"));
+        let colors = |over| {
+            runs_of(&built, &TextStyle::default(), over)
+                .iter()
+                .filter_map(|run| run.underline.map(|u| u.color.unwrap_or(run.color)))
+                .collect::<Vec<_>>()
+        };
+        let subtle = rgb(SUBTLE_FG).into();
+        let text_color = TextStyle::default().color;
+        assert_eq!(colors(None), [subtle, subtle]);
+        assert_eq!(colors(Some(1)), [subtle, text_color]);
+    }
+
+    #[test]
+    fn struck_text_is_muted_and_strong_text_semibold() {
+        let built = inlines(&spans_of("~~旧~~ **太**"));
+        assert_eq!(built.pieces[0].style.color, Some(rgb(MUTED_FG).into()));
+        assert!(built.pieces[0].style.strikethrough.is_some());
+        assert_eq!(built.pieces[1].style.font_weight, Some(FontWeight::SEMIBOLD));
+    }
+
+    #[test]
+    fn a_table_cell_breaks_between_words_after_hyphens_and_around_cjk() {
+        let text = "ab cd-ef 日本x";
+        let words: Vec<&str> = words(text).into_iter().map(|w| &text[w]).collect();
+        assert_eq!(words, ["ab", "cd-", "ef", "", "日", "", "本", "x"]);
+    }
+
+    #[test]
+    fn code_shows_tabs_to_the_next_column_of_four() {
+        assert_eq!(expand_tabs("\tx\n ab\ty"), "    x\n ab y");
+    }
+
+    #[test]
+    fn a_copy_button_says_it_copied_for_1_8_seconds() {
+        assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+}

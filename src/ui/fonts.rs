@@ -57,7 +57,7 @@ fn stand_in(installed: &[String]) -> &'static str {
 
 /// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
 /// Interface JP. GPUI's fallback fonts cannot name a font added to the app, so a run has to be given it.
-fn is_cjk(c: char) -> bool {
+pub(super) fn is_cjk(c: char) -> bool {
     matches!(
         c,
         '\u{2E80}'..='\u{9FFF}'

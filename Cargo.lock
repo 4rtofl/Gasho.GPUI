@@ -2020,6 +2020,7 @@ dependencies = [
  "serde_json",
  "tungstenite",
  "ureq",
+ "url",
  "vt100",
  "webpki-roots 1.0.12",
 ]
