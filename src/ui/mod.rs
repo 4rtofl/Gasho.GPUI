@@ -787,6 +787,8 @@ struct Detail {
     /// The `transcript.get` not answered yet.
     loading: Option<Loading>,
     older_error: Option<SharedString>,
+    /// Why the latest page could not be read, said in the conversation (gasho-web's `TranscriptState.error`).
+    transcript_error: Option<SharedString>,
     prepend_anchor: Cell<Option<(usize, Pixels)>>,
     /// Files attached in the composer, waiting to be sent with the next input.
     attachments: AttachmentQueue,
@@ -898,6 +900,7 @@ impl Detail {
             transcript: Transcript::new(machine, session_id),
             loading: None,
             older_error: None,
+            transcript_error: None,
             prepend_anchor: Cell::new(None),
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
@@ -1315,12 +1318,12 @@ impl Live {
                 Ok(()) => {
                     detail.loading = Some(which);
                     detail.transcript.asked_turns |= turns;
-                    if which == Loading::Older {
-                        detail.older_error = None;
-                    }
+                    // Asked for again, as gasho-web's `requestPage`: why it could not be read is no longer said.
+                    detail.older_error = None;
+                    detail.transcript_error = None;
                 }
                 Err(e) if which == Loading::Older => detail.older_error = Some(e.to_string().into()),
-                Err(e) => detail.error = Some(format!("トランスクリプトを読み込めませんでした: {e}").into()),
+                Err(e) => detail.transcript_error = Some(e.to_string().into()),
             }
         }
     }
@@ -1377,6 +1380,7 @@ impl Live {
                 if error.is_none() {
                     // A page read again after the connection came back: the older pages may be read again too.
                     detail.older_error = None;
+                    detail.transcript_error = None;
                     if turns.is_some() {
                         detail.transcript.turns = turns;
                     }
@@ -1385,7 +1389,7 @@ impl Live {
                     if older {
                         detail.older_error = Some(error.into());
                     } else {
-                        detail.error = Some(format!("トランスクリプトを読み込めませんでした: {error}").into());
+                        detail.transcript_error = Some(error.into());
                     }
                 } else if let Some(previous) = previous {
                     let added = detail.transcript.entries.len() - previous_len;
@@ -2741,10 +2745,10 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        if detail.loading.is_some() || (detail.transcript.loaded && detail.error.is_none()) {
+        if detail.loading.is_some() || (detail.transcript.loaded && detail.transcript_error.is_none()) {
             return;
         }
-        detail.error = None;
+        detail.transcript_error = None;
         live.load(Loading::Last);
         cx.notify();
     }

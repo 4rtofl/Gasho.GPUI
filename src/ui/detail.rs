@@ -476,11 +476,41 @@ fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl In
     .absolute()
 }
 
-fn older_error_message(detail: &Detail) -> Option<String> {
+/// What the conversation says in place of its entries, when it has none to show (gasho-web's `Transcript`).
+#[derive(Debug, PartialEq)]
+enum InPlace {
+    /// Why the latest page could not be read, with a button to ask for it again.
+    Failed(String),
+    Note(&'static str),
+}
+
+fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
+    let transcript = &detail.transcript;
+    let none = transcript.entries.is_empty();
+    if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
+        return Some(InPlace::Failed(format!("会話を読み込めませんでした：{error}")));
+    }
+    Some(InPlace::Note(
+        if !transcript.loaded && detail.loading.is_none() && !online {
+            // Not asked for while offline: it is read once the working server connects.
+            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
+        } else if !transcript.loaded || (detail.loading.is_some() && none) {
+            "読み込み中…"
+        } else if none && !pending {
+            "まだ会話がありません"
+        } else {
+            return None;
+        },
+    ))
+}
+
+/// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
+fn failed_message(detail: &Detail) -> Option<String> {
     detail
         .older_error
         .as_ref()
-        .filter(|_| detail.can_load_older())
+        .or(detail.transcript_error.as_ref())
+        .filter(|_| !detail.transcript.entries.is_empty())
         .map(|error| format!("会話を読み込めませんでした：{error}"))
 }
 
@@ -531,62 +561,62 @@ fn render_transcript(
         .prepend_anchor
         .take()
         .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
+    // `text-center text-sm text-muted-foreground`.
     let note = |text: &'static str| {
         div()
-            .flex()
-            .justify_center()
-            .text_size(chat_px(12., scale))
+            .text_center()
+            .text_size(chat_px(14., scale))
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
+    let failed = failed_message(detail);
     // Always the first child, so that the items keep their index for scrolling when it changes.
-    let top = if !transcript.loaded && detail.loading.is_some() {
-        note("読み込み中…")
-    } else if !transcript.loaded {
-        // The first ask failed, or the connection was lost before its answer.
-        div()
-            .flex()
-            .justify_center()
-            .items_center()
-            .gap_3()
-            .text_size(chat_px(12., scale))
-            .text_color(rgb(MUTED_FG))
-            .child("会話を読み込めていません")
-            .child(pill_button("reload", "再読み込み", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-    } else if transcript.start > 0 {
+    let top = if transcript.start > 0 || failed.is_some() {
+        // Always the same height, so that what is on screen does not move when it changes.
         let row = div()
             .flex()
             .flex_none()
-            .h(chat_px(26., scale))
+            .h_6()
             .justify_center()
             .items_center()
-            .gap_2();
-        if detail.loading == Some(Loading::Older) {
+            .gap_2()
+            .text_size(chat_px(12., scale))
+            .text_color(rgb(MUTED_FG));
+        if let Some(error) = failed {
+            row.child(div().min_w_0().truncate().text_color(rgb(DESTRUCTIVE)).child(error))
+                .when(transcript.start > 0, |row| {
+                    row.child(
+                        pill_button("retry-older", "もう一度", scale)
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
+                    )
+                })
+        } else if detail.loading == Some(Loading::Older) {
             row.child(place(
-                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)),
+                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)).reduced_to(0.),
                 view.layer,
             ))
-            .child(note("前の会話を読み込んでいます…"))
-        } else if let Some(message) = older_error_message(detail) {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(chat_px(12., scale))
-                    .text_color(rgb(DESTRUCTIVE))
-                    .child(message),
-            )
-            .child(
-                pill_button("retry-older", "もう一度", scale)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
-            )
+            .child("前の会話を読み込んでいます…")
         } else {
             row
         }
-    } else if transcript.entries.is_empty() && pending.is_empty() {
-        note("まだ会話がありません")
     } else {
-        div()
+        match in_place_of_entries(detail, files.online, !pending.is_empty()) {
+            // The latest page is asked for once, as the session opens or its working server connects.
+            Some(InPlace::Failed(said)) => div()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .items_center()
+                .gap_2()
+                .text_size(chat_px(14., scale))
+                .text_color(rgb(DESTRUCTIVE))
+                .child(said)
+                .child(
+                    pill_button("reload", "もう一度", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                ),
+            Some(InPlace::Note(said)) => note(said),
+            None => div(),
+        }
     };
     let entries = &transcript.entries;
     let grouped = detail.transcript_cache.rows(transcript);
@@ -3038,23 +3068,61 @@ mod history_tests {
     }
 
     #[test]
-    fn older_history_error_row_shows_the_reason_when_retry_is_available() {
+    fn a_page_that_could_not_be_read_is_said_above_the_entries_until_it_is_asked_for_again() {
         let mut detail = Detail::new("m1", "s1", false);
         detail.transcript.loaded = true;
         detail.transcript.start = 50;
-        assert_eq!(older_error_message(&detail), None);
+        detail.transcript.entries = vec![TranscriptEntry {
+            uuid: "u1".into(),
+            ..TranscriptEntry::default()
+        }];
+        assert_eq!(failed_message(&detail), None);
 
         detail.older_error = Some("履歴の取得がタイムアウトしました".into());
         assert_eq!(
-            older_error_message(&detail).as_deref(),
+            failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：履歴の取得がタイムアウトしました")
         );
+        // The latest page read again too; with no entries, it is said in their place instead.
+        detail.older_error = None;
+        detail.transcript_error = Some("見つかりません".into());
+        assert_eq!(
+            failed_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：見つかりません")
+        );
+        detail.transcript.entries.clear();
+        assert_eq!(failed_message(&detail), None);
+    }
 
-        detail.loading = Some(Loading::Older);
-        assert_eq!(older_error_message(&detail), None);
+    #[test]
+    fn without_entries_the_conversation_says_why_in_their_place() {
+        let mut detail = Detail::new("m1", "s1", false);
+        let said = |detail: &Detail, online, pending| in_place_of_entries(detail, online, pending);
+        let note = |text| Some(InPlace::Note(text));
+        assert_eq!(
+            said(&detail, false, false),
+            note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")
+        );
+        assert_eq!(said(&detail, true, false), note("読み込み中…"));
+        detail.loading = Some(Loading::Last);
+        assert_eq!(said(&detail, false, false), note("読み込み中…"));
+
         detail.loading = None;
-        detail.transcript.start = 0;
-        assert_eq!(older_error_message(&detail), None);
+        detail.transcript_error = Some("セッションが見つかりません".into());
+        assert_eq!(
+            said(&detail, true, false),
+            Some(InPlace::Failed(
+                "会話を読み込めませんでした：セッションが見つかりません".into()
+            ))
+        );
+
+        detail.transcript_error = None;
+        detail.transcript.loaded = true;
+        assert_eq!(said(&detail, true, false), note("まだ会話がありません"));
+        // A message sent is shown instead.
+        assert_eq!(said(&detail, true, true), None);
+        detail.transcript.entries = vec![TranscriptEntry::default()];
+        assert_eq!(said(&detail, false, false), None);
     }
 
     #[test]
@@ -3062,6 +3130,7 @@ mod history_tests {
         let mut detail = Detail::new("m1", "s1", false);
         detail.transcript.loaded = true;
         detail.transcript.start = 50;
+        detail.transcript.entries = vec![TranscriptEntry::default()];
         detail.loading = Some(Loading::Older);
 
         detail.connection_lost(false);
@@ -3072,7 +3141,7 @@ mod history_tests {
             Some("gasho-hub との接続が切れました")
         );
         assert_eq!(
-            older_error_message(&detail).as_deref(),
+            failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
         );
         assert!(detail.error.is_none());
