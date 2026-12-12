@@ -671,7 +671,8 @@ fn render_transcript(
                 })
         } else if detail.loading == Some(Loading::Older) {
             row.child(place(
-                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)).reduced_to(0.),
+                // `animate-spin` without `motion-reduce:animate-none`: it turns all the same.
+                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)),
                 view.layer,
             ))
             .child("前の会話を読み込んでいます…")
@@ -2517,7 +2518,12 @@ fn timeline_step(
                     open,
                     14.,
                     alpha(MUTED_FG, 0x99),
-                    Tween::TRANSITION,
+                    // `motion-reduce:transition-none`.
+                    if anim::motion_reduced(cx) {
+                        Tween::TRANSITION.lasting(0)
+                    } else {
+                        Tween::TRANSITION
+                    },
                 )),
         )
         .when(open, |b| {
