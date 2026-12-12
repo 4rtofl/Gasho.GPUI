@@ -3197,28 +3197,135 @@ fn unavailable(path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> A
         .into_any_element()
 }
 
-/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes. It comes
-/// in as gasho-web's (`sent-files.tsx`): its backdrop and what it shows each fade in.
+/// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
+/// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
+/// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
 pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
-    let image = match detail.media.get(&path) {
-        Some(MediaEntry::Loaded(image)) => Some(image.clone()),
-        _ => None,
-    };
     let several = viewer.paths.len() > 1;
-    let round = |id: &'static str, name: &'static str| {
+    let round = |id: &'static str, name: &'static str, size_px: f32| {
         div()
             .id(id)
             .size(px(36.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
             .hover(|b| b.bg(rgba(0xffffff1a)))
-            .child(icon(name, 20., rgba(0xffffffd9)))
+            .child(icon(name, size_px, rgba(0xffffffd9)))
+    };
+    let root = cx.entity().downgrade();
+    let stage = div()
+        .id("viewer-stage")
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| this.measure_viewer_stage(bounds, cx));
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+    let picture = |image: Arc<gpui::RenderImage>, width: f32, height: f32| {
+        div()
+            .id("viewer-picture")
+            .debug_selector(|| "viewer-picture".into())
+            .flex_none()
+            .p_2()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_viewer_size(cx);
+            }))
+            .child(img(image).w(px(width)).h(px(height)).object_fit(ObjectFit::Fill))
+    };
+    let said = |text: String| {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .text_center()
+            .tw_text_sm()
+            .text_color(rgba(0xffffffb3))
+            .child(text)
+    };
+    let stage = match (detail.media.get(&path), viewer.stage) {
+        (Some(MediaEntry::Loaded(image)), Some(bounds)) => {
+            let natural = image.size(0);
+            let natural = image_view::Size {
+                width: natural.width.0 as f32,
+                height: natural.height.0 as f32,
+            };
+            let room = image_view::Size {
+                width: f32::from(bounds.size.width),
+                height: f32::from(bounds.size.height),
+            };
+            if viewer.actual {
+                // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
+                stage.overflow_scroll().child(
+                    div()
+                        .w(px(room.width.max(natural.width + 16.)))
+                        .h(px(room.height.max(natural.height + 16.)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(picture(image.clone(), natural.width, natural.height)),
+                )
+            } else {
+                let fit = image_view::fit_scale(
+                    natural,
+                    image_view::Size {
+                        width: room.width - 16.,
+                        height: room.height - 16.,
+                    },
+                )
+                .max(0.);
+                stage.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(picture(image.clone(), natural.width * fit, natural.height * fit)),
+                )
+            }
+        }
+        (Some(MediaEntry::Failed(_)), _) => stage.child(said(
+            "表示できません（ファイルが消えたか、移された可能性があります）".into(),
+        )),
+        (Some(MediaEntry::Unsupported(mime)), _) => {
+            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
+            stage.child(said(format!("この形式は表示できません（{mime}）")))
+        }
+        _ => stage,
+    };
+    // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
+    let side = |id: &'static str, name: &'static str, by: isize| {
+        div().absolute().top_0().bottom_0().flex().items_center().child(
+            round(id, name, 20.)
+                .debug_selector(move || id.into())
+                .bg(rgba(0x00000066))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.step_viewer(by, cx);
+                })),
+        )
     };
     let shown = div()
+        .relative()
         .flex_1()
         .min_h_0()
         .flex()
@@ -3238,11 +3345,13 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                         .truncate()
                         .px_1()
                         .tw_text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .child(file_name(&path).to_owned()),
                 )
                 .when(several, |b| {
                     b.child(
                         div()
+                            .flex_none()
                             .px_1()
                             .tw_text_xs()
                             .tabular_nums()
@@ -3254,7 +3363,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
                     b.child(
-                        round("viewer-download", "download")
+                        round("viewer-download", "download", 18.)
                             .when(saving, |b| b.opacity(0.5))
                             .when(!saving, |b| {
                                 b.on_click(
@@ -3263,53 +3372,13 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             }),
                     )
                 })
-                .child(round("viewer-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
+                .child(round("viewer-close", "x", 20.).on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
         )
-        .child(
-            div()
-                .id("viewer-stage")
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_2()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_viewer(cx)))
-                .children(image.map(|image| img(image).max_w_full().max_h_full().object_fit(ObjectFit::Contain)))
-                .when(several, |b| {
-                    b.child(
-                        div()
-                            .absolute()
-                            .left_2()
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                round("viewer-previous", "chevron-left")
-                                    .bg(rgba(0x00000066))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(-1, cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right_2()
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                round("viewer-next", "chevron-right")
-                                    .bg(rgba(0x00000066))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(1, cx))),
-                            ),
-                    )
-                }),
-        );
+        .child(stage)
+        .when(several, |b| {
+            b.child(side("viewer-previous", "chevron-left", -1).left_2())
+                .child(side("viewer-next", "chevron-right", 1).right_2())
+        });
     enter::backdrop(
         "viewer-backdrop",
         div()
@@ -3690,7 +3759,7 @@ mod motion_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod layer_tests {
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
     use super::super::parts::window_for_test;
@@ -3796,6 +3865,67 @@ mod layer_tests {
         let width = (grid.size.width - px(16.)) / 3.;
         assert!((cell.size.width - width).abs() <= px(0.5), "{cell:?} in {grid:?}");
         assert_eq!(cell.size.height, px(160.));
+    }
+
+    // As gasho-web's `Viewer`: the image fits the window; pressed, it is at its own size, and pressed again it fits. A
+    // press beside it closes the viewer; the buttons at its sides go to the others.
+    #[test]
+    fn the_viewer_shows_an_image_at_its_own_size_when_pressed_and_closes_when_pressed_beside() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let large = picture(2000, 1000, cx);
+        let small = picture(40, 30, cx);
+        root.update(cx, |root, cx| {
+            let files = [("/repo/a.bmp", "image"), ("/repo/b.bmp", "image")];
+            sending(root, true, &files, vec![("/repo/a.bmp", large), ("/repo/b.bmp", small)]);
+            root.open_viewer(vec!["/repo/a.bmp".into(), "/repo/b.bmp".into()], 0, cx);
+        });
+        redraw(&root, cx);
+        let viewer = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                root.detail_ref().unwrap().viewer.as_ref().map(|v| (v.index, v.actual))
+            })
+        };
+        // Fit within the window, with its margin of 8px.
+        let fit = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(fit.size.width, px(1400.), "as wide as the window");
+        assert!(
+            ((fit.size.width - px(16.)) / (fit.size.height - px(16.)) - 2.).abs() < 0.01,
+            "{fit:?}"
+        );
+
+        cx.simulate_click(fit.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((0, true)));
+        let own = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(own.size, size(px(2016.), px(1016.)));
+        cx.simulate_click(point(px(700.), px(450.)), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((0, false)), "pressed again, it fits");
+
+        let next = cx.debug_bounds("viewer-next").expect("the button is drawn");
+        cx.simulate_click(next.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((1, false)));
+        let picture = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(picture.size, size(px(56.), px(46.)), "a small one is not enlarged");
+        cx.simulate_click(point(picture.right() + px(40.), picture.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), None, "pressed beside it, it closes");
+    }
+
+    // As gasho-web's `sentFilesLayout`: an image Claude offered as a file is read once the viewer shows it.
+    #[test]
+    fn an_image_offered_as_a_file_is_read_as_the_viewer_opens_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![]);
+            root.open_viewer(vec!["/repo/a.bmp".into()], 0, cx);
+            let media = &root.detail_ref().unwrap().media;
+            assert!(matches!(media.get("/repo/a.bmp"), Some(MediaEntry::Loading(_))));
+        });
     }
 
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long

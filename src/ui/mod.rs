@@ -91,7 +91,7 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
     ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
@@ -806,6 +806,10 @@ pub enum PendingState {
 pub struct Viewer {
     paths: Vec<String>,
     index: usize,
+    /// The image is shown at its own size, to scroll around in, rather than fit to the window.
+    actual: bool,
+    /// Where the image is shown, as last laid out: what it fits in.
+    stage: Option<Bounds<Pixels>>,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -6469,8 +6473,14 @@ impl Root {
 
     fn open_viewer(&mut self, paths: Vec<String>, index: usize, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.viewer = Some(Viewer { paths, index });
+            detail.viewer = Some(Viewer {
+                paths,
+                index,
+                actual: false,
+                stage: None,
+            });
         }
+        self.read_viewed_image(cx);
         cx.notify();
     }
 
@@ -6478,8 +6488,46 @@ impl Root {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
             viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            viewer.actual = false;
+        }
+        self.read_viewed_image(cx);
+        cx.notify();
+    }
+
+    /// Reads the image the viewer shows, when it is not read yet: one Claude offered as a file is read only once opened.
+    fn read_viewed_image(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let online = detail::Files::of(live).online;
+        let Some(path) = live.detail.as_ref().and_then(|d| {
+            d.viewer
+                .as_ref()
+                .and_then(|v| v.paths.get(v.index))
+                .filter(|p| !d.media.contains_key(*p))
+        }) else {
+            return;
+        };
+        if online {
+            self.spawn_media(path.clone(), cx);
+        }
+    }
+
+    /// Shows the viewer's image at its own size, or fit to the window again.
+    fn toggle_viewer_size(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
+            viewer.actual = !viewer.actual;
         }
         cx.notify();
+    }
+
+    fn measure_viewer_stage(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut())
+            && viewer.stage != Some(bounds)
+        {
+            viewer.stage = Some(bounds);
+            cx.notify();
+        }
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
