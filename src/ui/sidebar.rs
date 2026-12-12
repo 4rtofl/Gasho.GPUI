@@ -15,9 +15,10 @@ use gasho_gpui::motion::Tween;
 use super::anim::{self, Slots, Turn};
 use super::enter;
 use super::icons::icon;
+use super::session_tabs::Unread;
 use super::theme::{
     AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER,
-    SUBTLE_FG, dot, kbd, shortcut, state_dot,
+    SUBTLE_FG, StatusDot, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -313,7 +314,8 @@ fn render_list(
     let several = live.machines.list.len() > 1;
     let flat = list.grouping == Grouping::Flat;
     let manual = list.grouping == Grouping::Manual;
-    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, cx);
+    let unread = Unread::of(&live.machines);
+    let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, &unread, cx);
     let rows =
         div()
             .id("worktrees")
@@ -685,29 +687,35 @@ fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::State
         .child(icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG })))
 }
 
-pub fn status_color(status: WorktreeStatus) -> u32 {
+fn status_color(status: WorktreeStatus) -> u32 {
     match status {
         WorktreeStatus::Waiting | WorktreeStatus::Busy => AMBER,
         WorktreeStatus::Idle => EMERALD,
-        WorktreeStatus::Unknown | WorktreeStatus::None => NEUTRAL_DOT,
+        WorktreeStatus::Unknown => UNKNOWN_DOT,
+        WorktreeStatus::None => NEUTRAL_DOT,
     }
 }
 
 /// Whether a worktree's dot pings: while its most pressing session works or waits (gasho-web's `StatusDot`).
-pub(super) fn status_ping(status: WorktreeStatus) -> Ping {
+fn status_ping(status: WorktreeStatus) -> Ping {
     Ping::if_working(matches!(status, WorktreeStatus::Busy | WorktreeStatus::Waiting))
 }
 
-/// A worktree's dot, which pings while its most pressing session works or waits.
-fn status_dot(entry: &WorktreeEntry, over: Option<&Slots>) -> AnyElement {
+/// A worktree's dot: that of its most pressing session, which pings while it works or waits, and a bell in its place
+/// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`).
+pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
+    if entry
+        .sessions
+        .iter()
+        .any(|s| unread.has(&entry.machine_id, &s.session_id))
+    {
+        return StatusDot::Bell;
+    }
     let status = entry.status();
-    state_dot(
-        SharedString::from(format!("sidebar-ping-{}", entry.key)),
-        status_color(status),
-        8.,
-        status_ping(status),
-        over,
-    )
+    StatusDot::Dot {
+        color: status_color(status),
+        ping: status_ping(status),
+    }
 }
 
 fn render_row(
@@ -716,6 +724,7 @@ fn render_row(
     group: Option<&str>,
     look: Look,
     several: bool,
+    unread: &Unread,
     cx: &Context<Root>,
 ) -> AnyElement {
     let collapsed = look.collapsed;
@@ -807,7 +816,12 @@ fn render_row(
                     .border_color(rgba(SELECTED_RING)),
             )
         })
-        .child(slot(status_dot(entry, look.over)))
+        .child(slot(status_dot(
+            SharedString::from(format!("sidebar-ping-{}", entry.key)),
+            worktree_dot(entry, unread),
+            8.,
+            look.over,
+        )))
         .when(look.labelled(), |b| {
             b.child(
                 div()
@@ -2050,5 +2064,50 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    #[test]
+    fn a_worktree_s_dot_is_its_most_pressing_session_s_and_a_bell_while_one_has_a_notification_not_read() {
+        fn session(id: &str, cwd: &str, status: &str) -> serde_json::Value {
+            serde_json::json!({"sessionId": id, "cwd": cwd, "managed": true, "status": status})
+        }
+        let mut machines = gasho_gpui::state::Machines::default();
+        let serving = |machines: &mut gasho_gpui::state::Machines, connected: bool| {
+            machines.list = vec![
+                serde_json::from_value::<MachineInfo>(serde_json::json!({
+                    "id": "m1", "name": "box", "connected": connected,
+                    "sessions": [session("s1", "/a", "busy"), session("s2", "/a", "idle"), session("s3", "/b", "idle")]
+                }))
+                .unwrap(),
+            ]
+            .into();
+        };
+        let dots = |machines: &gasho_gpui::state::Machines| {
+            let unread = Unread::of(machines);
+            let mut dots: Vec<(String, StatusDot)> = machines
+                .list
+                .worktrees()
+                .iter()
+                .map(|w| (w.path.clone(), worktree_dot(w, &unread)))
+                .collect();
+            dots.sort_by(|a, b| a.0.cmp(&b.0));
+            dots.into_iter().map(|(_, dot)| dot).collect::<Vec<_>>()
+        };
+        let dot = |color, ping| StatusDot::Dot { color, ping };
+
+        serving(&mut machines, true);
+        assert_eq!(dots(&machines), [dot(AMBER, Ping::Pinging), dot(EMERALD, Ping::Still)]);
+        // The session at rest in /a has one.
+        machines.notifications = vec![
+            serde_json::from_value(
+                serde_json::json!({"id": "n1", "machine": "m1", "sessionId": "s2", "kind": "done", "title": "n1"}),
+            )
+            .unwrap(),
+        ];
+        assert_eq!(dots(&machines), [StatusDot::Bell, dot(EMERALD, Ping::Still)]);
+        // Offline, the state is not known; what was not read stays so.
+        serving(&mut machines, false);
+        assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT, Ping::Still)]);
+        assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT, "without sessions");
     }
 }

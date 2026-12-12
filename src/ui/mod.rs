@@ -86,7 +86,7 @@ use gpui::{
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, TextInput};
 use parts::Versioned;
-use theme::Ping;
+use theme::StatusDot;
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -309,8 +309,9 @@ pub struct PaletteEntry {
     item: PaletteItem,
     command: Command,
     icon: &'static str,
-    /// In place of the icon: a worktree's state, which pings while one of its sessions works or waits.
-    dot: Option<(u32, Ping)>,
+    /// In place of the icon: the dot of the worktree or the session it opens, and what names the dot among the rows'.
+    /// gasho-web keys a row by what it opens, which keeps a bell from shaking again as a search finds other rows.
+    dot: Option<(SharedString, StatusDot)>,
     /// The keys of its shortcut.
     keys: Option<SharedString>,
     unavailable: Option<String>,
@@ -5047,6 +5048,7 @@ impl Root {
             "サイドバーを畳む"
         };
         let several = live.machines.list.len() > 1;
+        let unread = session_tabs::Unread::of(&live.machines);
         let mut items = vec![
             PaletteEntry {
                 keys: Some(theme::shortcut("B").into()),
@@ -5138,7 +5140,7 @@ impl Root {
             .collect::<Vec<_>>()
             .join(" · ");
             items.push(PaletteEntry {
-                dot: Some((sidebar::status_color(w.status()), sidebar::status_ping(w.status()))),
+                dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
                     "worktree",
                     w.title(),
@@ -5155,13 +5157,19 @@ impl Root {
                     .flatten()
                     .collect::<Vec<_>>()
                     .join(" · ");
-                items.push(entry(
-                    "セッション",
-                    &display_name(s),
-                    description,
-                    "terminal",
-                    Command::Session(machine.id.clone(), s.session_id.clone()),
-                ));
+                items.push(PaletteEntry {
+                    dot: Some((
+                        format!("session-{}-{}", machine.id, s.session_id).into(),
+                        session_tabs::session_status_dot(machine, s, &unread),
+                    )),
+                    ..entry(
+                        "セッション",
+                        &display_name(s),
+                        description,
+                        "terminal",
+                        Command::Session(machine.id.clone(), s.session_id.clone()),
+                    )
+                });
             }
         }
         items
@@ -8860,6 +8868,81 @@ mod tests {
                 assert_eq!(b, shown(&palette.items, "/b"));
                 assert!(b.len() < all.len());
                 assert_eq!(palette.found(""), all);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
+    #[test]
+    fn the_palette_shows_the_dot_of_each_worktree_and_session_and_a_bell_for_one_with_a_notification_not_read() {
+        use serde_json::json;
+
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.list = vec![
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "sessions": [
+                            {"sessionId": "s1", "cwd": "/a", "managed": true, "status": "idle"},
+                            {
+                                "sessionId": "s2", "cwd": "/b", "managed": true, "status": "idle",
+                                "hibernation": "resuming"
+                            },
+                        ]
+                    }))
+                    .unwrap(),
+                ]
+                .into();
+                let dots = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let (entries, rows) = root.sidebar_list(live);
+                    let mut dots: Vec<(String, StatusDot)> = root
+                        .palette_entries(live, &entries, &rows)
+                        .into_iter()
+                        .filter_map(|e| e.dot)
+                        .map(|(key, dot)| (key.to_string(), dot))
+                        .collect();
+                    dots.sort_by(|a, b| a.0.cmp(&b.0));
+                    dots
+                };
+                let still = StatusDot::Dot {
+                    color: theme::EMERALD,
+                    ping: theme::Ping::Still,
+                };
+                // s2 coming back: its worktree is shown at rest, as gasho-web's `worktreeDot` shows it.
+                let working = StatusDot::Dot {
+                    color: theme::AMBER,
+                    ping: theme::Ping::Pinging,
+                };
+                let (a, b) = (
+                    format!("worktree-{}", worktree::key("m1", "/a")),
+                    format!("worktree-{}", worktree::key("m1", "/b")),
+                );
+                let (s1, s2) = ("session-m1-s1".to_owned(), "session-m1-s2".to_owned());
+                let mut want = vec![(s1, still), (s2, working), (a, still), (b, still)];
+                want.sort_by(|x, y| x.0.cmp(&y.0));
+                assert_eq!(dots(root), want);
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.notifications = vec![
+                    serde_json::from_value(
+                        json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "done", "title": "n1"}),
+                    )
+                    .unwrap(),
+                ];
+                for (key, dot) in &mut want {
+                    if key.ends_with("-s1") || key.ends_with(&worktree::key("m1", "/a")) {
+                        *dot = StatusDot::Bell;
+                    }
+                }
+                assert_eq!(dots(root), want);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });

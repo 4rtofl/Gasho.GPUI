@@ -802,6 +802,25 @@ pub fn pulse_opacity(delta: f32) -> f32 {
     }
 }
 
+/// The shake of the bell gasho-web's `StatusDot` shows in place of a dot, as it comes (`SHAKE`,
+/// `{ duration: 0.5, ease: "easeInOut" }`), run once: its delta goes to [`bell_angle`].
+pub fn bell_shake() -> Animation {
+    Animation::new(Duration::from_millis(500))
+}
+
+/// The angles of the bell's shake (`SHAKE`'s `rotate`), in degrees: framer-motion spaces them evenly over its time.
+const BELL_ANGLES: [f32; 7] = [0., -12., 10., -8., 6., -2., 0.];
+
+/// How far the bell is turned, in degrees, `delta` of the way through its shake: from each angle to the next by
+/// framer-motion's `"easeInOut"`, which it takes for each of them (motion-dom `generators/keyframes.mjs`).
+pub fn bell_angle(delta: f32) -> f32 {
+    let steps = (BELL_ANGLES.len() - 1) as f32;
+    let along = delta.clamp(0., 1.) * steps;
+    let step = (along as usize).min(BELL_ANGLES.len() - 2);
+    let (from, to) = (BELL_ANGLES[step], BELL_ANGLES[step + 1]);
+    from + (to - from) * ease::FRAMER_EASE_IN_OUT.at(along - step as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1262,5 +1281,37 @@ mod tests {
             assert!((0.5..1.).contains(&pulse_opacity(delta)), "{delta}");
         }
         assert!(pulse_opacity(0.1) > pulse_opacity(0.2));
+    }
+
+    #[test]
+    fn a_bell_shakes_once_over_half_a_second() {
+        let animation = bell_shake();
+        assert!(animation.oneshot);
+        assert_eq!(animation.duration, Duration::from_millis(500));
+        assert_eq!((animation.easing)(0.4), 0.4, "the angles take their own curve");
+    }
+
+    #[test]
+    fn a_bell_turns_to_each_angle_of_gasho_web_s_shake_in_turn_by_ease_in_out() {
+        // Each angle at its sixth of the half second.
+        for (i, angle) in [0., -12., 10., -8., 6., -2., 0.].into_iter().enumerate() {
+            let delta = i as f32 / 6.;
+            assert!(
+                (bell_angle(delta) - angle).abs() < 1e-4,
+                "at {delta}: {}",
+                bell_angle(delta)
+            );
+        }
+        // Between two, by easeInOut: halfway at the middle of the sixth, a quarter of the way at its quarter.
+        assert!((bell_angle(1. / 12.) + 6.).abs() < 1e-4, "{}", bell_angle(1. / 12.));
+        let quarter = ease::FRAMER_EASE_IN_OUT.at(0.25);
+        assert!(quarter < 0.25, "easeInOut sets off slowly: {quarter}");
+        let at = 1. / 6. + 0.25 / 6.;
+        assert!(
+            (bell_angle(at) - (-12. + 22. * quarter)).abs() < 1e-3,
+            "{}",
+            bell_angle(at)
+        );
+        assert_eq!(bell_angle(1.), 0., "still once it has shaken");
     }
 }

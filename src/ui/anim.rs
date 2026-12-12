@@ -1,8 +1,8 @@
 //! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
-//! they are drawn ([`Motion`]); a value that moves to where it is set, as a CSS transition or framer-motion moves it
-//! ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and goes as framer-motion's
-//! `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid out changes
-//! ([`fit_height`], framer-motion's `layout`).
+//! they are drawn, and a bell that shakes as it comes ([`Motion`]); a value that moves to where it is set, as a CSS
+//! transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and
+//! goes as framer-motion's `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid
+//! out changes ([`fit_height`], framer-motion's `layout`).
 //!
 //! gpui 0.2.2 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
@@ -32,10 +32,11 @@ use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringMove, SpringR
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
-    percentage, prelude::*, px, rgb,
+    percentage, prelude::*, px, radians, rgb,
 };
 
 use super::icons::icon;
+use super::theme::AMBER;
 
 mod layout;
 mod presence;
@@ -43,8 +44,8 @@ mod presence;
 pub(super) use layout::{fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list};
 
-/// A part that moves for as long as it is drawn, as a CSS animation that repeats. Drawn as an element where nothing
-/// around it is cached; in a cached view, [`Self::over`] it.
+/// A part that moves for as long as it is drawn, as a CSS animation that repeats, or once as it is first drawn, by an
+/// animation run once. Drawn as an element where nothing around it is cached; in a cached view, [`Self::over`] it.
 #[derive(Clone)]
 pub(super) struct Motion {
     id: ElementId,
@@ -274,6 +275,29 @@ pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Mo
                     .opacity(opacity),
             )
             .child(div().absolute().inset_0().rounded_full().bg(rgb(color)))
+            .into_any_element()
+    })
+}
+
+/// How big the bell is (`size-3.5`): over the place of the dot it stands in, it spills out of it (`-inset-0.5`).
+const BELL_SIZE: f32 = 14.;
+
+/// The bell gasho-web's `StatusDot` shows in place of a dot `size` across while what the dot stands for has a
+/// notification not read yet: Lucide's `Bell` in amber, over the dot's place, shaking once as it comes.
+pub(super) fn shaking_bell(id: impl Into<ElementId>, size: f32) -> Motion {
+    Motion::new(id, motion::bell_shake(), move |delta| {
+        let from = px((size - BELL_SIZE) / 2.);
+        div()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .child(
+                icon("bell-unread", BELL_SIZE, rgb(AMBER))
+                    .absolute()
+                    .left(from)
+                    .top(from)
+                    .with_transformation(Transformation::rotate(radians(motion::bell_angle(delta).to_radians()))),
+            )
             .into_any_element()
     })
 }
