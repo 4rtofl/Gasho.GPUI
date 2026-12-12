@@ -2351,6 +2351,7 @@ fn tools_fold(
         .text_size(chat_px(12., scale))
         .child(
             div()
+                .debug_selector(|| "tools-line".into())
                 .id(SharedString::from(key.clone()))
                 .group(FOLD_LINE)
                 .flex()
@@ -2366,25 +2367,28 @@ fn tools_fold(
                 .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE } else { MUTED_FG }))
                 .child(
                     div()
+                        .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
                         .child(format!("ツール {} 回", calls.len())),
                 )
-                .when_some(latest.filter(|_| !open), |b, latest| {
-                    b.child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .children(tool_label(latest.name, &latest.summary)),
-                    )
-                })
+                // Open too, it fills the line to put the errors at its end: gpui drops a line's gaps when one of
+                // its parts has an auto margin and room is left, so `ml-auto` is not ported.
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .when_some(latest.filter(|_| !open), |b, latest| {
+                            b.children(tool_label(latest.name, &latest.summary))
+                        }),
+                )
                 .when(errors > 0, |b| {
                     b.child(
                         div()
-                            .ml_auto()
+                            .debug_selector(|| "tools-errors".into())
                             .flex_none()
                             .text_color(rgb(DESTRUCTIVE))
                             .child(format!("エラー {errors} 回")),
@@ -3585,6 +3589,61 @@ mod layer_tests {
         });
         cx.run_until_parked();
         assert_eq!(laid_out(&root, cx), 0, "read, the conversation has nothing moving");
+    }
+
+    #[test]
+    fn the_errors_of_the_tools_folded_end_the_line_and_its_parts_keep_their_gaps_open_or_shut() {
+        let entry = |role, blocks| TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks,
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+            unreadable: false,
+        };
+        let call = |id: &str| TranscriptBlock::ToolUse {
+            id: Some(id.into()),
+            name: "Read".into(),
+            input: "{}".into(),
+            summary: Some("sample.md".into()),
+            sent: None,
+        };
+        let result = |id: &str, is_error| TranscriptBlock::ToolResult {
+            tool_use_id: Some(id.into()),
+            content: "out".into(),
+            is_error,
+        };
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.loaded = true;
+            transcript.entries = vec![
+                entry(TranscriptRole::Assistant, vec![call("t1"), call("t2")]),
+                entry(TranscriptRole::User, vec![result("t1", false), result("t2", true)]),
+            ];
+            transcript.revision += 1;
+            cx.notify();
+        });
+        let line = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            ["tools-line", "tools-count", "tools-errors"].map(|name| cx.debug_bounds(name).expect(name))
+        };
+        // `px-2.5`, the chevron and the wrench (`size-3.5`) and the `gap-2` after each.
+        let count_left = 10. + 14. + 8. + 14. + 8.;
+        let [shut, count, errors] = line(cx);
+        assert_eq!(count.left() - shut.left(), px(count_left), "shut");
+        assert_eq!(shut.right() - errors.right(), px(10.), "shut");
+
+        root.update(cx, |root, cx| root.toggle_fold("tools-0-0", cx));
+        let [open, count, errors] = line(cx);
+        assert_eq!(count.left() - open.left(), px(count_left), "open");
+        assert_eq!(open.right() - errors.right(), px(10.), "open");
     }
 }
 
