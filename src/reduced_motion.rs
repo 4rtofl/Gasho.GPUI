@@ -19,6 +19,10 @@ pub async fn os_reduces_motion() -> Result<bool, String> {
 
 /// Whether the OS asks for less motion, or why that could not be read.
 #[cfg(target_os = "macos")]
+#[expect(
+    unexpected_cfgs,
+    reason = "objc 0.2's `class!` and `msg_send!` test `feature = \"cargo-clippy\"`, which Cargo no longer sets"
+)]
 pub async fn os_reduces_motion() -> Result<bool, String> {
     use objc::runtime::{BOOL, NO, Object};
     use objc::{class, msg_send, sel, sel_impl};

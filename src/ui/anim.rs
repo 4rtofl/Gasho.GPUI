@@ -45,7 +45,7 @@ mod hover;
 mod layout;
 mod presence;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
 pub(super) use hover::{HoverColors, HoverColorsExt, Hovered};
 pub(super) use layout::{fit_height, part_height};
