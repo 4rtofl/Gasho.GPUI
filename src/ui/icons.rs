@@ -469,6 +469,11 @@ const ICONS: &[(&str, &str)] = &[
     // draw them.
     ("code-copy", r#"<path d="M9 9h10v10H9zM5 15V5h10" stroke-width="1.7"/>"#),
     ("code-check", r#"<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.2"/>"#),
+    // The check of Chromium's checkbox, as it draws one 13px wide, measured on its screen.
+    (
+        "task-check",
+        r#"<path d="M4.8 12.9l4.4 4.5 8.2-11.7" stroke-width="3.4"/>"#,
+    ),
 ];
 
 /// The icons, at `icons/<name>.svg`.

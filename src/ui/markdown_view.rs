@@ -44,7 +44,7 @@ pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
         blocks
             .iter()
             .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow)),
+            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false)),
     )
     .0
     .text_size(px(14. * md.scale))
@@ -167,18 +167,20 @@ fn heading(level: u8) -> Heading {
 }
 
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
-/// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`).
-fn marker(list: &List, item: usize) -> Option<(String, u32)> {
+/// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
+/// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
+fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<u32>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), MUTED_FG)),
+        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG))),
         (None, false) if list.has_tasks() => None,
-        (None, false) => Some(("• ".to_owned(), FOREGROUND)),
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG))),
     }
 }
 
 impl Md<'_> {
-    fn block(&self, key: &str, block: &Block, place: Place) -> Flowed {
+    /// `numbered`: the block is in an ordered list.
+    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool) -> Flowed {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
@@ -209,13 +211,13 @@ impl Md<'_> {
                 }
                 Flowed::new(self.code_block(key, lang, code), 16., 16.)
             }
-            Block::List(list) => self.list(key, list, place),
+            Block::List(list) => self.list(key, list, place, numbered),
             Block::Quote(blocks) => {
                 let (quote, top, bottom) = stack(
                     blocks
                         .iter()
                         .enumerate()
-                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow)),
+                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered)),
                 );
                 let quote = quote
                     .border_l_2()
@@ -265,13 +267,24 @@ impl Md<'_> {
             )
             .child(if copied { "コピーしました" } else { "コピー" });
         div()
+            .relative()
             .min_w_0()
             .flex()
             .flex_col()
             .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(border())
             .bg(alpha(FOREGROUND, 0x08))
+            // `ring-1`: a line around it, outside it, which takes no room.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(px(RADIUS_XL + 1.))
+                    .border_1()
+                    .border_color(border()),
+            )
             .child(
                 div()
                     .h(px(36.))
@@ -297,6 +310,7 @@ impl Md<'_> {
                     .id(SharedString::from(format!("{key}-code")))
                     .flex()
                     .overflow_x_scroll()
+                    .map(sideways_only)
                     .child(
                         div()
                             .flex_none()
@@ -314,7 +328,8 @@ impl Md<'_> {
             )
     }
 
-    fn list(&self, key: &str, list: &List, place: Place) -> Flowed {
+    fn list(&self, key: &str, list: &List, place: Place, numbered: bool) -> Flowed {
+        let numbered_in = numbered || list.ordered;
         let count = list.items.len();
         let items = list.items.iter().enumerate().map(|(i, item)| {
             let task = item.checked.is_some();
@@ -326,10 +341,10 @@ impl Md<'_> {
                 item.blocks
                     .iter()
                     .enumerate()
-                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside)),
+                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside, numbered_in)),
             );
             // An item's marker sits left of it (`list-style-position: outside`); a task's box starts its first line.
-            let marker = marker(list, i);
+            let marker = marker(list, i, numbered);
             let row = div()
                 .relative()
                 .min_w_0()
@@ -343,7 +358,7 @@ impl Md<'_> {
                             .top_0()
                             .right(relative(1.))
                             .whitespace_nowrap()
-                            .text_color(rgb(color))
+                            .when_some(color, |marker, color| marker.text_color(rgb(color)))
                             .child(marker),
                     )
                 });
@@ -363,6 +378,7 @@ impl Md<'_> {
             .min_w_0()
             .flex()
             .overflow_x_scroll()
+            .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
@@ -376,10 +392,23 @@ impl Md<'_> {
     }
 }
 
+/// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in.
+fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    scroll.style().restrict_scroll_to_axis = Some(true);
+    scroll
+}
+
+/// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
+/// its ground when not; its check.
+const TASK_BOX_EDGE: u32 = 0x9b9b9b;
+const TASK_BOX_GROUND: u32 = 0xaaaaaa;
+const TASK_BOX_CHECK: u32 = 0xd7d7d7;
+
 /// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
 const SPACE_EM: f32 = 0.28125;
 
-/// A task's box (a disabled checkbox, 13px), in the middle of its item's first line, 6px and a space before its text.
+/// A task's box as Chromium draws a disabled checkbox in the dark (13px), in the middle of its item's first line, 6px
+/// and a space before its text.
 fn task_box(checked: bool, scale: f32) -> impl IntoElement {
     div()
         .flex_none()
@@ -394,11 +423,14 @@ fn task_box(checked: bool, scale: f32) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .rounded(px(2.))
+                .border_1()
+                .border_color(rgb(TASK_BOX_EDGE))
                 .map(|b| {
                     if checked {
-                        b.bg(rgb(MUTED_FG)).child(icon("code-check", 11., rgb(BACKGROUND)))
+                        b.bg(rgb(TASK_BOX_EDGE))
+                            .child(icon("task-check", 13., rgb(TASK_BOX_CHECK)))
                     } else {
-                        b.border_1().border_color(rgb(SUBTLE_FG))
+                        b.bg(rgb(TASK_BOX_GROUND))
                     }
                 }),
         )
@@ -794,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s() {
+    fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s_but_in_an_ordered_list() {
         let item = |checked| ListItem {
             checked,
             blocks: vec![],
@@ -806,14 +838,17 @@ mod tests {
             items,
         };
         let numbered = list(true, 3, vec![item(None), item(Some(true)), item(None)]);
-        assert_eq!(marker(&numbered, 0), Some(("3. ".into(), MUTED_FG)));
-        assert_eq!(marker(&numbered, 1), None);
-        assert_eq!(marker(&numbered, 2), Some(("5. ".into(), MUTED_FG)));
+        assert_eq!(marker(&numbered, 0, false), Some(("3. ".into(), Some(MUTED_FG))));
+        assert_eq!(marker(&numbered, 1, false), None);
+        assert_eq!(marker(&numbered, 2, false), Some(("5. ".into(), Some(MUTED_FG))));
+        let bullets = list(false, 1, vec![item(None)]);
+        assert_eq!(marker(&bullets, 0, false), Some(("• ".into(), None)));
+        // In an ordered list: its `marker:text-muted-foreground` is on its descendants' markers too.
+        assert_eq!(marker(&bullets, 0, true), Some(("• ".into(), Some(MUTED_FG))));
         assert_eq!(
-            marker(&list(false, 1, vec![item(None)]), 0),
-            Some(("• ".into(), FOREGROUND))
+            marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
+            None
         );
-        assert_eq!(marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1), None);
     }
 
     #[test]
