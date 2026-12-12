@@ -1,7 +1,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use std::collections::HashSet;
-use std::f32::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
@@ -12,16 +12,19 @@ use gasho_gpui::state::{
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, PromptButton, PromptLevel, SharedString,
-    Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString,
+    Stateful, Task, Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
+use super::accordion::{unfold_body, unfold_title};
 use super::anim::Hovered;
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
+use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
 use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
+use super::tabs::animated_tabs;
 use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
@@ -162,6 +165,8 @@ struct PendingChange {
 #[derive(Default)]
 pub(super) struct Settings {
     open: [bool; 11],
+    /// The sections opened once: what they hold is drawn from then on, folded too, as gasho-web keeps it.
+    drawn: [bool; 11],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
@@ -714,7 +719,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                         .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
                 )
                 .into_any_element(),
-            || effort_gauge(effort, &settings.effort, cx),
+            || effort_gauge(effort, flat, &settings.effort, cx),
             cx,
         ));
     }
@@ -793,48 +798,63 @@ fn accordion(
     flat: bool,
     section: Section,
     action: AnyElement,
-    body: impl FnOnce() -> Div,
+    body_of: impl FnOnce() -> Div,
     cx: &Context<Root>,
 ) -> Div {
     let (glyph, title, description) = section.heading();
     let index = section as usize;
+    // Always open in a category: nothing to fold (gasho-web's `SettingsCard`).
     let open = flat || settings.open[index];
-    let heading = div()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(glyph, 16., rgb(FOREGROUND)))
-                .child(div().flex_1().min_w_0().child(title)),
-        )
-        .child(div().mt_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(description));
-    // Always open in a category: nothing to fold.
     let title = if flat {
-        heading.into_any_element()
-    } else {
         div()
-            .id(("settings-section", index))
-            .flex_1()
-            .min_w_0()
             .flex()
-            .gap_2()
-            .cursor_pointer()
-            .hover(|b| b.text_color(rgb(PRIMARY)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.open[index] = !this.settings.open[index];
-                cx.notify();
-            }))
-            .child(icon(
-                if open { "chevron-down" } else { "chevron-right" },
-                16.,
-                rgb(MUTED_FG),
-            ))
-            .child(heading)
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .gap_y_1()
+                    .tw_text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon(glyph, 16., rgb(FOREGROUND)))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .mt(px(2.))
+                    .tw_text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(description),
+            )
+            .into_any_element()
+    } else {
+        unfold_title(
+            ("settings-section", index),
+            open,
+            glyph,
+            title.into(),
+            description.into(),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let open = !this.settings.open[index];
+            this.settings.open[index] = open;
+            this.settings.drawn[index] |= open;
+            cx.notify();
+        }))
+        .into_any_element()
+    };
+    // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
+    // so the rows were squeezed or ran out of the card.
+    let body = |body: Div| {
+        div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pb_4()
+            .child(body.debug_selector(move || format!("settings-body-{index}")))
             .into_any_element()
     };
     div()
@@ -846,26 +866,40 @@ fn accordion(
         .border_color(border())
         .debug_selector(move || format!("settings-card-{index}"))
         .child(
-            div().flex().items_start().gap_3().p_4().child(title).child(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .tw_text_sm()
-                    .debug_selector(move || format!("settings-action-{index}"))
-                    .child(action),
-            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .justify_between()
+                .gap_x_3()
+                .gap_y_2()
+                .p_4()
+                // Wide enough for the title before what is beside it goes under it (`basis-60`).
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(240.))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .tw_text_sm()
+                        .debug_selector(move || format!("settings-action-{index}"))
+                        .child(action),
+                ),
         )
-        // A column, not a block: in the app, a block gave its body the width of the body's content instead of the
-        // card's, so the rows were squeezed or ran out of the card.
-        .when(open, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .px_4()
-                    .pb_4()
-                    .child(body().debug_selector(move || format!("settings-body-{index}"))),
-            )
+        .map(|card| {
+            if flat {
+                card.child(body(body_of()))
+            } else {
+                let drawn = (open || settings.drawn[index]).then(|| body(body_of()));
+                card.child(unfold_body(("settings-fold", index), open, drawn, cx))
+            }
         })
 }
 
@@ -1240,16 +1274,25 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
+/// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
+/// `components/session-controls.tsx`).
+const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
+    ("none", "None", "考えずに答える"),
+    ("minimal", "Minimal", "ほとんど考えずに答える"),
+    ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
+];
+
+/// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
+fn agent_effort(effort: &str) -> (&str, &str) {
+    EFFORTS
+        .iter()
+        .chain(&OTHER_EFFORTS)
+        .find(|(id, ..)| *id == effort)
+        .map_or((effort, ""), |(_, name, description)| (name, description))
+}
+
 fn agent_effort_name(effort: &str) -> &str {
-    match effort {
-        "none" => "None",
-        "minimal" => "Minimal",
-        "ultra" => "Ultra",
-        _ => EFFORTS
-            .iter()
-            .find(|(id, ..)| *id == effort)
-            .map_or(effort, |(_, name, _)| name),
-    }
+    agent_effort(effort).0
 }
 
 fn agent_defaults(
@@ -1323,12 +1366,12 @@ fn agent_defaults(
                 .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
                 .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
                 .collect();
+            let steps: Vec<&str> = levels.into_iter().chain(unlisted_effort).collect();
             let effort_options = std::iter::once((None, own.clone().into()))
                 .chain(
-                    levels
-                        .into_iter()
-                        .chain(unlisted_effort)
-                        .map(|id| (Some(id), agent_effort_name(id).to_owned().into())),
+                    steps
+                        .iter()
+                        .map(|&id| (Some(id), agent_effort_name(id).to_owned().into())),
                 )
                 .collect();
             div()
@@ -1342,8 +1385,12 @@ fn agent_defaults(
                         .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
                 .when(show_efforts, |b| {
-                    b.child(div().tw_text_sm().child(format!("{own}の Effort")))
-                        .child(pick(AgentDefaultField::Effort, "effort", effort_options, effort))
+                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if steps.is_empty() {
+                        pick(AgentDefaultField::Effort, "effort", effort_options, effort)
+                    } else {
+                        agent_effort_picker(agent, &own, &steps, effort, flat, change, cx)
+                            .debug_selector(move || format!("{agent}-effort"))
+                    })
                 })
                 .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
                     b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
@@ -1374,106 +1421,127 @@ fn agent_defaults(
     )
 }
 
-fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
-    let selected = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
-    let (name, description) = selected.map_or(
-        (CLAUDE_DEFAULT, "working server の Claude Code の設定を使います。"),
-        |i| (EFFORTS[i].1, EFFORTS[i].2),
-    );
-    let span = PI / EFFORTS.len() as f32;
-    let at = |radius: f32, angle: f32| point(px(160. + radius * angle.sin()), px(138. - radius * angle.cos()));
+/// What is done with an effort level picked from tabs: a step by its index, or none for `既定`.
+type PickOrOwn = Rc<dyn Fn(&Option<usize>, &mut Window, &mut App)>;
+
+/// An effort level picked from tabs, `既定` first, with what the one picked does under them, `own` saying what `既定`
+/// does (gasho-web's `EffortTabs`, `views/settings-nav.tsx`). `pick` picks a step, or none for `既定`.
+fn effort_tabs(
+    id: &'static str,
+    steps: Vec<GaugeStep>,
+    at: Option<usize>,
+    own: SharedString,
+    pick: Option<PickOrOwn>,
+) -> Div {
+    let description = at
+        .and_then(|at| steps.get(at))
+        .map_or(own, |step| step.description.clone());
+    let tabs = std::iter::once("既定".into())
+        .chain(steps.into_iter().map(|step| step.name))
+        .collect();
+    let pick = pick.map(|pick| {
+        Rc::new(move |&i: &usize, window: &mut Window, cx: &mut App| pick(&i.checked_sub(1), window, cx)) as Pick
+    });
     div()
         .flex()
         .flex_col()
-        .items_center()
         .gap_2()
+        // gasho-web's are in a block (`space-y-2`), where the bar's `self-start` does nothing: it takes the whole width.
         .child(
-            div()
-                .relative()
-                .w(px(320.))
-                .h(px(150.))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            for i in 0..EFFORTS.len() {
-                                let width = if selected == Some(i) { 18. } else { 14. };
-                                let filled = selected.is_some_and(|index| i <= index);
-                                let start = -PI / 2. + i as f32 * span + 0.105;
-                                let length = span - 0.210;
-                                let mut path = PathBuilder::stroke(px(width));
-                                path.move_to(bounds.origin + at(100., start));
-                                for step in 1..=16 {
-                                    path.line_to(bounds.origin + at(100., start + length * step as f32 / 16.));
-                                }
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, if filled { rgb(PRIMARY) } else { rgba(0xffffff12) });
-                                }
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-                .children(EFFORTS.iter().enumerate().map(|(i, (id, label, _))| {
-                    let angle = -PI / 2. + (i as f32 + 0.5) * span;
-                    let label_position = at(128., angle);
-                    let hit_position = at(99., angle);
-                    let active = selected == Some(i);
-                    div()
-                        .absolute()
-                        .top(label_position.y - px(12.))
-                        .left(label_position.x - px(27.))
-                        .w(px(54.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            choice(
-                                ("effort-label", i),
-                                *label,
-                                active,
-                                change,
-                                move |this, cx| this.set_default(Section::Effort, Some(id), cx),
-                                cx,
-                            )
-                            .border_0()
-                            .bg(rgba(0x00000000))
-                            .text_color(rgb(if active { FOREGROUND } else { MUTED_FG })),
-                        )
-                        .child(
-                            div()
-                                .id(("effort-arc", i))
-                                .absolute()
-                                .size(px(36.))
-                                .left(hit_position.x - label_position.x + px(9.))
-                                .top(hit_position.y - label_position.y - px(6.))
-                                .when(change.pending.is_none(), |b| {
-                                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_default(Section::Effort, Some(id), cx);
-                                    }))
-                                }),
-                        )
-                }))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .w_full()
-                        .text_center()
-                        .tw_text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                ),
+            animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick)
+                .self_stretch()
+                .debug_selector(move || format!("{id}-bar")),
         )
         .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
-        .child(choice(
-            "effort-default",
-            CLAUDE_DEFAULT,
-            selected.is_none(),
-            change,
-            |this, cx| this.set_default(Section::Effort, None, cx),
-            cx,
-        ))
+}
+
+fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context<Root>) -> Div {
+    let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
+    let steps = EFFORTS
+        .iter()
+        .map(|(_, name, description)| GaugeStep {
+            name: (*name).into(),
+            description: (*description).into(),
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: CLAUDE_DEFAULT.into(),
+        description: "working server の Claude Code の設定を使います。".into(),
+    };
+    let enabled = change.pending.is_none();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
+                this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
+            })) as PickOrOwn
+        });
+        return effort_tabs("effort", steps, at, empty.description, pick).children(error(change.error.as_ref()));
+    }
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(|this, &i: &usize, _, cx| {
+            this.set_default(Section::Effort, Some(EFFORTS[i].0), cx);
+        })) as Pick
+    });
+    semi_gauge("effort", steps, at, empty, pick, cx)
+        .child(
+            gauge_radio("effort-default", CLAUDE_DEFAULT, at.is_none()).when(enabled && at.is_some(), |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.set_default(Section::Effort, None, cx)))
+            }),
+        )
         .children(error(change.error.as_ref()))
+}
+
+/// The effort level a new session of `agent` starts with, one of `steps`: on a gauge on gasho-web's settings of one
+/// page, and from tabs on its settings in categories (`flat`).
+fn agent_effort_picker(
+    agent: &'static str,
+    own: &str,
+    steps: &[&str],
+    effort: Option<&str>,
+    flat: bool,
+    change: &Change,
+    cx: &Context<Root>,
+) -> Div {
+    let name = agent_name(agent);
+    let at = steps.iter().position(|&id| Some(id) == effort);
+    let gauge_steps = steps
+        .iter()
+        .map(|&id| {
+            let (name, description) = agent_effort(id);
+            GaugeStep {
+                name: name.to_owned().into(),
+                description: description.to_owned().into(),
+            }
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: "既定".into(),
+        description: format!("{name} の設定のまま起動します").into(),
+    };
+    let enabled = change.pending.is_none();
+    let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(move |this, &i: &Option<usize>, _, cx| {
+                let effort = i.map(|i| ids[i].as_str());
+                this.set_agent_default(agent, AgentDefaultField::Effort, effort, cx);
+            })) as PickOrOwn
+        });
+        let own = format!("{name} の設定のまま起動します。").into();
+        return effort_tabs("agent-effort", gauge_steps, at, own, pick);
+    }
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(move |this, &i: &usize, _, cx| {
+            this.set_agent_default(agent, AgentDefaultField::Effort, Some(&ids[i]), cx);
+        })) as Pick
+    });
+    semi_gauge("agent-effort", gauge_steps, at, empty, pick, cx).child(
+        gauge_radio("agent-effort-default", own.to_owned(), effort.is_none()).when(enabled && effort.is_some(), |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.set_agent_default(agent, AgentDefaultField::Effort, None, cx);
+            }))
+        }),
+    )
 }
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown

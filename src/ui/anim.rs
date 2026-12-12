@@ -41,15 +41,17 @@ use gpui::{
 use super::icons::icon;
 use super::theme::{AMBER, FOREGROUND};
 
+mod focus;
 mod hover;
 mod layout;
 mod presence;
 
+pub(super) use focus::{FocusAlong, focus_along};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
 pub(super) use hover::{HoverColors, HoverColorsExt, Hovered, mix_oklab};
 pub(super) use layout::{fit_height, part_height};
-pub(super) use presence::{Listeners, Way, presence, presence_list};
+pub(super) use presence::{Listeners, Way, presence, presence_list, swap};
 
 /// Whether the OS asks for less motion, as read last ([`read_reduced_motion`]).
 #[derive(Clone, Copy, Debug, Default)]
@@ -655,7 +657,7 @@ impl<E: IntoElement + 'static, const N: usize> Element for Transition<E, N> {
 /// its shortening of one that goes back to where it set off from; framer-motion's start of a new animation from where
 /// the value is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Course {
+pub(super) struct Course {
     to: f32,
     run: Option<Run>,
 }
@@ -737,13 +739,13 @@ impl Run {
 
 impl Course {
     /// The value at rest at `to`, as it is first drawn.
-    fn at(to: f32) -> Self {
+    pub(super) fn at(to: f32) -> Self {
         Self { to, run: None }
     }
 
     /// Sets the value to go to `to` at `now`, from where it is, by `timing`. A CSS transition back to where it set off
     /// from takes as much of its time as it had come.
-    fn set(&mut self, to: f32, timing: impl Into<Timing>, now: Instant) {
+    pub(super) fn set(&mut self, to: f32, timing: impl Into<Timing>, now: Instant) {
         if to == self.to {
             return;
         }
@@ -780,7 +782,7 @@ impl Course {
         self.to = to;
     }
 
-    fn value(&self, now: Instant) -> f32 {
+    pub(super) fn value(&self, now: Instant) -> f32 {
         match self.run {
             Some(run) if run.progress(now) < 1. => run.value(self.to, now),
             _ => self.to,
@@ -801,7 +803,7 @@ impl Course {
         }
     }
 
-    fn moving(&self, now: Instant) -> bool {
+    pub(super) fn moving(&self, now: Instant) -> bool {
         self.run.is_some_and(|run| run.progress(now) < 1.)
     }
 }

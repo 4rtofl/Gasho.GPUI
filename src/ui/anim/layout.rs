@@ -26,6 +26,8 @@ enum Tall {
 pub(in crate::ui) struct Height {
     id: ElementId,
     tall: Tall,
+    /// Whether, whole, it is as tall as what it holds as it is laid out, and does not clip it.
+    free_when_whole: bool,
     child: Option<AnyElement>,
 }
 
@@ -57,8 +59,20 @@ impl Height {
         Self {
             id: id.into(),
             tall,
+            free_when_whole: false,
             child: Some(child),
         }
+    }
+
+    /// Whole, as tall as what it holds is laid out in the same frame, and not clipped: framer-motion clips it only
+    /// while it moves (`overflow-hidden` set as it moves), so that a focus ring at its edge shows whole.
+    pub(in crate::ui) fn free_when_whole(mut self) -> Self {
+        self.free_when_whole = true;
+        self
+    }
+
+    fn free(&self) -> bool {
+        self.free_when_whole && matches!(self.tall, Tall::Part(part) if part >= 1.)
     }
 }
 
@@ -118,14 +132,17 @@ impl Element for Height {
         });
         let mut child = self.child.take().expect("laid out once");
         let held = child.request_layout(window, cx);
+        let free = self.free();
         let mut style = Style {
             display: gpui::Display::Flex,
             flex_direction: FlexDirection::Column,
-            overflow: point(Overflow::Hidden, Overflow::Hidden),
             ..Style::default()
         };
-        if let Some(height) = height {
-            style.size.height = px(height.max(0.)).into();
+        if !free {
+            style.overflow = point(Overflow::Hidden, Overflow::Hidden);
+            if let Some(height) = height {
+                style.size.height = px(height.max(0.)).into();
+            }
         }
         (window.request_layout(style, [held], cx), (child, held))
     }
@@ -150,7 +167,8 @@ impl Element for Height {
         if moving {
             window.request_animation_frame();
         }
-        window.with_content_mask(Some(ContentMask { bounds }), |window| child.prepaint(window, cx));
+        let mask = (!self.free()).then_some(ContentMask { bounds });
+        window.with_content_mask(mask, |window| child.prepaint(window, cx));
     }
 
     fn paint(
@@ -163,7 +181,8 @@ impl Element for Height {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_content_mask(Some(ContentMask { bounds }), |window| child.paint(window, cx));
+        let mask = (!self.free()).then_some(ContentMask { bounds });
+        window.with_content_mask(mask, |window| child.paint(window, cx));
     }
 }
 

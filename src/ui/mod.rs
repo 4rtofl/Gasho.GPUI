@@ -1,6 +1,7 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod accordion;
 mod accounts;
 mod anim;
 mod attached_image;
@@ -19,6 +20,7 @@ mod files_panel;
 mod focus_ring;
 pub mod fonts;
 mod footer;
+mod gauge;
 mod graph_panel;
 mod home;
 pub mod icons;
@@ -34,11 +36,13 @@ mod parts;
 mod plugins;
 mod rich_text;
 mod scrollbar;
+mod search_bar;
 mod session_pages;
 mod session_tabs;
 mod settings;
 mod sidebar;
 mod sortable;
+mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
@@ -1770,7 +1774,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
-            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).bare()),
+            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -3908,11 +3912,14 @@ impl Render for Root {
             // The list of the messages sent took the keys from the field as it opened.
             && !(self.popover == Some(Popover::SentPrompts) && self.focus.is_focused(window))
         {
+            // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
+            // clicked or tabbed to, and Esc leaves it.
+            let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
             match visible.first() {
-                Some(&first) => window.focus(&self.focus(first, cx), cx),
+                Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
                 // No field: the window's keys come here, for the shortcuts.
-                None if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
-                None => {}
+                _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
+                _ => {}
             }
         }
         // What the fields of the forms hold now, for whether their answers can be sent.
@@ -5083,6 +5090,15 @@ impl Root {
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
                 self.cancel_heading_rename(cx)
+            }
+            // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
+            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
+                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+                    window.focus(&self.focus, cx);
+                } else {
+                    self.set_value(SETTINGS_QUERY, "", cx);
+                    cx.notify();
+                }
             }
             "tab" if self.tab_home_tiles(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"

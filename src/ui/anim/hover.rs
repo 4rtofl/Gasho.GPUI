@@ -51,13 +51,6 @@ impl HoverColors {
     }
 
     /// The text's color (`hover:text-*`), which what it holds takes unless given its own.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the screens' `hover:text-*` come to it as their parents' sub-issues rebuild them"
-        )
-    )]
     pub(in crate::ui) fn text(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
         Self {
             text: Some((rest.into(), hovered.into())),
@@ -96,12 +89,20 @@ impl HoverColors {
     }
 }
 
-/// An element whose colors change as the pointer comes over it and leaves it ([`HoverColorsExt::hover_colors`]).
+/// What an element holds, drawn `along` of the way from rest to under the pointer.
+type DrawAlong<E> = Box<dyn FnOnce(E, f32) -> E>;
+
+/// An element whose colors change as the pointer comes over it and leaves it ([`HoverColorsExt::hover_colors`]), or
+/// what it holds ([`HoverColorsExt::hover_along`]).
 pub(in crate::ui) struct Hovered<E> {
     /// The element's own id, under which it keeps where its colors are.
     id: Option<ElementId>,
     element: Option<E>,
     colors: HoverColors,
+    draw: Option<DrawAlong<E>>,
+    /// Whether it was given `draw`, which is taken as it is laid out.
+    draws: bool,
+    tween: Tween,
 }
 
 /// gpui's `hover`, with the colors changing over time.
@@ -113,6 +114,19 @@ pub(in crate::ui) trait HoverColorsExt: Element + Styled + Sized {
             id: Element::id(&self),
             element: Some(self),
             colors,
+            draw: None,
+            draws: false,
+            tween: Tween::TRANSITION,
+        }
+    }
+
+    /// The element as `draw` draws it, `along` of the way from rest (0) to under the pointer (1): what it holds
+    /// changes as Tailwind's `group-hover:` changes it over `transition-colors`. It keeps where it is under its id.
+    fn hover_along(self, draw: impl FnOnce(Self, f32) -> Self + 'static) -> Hovered<Self> {
+        Hovered {
+            draw: Some(Box::new(draw)),
+            draws: true,
+            ..self.hover_colors(HoverColors::default())
         }
     }
 }
@@ -120,6 +134,17 @@ pub(in crate::ui) trait HoverColorsExt: Element + Styled + Sized {
 impl<E: StatefulInteractiveElement + Element + Styled> HoverColorsExt for E {}
 
 impl<E> Hovered<E> {
+    /// Whether anything of it changes under the pointer.
+    fn change(&self) -> bool {
+        self.draws || self.colors.change()
+    }
+
+    /// Changing over `millis` (`duration-200` and its like) in place of Tailwind's 150ms.
+    pub(in crate::ui) fn lasting(mut self, millis: u64) -> Self {
+        self.tween = self.tween.lasting(millis);
+        self
+    }
+
     fn element(&mut self) -> &mut E {
         self.element
             .as_mut()
@@ -183,19 +208,23 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let now = Instant::now();
         let id = id.expect("an element with hover colors has an id");
+        let tween = self.tween;
         let (along, moving, hovered) = window.with_element_state(id, |state: Option<HoverState>, _| {
             let mut state = state.unwrap_or_default();
             let to = if state.hovered.get() { 1. } else { 0. };
-            state.course.set(to, Tween::TRANSITION, now);
+            state.course.set(to, tween, now);
             let drawn = (state.course.value(now), state.course.moving(now), state.hovered.clone());
             (drawn, state)
         });
-        if moving && self.colors.change() {
+        if moving && self.change() {
             #[cfg(test)]
             frames::count(window.current_view());
             window.request_animation_frame();
         }
         let mut element = self.element.take().expect("an element is laid out once");
+        if let Some(draw) = self.draw.take() {
+            element = draw(element, along);
+        }
         self.colors.put(element.style(), along);
         let mut element = element.into_any_element();
         (element.request_layout(window, cx), (element, hovered))
@@ -227,7 +256,7 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
-        if !self.colors.change() {
+        if !self.change() {
             return;
         }
         // Drawn under the pointer, or away from it, without the pointer moving.
@@ -457,5 +486,68 @@ mod tests {
             assert_eq!(frames::times(view), still, "at rest again, it asks for no more");
             assert!(still - before <= 10, "{} frames", still - before);
         }
+    }
+
+    /// A tile that draws what it holds along the way to under the pointer, over `millis`, and keeps how far.
+    struct Tile {
+        millis: u64,
+        along: Rc<Cell<f32>>,
+    }
+
+    impl Render for Tile {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let along = self.along.clone();
+            div().size_full().p_10().child(
+                div()
+                    .id("tile")
+                    .debug_selector(|| "tile".into())
+                    .size_20()
+                    .hover_along(move |tile, at| {
+                        along.set(at);
+                        tile
+                    })
+                    .lasting(self.millis),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn what_an_element_holds_is_drawn_along_the_way_to_under_the_pointer_over_its_time(app: &mut TestAppContext) {
+        for millis in [150, 200] {
+            let along = Rc::new(Cell::new(-1.));
+            let tile = {
+                let along = along.clone();
+                move |_: &mut Window, _: &mut Context<Tile>| Tile { millis, along }
+            };
+            let (view, cx) = app.add_window_view(tile);
+            assert_eq!(along.get(), 0., "at rest");
+            let bounds = cx.debug_bounds("tile").expect("drawn");
+            for (at, to) in [
+                (bounds.center(), 1.),
+                (bounds.bottom_right() + gpui::point(gpui::px(20.), gpui::px(20.)), 0.),
+            ] {
+                cx.simulate_mouse_move(at, None, Modifiers::none());
+                cx.update(|_, _| {});
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_millis(60) {
+                    std::thread::sleep(Duration::from_millis(16));
+                    cx.update(|_, cx| cx.notify(view.entity_id()));
+                }
+                let part = along.get();
+                assert!(part > 0. && part < 1., "on its way after 60ms of {millis}ms: {part}");
+                while start.elapsed() < Duration::from_millis(millis + 50) {
+                    std::thread::sleep(Duration::from_millis(16));
+                    cx.update(|_, cx| cx.notify(view.entity_id()));
+                }
+                assert_eq!(along.get(), to, "there after {millis}ms");
+            }
+        }
+        let tile = div().id("tile").hover_along(|tile, _| tile);
+        assert_eq!(tile.tween, Tween::TRANSITION, "Tailwind's `transition-colors`");
+        assert_eq!(
+            tile.lasting(200).tween,
+            Tween::TRANSITION.lasting(200),
+            "`duration-200`"
+        );
     }
 }

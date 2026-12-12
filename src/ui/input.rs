@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::fonts::cjk_in_sans;
-use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
+use super::theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -79,6 +79,9 @@ pub struct TextInput {
     code: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
+    /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
+    /// placeholder `text-muted-foreground`.
+    search: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
@@ -430,6 +433,7 @@ impl TextInput {
             follow_cursor: false,
             code: false,
             bare: false,
+            search: false,
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
@@ -478,6 +482,13 @@ impl TextInput {
     /// Drawn without a box of its own.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// The field of gasho-web's search box, drawn bare in it: `text-sm`, with a `text-muted-foreground` placeholder.
+    pub fn search(mut self) -> Self {
+        self.bare = true;
+        self.search = true;
         self
     }
 
@@ -852,7 +863,8 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let runs = cjk_in_sans(&placeholder, vec![run(placeholder.len(), SUBTLE_FG)]);
+            let color = if self.search { MUTED_FG } else { SUBTLE_FG };
+            let runs = cjk_in_sans(&placeholder, vec![run(placeholder.len(), color)]);
             return (placeholder, runs, true);
         }
         let selected = self.buffer.selected_range();
@@ -1046,6 +1058,7 @@ impl Render for TextInput {
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
+            .when(self.search, |b| b.py_0().tw_text_sm())
             .when(self.prompt, |b| {
                 b.px(px(12.))
                     .py(px(8.))
@@ -1236,6 +1249,27 @@ mod tests {
             is_held: false,
             prefer_character_input: false,
         }
+    }
+
+    // gasho-web's `IOSSearchBar`: `placeholder:text-muted-foreground`; elsewhere `text-subtle-foreground`.
+    #[test]
+    fn a_search_box_s_placeholder_is_muted_as_gasho_web_s() {
+        gpui_platform::headless().run(|cx| {
+            let font = gpui::font(".SystemUIFont");
+            for (search, color) in [(true, MUTED_FG), (false, SUBTLE_FG)] {
+                let field = cx.new(|cx| {
+                    let field = TextInput::new(false, "", "設定を探す", cx);
+                    if search { field.search() } else { field.bare() }
+                });
+                let (_, runs, placeholder) = field.read(cx).runs_with_font(&mut Shapes::default(), &font);
+                assert!(placeholder);
+                assert!(
+                    runs.iter().all(|run| run.color == rgb(color).into()),
+                    "search: {search}"
+                );
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     fn with_editor(test: impl FnOnce(&mut TextInput, &mut Context<TextInput>) + 'static) {
