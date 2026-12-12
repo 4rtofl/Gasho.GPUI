@@ -52,7 +52,7 @@ pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl
         .relative()
         .flex_none()
         .child(
-            super::section_button("repo-filter", "list-filter", on)
+            super::section_button("repo-filter", "list-filter", on, open.is_some())
                 .debug_selector(|| "repo-filter".into())
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.

@@ -305,14 +305,14 @@ fn render_list(
                 cx,
             ))
             .child(
-                section_button("repo-clone", "book-open", false).on_click(cx.listener(|this, _, window, cx| {
+                section_button("repo-clone", "book-open", false, false).on_click(cx.listener(|this, _, window, cx| {
                     this.close_drawer(cx);
                     this.open_clone(window, cx);
                 })),
             )
             .when(list.ordered, |b| {
                 b.child(
-                    section_button("order-reset", "list-restart", false)
+                    section_button("order-reset", "list-restart", false, false)
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
                 )
             })
@@ -843,8 +843,9 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
 
 /// A button at the right of the list's title.
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
-/// under the pointer, on a ground that comes in.
-fn section_button(id: &'static str, name: &'static str, on: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
+/// under the pointer, on a ground that comes in, unless `still`, as gasho-web's while its menu is open (Radix's modal
+/// menu leaves the page out of the pointer's reach).
+fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .group(id)
@@ -857,9 +858,12 @@ fn section_button(id: &'static str, name: &'static str, on: bool) -> Hovered<gpu
         .cursor_pointer()
         .child(
             icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG }))
-                .group_hover(id, |b| b.text_color(rgb(FOREGROUND))),
+                .when(!still, |b| b.group_hover(id, |b| b.text_color(rgb(FOREGROUND)))),
         )
-        .hover_colors(HoverColors::default().bg(alpha(SECONDARY, 0), rgb(SECONDARY)))
+        .hover_colors(HoverColors::default().bg(
+            alpha(SECONDARY, 0),
+            if still { alpha(SECONDARY, 0) } else { rgb(SECONDARY) },
+        ))
 }
 
 fn status_color(status: WorktreeStatus) -> u32 {
