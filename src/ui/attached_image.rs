@@ -341,10 +341,17 @@ pub(super) fn render(
                 .tabular_nums()
                 .text_color(rgba(0xffffff99))
                 .child(format!("{} × {} px", natural.width, natural.height))
-                .child(div().ml_auto().child(format!("{}%", (view.scale * 100.).round())))
                 .child(
-                    quiet_button("attached-viewer-fit", "全体を表示", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(format!("{}%", (view.scale * 100.).round()))
+                        .child(
+                            quiet_button("attached-viewer-fit", "全体を表示", true)
+                                .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
+                        ),
                 )
         }));
     enter::backdrop(
