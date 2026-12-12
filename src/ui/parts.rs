@@ -1255,6 +1255,43 @@ mod tests {
         assert_eq!(laid_out(cx), Vec::<String>::new(), "at rest, it is still");
     }
 
+    /// A notification of s1 on m1, not read yet.
+    fn not_read() -> gasho_gpui::state::GashoNotification {
+        serde_json::from_value(json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "done", "title": "n1"}))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_bell_shakes_over_the_window_s_layer_in_place_of_the_dot_of_a_tab_and_a_row_with_a_notification_not_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            live(root).machines.notifications = vec![not_read()];
+        });
+        let dots = [
+            format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo")),
+            "tab-ping-s1".to_owned(),
+        ];
+        let (over_root, _) = moving(&root, cx);
+        for dot in &dots {
+            let bell = format!("{dot}-bell");
+            assert!(over_root.contains(&bell), "{bell} in {over_root:?}");
+            assert!(
+                !over_root.contains(dot),
+                "{dot} in {over_root:?}: the bell is in its place"
+            );
+        }
+        let layer = root.read_with(cx, |root, _| root.parts.over_root.clone());
+        a_frame_draws_only(&layer, root.entity_id(), &root, cx);
+
+        change(&root, cx, |root| live(root).machines.notifications[0].read = true);
+        let (over_root, _) = moving(&root, cx);
+        for dot in &dots {
+            assert!(over_root.contains(dot), "{dot} in {over_root:?}");
+        }
+        assert!(!over_root.iter().any(|laid| laid.ends_with("-bell")), "{over_root:?}");
+    }
+
     #[test]
     fn the_sessions_a_dialog_ends_ping_over_the_dialogs_layer_while_they_work() {
         let mut app = TestAppContext::single();

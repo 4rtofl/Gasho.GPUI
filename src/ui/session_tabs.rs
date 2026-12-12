@@ -2,9 +2,11 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 
+use std::collections::HashSet;
+
 use gasho_gpui::hub;
 use gasho_gpui::state::{
-    ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
+    ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::shown_status;
@@ -120,21 +122,78 @@ fn loader(id: impl Into<gpui::ElementId>, size: f32, color: u32, opacity: f32, o
     spinning(id, "loader-circle", size, rgb(color), opacity, over)
 }
 
-/// The color of a session's dot.
-pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
+/// A session's state as its dot shows it (gasho-web's `sessionDot`): not known while its working server is offline,
+/// and working while Claude Code comes back from hibernation.
+fn dot_status(machine: &MachineInfo, session: &SessionInfo) -> SessionStatus {
     if !machine.connected {
-        return 0x404040;
-    }
-    match shown_status(session) {
-        SessionStatus::Busy | SessionStatus::Waiting => AMBER,
-        SessionStatus::Idle => EMERALD,
-        SessionStatus::Unknown => NEUTRAL_DOT,
+        SessionStatus::Unknown
+    } else if session.hibernation.as_deref() == Some("resuming") {
+        SessionStatus::Busy
+    } else {
+        shown_status(session)
     }
 }
 
-/// Whether a session's dot pings: while it works or waits for an answer (gasho-web's `StatusDot`).
+/// The color of a session's dot.
+pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
+    match dot_status(machine, session) {
+        SessionStatus::Busy | SessionStatus::Waiting => AMBER,
+        SessionStatus::Idle => EMERALD,
+        SessionStatus::Unknown => UNKNOWN_DOT,
+    }
+}
+
+/// Whether a session's dot pings: while it works, comes back or waits for an answer (gasho-web's `StatusDot`).
 pub(super) fn pings(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    machine.connected && matches!(shown_status(session), SessionStatus::Busy | SessionStatus::Waiting)
+    matches!(
+        dot_status(machine, session),
+        SessionStatus::Busy | SessionStatus::Waiting
+    )
+}
+
+/// A session's dot, or a bell in its place while it has a notification not read yet (gasho-web's `sessionDot`). The
+/// bell shows also while its working server is offline: what was not read stays so.
+pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, unread: &Unread) -> StatusDot {
+    if unread.has(&machine.id, &session.session_id) {
+        StatusDot::Bell
+    } else {
+        StatusDot::Dot {
+            color: session_dot(machine, session),
+            ping: Ping::if_working(pings(machine, session)),
+        }
+    }
+}
+
+/// The sessions with a notification not read yet of a kind the home shows, under their own id or one they had before
+/// /clear (gasho-web's `unreadSessions`): their dots show a bell.
+#[derive(Debug)]
+pub(super) struct Unread<'a>(HashSet<(&'a str, &'a str)>);
+
+impl<'a> Unread<'a> {
+    pub(super) fn of(machines: &'a Machines) -> Self {
+        let notified: HashSet<(&str, &str)> = machines
+            .home_notifications()
+            .filter(|n| !n.read)
+            .map(|n| (n.machine.as_str(), n.session_id.as_str()))
+            .collect();
+        let sessions = machines.list.iter().flat_map(|m| {
+            let notified = &notified;
+            m.sessions
+                .iter()
+                .filter(move |s| {
+                    std::iter::once(&s.session_id)
+                        .chain(&s.previous_session_ids)
+                        .any(|id| notified.contains(&(m.id.as_str(), id.as_str())))
+                })
+                .map(move |s| (m.id.as_str(), s.session_id.as_str()))
+        });
+        Self(sessions.collect())
+    }
+
+    /// Whether the session `session_id` of `machine` has one.
+    pub(super) fn has(&self, machine: &str, session_id: &str) -> bool {
+        self.0.contains(&(machine, session_id))
+    }
 }
 
 pub fn render_tabs(
@@ -170,6 +229,7 @@ pub fn render_tabs(
             .total_cmp(&b.started_at.unwrap_or(0.))
             .then_with(|| a.session_id.cmp(&b.session_id))
     });
+    let unread = Unread::of(&live.machines);
     let sessions = div()
         .id("tabs")
         .min_w_0()
@@ -185,6 +245,7 @@ pub fn render_tabs(
                 s,
                 s.session_id == detail.transcript.session_id,
                 live,
+                &unread,
                 layers.root,
                 cx,
             ))
@@ -291,6 +352,7 @@ fn render_tab(
     session: &SessionInfo,
     active: bool,
     live: &Live,
+    unread: &Unread,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -346,11 +408,10 @@ fn render_tab(
                         this.open_session(&open_m, &open_s, cx);
                     }
                 }))
-                .child(state_dot(
+                .child(status_dot(
                     SharedString::from(format!("tab-ping-{id}")),
-                    session_dot(machine, session),
-                    8.,
-                    Ping::if_working(pings(machine, session)),
+                    session_status_dot(machine, session, unread),
+                    10.,
                     Some(over),
                 ))
                 .children(
@@ -922,7 +983,123 @@ fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+
+    /// The working server m1, `connected` or not, running `sessions`, with `notifications`; the home shows those of
+    /// `kinds` (all without).
+    fn machines(connected: bool, sessions: Value, notifications: Value, kinds: Option<&[&str]>) -> Machines {
+        let mut machines = Machines::default();
+        machines.list = vec![
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected, "sessions": sessions}))
+                .unwrap(),
+        ]
+        .into();
+        machines.notifications = serde_json::from_value(notifications).unwrap();
+        machines.server = kinds.map(|kinds| serde_json::from_value(json!({"homeNotificationKinds": kinds})).unwrap());
+        machines
+    }
+
+    /// The dots of m1's sessions, in its order.
+    fn dots(machines: &Machines) -> Vec<StatusDot> {
+        let unread = Unread::of(machines);
+        let machine = &machines.list[0];
+        machine
+            .sessions
+            .iter()
+            .map(|s| session_status_dot(machine, s, &unread))
+            .collect()
+    }
+
+    #[test]
+    fn a_session_s_dot_has_the_color_and_the_ping_of_gasho_web_s_session_dot() {
+        let dot = |color, ping| StatusDot::Dot { color, ping };
+        for (connected, session, want) in [
+            (true, json!({"status": "busy"}), dot(AMBER, Ping::Pinging)),
+            (true, json!({"status": "waiting"}), dot(AMBER, Ping::Pinging)),
+            // Claude Code coming back is shown working, as is work going on in the background.
+            (
+                true,
+                json!({"status": "idle", "hibernation": "resuming"}),
+                dot(AMBER, Ping::Pinging),
+            ),
+            (
+                true,
+                json!({"status": "idle", "background": [{"id": "b1", "kind": "shell"}]}),
+                dot(AMBER, Ping::Pinging),
+            ),
+            (
+                true,
+                json!({"status": "idle", "hibernation": "hibernated", "background": [{"id": "b1", "kind": "shell"}]}),
+                dot(EMERALD, Ping::Still),
+            ),
+            (true, json!({"status": "idle"}), dot(EMERALD, Ping::Still)),
+            (true, json!({"status": "unknown"}), dot(UNKNOWN_DOT, Ping::Still)),
+            (
+                false,
+                json!({"status": "busy", "hibernation": "resuming"}),
+                dot(UNKNOWN_DOT, Ping::Still),
+            ),
+        ] {
+            let mut s = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
+            s.as_object_mut().unwrap().extend(session.as_object().unwrap().clone());
+            assert_eq!(
+                dots(&machines(connected, json!([s]), json!([]), None)),
+                [want],
+                "{s} {connected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bell_stands_in_place_of_the_dot_of_a_session_with_a_notification_not_read_of_a_kind_the_home_shows() {
+        fn notification(id: &str, machine: &str, session: &str, kind: &str, read: bool) -> Value {
+            json!({"id": id, "machine": machine, "sessionId": session, "kind": kind, "title": id, "read": read})
+        }
+        let session = |id: &str, previous: &[&str]| {
+            json!({
+                "sessionId": id, "cwd": "/repo", "managed": true, "status": "busy", "previousSessionIds": previous
+            })
+        };
+        let sessions = json!([
+            session("s1", &[]),
+            // Its notification came before /clear, under the id it had then.
+            session("s2", &["s0"]),
+            session("s3", &[]),
+            session("s4", &[]),
+            session("s5", &[]),
+        ]);
+        let notifications = json!([
+            notification("n1", "m1", "s1", "done", false),
+            notification("n2", "m1", "s0", "permission", false),
+            notification("n3", "m1", "s3", "done", true),
+            notification("n4", "m1", "s4", "idle", false),
+            notification("n5", "m2", "s5", "done", false),
+        ]);
+        let pinging = StatusDot::Dot {
+            color: AMBER,
+            ping: Ping::Pinging,
+        };
+        let bells = [StatusDot::Bell, StatusDot::Bell, pinging, pinging, pinging];
+        let kinds = Some(&["done", "permission"][..]);
+        assert_eq!(
+            dots(&machines(true, sessions.clone(), notifications.clone(), kinds)),
+            bells
+        );
+
+        // What was not read stays so while the working server is offline.
+        let offline = StatusDot::Dot {
+            color: UNKNOWN_DOT,
+            ping: Ping::Still,
+        };
+        assert_eq!(
+            dots(&machines(false, sessions.clone(), notifications.clone(), kinds)),
+            [StatusDot::Bell, StatusDot::Bell, offline, offline, offline]
+        );
+        // The home shows every kind: the notification of s4 too.
+        assert_eq!(dots(&machines(true, sessions, notifications, None))[3], StatusDot::Bell);
+    }
 
     #[test]
     fn each_agent_has_a_mark_of_its_own_color() {

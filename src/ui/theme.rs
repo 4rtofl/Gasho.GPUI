@@ -55,8 +55,10 @@ pub const EMERALD: u32 = 0x10b981;
 pub const SKY: u32 = 0x0ea5e9;
 /// A plan (ExitPlanMode).
 pub const VIOLET: u32 = 0x8b5cf6;
-/// No session, or a state not known.
+/// No session (neutral-500).
 pub const NEUTRAL_DOT: u32 = 0x737373;
+/// A state not known, as while its working server is offline (neutral-700).
+pub const UNKNOWN_DOT: u32 = 0x404040;
 
 pub const RADIUS_SM: f32 = 6.0;
 pub const RADIUS_MD: f32 = 8.0;
@@ -231,6 +233,30 @@ pub(super) fn state_dot(
             .into_any_element(),
         (Ping::Pinging, Some(layer)) => anim::pinging_dot(id, color, size).over(layer).into_any_element(),
         (Ping::Pinging, None) => anim::pinging_dot(id, color, size).into_any_element(),
+    }
+}
+
+/// What stands for a state where gasho-web shows its `StatusDot`: a dot of the state's color, pinging or still, or a
+/// bell in its place while a response or a question has not been seen yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StatusDot {
+    Dot { color: u32, ping: Ping },
+    Bell,
+}
+
+/// `dot`, `size` across (a bell spills out of it), laid out `over` the layer of the cached view it is drawn in, where
+/// there is one, when it moves. `id` names its ping among the layer's parts; its bell is named apart from it, for the
+/// bell that comes in place of a pinging dot to shake as it comes.
+pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, over: Option<&Slots>) -> AnyElement {
+    match dot {
+        StatusDot::Dot { color, ping } => state_dot(id, color, size, ping, over),
+        StatusDot::Bell => {
+            let bell = anim::shaking_bell(ElementId::NamedChild(Box::new(id.into()), "bell".into()), size);
+            match over {
+                Some(layer) => bell.over(layer).into_any_element(),
+                None => bell.into_any_element(),
+            }
+        }
     }
 }
 
