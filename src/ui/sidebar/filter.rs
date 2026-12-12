@@ -10,7 +10,7 @@ use gasho_gpui::motion::{CubicBezier, Tween};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Corner, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
+    Anchor, AnyElement, Context, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
     point, prelude::*, px, rgb, size,
 };
 
@@ -120,7 +120,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .debug_selector(|| "repo-filter-repos".into())
             .flex()
             .flex_col()
-            .flex_shrink()
+            .flex_shrink(1.)
             .min_h(px(BOX_MIN))
             .max_h(px(BOX_MAX))
             .overflow_y_scroll()
@@ -221,9 +221,9 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             ),
         );
     let (corner, offset) = if filter.below {
-        (Corner::TopRight, point(px(0.), px(GAP)))
+        (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {
-        (Corner::TopLeft, point(px(GAP), px(0.)))
+        (Anchor::TopLeft, point(px(GAP), px(0.)))
     };
     deferred(
         anchored()

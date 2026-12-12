@@ -692,7 +692,7 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
         // fills the rest of the row, as `theme::at_end` of 4rtofl/Gasho.GPUI#298 will).
         .when(!connected, |b| {
             b.child(
-                div().flex_grow().flex().items_center().justify_end().child(
+                div().flex_grow(1.).flex().items_center().justify_end().child(
                     div()
                         .debug_selector(|| "top-bar-reconnecting".into())
                         .flex_none()
@@ -1372,7 +1372,7 @@ mod tests {
     // gasho-web's `worktreeNesting`: on unless turned off.
     #[test]
     fn the_worktrees_are_nested_unless_turned_off_which_is_written() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -1396,7 +1396,7 @@ mod tests {
                 assert_eq!(written(&path).get("unnested"), None);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1494,7 +1494,7 @@ mod tests {
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
     #[test]
     fn devices_tell_an_update_and_plugins_count_those_the_catalog_no_longer_lists() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1530,7 +1530,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(plugins_badge(live).as_deref(), Some("2"), "a's update, and gone");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2157,7 +2157,7 @@ mod tests {
     // removed.
     #[test]
     fn a_worktree_whose_sessions_are_gone_stays_listed_as_the_app_opens_again_until_it_is_removed() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
@@ -2223,7 +2223,7 @@ mod tests {
                 assert_eq!(saved(&path).kept.worktrees.len(), 1);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
