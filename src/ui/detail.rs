@@ -673,7 +673,12 @@ fn render_transcript(
                 row.into_any_element()
             }
         }))
-        .children(pending.iter().map(|p| column(render_pending(p, scale))))
+        .children(
+            pending
+                .iter()
+                .enumerate()
+                .map(|(i, p)| column(render_pending(&format!("pending-{i}"), p, detail, scale, cx))),
+        )
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
@@ -1637,18 +1642,24 @@ fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Ro
         })
 }
 
-/// An input sent and not in the transcript yet.
-fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
-    let shell = transcript_group::is_shell_input(&pending.text);
-    let state = match (pending.state, shell) {
+/// How far an input sent has got, under it (gasho-web's `PendingView`).
+fn pending_state(pending: &Pending, shell: bool) -> &'static str {
+    match (pending.state, shell) {
         (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
-        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
         (PendingState::Sent, true) => "実行中…",
-        (PendingState::Sent, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
+        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
+        (_, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
         _ => "送信中…",
-    };
+    }
+}
+
+/// An input sent and not in the transcript yet, in the place and look of what the person sent.
+fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+    let shell = transcript_group::is_shell_input(&pending.text);
+    let state = pending_state(pending, shell);
     if shell {
-        let command = pending.text.trim_start().trim_start_matches('!').trim_start();
+        let text = pending.text.trim_start();
+        let command = text.strip_prefix('!').unwrap_or(text);
         return shell_card(
             "shell-pending".into(),
             Some(command),
@@ -1677,14 +1688,22 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                 .bg(bubble_ground())
                 .text_size(chat_px(14., scale))
                 .when(!pending.text.is_empty(), |b| {
-                    b.child(div().min_w_0().child(pending.text.clone()))
+                    b.child(markdown_body(
+                        key,
+                        &detail.transcript_cache.user_markdown(&pending.text),
+                        detail,
+                        scale,
+                        cx,
+                    ))
                 })
                 .when(!pending.files.is_empty(), |b| {
+                    // `FileChip`s, side by side (`mr-1.5 mb-1`).
                     b.child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
+                            .gap_x(px(6.))
+                            .gap_y_1()
                             .children(pending.files.iter().map(|name| {
                                 div()
                                     .flex()
@@ -1695,11 +1714,9 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .border_1()
-                                    .border_color(fold_border())
-                                    .bg(rgba(0xffffff0f))
+                                    .bg(alpha(0xffffff, 0x0f))
                                     .text_size(chat_px(12., scale))
-                                    .child(icon("file-text", 14., rgb(FOREGROUND)))
+                                    .child(icon("paperclip", 14., rgb(FOREGROUND)))
                                     .child(div().min_w_0().truncate().child(name.clone()))
                             })),
                     )
@@ -1725,17 +1742,23 @@ fn shell_card(
     footer: Option<String>,
     scale: f32,
 ) -> impl IntoElement + use<> {
+    let has_command = command.is_some();
     let command = command.map(str::to_owned);
-    let output = output.cloned();
+    // What it printed, as a terminal leaves it: without the line ends after it.
+    let output = output.map(|output| {
+        (
+            output.stdout.trim_end_matches('\n').to_owned(),
+            output.stderr.trim_end_matches('\n').to_owned(),
+        )
+    });
     div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
         div()
             .w_full()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .rounded(px(16.))
             .rounded_br(px(6.))
-            .border_1()
-            .border_color(alpha(AMBER_400, 0x66))
             .bg(bubble_ground())
             .text_size(chat_px(14., scale))
             .when_some(command, |b, command| {
@@ -1748,6 +1771,7 @@ fn shell_card(
                         .py(px(10.))
                         .font_family(MONO)
                         .text_size(chat_px(13., scale))
+                        .line_height(relative(1.625))
                         .child(
                             div()
                                 .flex_none()
@@ -1758,28 +1782,25 @@ fn shell_card(
                         .child(div().flex_1().min_w_0().child(mono_text(command))),
                 )
             })
-            .when_some(output, |b, output| {
+            .when_some(output, |b, (stdout, stderr)| {
                 b.child(
                     div()
                         .id(key)
                         .max_h(px(320.))
                         .overflow_y_scroll()
                         .px(px(14.))
-                        .py_2()
-                        .border_t_1()
-                        .border_color(fold_border())
-                        .bg(rgba(0x0000004d))
+                        .py(px(10.))
+                        .when(has_command, |b| b.border_t_1().border_color(fold_border()))
+                        .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
                         .text_size(chat_px(12., scale))
-                        .text_color(rgba(0xfafafacc))
-                        .when(!output.stdout.is_empty(), |b| {
-                            b.child(div().child(mono_text(output.stdout.clone())))
-                        })
-                        .when(!output.stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(RED_300)).child(mono_text(output.stderr.clone())))
-                        })
-                        .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
+                        .line_height(relative(1.625))
+                        .when(stdout.is_empty() && stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
+                        })
+                        .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
+                        .when(!stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(RED_300)).child(mono_text(stderr)))
                         }),
                 )
             })
@@ -3092,6 +3113,34 @@ mod history_tests {
         );
         detail.transcript.entries.clear();
         assert_eq!(failed_message(&detail), None);
+    }
+
+    #[test]
+    fn an_input_sent_says_how_far_it_has_got_as_gasho_web_s() {
+        let mut pending = Pending {
+            text: "直して".into(),
+            files: vec![],
+            state: PendingState::Sending,
+            request_id: String::new(),
+            after: 0,
+            while_working: true,
+            sent_at: None,
+        };
+        assert_eq!(
+            pending_state(&pending, false),
+            "送信待ち（今の手順が終わったら届きます）"
+        );
+        pending.while_working = false;
+        assert_eq!(pending_state(&pending, false), "送信中…");
+        pending.state = PendingState::Sent;
+        assert_eq!(pending_state(&pending, false), "送信中…");
+        assert_eq!(pending_state(&pending, true), "実行中…");
+        pending.state = PendingState::Queued;
+        pending.while_working = true;
+        assert_eq!(pending_state(&pending, false), "送信待ち（作業が終わったら送ります）");
+        assert_eq!(pending_state(&pending, true), "送信待ち（作業が終わったら実行します）");
+        pending.state = PendingState::Sending;
+        assert_eq!(pending_state(&pending, true), "送信中…");
     }
 
     #[test]
