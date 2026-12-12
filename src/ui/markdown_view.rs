@@ -243,6 +243,7 @@ impl Md<'_> {
         let color = if copied { EMERALD } else { MUTED_FG };
         let button = div()
             .id(SharedString::from(format!("copy-{key}")))
+            .debug_selector(|| "code-copy".into())
             .group(group.clone())
             .flex_none()
             .h(px(28.))
@@ -907,5 +908,63 @@ mod tests {
     #[test]
     fn a_copy_button_says_it_copied_for_1_8_seconds() {
         assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+
+    const REPLY: &str = "# 見出し\n\n段落の `code` と [リンク](https://example.com) と [危ない](javascript:x) と [相対](/docs)\n\n\
+        - [x] 済んだ\n- [ ] まだ\n\n1. 一\n2. 二\n   - 入れ子\n\n> 引用\n\n| 名前 | 説明 |\n|:--|--:|\n| `a` | 長い説明の文 |\n\n\
+        ---\n\n```rust\nfn main() {\n\tprintln!(\"x\");\n}\n```\n\n脚注[^1]\n\n[^1]: 注";
+
+    fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: uuid.into(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+        }
+    }
+
+    #[test]
+    fn a_conversation_of_every_kind_of_block_is_drawn_and_its_code_copied_from_its_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            let entries = vec![
+                said("u", TranscriptRole::User, "<b>太字</b> と **太字**"),
+                said("a", TranscriptRole::Assistant, REPLY),
+                said("s", TranscriptRole::System, "\nそのまま *出す*\n"),
+            ];
+            detail.transcript.apply_page("m1", "s1", entries, 0, 3, None, false);
+            detail.transcript.loaded = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let button = cx
+            .debug_bounds("code-copy")
+            .expect("the code block's copy button is drawn");
+        cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("fn main() {\n\tprintln!(\"x\");\n}")
+        );
+        let copied = root.read_with(cx, |root, _| root.detail_ref().and_then(|detail| detail.copied.clone()));
+        assert!(copied.is_some(), "the button says it copied");
     }
 }
