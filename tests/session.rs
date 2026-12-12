@@ -45,7 +45,7 @@ fn hub_server() -> Server {
 /// How the sidebar was left: pairing and logging out keep it, as they keep the text size.
 fn sidebar() -> config::Sidebar {
     config::Sidebar {
-        collapsed: true,
+        width: Some(300),
         order: vec!["m\u{1f}/a".into()],
         ..Default::default()
     }

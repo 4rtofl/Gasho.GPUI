@@ -228,15 +228,15 @@ struct Placing {
 }
 
 impl SidebarState {
-    /// The sidebar as it was left: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is brought within
-    /// them.
+    /// The sidebar as it was left, unfolded: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is
+    /// brought within them.
     fn restore(kept: &config::Sidebar) -> Self {
         let width = kept.width.map_or(sidebar::WIDTH, |w| {
             f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
         });
         let list_scroll = ScrollHandle::new();
         Self {
-            collapsed: kept.collapsed,
+            collapsed: false,
             width,
             resizing: false,
             filter_open: false,
@@ -276,8 +276,8 @@ impl SidebarState {
             selection: HashSet::new(),
             range_start: None,
             motion: sidebar::motion::Motion::new(sidebar::motion::Rest {
-                width: if kept.collapsed { sidebar::COLLAPSED } else { width },
-                folded: kept.collapsed,
+                width,
+                folded: false,
                 dragged: false,
                 drawer: None,
             }),
@@ -4536,7 +4536,6 @@ impl Root {
             keys
         };
         let sidebar = config::Sidebar {
-            collapsed: self.sidebar.collapsed,
             width: (self.sidebar.width != sidebar::WIDTH).then_some(self.sidebar.width.round() as u16),
             repos: sorted(&self.sidebar.repos),
             unnested: self.sidebar.unnested,
@@ -4773,7 +4772,6 @@ impl Root {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
             self.sidebar.collapsed = !self.sidebar.collapsed;
-            self.keep_sidebar();
         }
         cx.notify();
     }

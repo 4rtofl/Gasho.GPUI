@@ -1168,7 +1168,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_opens_as_it_was_left_with_its_width_within_bounds() {
+    fn the_sidebar_opens_as_it_was_left_with_its_width_within_bounds_and_unfolded() {
         gpui_platform::headless().run(|cx| {
             let cases = [
                 (Some(50), MIN_WIDTH),
@@ -1195,7 +1195,10 @@ mod tests {
                 root.update(cx, |root, _| {
                     root.restore_sidebar(kept);
                     assert_eq!(root.sidebar.width, opened, "{width:?}");
-                    assert!(root.sidebar.collapsed);
+                    assert!(
+                        !root.sidebar.collapsed,
+                        "folded in a file written before, it opens unfolded"
+                    );
                     assert_eq!(root.sidebar.repos, ["ra".to_owned()].into());
                     assert_eq!(root.sidebar.order, ["k2", "k1"]);
                     assert_eq!(root.sidebar.folded, ["k1".to_owned()].into());
@@ -1235,8 +1238,8 @@ mod tests {
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
                 root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
-                root.toggle_sidebar(cx);
-                assert_eq!(written(&path)["collapsed"], true);
+                root.toggle_nesting(cx);
+                assert_eq!(written(&path)["unnested"], true);
                 assert!(written(&path)["width"].is_null());
                 assert_eq!(saved(&path).width, None);
 
@@ -1246,7 +1249,7 @@ mod tests {
                 let path = config_file(&json);
                 root.path = Ok(path.clone());
                 root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
-                root.toggle_sidebar(cx);
+                root.toggle_nesting(cx);
                 assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1259,13 +1262,13 @@ mod tests {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                root.toggle_sidebar(cx);
-                assert!(saved(&path).collapsed);
+                root.toggle_nesting(cx);
+                assert!(saved(&path).unnested);
                 // Gone: nothing reads it again until the sidebar changes.
                 std::fs::remove_file(&path).unwrap();
                 root.keep_sidebar();
                 assert_eq!(root.notice, None);
-                root.toggle_sidebar(cx);
+                root.toggle_nesting(cx);
                 assert!(root.notice.is_some(), "the file was read again");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1273,16 +1276,19 @@ mod tests {
     }
 
     #[test]
-    fn folding_the_sidebar_is_written() {
+    fn folding_the_sidebar_is_not_written_so_the_app_opens_it_unfolded() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
                 root.toggle_sidebar(cx);
-                assert!(saved(&path).collapsed);
-                root.toggle_sidebar(cx);
-                assert!(!saved(&path).collapsed);
+                assert!(root.sidebar.collapsed);
                 assert!(written(&path).is_null(), "a sidebar as new leaves no trace");
+                // Written with something else, as gasho-web's `useState(false)`.
+                root.toggle_nesting(cx);
+                assert!(written(&path).get("collapsed").is_none());
+                root.restore_sidebar(saved(&path));
+                assert!(!root.sidebar.collapsed);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -2662,7 +2668,7 @@ mod tests {
                 root.sidebar.fit(768.);
                 assert_eq!(label(root), "サイドバーを畳む");
                 root.run_sidebar_command(cx);
-                assert!(root.sidebar.collapsed && saved(&path).collapsed);
+                assert!(root.sidebar.collapsed);
 
                 root.sidebar.fit(767.);
                 assert_eq!(label(root), "サイドバーを開く");
@@ -2671,12 +2677,12 @@ mod tests {
                 assert_eq!(label(root), "サイドバーを開く");
                 root.run_sidebar_command(cx);
                 assert!(root.sidebar.drawer);
-                assert!(root.sidebar.collapsed && saved(&path).collapsed);
+                assert!(root.sidebar.collapsed);
 
                 root.sidebar.fit(768.);
                 assert_eq!(label(root), "サイドバーを開く");
                 root.run_sidebar_command(cx);
-                assert!(!root.sidebar.collapsed && !root.sidebar.drawer && !saved(&path).collapsed);
+                assert!(!root.sidebar.collapsed && !root.sidebar.drawer);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

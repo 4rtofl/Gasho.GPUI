@@ -60,12 +60,11 @@ impl Default for Notify {
 }
 
 /// How the sidebar was left, read back when the app opens. A file without it (or without some of it) opens as the app
-/// does when new.
+/// does when new. Folded to its icons or not, it opens unfolded, as gasho-web's: the `collapsed` of a file written
+/// before then is not read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Sidebar {
-    /// Folded to its icons.
-    pub collapsed: bool,
     /// Its width in px when dragged off its own; `None` for its own.
     pub width: Option<u16>,
     /// The repositories the list is narrowed to, by their working server's id and their folder (gasho-web's
