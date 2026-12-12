@@ -10,6 +10,7 @@ mod badge;
 mod beta;
 mod builtin_plugins;
 mod clock;
+mod combobox;
 mod composer;
 mod detail;
 mod devices;
@@ -5000,6 +5001,13 @@ impl Root {
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                self.palette
+                    .is_none()
+                    .then(|| self.dialog_focus.searches())
                     .into_iter()
                     .flatten(),
             )
