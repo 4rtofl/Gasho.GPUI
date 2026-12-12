@@ -355,7 +355,7 @@ pub fn render(
         })
 }
 
-/// The transcript over the message box.
+/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
@@ -364,13 +364,92 @@ pub(super) fn render_conversation(
     transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    div()
-        .flex_1()
-        .min_h_0()
+    let composer = composer::render(live, detail, input, view, cx);
+    let conversation = div().flex_1().min_h_0().flex().flex_col().child(transcript);
+    if view.page_query.is_some() && live.shown_turns().is_some() {
+        return conversation.child(composer);
+    }
+    let known = detail.composer_height;
+    let root = cx.entity().downgrade();
+    // gasho-web's footer, sticking to the bottom of the conversation, which scrolls on behind it: at most as tall as
+    // the conversation. The pointer goes through it to nothing behind it, but the wheel scrolls the conversation.
+    let footer = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .max_h_full()
         .flex()
         .flex_col()
-        .child(transcript)
-        .child(composer::render(live, detail, input, view, cx))
+        .block_mouse_except_scroll()
+        .child(behind_composer())
+        .child(composer)
+        .child(
+            gpui::canvas(
+                move |bounds, _, cx| {
+                    let height = bounds.size.height;
+                    if height != known {
+                        let root = root.clone();
+                        cx.defer(move |cx| {
+                            let _ = root.update(cx, |this, cx| this.composer_resized(height, cx));
+                        });
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+    conversation.relative().child(footer)
+}
+
+/// How far up from the message box the conversation behind it fades (`-top-10`), and how far down the fade comes in
+/// (`BLUR_MASK`: from transparent to black over 3.5rem).
+const BEHIND_ABOVE: f32 = 40.;
+const BEHIND_MASK: f32 = 56.;
+
+/// How dark the conversation behind the message box is, `y` down from where it starts to fade, of `height`: gasho-web's
+/// `bg-linear-to-b from-transparent to-background/85` under its `BLUR_MASK`.
+fn behind_alpha(y: f32, height: f32) -> f32 {
+    0.85 * (y / height) * (y / BEHIND_MASK).min(1.)
+}
+
+/// The conversation behind the message box, darkening from 40px above it. gpui draws nothing from what is drawn behind
+/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does.
+fn behind_composer() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |bounds, (), window, _| {
+            let height = f32::from(bounds.size.height);
+            let color = |y: f32| {
+                let mut color: Hsla = rgb(BACKGROUND).into();
+                color.a = behind_alpha(y, height);
+                color
+            };
+            // The fade comes in by a curve over its first 56px, drawn by 8px; it is straight below.
+            let mut edges: Vec<f32> = (0..7).map(|i| i as f32 * 8.).filter(|&y| y < height).collect();
+            edges.push(height);
+            for edge in edges.windows(2) {
+                let (top, bottom) = (edge[0], edge[1]);
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
+                        point(bounds.left(), bounds.top() + px(top)),
+                        size(bounds.size.width, px(bottom - top)),
+                    ),
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(color(top), 0.),
+                        gpui::linear_color_stop(color(bottom), 1.),
+                    ),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .top(px(-BEHIND_ABOVE))
+    .bottom_0()
 }
 
 /// The transcript, or the page of its turns where the Beta feature session-paging has them.
@@ -682,7 +761,8 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .child(div().flex_none().h(px(32.)))
+        // `pb-12` under the rows, and the message box over the end of the conversation.
+        .child(div().flex_none().h(px(32.) + detail.composer_height))
         .into_any_element();
     let rows = if let Some((_, top, layout)) = anchor {
         AnchorElement {
@@ -3266,6 +3346,15 @@ mod history_tests {
         );
         detail.transcript.entries.clear();
         assert_eq!(failed_message(&detail), None);
+    }
+
+    #[test]
+    fn the_conversation_darkens_behind_the_message_box_as_gasho_web_s_fade_under_its_mask() {
+        // 40px above a message box 120px tall: from nothing, darkening by a curve over 56px, then straight to 85%.
+        assert_eq!(behind_alpha(0., 160.), 0.);
+        assert!((behind_alpha(28., 160.) - 0.85 * 28. / 160. * 0.5).abs() < 1e-6);
+        assert!((behind_alpha(56., 160.) - 0.85 * 56. / 160.).abs() < 1e-6);
+        assert!((behind_alpha(160., 160.) - 0.85).abs() < 1e-6);
     }
 
     #[test]

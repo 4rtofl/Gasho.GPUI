@@ -830,6 +830,8 @@ struct Detail {
     sent_center: Rc<Cell<bool>>,
     /// The transcript glides to a message picked from the list of those sent.
     jumping: bool,
+    /// How tall the message box over the end of the conversation is: the conversation makes room for it under its end.
+    composer_height: Pixels,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
@@ -930,6 +932,7 @@ impl Detail {
             sent_highlight: None,
             sent_center: Rc::default(),
             jumping: false,
+            composer_height: px(0.),
             toggled: Versioned::default(),
             media: Versioned::default(),
             picks: Picks::default(),
@@ -6322,6 +6325,20 @@ impl Root {
             detail.glide_to_end(Instant::now(), reduced);
         }
         cx.notify();
+    }
+
+    /// The message box over the end of the conversation is now `height` tall: the conversation stays at its end if it
+    /// was there.
+    fn composer_resized(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.composer_height != height
+        {
+            if detail.near_end() {
+                detail.scroll_to_bottom();
+            }
+            detail.composer_height = height;
+            cx.notify();
+        }
     }
 
     /// Opens the list of the messages sent from its pill, or closes it.

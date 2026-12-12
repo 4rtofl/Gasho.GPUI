@@ -499,6 +499,7 @@ struct ConversationKey {
     chat_text_size: u16,
     sent_prompts: bool,
     sent_highlight: Option<usize>,
+    composer_height: Pixels,
     files: Files,
     /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
     /// tokens it wrote, and whether it says its tool. What it says is drawn over it.
@@ -545,6 +546,7 @@ impl Root {
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             sent_highlight: detail.sent_highlight,
+            composer_height: detail.composer_height,
             files: Files::of(live),
             working: self
                 .shown_working()
@@ -833,6 +835,9 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
             }));
+            // The message box grew: the conversation makes room for it under its end.
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| root.chat_text_size += 1));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 root.pending_inputs
@@ -945,6 +950,14 @@ mod tests {
         cx.simulate_resize(size(px(width), px(900.)));
         root.update(cx, |_, cx| cx.notify());
         (root, cx)
+    }
+
+    /// Where the conversation is drawn now. gpui keeps a part's `debug_bounds` from where it last drew it, and not from
+    /// a frame that took it from the cache, which may be one of two frames before: it is drawn again first.
+    fn drawn_bounds(root: &Entity<Root>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        cx.debug_bounds("conversation").expect("drawn")
     }
 
     /// How many times the window's state and the conversation were drawn.
@@ -1600,7 +1613,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         let sidebar = root.read_with(cx, |root, _| root.sidebar.width);
-        let conversation = |cx: &mut VisualTestContext| cx.debug_bounds("conversation").expect("drawn");
+        let conversation = |cx: &mut VisualTestContext| drawn_bounds(&root, cx);
 
         let beside_sidebar = conversation(cx);
         assert_eq!(beside_sidebar.left(), px(sidebar));
@@ -1715,7 +1728,7 @@ mod tests {
             root.detail_mut().unwrap().scroll_to_bottom();
             cx.notify();
         });
-        let middle = cx.debug_bounds("conversation").expect("drawn").center();
+        let middle = drawn_bounds(&root, cx).center();
         assert!(scrolls(&root, middle, cx), "nothing lies over it");
 
         let over: [(&str, Change, Change); 5] = [
@@ -1770,7 +1783,7 @@ mod tests {
         // Narrow, the sidebar's drawer lies over it.
         root.update(cx, |root, cx| root.close_panel(cx));
         cx.simulate_resize(size(px(700.), px(900.)));
-        let middle = cx.debug_bounds("conversation").expect("drawn").center();
+        let middle = drawn_bounds(&root, cx).center();
         root.update(cx, |root, cx| root.open_drawer(cx));
         assert!(!scrolls(&root, middle, cx), "under the drawer");
     }
