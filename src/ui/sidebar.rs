@@ -663,6 +663,7 @@ pub fn render(
 /// over the page, the logo, and 「再接続中…」 while the connection is down (`connected`: up).
 pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
+        .debug_selector(|| "top-bar".into())
         .h(px(TOP_BAR))
         .flex_none()
         .flex()
@@ -674,6 +675,7 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
         .child(
             div()
                 .id("sidebar-open")
+                .debug_selector(|| "sidebar-open".into())
                 .flex_none()
                 .size(px(36.))
                 .flex()
@@ -687,6 +689,7 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
         )
         .child(
             div()
+                .debug_selector(|| "top-bar-logo".into())
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -694,11 +697,12 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
                 .child("🙏")
                 .child("Gasho"),
         )
-        // gasho-web shows the connection in a session's footer, and here only while it is down.
+        // gasho-web shows the connection in a session's footer, and here only while it is down, at the right (its
+        // `ml-auto`: in gpui, a margin of `auto` in a row with a gap takes the gaps away, so what fills the row does).
         .when(!connected, |b| {
-            b.child(
+            b.child(div().flex_1()).child(
                 div()
-                    .ml_auto()
+                    .debug_selector(|| "top-bar-reconnecting".into())
                     .flex_none()
                     .tw_text_xs()
                     .text_color(rgb(DESTRUCTIVE))
@@ -1529,6 +1533,31 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    // gasho-web's top bar on a phone: its parts 8 apart (`gap-2`), and 「再接続中…」 at its right (`ml-auto`).
+    #[test]
+    fn the_top_bar_keeps_its_gaps_with_reconnecting_at_its_right() {
+        use gpui::size;
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            if let Screen::Connected(live) = &mut root.screen {
+                live.link = super::super::Link::Stopped;
+            }
+            root
+        });
+        cx.simulate_resize(size(px(700.), px(600.)));
+        let bar = cx.debug_bounds("top-bar").expect("narrow, the top bar");
+        let open = cx.debug_bounds("sidebar-open").unwrap();
+        let logo = cx.debug_bounds("top-bar-logo").unwrap();
+        let reconnecting = cx.debug_bounds("top-bar-reconnecting").expect("offline");
+        assert_eq!(open.left(), bar.left() + px(12.));
+        assert_eq!(logo.left(), open.right() + px(8.));
+        assert_eq!(reconnecting.right(), bar.right() - px(12.));
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.
