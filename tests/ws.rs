@@ -300,6 +300,7 @@ fn reconnects_after_another_close_and_takes_the_new_snapshot() {
     client.join();
 }
 
+// As gasho-web: a gasho-hub whose protocol this app cannot use is told, and still connected to.
 #[test]
 fn checks_health_before_reopening_the_socket() {
     for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
@@ -324,14 +325,22 @@ fn checks_health_before_reopening_the_socket() {
             tx.send(event).ok();
         })
         .unwrap();
-        until(&events, |event| (*event == Event::Connected).then_some(()));
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connecting);
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Protocol(None));
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
         until(&events, |event| {
-            (*event == Event::ProtocolMismatch(mismatch)).then_some(())
+            (*event == Event::Protocol(Some(mismatch))).then_some(())
         });
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
         client.join();
         assert_eq!(
-            hub.routes(),
-            ["GET /api/health", "GET /ws/client?operations=latest", "GET /api/health"]
+            hub.routes()[..4],
+            [
+                "GET /api/health",
+                "GET /ws/client?operations=latest",
+                "GET /api/health",
+                "GET /ws/client?operations=latest"
+            ]
         );
     }
 }

@@ -339,6 +339,7 @@ fn tab_bar(
                 .children(sessions)
                 .child(
                     icon_box("tabs-launch", 36.)
+                        .debug_selector(|| "tabs-launch".into())
                         .child(if launching {
                             loader("tabs-launching", 16., MUTED_FG, 0.4, layers.root)
                         } else {
@@ -348,7 +349,18 @@ fn tab_bar(
                         .when(can_launch, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
                         }),
-                ),
+                )
+                .when_some(live.tab_launch_error.clone(), |b, error| {
+                    b.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(DESTRUCTIVE))
+                            .debug_selector(|| "tabs-launch-error".into())
+                            .child(error),
+                    )
+                }),
         )
 }
 

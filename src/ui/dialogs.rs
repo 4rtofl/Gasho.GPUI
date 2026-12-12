@@ -2814,7 +2814,7 @@ impl Root {
                     if result.ok {
                         let path = result.path.clone().or(d.cloned.clone()).unwrap_or_default();
                         live.dialog = None;
-                        self.message = Some(format!("clone して登録しました：{path}").into());
+                        self.notice = Some(format!("clone して登録しました：{path}").into());
                     } else {
                         d.unfinished = Some((
                             "clone できましたが、登録できませんでした".into(),
@@ -2864,7 +2864,7 @@ impl Root {
                     live.dialog = None;
                     let shows = shows_removed_worktree(&live.route, &machine, &path, &ended);
                     if let Some(warning) = result.warning.clone() {
-                        self.message = Some(warning.into());
+                        self.notice = Some(warning.into());
                     }
                     if shows {
                         self.go(Route::Home, cx);

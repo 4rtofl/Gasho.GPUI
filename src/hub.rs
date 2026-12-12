@@ -162,19 +162,18 @@ pub fn ws_url(server: &str) -> Result<String, Error> {
 }
 
 /// The gasho-hub to use for `url`:`url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
-/// once only, so that two gasho-webs naming each other do not send it round.
+/// once only, so that two gasho-webs naming each other do not send it round. A gasho-hub whose protocol this app cannot
+/// use is used all the same, as gasho-web does: the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
 pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let url = normalize_url(url)?;
     let first = match check_health(agent, &url) {
-        Ok(()) => return Ok(url),
-        Err(error @ Error::Protocol(_)) => return Err(error),
+        Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
     let hub =
         well_known(agent, &url).map_err(|e| other(format!("{url} は gasho-hub として答えません（{first}）。{e}")))?;
     match check_health(agent, &hub) {
-        Ok(()) => Ok(hub),
-        Err(error @ Error::Protocol(_)) => Err(error),
+        Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(why) => Err(other(format!(
             "{url} が案内した {hub} は gasho-hub として答えません（{why}）"
         ))),

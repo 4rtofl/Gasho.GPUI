@@ -17,8 +17,8 @@ use super::enter;
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
-    AMBER, EMERALD, FOREGROUND, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER,
-    SUBTLE_FG, StatusDot, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
+    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG,
+    SIDEBAR_BORDER, SUBTLE_FG, StatusDot, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -44,6 +44,8 @@ const ROW_HOVER: u32 = 0x171717;
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
 const SELECTED_BG: u32 = 0xffffff0b;
 const SELECTED_RING: u32 = 0xffffff40;
+/// `dark:text-amber-400` of a section's notice.
+const SECTION_NOTICE: u32 = 0xffb900;
 
 /// What a dragged row of the list carries: dropped on a sibling, it takes that one's place. Under the headings made
 /// by hand, a row at the top of its category also goes to another heading, dropped on its rows or on the heading.
@@ -313,6 +315,21 @@ fn render_list(
     };
     let several = live.machines.list.len() > 1;
     let flat = list.grouping == Grouping::Flat;
+    // gasho-web's section notice (`sidebar.tsx`), only while the worktrees are grouped.
+    let notice = state
+        .move_error
+        .as_ref()
+        .filter(|_| !collapsed && !flat)
+        .map(|(text, _)| {
+            div()
+                .px(px(18.))
+                .pb_1()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(rgb(SECTION_NOTICE))
+                .debug_selector(|| "move-error".into())
+                .child(text.clone())
+        });
     let manual = list.grouping == Grouping::Manual;
     let unread = Unread::of(&live.machines);
     let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, &unread, cx);
@@ -403,6 +420,7 @@ fn render_list(
             .flex_col()
             .child(pages)
             .child(heading)
+            .children(notice)
             .child(rows),
     )
 }
@@ -504,8 +522,8 @@ pub fn render(
 }
 
 /// The bar over the page while the window is narrow, as gasho-web's on a phone: the button that opens the sidebar
-/// over the page, and the logo.
-pub fn render_top_bar(cx: &Context<Root>) -> impl IntoElement + use<> {
+/// over the page, the logo, and 「再接続中…」 while the connection is down (`connected`: up).
+pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
         .h(px(TOP_BAR))
         .flex_none()
@@ -538,6 +556,17 @@ pub fn render_top_bar(cx: &Context<Root>) -> impl IntoElement + use<> {
                 .child("🙏")
                 .child("Gasho"),
         )
+        // gasho-web shows the connection in a session's footer, and here only while it is down.
+        .when(!connected, |b| {
+            b.child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(rgb(DESTRUCTIVE))
+                    .child("再接続中…"),
+            )
+        })
 }
 
 /// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width, `width`) over the page, on a ground that
@@ -1249,9 +1278,9 @@ mod tests {
                 // Gone: nothing reads it again until the sidebar changes.
                 std::fs::remove_file(&path).unwrap();
                 root.keep_sidebar();
-                assert_eq!(root.message, None);
+                assert_eq!(root.notice, None);
                 root.toggle_sidebar(cx);
-                assert!(root.message.is_some(), "the file was read again");
+                assert!(root.notice.is_some(), "the file was read again");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
@@ -1491,7 +1520,7 @@ mod tests {
                 root.pick_grouping(Grouping::Manual, cx);
                 let (b, c) = (worktree::key("m1", "/b"), worktree::key("m1", "/c"));
                 root.drop_in_heading(&c, grouping::OTHER, Some(&b), cx);
-                assert_eq!(root.message, None);
+                assert_eq!(root.sidebar.move_error.as_ref().map(|(text, _)| text), None);
                 assert_eq!(
                     shown_groups(root),
                     groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/c", "/b"])])
@@ -1592,10 +1621,12 @@ mod tests {
                     shown_groups(root),
                     groups_of(&[("h1", &["/a"]), ("h2", &["/b"]), (grouping::OTHER, &["/c"])])
                 );
+                // Told under the heading, as gasho-web's `moveRow`, and not in a band over every screen.
                 assert_eq!(
-                    root.message.as_ref().map(SharedString::as_str),
-                    Some("worktree を移せませんでした: 見出しがありません")
+                    root.sidebar.move_error.as_ref().map(|(text, _)| text.as_str()),
+                    Some("「a」を移せませんでした（見出しがありません）。")
                 );
+                assert_eq!(root.notice, None);
 
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()

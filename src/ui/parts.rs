@@ -747,6 +747,7 @@ mod tests {
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
     use super::*;
+    use gasho_gpui::hub::ProtocolMismatch;
 
     /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
     /// conversation was told to be drawn again.
@@ -1894,5 +1895,142 @@ mod tests {
         root.update(cx, |_, cx| cx.notify());
         assert_eq!(drawn::times(root.entity_id()), drawn + 1);
         assert_ne!(card(cx), came, "the card moved");
+    }
+
+    /// m1 serving s1 in /repo and s2 in /other: two worktrees, s1's open.
+    fn two_worktrees(root: &mut Root) {
+        live(root).machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0", "sessions": [
+                    idle(),
+                    {"sessionId": "s2", "cwd": "/other", "managed": true, "status": "idle"}
+                ]
+            }))
+            .unwrap(),
+        ]
+        .into();
+    }
+
+    fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
+        root.read_with(cx, |root, _| match &root.screen {
+            Screen::Connected(live) => live.route.clone(),
+            _ => unreachable!("the tests' window is connected"),
+        })
+    }
+
+    // As gasho-web's `useShortcuts`: the keys pressed in the palette, a dialog or a menu are theirs, not the screen's.
+    #[test]
+    fn the_keys_pressed_with_the_palette_or_a_dialog_open_are_theirs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., two_worktrees);
+        let palette = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.palette.is_some());
+        let open = route(&root, cx);
+
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(palette(cx));
+        // One at a time: down then up would come back to the worktree open.
+        for key in ["ctrl-alt-down", "ctrl-alt-up"] {
+            cx.simulate_keystrokes(key);
+            assert_eq!(route(&root, cx), open, "the worktree behind the palette stays ({key})");
+        }
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(!palette(cx), "it closes as it opened");
+
+        change(&root, cx, |root| {
+            live(root).dialog = Some(Dialog::Repos(Repos::default()))
+        });
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(!palette(cx), "not over a dialog");
+        for key in ["ctrl-alt-down", "ctrl-alt-up"] {
+            cx.simulate_keystrokes(key);
+            assert_eq!(route(&root, cx), open, "the worktree behind the dialog stays ({key})");
+        }
+
+        // Closed, the keys are the screen's again: one of them goes to the other worktree.
+        change(&root, cx, |root| live(root).dialog = None);
+        cx.simulate_keystrokes("ctrl-alt-down");
+        if route(&root, cx) == open {
+            cx.simulate_keystrokes("ctrl-alt-up");
+        }
+        assert_ne!(route(&root, cx), open);
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(palette(cx));
+    }
+
+    // gasho-web's notices above the page: `px-3 md:px-4`, closed with their ×. A gasho-hub of another protocol is
+    // told the same way, with the button to the 端末 screen, where it is updated.
+    #[test]
+    fn the_bands_above_the_page_stand_16_from_the_sides_or_12_in_a_narrow_window() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.notice = Some("知らせ".into());
+            live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
+        });
+        let inset = |cx: &mut VisualTestContext, band: &'static str, text: &'static str| {
+            let band = cx.debug_bounds(band).expect("the band is drawn");
+            let text = cx.debug_bounds(text).expect("its text is drawn");
+            text.left() - band.left()
+        };
+        assert_eq!(inset(cx, "protocol", "protocol-text"), px(16.));
+        assert_eq!(inset(cx, "notice", "notice-text"), px(16.));
+        let protocol = cx.debug_bounds("protocol").unwrap();
+        let notice = cx.debug_bounds("notice").unwrap();
+        assert!(
+            protocol.bottom() <= notice.top(),
+            "the protocol's band comes first, as on gasho-web"
+        );
+
+        cx.simulate_resize(size(px(700.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(inset(cx, "protocol", "protocol-text"), px(12.));
+        assert_eq!(inset(cx, "notice", "notice-text"), px(12.));
+
+        let close = cx.debug_bounds("notice-close").expect("the notice has its ×");
+        cx.simulate_click(close.center(), gpui::Modifiers::none());
+        assert_eq!(root.read_with(cx, |root, _| root.notice.clone()), None);
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        assert_eq!(route(&root, cx), Route::Devices);
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
+            ),
+            "told until a connection says otherwise"
+        );
+    }
+
+    // gasho-web's `useWorktreeLaunch`: why the tabs' "+" could not start a session is told among the tabs, not over
+    // every screen, until another page opens.
+    #[test]
+    fn a_session_the_tabs_could_not_start_is_told_among_them_until_another_page_opens() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        root.update(cx, |root, cx| {
+            live(root).tab_launch = Some(("r1".into(), "m1".into(), "/repo".into()));
+            root.ws_event(
+                hub_event(json!({
+                    "type": "command.result", "requestId": "r1", "machine": "m1",
+                    "result": {"ok": false, "error": "起動できない理由"}
+                })),
+                cx,
+            );
+        });
+        let told = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.tab_launch_error.clone(),
+                _ => unreachable!(),
+            })
+        };
+        assert_eq!(told(cx).as_ref().map(SharedString::as_str), Some("起動できない理由"));
+        assert_eq!(root.read_with(cx, |root, _| root.notice.clone()), None);
+        let error = cx.debug_bounds("tabs-launch-error").expect("told among the tabs");
+        let plus = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        assert!(error.left() >= plus.right(), "after the +");
+
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        assert_eq!(told(cx), None);
     }
 }

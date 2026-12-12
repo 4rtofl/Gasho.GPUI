@@ -116,8 +116,7 @@ enum Screen {
     /// Checking the saved token at startup.
     Connecting,
     /// The saved token could not be checked for a reason other than 401: try again, perhaps at another URL.
-    Retry(Option<ProtocolMismatch>),
-    UpdateGuide(ProtocolMismatch),
+    Retry,
     Pair,
     Connected(Box<Live>),
 }
@@ -173,6 +172,9 @@ pub struct SidebarState {
     heading_order: BTreeMap<String, Vec<String>>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
+    /// Why the last one dropped under another heading could not be put there, told under the worktrees' heading until
+    /// the task clears it ([`MOVE_ERROR`]) or another is dropped.
+    move_error: Option<(SharedString, Task<()>)>,
     /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
     /// opened over it from the top bar.
     narrow: bool,
@@ -185,6 +187,9 @@ pub struct SidebarState {
     /// How it moves to how it is drawn, as gasho-web's.
     motion: sidebar::motion::Motion,
 }
+
+/// How long the sidebar tells why a worktree could not be put under another heading (gasho-web's `MOVE_ERROR_MS`).
+const MOVE_ERROR: Duration = Duration::from_secs(10);
 
 /// A worktree's row dropped under another heading: `worktree.place` was sent.
 struct Placing {
@@ -212,6 +217,7 @@ impl SidebarState {
             folded_groups: kept.folded_groups.clone(),
             heading_order: kept.heading_order.clone(),
             placing: Vec::new(),
+            move_error: None,
             narrow: false,
             drawer: false,
             selection: HashSet::new(),
@@ -339,6 +345,11 @@ struct Live {
     removing: Option<(String, String, String)>,
     /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
     tab_launch: Option<(String, String, String)>,
+    /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
+    /// or page opens (gasho-web's `useWorktreeLaunch`).
+    tab_launch_error: Option<SharedString>,
+    /// gasho-hub's protocol, when this app cannot use it: told above the screen, which is used all the same.
+    protocol: Option<ProtocolMismatch>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
@@ -1461,7 +1472,7 @@ impl MediaState {
 enum Link {
     Connecting,
     Online,
-    Reconnecting(String),
+    Reconnecting,
     Stopped,
 }
 
@@ -1795,10 +1806,9 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.screen = Screen::Pair;
             }
-            Err(Error::Protocol(mismatch)) => self.screen = Screen::Retry(Some(mismatch)),
             Err(e) => {
                 self.message = Some(e.to_string().into());
-                self.screen = Screen::Retry(None);
+                self.screen = Screen::Retry;
             }
         }
     }
@@ -1909,7 +1919,7 @@ impl Root {
                 this.screen = Screen::Pair;
             }
             Err(e) => {
-                this.message = Some(format!("ログアウトできませんでした: {e}").into());
+                this.notice = Some(format!("ログアウトできませんでした: {e}").into());
                 this.open_ws(cx);
             }
         });
@@ -1936,6 +1946,8 @@ impl Root {
             launcher: None,
             removing: None,
             tab_launch: None,
+            tab_launch_error: None,
+            protocol: None,
             dialog: None,
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
@@ -1962,7 +1974,8 @@ impl Root {
         let client = match client {
             Ok(client) => client,
             Err(e) => {
-                live.link = Link::Reconnecting(e.to_string());
+                live.link = Link::Reconnecting;
+                self.notice = Some(e.to_string().into());
                 return;
             }
         };
@@ -2085,8 +2098,8 @@ impl Root {
                 live.sync_watch();
                 self.clear_inflight_inputs();
             }
-            ws::Event::Reconnecting { error } => {
-                live.link = Link::Reconnecting(error);
+            ws::Event::Reconnecting { .. } => {
+                live.link = Link::Reconnecting;
                 live.beta_disconnected();
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
@@ -2244,7 +2257,7 @@ impl Root {
                     self.cancel_panel_loads("対象マシンとの接続が切れました");
                 }
                 if let Some(error) = remove_failed {
-                    self.message = Some(error);
+                    self.notice = Some(error);
                 }
                 if let Some((machine, session_id)) = open_next {
                     self.open_session(&machine, &session_id, cx);
@@ -2260,7 +2273,12 @@ impl Root {
                             }
                         }
                         (_, true) => {}
-                        (_, false) => self.message = Some(failed("起動できませんでした", &result)),
+                        (_, false) => {
+                            if let Screen::Connected(live) = &mut self.screen {
+                                let error = result.error.as_deref().unwrap_or("起動できませんでした。");
+                                live.tab_launch_error = Some(error.to_owned().into());
+                            }
+                        }
                     }
                 }
                 if let Some((machine, session_id, warning)) = open {
@@ -2324,12 +2342,7 @@ impl Root {
                 self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
             }
-            ws::Event::ProtocolMismatch(mismatch) => {
-                self.message = None;
-                self.palette = None;
-                self.close_panel(cx);
-                self.screen = Screen::Retry(Some(mismatch));
-            }
+            ws::Event::Protocol(mismatch) => live.protocol = mismatch,
         }
         after.any = true;
         self.leave_closed_session(cx);
@@ -2341,7 +2354,7 @@ impl Root {
             _ if self.palette.is_some() => &[PALETTE],
             Screen::Pair if self.show_server => &[CODE, NAME, URL],
             Screen::Pair => &[CODE, NAME],
-            Screen::Retry(_) => &[URL],
+            Screen::Retry => &[URL],
             Screen::Connected(live) => {
                 if let Some(dialog) = &live.dialog {
                     return dialog.visible_fields(live);
@@ -2393,7 +2406,7 @@ impl Root {
                     _ => &[],
                 }
             }
-            Screen::Connecting | Screen::UpdateGuide(_) => &[],
+            Screen::Connecting => &[],
         }
     }
 
@@ -2525,7 +2538,7 @@ impl Root {
     fn submit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Pair => self.pair(cx),
-            Screen::Retry(_) => self.retry(cx),
+            Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
                 PALETTE => {
                     if let Some(row) = self.palette {
@@ -2553,7 +2566,7 @@ impl Root {
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
-            Screen::Connecting | Screen::UpdateGuide(_) => {}
+            Screen::Connecting => {}
         }
     }
 
@@ -2618,6 +2631,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        live.tab_launch_error = None;
         if same {
             live.launcher = None;
             live.route = route;
@@ -3132,7 +3146,7 @@ impl Root {
                     detail.result(result, "");
                 }
             } else {
-                self.message = Some(failed("送信できませんでした", result));
+                self.notice = Some(failed("送信できませんでした", result));
             }
         }
     }
@@ -3862,9 +3876,18 @@ impl Render for Root {
             .h_full()
             .flex()
             .flex_col()
-            .children(pages::render_banner(live, self.message.clone()))
-            .children(self.notice.clone().map(|notice| pages::render_notice(notice, cx)))
-            .when(self.sidebar.narrow, |b| b.child(sidebar::render_top_bar(cx)))
+            .children(
+                live.protocol
+                    .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
+            )
+            .children(
+                self.notice
+                    .clone()
+                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
+            )
+            .when(self.sidebar.narrow, |b| {
+                b.child(sidebar::render_top_bar(matches!(live.link, Link::Online), cx))
+            })
             .child(
                 div()
                     .relative()
@@ -3990,7 +4013,7 @@ impl Root {
         match live.send(&ClientToHub::NotificationRead { ids }) {
             Ok(()) => true,
             Err(e) => {
-                self.message = Some(format!("既読にできませんでした: {e}").into());
+                self.notice = Some(format!("既読にできませんでした: {e}").into());
                 false
             }
         }
@@ -4289,10 +4312,11 @@ impl Root {
                 heading: heading.clone(),
             });
             if let Err(e) = sent {
-                self.message = Some(format!("worktree を移せませんでした: {e}").into());
+                self.show_move_error(key, &e.to_string(), cx);
                 cx.notify();
                 return;
             }
+            self.sidebar.move_error = None;
             self.sidebar.placing.retain(|p| p.key != key);
             self.sidebar.placing.push(Placing {
                 request_id,
@@ -4315,11 +4339,34 @@ impl Root {
         let Some(at) = self.sidebar.placing.iter().position(|p| p.request_id == request_id) else {
             return;
         };
-        self.sidebar.placing.remove(at);
+        let placing = self.sidebar.placing.remove(at);
         if !result.ok {
-            self.message = Some(failed("worktree を移せませんでした", result));
+            self.show_move_error(&placing.key, result.error.as_deref().unwrap_or("理由は不明です"), cx);
         }
         cx.notify();
+    }
+
+    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktree `key` could not be put under another
+    /// heading, and why: as gasho-web's `moveRow`, 「<name>」を移せませんでした（<reason>）。
+    fn show_move_error(&mut self, key: &str, reason: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let worktrees = live.machines.list.worktrees();
+        let title = worktrees
+            .iter()
+            .find(|e| e.key == key)
+            .map_or(key, WorktreeEntry::title);
+        let text = format!("「{title}」を移せませんでした（{reason}）。");
+        let clear = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MOVE_ERROR).await;
+            this.update(cx, |this, cx| {
+                this.sidebar.move_error = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.sidebar.move_error = Some((text.into(), clear));
     }
 
     /// The worktrees of all working servers, in the order dragged into where there is one.
@@ -4403,7 +4450,7 @@ impl Root {
         };
         match save(&sidebar) {
             Ok(()) => self.kept_sidebar = Some(sidebar),
-            Err(e) => self.message = Some(format!("サイドバーの状態を保存できませんでした。{e}").into()),
+            Err(e) => self.notice = Some(format!("サイドバーの状態を保存できませんでした。{e}").into()),
         }
     }
 
@@ -4465,6 +4512,7 @@ impl Root {
         }
         if live.route != route {
             live.worktree_history = History::default();
+            live.tab_launch_error = None;
             live.route = route;
             self.popover = None;
             self.dismissed = None;
@@ -4763,7 +4811,7 @@ impl Root {
             .find(|m| m.connected && m.can_launch)
             .or_else(|| machines.first());
         if machine.is_none() && placement == LaunchPlacement::Modal {
-            self.message = Some("セッションを起動できる working server がありません".into());
+            self.notice = Some("セッションを起動できる working server がありません".into());
             cx.notify();
             return;
         }
@@ -4807,6 +4855,19 @@ impl Root {
             return false;
         }
         true
+    }
+
+    /// Whether the keys belong to what is open over the screen (the palette, a dialog, a menu, a popover, the sidebar's
+    /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
+    /// keys pressed in a dialog or a menu to it.
+    fn keys_owned(&self) -> bool {
+        self.palette.is_some()
+            || self.modal_open()
+            || self.menu.is_some()
+            || self.popover.is_some()
+            || self.sidebar.filter_open
+            || self.sidebar.drawer
+            || self.accounts.open
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4867,14 +4928,16 @@ impl Root {
                     self.notification_key(keystroke, typing, cx)
                 } => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
-            "k" if only_secondary => self.toggle_palette(window, cx),
+            // The palette closes with it as it opened: it is the palette's own key.
+            "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
+            "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke)
-                && !self.modal_open()
+                && !self.keys_owned()
                 && self.detail_ref().is_none_or(|d| !d.viewing()) =>
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() => match worktree {
+            "up" | "down" if worktree.is_some() && !self.keys_owned() => match worktree {
                 Some(WorktreeKey::Shift(step)) => self.shift_worktree(step, cx),
                 Some(WorktreeKey::Move(step)) => self.move_worktree(step, cx),
                 None => {}
@@ -6022,6 +6085,7 @@ impl Root {
         if live.tab_launch.is_some() {
             return;
         }
+        live.tab_launch_error = None;
         let message = Launch {
             machine: machine.clone(),
             cwd: cwd.clone(),
@@ -6032,7 +6096,7 @@ impl Root {
         .message(&request_id, false);
         match live.send(&message) {
             Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
-            Err(e) => self.message = Some(format!("起動できませんでした: {e}").into()),
+            Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
     }
@@ -6071,7 +6135,7 @@ impl Root {
         };
         match live.send(&message) {
             Ok(()) => live.removing = Some((request_id, machine.to_owned(), session_id.to_owned())),
-            Err(e) => self.message = Some(format!("セッションを削除できませんでした: {e}").into()),
+            Err(e) => self.notice = Some(format!("セッションを削除できませんでした: {e}").into()),
         }
         cx.notify();
     }
@@ -6531,24 +6595,22 @@ mod shortcut_tests {
 mod tests {
     use super::*;
 
+    // As gasho-web: a gasho-hub whose protocol does not go with the app is connected to, and a band above the screen
+    // tells it while the connection says so.
     #[test]
-    fn protocol_mismatch_opens_the_update_guide_and_can_retry() {
-        use std::sync::atomic::{AtomicU32, Ordering};
-
+    fn a_gasho_hub_of_another_protocol_is_used_and_told_above_the_screen() {
         use test_hub::{Reply, Server, health, not_found, temp_dir};
 
         gpui::Application::headless().run(|cx| {
             for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
-                let hub_protocol = Arc::new(AtomicU32::new(protocol));
-                let version = hub_protocol.clone();
                 let server = Server::start(move |request| match request.path.as_str() {
-                    "/api/health" => health(version.load(Ordering::SeqCst)),
+                    "/api/health" => health(protocol),
                     "/api/me" if request.header("cookie") == Some("gasho_device=dev.tok") => {
                         Reply::json(200, r#"{"id":"dev","name":"test"}"#)
                     }
                     _ => not_found(),
                 });
-                let dir = temp_dir("protocol-guide");
+                let dir = temp_dir("protocol-band");
                 let path = dir.join("gpui.json");
                 let root = cx.new(|cx| root_for_test("m1", "s1", cx));
                 root.update(cx, |root, cx| {
@@ -6567,33 +6629,68 @@ mod tests {
                         },
                     )
                     .unwrap();
-                    root.set_value(URL, &server.url, cx);
                     root.connect_done(session::connect(&root.agent, &path), cx);
-                    assert!(matches!(root.screen, Screen::Retry(Some(actual)) if actual == mismatch));
-                    root.open_update_guide(cx);
-                    assert!(matches!(root.screen, Screen::UpdateGuide(actual) if actual == mismatch));
-                    root.close_update_guide(cx);
-                    assert!(matches!(root.screen, Screen::Retry(Some(actual)) if actual == mismatch));
-                    assert_eq!(server.routes(), ["GET /api/health"]);
-
-                    hub_protocol.store(1, Ordering::SeqCst);
-                    root.connect_done(session::reconnect(&root.agent, &path, &root.value(URL, cx)), cx);
                     let Screen::Connected(live) = &mut root.screen else {
-                        panic!("expected the connected screen after retrying");
+                        panic!("a gasho-hub of another protocol is connected to");
                     };
-                    assert_eq!(live.connected.server, server.url);
                     assert_eq!(live.connected.me.name, "test");
-                    let (socket, _) = live.ws.take().expect("a compatible Hub starts the session");
+                    let (socket, _) = live.ws.take().expect("the connection is opened");
                     socket.join();
-                    assert_eq!(
-                        &server.routes()[..3],
-                        ["GET /api/health", "GET /api/health", "GET /api/me"]
-                    );
+                    assert_eq!(&server.routes()[..2], ["GET /api/health", "GET /api/me"]);
+
+                    let protocol = |root: &Root| match &root.screen {
+                        Screen::Connected(live) => live.protocol,
+                        _ => panic!("the screen stays connected"),
+                    };
+                    root.ws_event(ws::Event::Protocol(Some(mismatch)), cx);
+                    assert_eq!(protocol(root), Some(mismatch));
+                    // gasho-hub was updated while the app ran: the next connection tells so.
+                    root.ws_event(ws::Event::Protocol(None), cx);
+                    assert_eq!(protocol(root), None);
                 });
                 std::fs::remove_dir_all(dir).unwrap();
             }
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    // gasho-web's `MOVE_ERROR_MS`: why a worktree could not be put under another heading is told for 10 seconds.
+    #[test]
+    fn a_worktree_that_could_not_be_moved_is_told_for_ten_seconds() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1", "name": "box", "connected": true,
+                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                    }))
+                    .unwrap(),
+                ]
+                .into();
+            }
+            root
+        });
+        let key = worktree::key("m1", "/repo");
+        root.update(&mut app, |root, cx| {
+            root.show_move_error(&key, "見出しがありません", cx)
+        });
+        let told = |app: &mut gpui::TestAppContext| {
+            root.read_with(app, |root, _| {
+                root.sidebar.move_error.as_ref().map(|(text, _)| text.clone())
+            })
+        };
+        assert_eq!(
+            told(&mut app).as_ref().map(SharedString::as_str),
+            Some("「repo」を移せませんでした（見出しがありません）。")
+        );
+        app.executor().advance_clock(MOVE_ERROR - Duration::from_millis(1));
+        app.run_until_parked();
+        assert!(told(&mut app).is_some());
+        app.executor().advance_clock(Duration::from_millis(1));
+        app.run_until_parked();
+        assert_eq!(told(&mut app), None);
     }
 
     /// A BMP of `width` × `height` grey pixels, for an image to show.
@@ -6665,6 +6762,8 @@ mod tests {
             launcher: None,
             removing: None,
             tab_launch: None,
+            tab_launch_error: None,
+            protocol: None,
             dialog: None,
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
@@ -6689,6 +6788,7 @@ mod tests {
                 folded_groups: Default::default(),
                 heading_order: Default::default(),
                 placing: vec![],
+                move_error: None,
                 narrow: false,
                 drawer: false,
                 selection: HashSet::new(),
