@@ -15,7 +15,7 @@ use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutpu
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
-    Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, ElementId, Entity,
+    Animation, AnyElement, App, AvailableSpace, Bounds, BoxShadow, ContentMask, Context, Element, ElementId, Entity,
     ExternalPaths, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels,
     Rgba, ScrollHandle, SharedString, TextAlign, TextRun, Window, div, img, point, prelude::*, px, relative, rgb, rgba,
     size,
@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::anim::{self, Motion, Slots, TransitionExt, Turn};
+use super::anim::{self, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
 use super::enter;
 use super::fonts::mono_text;
@@ -715,6 +715,8 @@ fn render_transcript(
 
 const READING_LINE: Pixels = px(120.);
 const SENT_GAP: Pixels = px(16.);
+/// The border the list of the messages sent keeps its place by, under its face's.
+const MENU_EDGE: Pixels = px(1.);
 
 struct SentPrompt {
     row: usize,
@@ -788,6 +790,8 @@ fn render_sent_prompts(
         .collect();
     let transcript = detail.scroll.clone();
     let list = detail.sent_prompts_scroll.clone();
+    let highlight = detail.sent_highlight;
+    let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
@@ -814,41 +818,52 @@ fn render_sent_prompts(
             let active = reading.filter(|_| shown);
 
             let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN - 48.));
-            let row_height = (chat_px(32., scale) + px(12.)).max(px(44.));
-            let list_height = (bounds.size.height - chat_px(20., scale) - px(54.)).clamp(px(0.), px(344.));
+            let pill_height = chat_px(20., scale);
             let toggle_root = root.clone();
-            let toggle_list = list.clone();
+            // `border-border`, `hover:border-border-hover` and `data-[state=open]:border-border-hover`.
+            let rest = if open { border_hover() } else { border() };
             // Drawn while it is hidden as well, for it to come in from there: it takes no pointer then.
             let pill = div()
                 .id("sent-prompts-pill")
                 .flex()
                 .max_w_full()
-                .h(chat_px(20., scale))
+                .h(pill_height)
                 .items_center()
                 .gap_1p5()
-                .px_2()
+                .pl(px(10.))
+                .pr_2()
                 .rounded_full()
                 .border_1()
-                .border_color(border())
-                .bg(rgb(SURFACE))
-                .shadow_lg()
+                .border_color(rest)
+                .bg(alpha(SURFACE, 0xf2))
+                // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
+                .shadow(vec![
+                    BoxShadow {
+                        color: alpha(0xffffff, 0x0d).into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                    },
+                    BoxShadow {
+                        color: alpha(0x000000, 0x99).into(),
+                        offset: point(px(0.), px(10.)),
+                        blur_radius: px(30.),
+                        spread_radius: px(0.),
+                    },
+                ])
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(FOREGROUND))
-                .when_some(active, |pill, active| {
-                    let list_index = sent.len() - 1 - active;
-                    pill.cursor_pointer()
-                        .block_mouse_except_scroll()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                        .on_click(move |_, _, cx| {
-                            let _ = toggle_root.update(cx, |this, cx| {
-                                this.toggle_popover(Popover::SentPrompts, cx);
-                                if this.popover == Some(Popover::SentPrompts) {
-                                    let centered = row_height * (list_index as f32 + 0.5) - list_height / 2.;
-                                    toggle_list.set_offset(point(px(0.), -centered.max(px(0.))));
-                                }
-                            });
+                .when(active.is_some(), |pill| {
+                    // Radix opens it as the button goes down.
+                    pill.block_mouse_except_scroll()
+                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                            if event.modifiers.control {
+                                return;
+                            }
+                            let _ = toggle_root.update(cx, |this, cx| this.toggle_sent_prompts(window, cx));
                         })
                 })
+                .hover_colors(HoverColors::default().border(rest, if active.is_some() { border_hover() } else { rest }))
                 .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
                 .child(div().min_w_0().truncate().child(said))
                 .child(div().flex_none().child(anim::chevron(
@@ -871,84 +886,222 @@ fn render_sent_prompts(
                 RISE,
                 |pill, y| pill.relative().top(px(y)),
             );
-
-            let mut overlay = div().w(width).flex().flex_col().items_center().gap_1p5().child(pill);
-            if let Some(active) = active.filter(|_| open) {
-                let dismiss_root = root.clone();
-                // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
-                let face = div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(rgb(SURFACE))
-                    .shadow_lg();
-                overlay = overlay.child(enter::panel(
-                    "sent-prompts-menu-enter",
-                    div().w(width.min(px(576.))).flex().flex_col(),
-                    face,
-                    div()
-                        .id("sent-prompts-menu")
-                        .flex()
-                        .flex_col()
-                        .p_1p5()
-                        // The face draws the border: this keeps its place.
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .text_size(chat_px(12., scale))
-                        .occlude()
-                        .on_mouse_down_out(move |_, _, cx| {
-                            let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
-                        })
-                        .child(div().px_2().py_1().text_color(rgb(MUTED_FG)).child("送った文"))
-                        .child(
-                            div()
-                                .id("sent-prompts-list")
-                                .max_h(list_height)
-                                .overflow_y_scroll()
-                                .track_scroll(&list)
-                                .children(sent.iter().enumerate().rev().map(|(index, item)| {
-                                    let root = root.clone();
-                                    let transcript = transcript.clone();
-                                    let row = item.row;
-                                    div()
-                                        .id(("sent-prompt", row))
-                                        .h(row_height)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .px_2()
-                                        .rounded(px(RADIUS_LG))
-                                        .cursor_pointer()
-                                        .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
-                                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                                        .on_click(move |_, _, cx| {
-                                            if let Some(row) = transcript.bounds_for_item(row) {
-                                                let offset = transcript.bounds().top() + SENT_GAP - row.top();
-                                                transcript.set_offset(point(px(0.), offset));
-                                            }
-                                            let _ = root.update(cx, |this, cx| this.close_popover(cx));
-                                        })
-                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
-                                        .children(times[index].clone().map(|time| {
-                                            div().flex_none().tabular_nums().text_color(rgb(MUTED_FG)).child(time)
-                                        }))
-                                })),
-                        ),
-                ));
-            }
-            let mut overlay = overlay.into_any_element();
+            let mut overlay = div()
+                .w(width)
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(pill)
+                .into_any_element();
             overlay.layout_as_root(
                 size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
                 window,
                 cx,
             );
-            let origin = point(bounds.left() + (bounds.size.width - width) / 2., bounds.top() + px(6.));
-            window.defer_draw(overlay, origin, 1, None);
+            let pill_top = bounds.top() + px(6.);
+            window.defer_draw(
+                overlay,
+                point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
+                1,
+                None,
+            );
+
+            let Some(active) = active.filter(|_| open) else {
+                return;
+            };
+            // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
+            // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
+            // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
+            let window_size = window.viewport_size();
+            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let menu_top = pill_top + pill_height + px(6.);
+            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
+                .min(window_size.width - px(12.) - menu_width)
+                .max(px(12.));
+            let current = sent.len() - 1 - active;
+            let dismiss_root = root.clone();
+            let face = div()
+                .rounded(px(RADIUS_2XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(SURFACE))
+                .shadow_xl();
+            let centered_list = list.clone();
+            let center = center.clone();
+            // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
+            let mut menu = enter::panel(
+                "sent-prompts-menu-enter",
+                div().w(menu_width).flex().flex_col(),
+                face,
+                div()
+                    .on_children_prepainted(move |_, window, _| {
+                        if center.replace(false)
+                            && let Some(item) = centered_list.bounds_for_item(current + 1)
+                        {
+                            let (top, client) = in_menu(&centered_list, item);
+                            centered_list.set_offset(point(px(0.), -centered(top, item.size.height, client)));
+                            window.request_animation_frame();
+                        }
+                    })
+                    .id("sent-prompts-menu")
+                    .flex()
+                    .flex_col()
+                    .max_h(max_height)
+                    .overflow_y_scroll()
+                    .track_scroll(&list)
+                    .p_1p5()
+                    // The face draws the border: this keeps its place.
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    // Out of the conversation's text (a portal): `text-xs` at its own size.
+                    .tw_text_xs()
+                    .text_color(rgb(FOREGROUND))
+                    .occlude()
+                    .on_mouse_down_out(move |_, _, cx| {
+                        let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
+                    })
+                    // It opens at the message being read, in its middle, once its items are laid out.
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .pt_1()
+                            .pb_1p5()
+                            .text_color(rgb(MUTED_FG))
+                            .child("送った文"),
+                    )
+                    .children(sent.iter().enumerate().rev().enumerate().map(|(shown, (index, item))| {
+                        let root = root.clone();
+                        let hover_root = root.clone();
+                        let leave_root = root.clone();
+                        let row = item.row;
+                        let current = index == active;
+                        div()
+                            .id(("sent-prompt", row))
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .px(px(10.))
+                            .py_1p5()
+                            .rounded(px(RADIUS_XL))
+                            .border_1()
+                            .border_color(if current {
+                                border()
+                            } else {
+                                gpui::transparent_black().into()
+                            })
+                            .when(current, |b| b.bg(rgb(SURFACE_RAISED)))
+                            .when(highlight == Some(shown), |b| b.bg(rgb(SURFACE_HOVER)))
+                            // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
+                            .on_mouse_move(move |_, _, cx| {
+                                let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));
+                            })
+                            .on_hover(move |hovered, _, cx| {
+                                if !hovered {
+                                    let _ = leave_root.update(cx, |this, cx| this.unhighlight_sent(shown, cx));
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                let _ = root.update(cx, |this, cx| this.pick_sent_prompt(row, cx));
+                            })
+                            .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                            .children(
+                                times[index]
+                                    .clone()
+                                    .map(|time| div().flex_none().tabular_nums().text_color(rgb(MUTED_FG)).child(time)),
+                            )
+                    })),
+            )
+            .into_any_element();
+            menu.layout_as_root(
+                size(AvailableSpace::Definite(menu_width), AvailableSpace::MaxContent),
+                window,
+                cx,
+            );
+            window.defer_draw(menu, point(menu_left, menu_top), 1, None);
         },
         |_, (), _, _| {},
     )
     .absolute()
     .inset_0()
+}
+
+/// Where `item` of the list of the messages sent is, from the top of what it scrolls, and how tall the list shows.
+fn in_menu(list: &ScrollHandle, item: Bounds<Pixels>) -> (Pixels, Pixels) {
+    let shown = list.bounds();
+    (item.top() - shown.top() - MENU_EDGE, shown.size.height - MENU_EDGE * 2.)
+}
+
+/// Where a list is scrolled, from its top, for an item at `top`, `height` tall, to be in its middle, `client` tall: as
+/// the list of the messages sent opens at the one being read (gasho-web's `openAtActive`).
+fn centered(top: Pixels, height: Pixels, client: Pixels) -> Pixels {
+    top - (client - height) / 2.
+}
+
+/// Where a list scrolled at `scrolled` is scrolled for an item at `top`, `height` tall, to be seen, as Chromium scrolls
+/// to what takes the focus (`CenterIfNeeded`): not, when it is seen whole; to its nearest edge, when in part; to the
+/// middle, when not at all.
+fn revealed(top: Pixels, height: Pixels, scrolled: Pixels, client: Pixels) -> Option<Pixels> {
+    let bottom = top + height;
+    let seen = bottom.min(scrolled + client) - top.max(scrolled);
+    if seen >= height || seen >= client {
+        None
+    } else if seen > px(0.) {
+        let below = bottom > scrolled + client && height < client;
+        let above_and_taller = bottom < scrolled + client && height > client;
+        Some(if below || above_and_taller {
+            bottom - client
+        } else {
+            top
+        })
+    } else {
+        Some(centered(top, height, client))
+    }
+}
+
+/// The item of the list of the messages sent, of `len`, that `key` moves the highlight to from `from`, as Radix's menu
+/// moves it: from none, ↓ PageUp Home to the first and ↑ PageDown End to the last; from an item, ↑↓ to the one before
+/// or after it without going round, Home PageUp to the first and End PageDown to the last.
+fn sent_step(from: Option<usize>, key: &str, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match (from.map(|at| at.min(last)), key) {
+        (None, "down" | "pageup" | "home") | (Some(_), "home" | "pageup") => 0,
+        (None, "up" | "pagedown" | "end") | (Some(_), "end" | "pagedown") => last,
+        (Some(at), "down") => (at + 1).min(last),
+        (Some(at), "up") => at.saturating_sub(1),
+        _ => return None,
+    })
+}
+
+/// Moves the highlight of the open list of the messages sent as `key` moves it, and scrolls the list to it: whether
+/// the key moves it.
+pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
+    let len = detail.transcript_cache.rows(&detail.transcript).sent.len();
+    let Some(to) = sent_step(detail.sent_highlight, key, len) else {
+        return false;
+    };
+    detail.sent_highlight = Some(to);
+    let list = &detail.sent_prompts_scroll;
+    if let Some(item) = list.bounds_for_item(to + 1) {
+        let (top, client) = in_menu(list, item);
+        if let Some(scrolled) = revealed(top, item.size.height, -list.offset().y, client) {
+            list.set_offset(point(px(0.), -scrolled));
+        }
+    }
+    true
+}
+
+/// The row of the transcript of the message sent highlighted in the list of them.
+pub(super) fn highlighted_sent_row(detail: &Detail) -> Option<usize> {
+    let sent = detail.transcript_cache.rows(&detail.transcript).sent.clone();
+    let at = sent.len().checked_sub(detail.sent_highlight? + 1)?;
+    Some(sent[at].row)
+}
+
+/// Where the transcript is scrolled, as gpui has it, to show the row at `top` (from the top of what it scrolls)
+/// [`SENT_GAP`] under its top: gasho-web's `scrollToSent`.
+pub(super) fn sent_offset(top: Pixels, max: Pixels) -> Pixels {
+    -(top - SENT_GAP).clamp(px(0.), max)
 }
 
 /// What the pill over the conversation says, and whether it shows ([`pill_shown`]). It asks for the frame in which
@@ -3113,6 +3266,46 @@ mod history_tests {
         );
         detail.transcript.entries.clear();
         assert_eq!(failed_message(&detail), None);
+    }
+
+    #[test]
+    fn the_keys_move_through_the_list_of_the_messages_sent_as_radix_s_menu() {
+        // From none, as the list opens: ↓ PageUp Home to the first, ↑ PageDown End to the last.
+        for key in ["down", "pageup", "home"] {
+            assert_eq!(sent_step(None, key, 5), Some(0), "{key}");
+        }
+        for key in ["up", "pagedown", "end"] {
+            assert_eq!(sent_step(None, key, 5), Some(4), "{key}");
+        }
+        // Not round the ends.
+        assert_eq!(sent_step(Some(2), "down", 5), Some(3));
+        assert_eq!(sent_step(Some(4), "down", 5), Some(4));
+        assert_eq!(sent_step(Some(2), "up", 5), Some(1));
+        assert_eq!(sent_step(Some(0), "up", 5), Some(0));
+        assert_eq!(sent_step(Some(2), "pageup", 5), Some(0));
+        assert_eq!(sent_step(Some(2), "end", 5), Some(4));
+        assert_eq!(sent_step(Some(2), "left", 5), None);
+        assert_eq!(sent_step(None, "down", 0), None);
+    }
+
+    #[test]
+    fn an_item_the_keys_go_to_is_scrolled_into_the_list_as_chromium_scrolls_to_the_focus() {
+        let at = |top: f32, height: f32, scrolled: f32| revealed(px(top), px(height), px(scrolled), px(100.));
+        // Seen whole: it stays.
+        assert_eq!(at(10., 30., 0.), None);
+        // Seen in part: to its nearest edge.
+        assert_eq!(at(90., 30., 0.), Some(px(20.)));
+        assert_eq!(at(40., 30., 50.), Some(px(40.)));
+        // Not seen: to the middle.
+        assert_eq!(at(300., 30., 0.), Some(px(265.)));
+        assert_eq!(centered(px(300.), px(30.), px(100.)), px(265.));
+    }
+
+    #[test]
+    fn a_message_sent_is_scrolled_to_16px_under_the_top_within_what_scrolls() {
+        assert_eq!(sent_offset(px(500.), px(1000.)), px(-484.));
+        assert_eq!(sent_offset(px(10.), px(1000.)), px(0.));
+        assert_eq!(sent_offset(px(1500.), px(1000.)), px(-1000.));
     }
 
     #[test]

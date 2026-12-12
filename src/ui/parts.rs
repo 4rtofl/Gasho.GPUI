@@ -487,6 +487,7 @@ struct ConversationKey {
     loaded: bool,
     loading: Option<Loading>,
     older_error: Option<SharedString>,
+    transcript_error: Option<SharedString>,
     toggled: u64,
     media: u64,
     copied: Option<String>,
@@ -497,6 +498,7 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    sent_highlight: Option<usize>,
     files: Files,
     /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
     /// tokens it wrote, and whether it says its tool. What it says is drawn over it.
@@ -533,6 +535,7 @@ impl Root {
             loaded: transcript.loaded,
             loading: detail.loading,
             older_error: detail.older_error.clone(),
+            transcript_error: detail.transcript_error.clone(),
             toggled: detail.toggled.version(),
             media: detail.media.version(),
             copied: detail.copied.clone(),
@@ -541,6 +544,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            sent_highlight: detail.sent_highlight,
             files: Files::of(live),
             working: self
                 .shown_working()
@@ -826,6 +830,9 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, _| {
+                root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
+            }));
             assert!(drawn_again(&root, &drawn, cx, |root, _| root.chat_text_size += 1));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 root.pending_inputs

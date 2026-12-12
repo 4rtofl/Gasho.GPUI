@@ -824,6 +824,12 @@ struct Detail {
     glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
     sent_prompts_scroll: ScrollHandle,
+    /// The item of the open list of the messages sent that the keys or the pointer highlight, from its top.
+    sent_highlight: Option<usize>,
+    /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
+    sent_center: Rc<Cell<bool>>,
+    /// The transcript glides to a message picked from the list of those sent.
+    jumping: bool,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
@@ -921,6 +927,9 @@ impl Detail {
             glide: Rc::default(),
             working_rows: 0,
             sent_prompts_scroll: ScrollHandle::new(),
+            sent_highlight: None,
+            sent_center: Rc::default(),
+            jumping: false,
             toggled: Versioned::default(),
             media: Versioned::default(),
             picks: Picks::default(),
@@ -962,16 +971,51 @@ impl Detail {
         self.scrolled += 1;
     }
 
-    /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`.
-    fn glide_to_end(&mut self, now: Instant) {
+    /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
+    /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
+    fn glide_to_end(&mut self, now: Instant, reduced: bool) {
+        self.jumping = false;
+        if reduced {
+            self.glide.set(None);
+            self.scroll_to_bottom();
+            return;
+        }
         let from = self.scroll.offset().y;
         let to = -self.scroll.max_offset().y;
         self.glide.set(Some(detail::Glide::new(from, to, now)));
         self.scrolled += 1;
     }
 
+    /// Scrolls the transcript to the message sent at `row`, as gasho-web's `scrollToSent`: smoothly, or at once where
+    /// the OS asks for less motion. Nothing scrolls when it is there already.
+    fn scroll_to_sent(&mut self, row: usize, now: Instant, reduced: bool) {
+        let Some(bounds) = self.scroll.bounds_for_item(row) else {
+            return;
+        };
+        let offset = self.scroll.offset();
+        let to = detail::sent_offset(
+            bounds.top() - self.scroll.bounds().top(),
+            self.scroll.max_offset().height,
+        );
+        if (to - offset.y).abs() < px(1.) {
+            return;
+        }
+        if reduced {
+            self.glide.set(None);
+            self.scroll.set_offset(gpui::point(offset.x, to));
+        } else {
+            self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
+            self.jumping = true;
+        }
+    }
+
     /// Whether the transcript is scrolled near its end, so that it follows what comes.
     fn near_end(&self) -> bool {
+        // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
+        // comes would take it back.
+        if self.jumping && self.glide.get().is_some() {
+            return false;
+        }
         let scroll = &self.scroll;
         scroll.offset().y <= -scroll.max_offset().y + px(FOLLOW)
     }
@@ -4905,6 +4949,10 @@ impl Root {
                     && self.panel_image_focused(window)
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
+            "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
+                if !m.modified()
+                    && self.popover == Some(Popover::SentPrompts)
+                    && self.sent_prompts_key(keystroke.key.as_str(), cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
@@ -6269,10 +6317,71 @@ impl Root {
     }
 
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
+        let reduced = anim::motion_reduced(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.glide_to_end(Instant::now());
+            detail.glide_to_end(Instant::now(), reduced);
         }
         cx.notify();
+    }
+
+    /// Opens the list of the messages sent from its pill, or closes it.
+    fn toggle_sent_prompts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_popover(Popover::SentPrompts, cx);
+        let open = self.popover == Some(Popover::SentPrompts);
+        if let Some(detail) = self.detail_mut() {
+            detail.sent_highlight = None;
+            detail.sent_center.set(open);
+        }
+        if open {
+            // As Radix gives its menu the focus: the keys go to the list, not to the message box.
+            window.focus(&self.focus);
+        }
+    }
+
+    fn highlight_sent(&mut self, item: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.sent_highlight != item
+        {
+            detail.sent_highlight = item;
+            cx.notify();
+        }
+    }
+
+    /// The pointer left `item` of the list of the messages sent: it is highlighted no more, unless the keys moved on.
+    fn unhighlight_sent(&mut self, item: usize, cx: &mut Context<Self>) {
+        if self
+            .detail_ref()
+            .is_some_and(|detail| detail.sent_highlight == Some(item))
+        {
+            self.highlight_sent(None, cx);
+        }
+    }
+
+    /// Scrolls the transcript to the message sent at its `row`, and closes the list of them.
+    fn pick_sent_prompt(&mut self, row: usize, cx: &mut Context<Self>) {
+        let reduced = anim::motion_reduced(cx);
+        if let Some(detail) = self.detail_mut() {
+            detail.scroll_to_sent(row, Instant::now(), reduced);
+        }
+        self.close_popover(cx);
+    }
+
+    /// The keys of the open list of the messages sent, as Radix's menu takes them: whether `key` was one.
+    fn sent_prompts_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(detail) = self.detail_mut() else {
+            return false;
+        };
+        if matches!(key, "enter" | "space") {
+            let Some(row) = detail::highlighted_sent_row(detail) else {
+                return false;
+            };
+            self.pick_sent_prompt(row, cx);
+        } else if detail::step_sent_highlight(detail, key) {
+            cx.notify();
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The skills the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query,
@@ -6611,6 +6720,38 @@ mod tests {
 
     // As gasho-web: a gasho-hub whose protocol does not go with the app is connected to, and a band above the screen
     // tells it while the connection says so.
+    #[test]
+    fn the_open_list_of_the_messages_sent_takes_the_keys_as_radix_s_menu() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let detail = root.detail_mut().unwrap();
+                detail.transcript.loaded = true;
+                detail.transcript.entries = ["直して", "テストも"]
+                    .map(|text| TranscriptEntry {
+                        uuid: text.into(),
+                        role: TranscriptRole::User,
+                        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+                        ..TranscriptEntry::default()
+                    })
+                    .to_vec();
+                root.popover = Some(Popover::SentPrompts);
+                let highlight = |root: &Root| root.detail_ref().unwrap().sent_highlight;
+
+                // Nothing to pick before one is highlighted, nor other keys to take.
+                assert!(!root.sent_prompts_key("enter", cx));
+                assert!(!root.sent_prompts_key("left", cx));
+                assert!(root.sent_prompts_key("up", cx));
+                assert_eq!(highlight(root), Some(1));
+                assert!(root.sent_prompts_key("home", cx));
+                assert_eq!(highlight(root), Some(0));
+                assert!(root.sent_prompts_key("space", cx));
+                assert_eq!(root.popover, None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
     #[test]
     fn a_gasho_hub_of_another_protocol_is_used_and_told_above_the_screen() {
         use test_hub::{Reply, Server, health, not_found, temp_dir};
