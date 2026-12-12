@@ -1793,9 +1793,9 @@ pub(super) fn user_text(
                         let id = format!("attachment-{key}-{j}");
                         match attachment_shown(file.name, detail.media.get(file.path), files) {
                             AttachmentShown::Chip => {
-                                attachment_chip(&id, file.path, file.name, scale, cx).into_any_element()
+                                attachment_chip(&id, file.path, file.name, files.online, scale, cx).into_any_element()
                             }
-                            shown => attachment_thumbnail(&id, file.path, file.name, shown, scale, cx),
+                            shown => attachment_thumbnail(&id, file.path, file.name, shown, cx),
                         }
                     }))
                     .into_any_element(),
@@ -1823,33 +1823,26 @@ fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> Att
     match entry {
         Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
         None | Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
-        Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
     }
 }
 
 /// An image the user sent as a small picture (gasho-web's `h-24 w-32`), cut to its box. It opens over the whole window,
 /// to be zoomed, as its chip does.
-fn attachment_thumbnail(
-    id: &str,
-    path: &str,
-    name: &str,
-    shown: AttachmentShown,
-    scale: f32,
-    cx: &Context<Root>,
-) -> AnyElement {
+fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown, cx: &Context<Root>) -> AnyElement {
     let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
         .flex_none()
-        .w(chat_px(128., scale))
-        .h(chat_px(96., scale))
+        .w(px(128.))
+        .h(px(96.))
         .overflow_hidden()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(rgba(0xffffff18))
+        .border_color(fold_border())
         .bg(rgba(0xffffff0f))
         .cursor_pointer()
-        .hover(|b| b.border_color(rgba(0xffffff33)))
+        .hover(|b| b.border_color(border()))
         .when_some(
             match shown {
                 AttachmentShown::Picture(image) => Some(image),
@@ -1868,12 +1861,21 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
     move |root, cx| root.open_attached_image(path.clone(), name.clone(), cx)
 }
 
-/// A file the user sent, by its name. An image opens over the whole window, to be zoomed; the other files do nothing.
-fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let image = is_attached_image(name);
+/// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
+/// while the working server is connected (`online`); the other files do nothing.
+fn attachment_chip(
+    id: &str,
+    path: &str,
+    name: &str,
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "attachment-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -1881,7 +1883,7 @@ fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Ro
         .gap(px(6.))
         .px_2()
         .py_1()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., rgb(FOREGROUND)))
@@ -3147,7 +3149,7 @@ fn sent_picture(
                 scale,
             )
         }
-        Some(MediaEntry::Failed(_)) => unavailable(
+        Some(MediaEntry::Failed) => unavailable(
             path,
             "：表示できません（ファイルが消えたか、移された可能性があります）",
             cell,
@@ -3303,7 +3305,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 )
             }
         }
-        (Some(MediaEntry::Failed(_)), _) => stage.child(said(
+        (Some(MediaEntry::Failed), _) => stage.child(said(
             "表示できません（ファイルが消えたか、移された可能性があります）".into(),
         )),
         (Some(MediaEntry::Unsupported(mime)), _) => {
@@ -3926,6 +3928,46 @@ mod layer_tests {
             let media = &root.detail_ref().unwrap().media;
             assert!(matches!(media.get("/repo/a.bmp"), Some(MediaEntry::Loading(_))));
         });
+    }
+
+    // As gasho-web's `AttachmentChip`: an image the person sent opens only while its file can be read, over the whole
+    // window in a box 70 % of it high (`AttachedImage`).
+    #[test]
+    fn an_image_sent_opens_from_its_chip_only_online_in_a_box_of_seven_tenths_of_the_window() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let said = |root: &mut Root, online: bool| {
+            sending(root, online, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: "見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            }];
+            transcript.revision += 1;
+        };
+        let attached = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().attached.is_some())
+        };
+        root.update(cx, |root, _| said(root, false));
+        redraw(&root, cx);
+        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(!attached(&root, cx), "offline, it cannot be read");
+
+        root.update(cx, |root, _| said(root, true));
+        redraw(&root, cx);
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(attached(&root, cx));
+        let stage = cx.debug_bounds("attached-viewer-stage").expect("the box is drawn");
+        assert_eq!(stage.size.height, px(630.));
     }
 
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
@@ -4585,7 +4627,7 @@ mod attachment_tests {
             assert_eq!(shown(away, Some(&loaded)), "chip");
             assert_eq!(shown(away, None), "chip");
             // Not read, or not in a form shown: its chip.
-            let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
+            let failed = MediaEntry::Failed;
             assert_eq!(shown(on, Some(&failed)), "chip");
             assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
             // A file that is not an image is its chip whatever is known of its path.

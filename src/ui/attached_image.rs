@@ -5,15 +5,17 @@
 
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
-    Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, RenderImage,
-    ScrollEvent, SharedString, canvas, div, img, prelude::*, px, rgba,
+    Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
+    Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgb, rgba,
 };
 
-use super::theme::TwText;
-use super::{MediaEntry, Root, Screen, enter, icons::icon, theme::quiet_button};
+use super::files_panel::panel_button;
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
+use super::{MediaEntry, Root, Screen, enter, icons::icon};
 
-/// What is said while the working server is away and the image was not read before.
-const OFFLINE: &str = "working server がオフラインのため、画像を読み込めません。つながると読み込めます。";
+/// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
+const UNREADABLE: &str =
+    "画像を読めませんでした。ファイルが消えたか、working server につながっていない可能性があります。";
 
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
@@ -27,33 +29,20 @@ pub struct AttachedViewer {
     drag: Option<gpui::Point<Pixels>>,
 }
 
-/// What the viewer shows in the image's place while it has none to show.
+/// What the viewer shows in the image's place while it has none to show: nothing while it is read (gasho-web's image is
+/// not shown until it has come), and why it cannot be shown when it cannot.
 #[derive(Debug, PartialEq)]
 enum StandIn {
     Loading,
-    /// Why it cannot be shown, and whether reading it again may help.
-    Cannot {
-        why: String,
-        retry: bool,
-    },
+    Cannot,
 }
 
 fn stand_in(entry: Option<&MediaEntry>, online: bool) -> Option<StandIn> {
-    let cannot = |why: String, retry: bool| Some(StandIn::Cannot { why, retry });
     match entry {
         Some(MediaEntry::Loaded(_)) => None,
         Some(MediaEntry::Loading(_)) => Some(StandIn::Loading),
-        Some(MediaEntry::Unsupported(mime)) => cannot(
-            format!(
-                "この形式の画像は表示できません（{}）。",
-                if mime.is_empty() { "種類不明" } else { mime.as_str() }
-            ),
-            false,
-        ),
-        Some(MediaEntry::Failed(error)) if online => cannot(format!("画像を読み込めませんでした: {error}"), true),
-        Some(MediaEntry::Failed(error)) => cannot(format!("画像を読み込めませんでした: {error}\n{OFFLINE}"), false),
-        None if online => cannot("画像をまだ読み込んでいません。".into(), true),
-        None => cannot(OFFLINE.into(), false),
+        None if online => Some(StandIn::Loading),
+        None | Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => Some(StandIn::Cannot),
     }
 }
 
@@ -90,7 +79,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed(_)));
+        let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed));
         detail.viewer = None;
         detail.attached = Some(AttachedViewer {
             path: path.clone(),
@@ -148,7 +137,8 @@ impl Root {
 
     fn zoom_attached_image(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
-        self.move_attached_image(wheel_factor(up), event.position, Point::default(), cx);
+        let factor = wheel_factor(up, event.modifiers.control);
+        self.move_attached_image(factor, event.position, Point::default(), cx);
     }
 
     fn start_attached_image_drag(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
@@ -192,12 +182,15 @@ impl Root {
     }
 }
 
-/// The image over the whole window: its name and the close button above it, its size and how large it is shown below.
-/// Esc closes it too. It comes in as gasho-web's (`attachments.tsx`): its backdrop and what it shows each fade in.
+/// The image over the whole window, as gasho-web's `AttachmentDialog` with its `AttachedImage`: its name and the close
+/// button above it, the box it is shown in (70 % of the window high, with squares behind where the image is
+/// transparent), and under it its size, how large it is shown, and the way back to the whole image. Esc closes it too.
+/// Its backdrop and what it shows each fade in. `window`: the window's size, which the box and the margins follow.
 pub(super) fn render(
     entry: Option<&MediaEntry>,
     viewer: &AttachedViewer,
     online: bool,
+    window: gpui::Size<Pixels>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let image = match entry {
@@ -205,29 +198,38 @@ pub(super) fn render(
         _ => None,
     };
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
+    // gasho-web's `sm:`, from 640px on: wider margins.
+    let wide = window.width >= px(640.);
+    let root = cx.entity().downgrade();
     let stage = div()
         .id("attached-viewer-stage")
+        .debug_selector(|| "attached-viewer-stage".into())
         .relative()
-        .flex_1()
-        .min_h_0()
-        .overflow_hidden();
+        .flex_none()
+        .w_full()
+        .h(window.height * 0.7)
+        .overflow_hidden()
+        .rounded(px(RADIUS_XL))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| this.measure_attached_image(bounds, cx));
+                    });
+                },
+                // Squares of 8px where the image is transparent, as gasho-web's `BOX`.
+                |bounds, _, window, _| {
+                    let squares = checkerboard(rgba(0xffffff0d), 8. * window.scale_factor());
+                    window.paint_quad(fill(bounds, squares).corner_radii(px(RADIUS_XL)));
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
-            let root = cx.entity().downgrade();
             let dragging = viewer.drag.is_some();
             stage
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            cx.defer(move |cx| {
-                                let _ = root.update(cx, |this, cx| this.measure_attached_image(bounds, cx));
-                            });
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
                 .when_some(geometry, |b, (natural, bounds, view)| {
                     let stage = Size {
                         width: f32::from(bounds.size.width),
@@ -254,6 +256,10 @@ pub(super) fn render(
                     this.zoom_attached_image(event, cx);
                     cx.stop_propagation();
                 }))
+                .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                    this.move_attached_image(1. + event.delta, event.position, Point::default(), cx);
+                    cx.stop_propagation();
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -261,49 +267,69 @@ pub(super) fn render(
                     }),
                 )
         }
-        (None, stand) => {
-            let (why, retry) = match stand {
-                Some(StandIn::Cannot { why, retry }) => (why, retry),
-                Some(StandIn::Loading) | None => ("画像を読み込み中…".to_owned(), false),
-            };
-            let path = viewer.path.clone();
-            stage
+        (None, Some(StandIn::Cannot)) => stage.child(
+            div()
+                .absolute()
+                .inset_0()
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_3()
                 .px(px(56.))
-                .child(
-                    div()
-                        .max_w(px(560.))
-                        .text_center()
-                        .tw_text_sm()
-                        .text_color(rgba(0xffffffb3))
-                        .child(why),
-                )
-                .when(retry, |b| {
-                    b.child(
-                        quiet_button("attached-viewer-retry", "再読み込み", true)
-                            .on_click(cx.listener(move |this, _, _, cx| this.retry_media(&path, cx))),
-                    )
-                })
-        }
+                .py_6()
+                .text_center()
+                .tw_text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(UNREADABLE),
+        ),
+        (None, _) => stage,
     };
+    // Drawn over the image, as a border is over what its box clips.
+    let stage = stage.child(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border()),
+    );
+    let info = geometry.map(|(natural, _, view)| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_2()
+            .tw_text_xs()
+            .tabular_nums()
+            .text_color(rgb(MUTED_FG))
+            .child(format!("{} × {} px", natural.width, natural.height))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(format!("{}%", (view.scale * 100.).round()))
+                    .child(
+                        panel_button("attached-viewer-fit", true)
+                            .child(icon("maximize", 14., rgb(MUTED_FG)))
+                            .child("全体を表示")
+                            .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
+                    ),
+            )
+    });
     let shown = div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .gap_2()
-        .pb_3()
-        .px_3()
         .child(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap_1()
+                .px(px(if wide { 12. } else { 8. }))
                 .py(px(6.))
                 .child(
                     div()
@@ -312,6 +338,7 @@ pub(super) fn render(
                         .truncate()
                         .px_1()
                         .tw_text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .child(SharedString::from(viewer.name.clone())),
                 )
                 .child(
@@ -328,32 +355,16 @@ pub(super) fn render(
                         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
                 ),
         )
-        .child(stage)
-        .children(geometry.map(|(natural, _, view)| {
+        .child(
             div()
-                .flex_none()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x_3()
-                .gap_y_2()
-                .tw_text_xs()
-                .tabular_nums()
-                .text_color(rgba(0xffffff99))
-                .child(format!("{} × {} px", natural.width, natural.height))
-                .child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(format!("{}%", (view.scale * 100.).round()))
-                        .child(
-                            quiet_button("attached-viewer-fit", "全体を表示", true)
-                                .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
-                        ),
-                )
-        }));
+                .id("attached-viewer-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(if wide { 16. } else { 8. }))
+                .pb(px(if wide { 16. } else { 8. }))
+                .child(div().flex().flex_col().gap_2().child(stage).children(info)),
+        );
     enter::backdrop(
         "attached-viewer-backdrop",
         div()
@@ -425,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_not_read_says_why_and_one_read_before_opens_while_the_server_is_away() {
+    fn an_image_not_read_cannot_be_shown_and_one_read_before_opens_while_the_server_is_away() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
@@ -433,13 +444,7 @@ mod tests {
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 let detail = root.detail_ref().unwrap();
                 assert!(!detail.media.contains_key(PATH), "nothing is asked of a server away");
-                assert_eq!(
-                    stand_in(detail.media.get(PATH), false),
-                    Some(StandIn::Cannot {
-                        why: OFFLINE.into(),
-                        retry: false
-                    })
-                );
+                assert_eq!(stand_in(detail.media.get(PATH), false), Some(StandIn::Cannot));
                 root.close_viewer(cx);
 
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
@@ -459,32 +464,17 @@ mod tests {
         });
     }
 
+    // As gasho-web's `Stage`: nothing while the image is read, and the same words whatever kept it from being shown. It
+    // is read again once gasho-hub or the working server is connected again.
     #[test]
-    fn what_cannot_be_shown_is_said_with_its_reason() {
-        let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
-        assert_eq!(
-            stand_in(Some(&failed), true),
-            Some(StandIn::Cannot {
-                why: "画像を読み込めませんでした: ファイルを読めませんでした（404）: not found".into(),
-                retry: true
-            })
-        );
-        assert!(matches!(
-            stand_in(Some(&failed), false),
-            Some(StandIn::Cannot { why, retry: false }) if why.contains("404") && why.contains("オフライン")
-        ));
-        assert_eq!(
-            stand_in(Some(&MediaEntry::Unsupported("image/x-icon".into())), true),
-            Some(StandIn::Cannot {
-                why: "この形式の画像は表示できません（image/x-icon）。".into(),
-                retry: false
-            })
-        );
+    fn what_cannot_be_shown_says_so_and_what_is_read_shows_nothing_yet() {
+        let failed = MediaEntry::Failed;
+        assert_eq!(stand_in(Some(&failed), true), Some(StandIn::Cannot));
+        assert_eq!(stand_in(Some(&failed), false), Some(StandIn::Cannot));
+        let unsupported = MediaEntry::Unsupported("image/x-icon".into());
+        assert_eq!(stand_in(Some(&unsupported), true), Some(StandIn::Cannot));
         assert_eq!(stand_in(Some(&MediaEntry::Loading(1)), true), Some(StandIn::Loading));
-        assert!(matches!(
-            stand_in(None, true),
-            Some(StandIn::Cannot { retry: true, .. })
-        ));
+        assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
     }
 
     #[test]

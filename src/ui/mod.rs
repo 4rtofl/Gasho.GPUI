@@ -923,7 +923,9 @@ enum MediaEntry {
     Loaded(Arc<gpui::RenderImage>),
     /// Read, in a type GPUI does not draw.
     Unsupported(String),
-    Failed(String),
+    /// Not read, or not decoded. Why is written to the standard error, as a browser writes it to its console: the
+    /// screen says only that it cannot be shown (gasho-web's `Unavailable`).
+    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2895,27 +2897,12 @@ impl Root {
     /// have failed only because it was away (gasho-web reads its pictures again as it connects).
     fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut()
-            && detail
-                .media
-                .values()
-                .any(|entry| matches!(entry, MediaEntry::Failed(_)))
+            && detail.media.values().any(|entry| matches!(entry, MediaEntry::Failed))
         {
             let media = detail.media.make_mut();
-            media.retain(|_, entry| !matches!(entry, MediaEntry::Failed(_)));
+            media.retain(|_, entry| !matches!(entry, MediaEntry::Failed));
         }
         self.fetch_media(cx);
-    }
-
-    /// Reads an image that could not be read again.
-    fn retry_media(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        if matches!(detail.media.get(path), Some(MediaEntry::Loading(_))) {
-            return;
-        }
-        self.spawn_media(path.to_owned(), cx);
-        cx.notify();
     }
 
     /// Asks for the image at `path` of the open session, marked as asked for first, so that the same path is asked for
@@ -2942,13 +2929,19 @@ impl Root {
         let work = cx.background_executor().spawn(async move {
             let media = match hub::fetch_media(&agent, &server, &device, &machine, &session_id, &path) {
                 Ok(media) => media,
-                Err(e) => return (path, MediaEntry::Failed(e.to_string())),
+                Err(e) => {
+                    eprintln!("画像を読めませんでした（{path}）: {e}");
+                    return (path, MediaEntry::Failed);
+                }
             };
             let entry = match gpui::ImageFormat::from_mime_type(&media.mime) {
                 None => MediaEntry::Unsupported(media.mime),
                 Some(format) => match gpui::Image::from_bytes(format, media.bytes).to_image_data(svg_renderer) {
                     Ok(image) => MediaEntry::Loaded(image),
-                    Err(e) => MediaEntry::Failed(format!("画像をデコードできませんでした: {e}")),
+                    Err(e) => {
+                        eprintln!("画像をデコードできませんでした（{path}）: {e}");
+                        MediaEntry::Failed
+                    }
                 },
             };
             (path, entry)
@@ -9550,10 +9543,10 @@ mod tests {
             root.update(cx, |root, cx| {
                 let failed = |root: &mut Root| {
                     let media = root.detail_mut().unwrap().media.make_mut();
-                    media.insert("/a.png".into(), MediaEntry::Failed("接続できません".into()));
+                    media.insert("/a.png".into(), MediaEntry::Failed);
                 };
                 let state = |root: &Root| match root.detail_ref().unwrap().media.get("/a.png") {
-                    Some(MediaEntry::Failed(_)) => "failed",
+                    Some(MediaEntry::Failed) => "failed",
                     Some(MediaEntry::Loading(_)) => "reading",
                     _ => "other",
                 };

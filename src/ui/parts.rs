@@ -681,6 +681,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         )
     });
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let window_size = window.viewport_size();
     let viewer = live
         .detail
         .as_ref()
@@ -688,7 +689,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
-                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
+                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
             }
             (None, None) => None,
         });
@@ -832,9 +833,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.toggle_fold("0-0", cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 let media = &mut root.detail_mut().unwrap().media;
-                media
-                    .make_mut()
-                    .insert("/a.png".into(), MediaEntry::Failed("壊れています".into()));
+                media.make_mut().insert("/a.png".into(), MediaEntry::Failed);
             }));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));

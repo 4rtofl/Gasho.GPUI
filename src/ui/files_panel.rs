@@ -504,7 +504,12 @@ impl Root {
 
     fn zoom_panel_image(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
-        self.move_panel_image(wheel_factor(up), event.position, Point::default(), cx);
+        self.move_panel_image(
+            wheel_factor(up, event.modifiers.control),
+            event.position,
+            Point::default(),
+            cx,
+        );
     }
 
     pub(super) fn drag_panel_image(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -950,7 +955,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
         .into_any_element()
 }
 
-fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(28.))
