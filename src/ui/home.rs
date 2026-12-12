@@ -18,7 +18,7 @@ use gasho_gpui::launch::ago;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
-use gasho_gpui::worktree::{basename, shown_status};
+use gasho_gpui::worktree::basename;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
     MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div, point,
@@ -26,10 +26,11 @@ use gpui::{
 };
 
 use super::anim::{Slots, Transition, TransitionExt};
+use super::badge;
 use super::icons::icon;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, Ping,
-    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha, state_dot,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
+    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
@@ -819,8 +820,8 @@ fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div>
         .with_transition(id, share, METER, |fill, share| fill.w(relative(share)))
 }
 
-/// A state as a session card shows it: a dot, or a pill while it waits. Its dot pings while it works, waits or comes
-/// back (gasho-web's `StatusBadge`), laid out `over` [`Root`]'s layer.
+/// A state as a session card shows it, laid out `over` [`Root`]'s layer: gasho-web's `StatusBadge`, or "オフライン" while
+/// the working server is not connected.
 fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
@@ -829,62 +830,8 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
             .child("オフライン")
             .into_any_element();
     }
-    let status = shown_status(s);
     let ping = SharedString::from(format!("home-ping-{}-{}", machine.id, s.session_id));
-    let badge = |label, color, ground, pinging| {
-        pill(
-            label,
-            color,
-            ground,
-            state_dot(ping.clone(), dot_of(color), 6., pinging, Some(over)),
-        )
-    };
-    if s.hibernation.as_deref() == Some("resuming") {
-        return badge("再開中", NEUTRAL_400, white(0x0f), Ping::Pinging);
-    }
-    match status {
-        SessionStatus::Waiting => badge("確認待ち", AMBER_400, alpha(AMBER, 0x1a), Ping::Pinging),
-        SessionStatus::Busy | SessionStatus::Idle => {
-            let busy = status == SessionStatus::Busy;
-            div()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .child(state_dot(
-                    ping.clone(),
-                    if busy { AMBER } else { EMERALD },
-                    10.,
-                    Ping::if_working(busy),
-                    Some(over),
-                ))
-                .into_any_element()
-        }
-        SessionStatus::Unknown => badge("不明", NEUTRAL_400, white(0x0f), Ping::Still),
-    }
-}
-
-/// The dot of a pill of `color`'s words.
-fn dot_of(color: u32) -> u32 {
-    if color == AMBER_400 { AMBER } else { color }
-}
-
-fn pill(label: &'static str, color: u32, ground: Rgba, dot: AnyElement) -> AnyElement {
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .px(px(10.))
-        .rounded_full()
-        .bg(ground)
-        .tw_text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(color))
-        .child(dot)
-        .child(label)
-        .into_any_element()
+    badge::status_badge(ping, s, over)
 }
 
 fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoElement {

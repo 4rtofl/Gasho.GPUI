@@ -5,6 +5,7 @@ mod accounts;
 mod anim;
 mod attached_image;
 mod auth;
+mod badge;
 mod beta;
 mod builtin_plugins;
 mod clock;

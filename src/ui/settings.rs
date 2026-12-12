@@ -1003,38 +1003,21 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
                     .gap_2()
                     .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
                         let on = notify.kinds.iter().any(|k| k == kind);
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .debug_selector(move || format!("notify-kind-{index}"))
-                                    .child(div().tw_text_sm().child(*label))
-                                    .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(*note)),
-                            )
-                            .child(
-                                toggle(
-                                    ("notify-kind", index).into(),
-                                    if on { "通知する" } else { "通知しない" },
-                                    on,
+                        kind_row(("notify-kind-row", index), index, "notify-kind", label, note)
+                            .child(switch(("notify-kind", index), on, true))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_notify(
+                                    |n| {
+                                        if on {
+                                            n.kinds.retain(|k| k != kind);
+                                        } else {
+                                            n.kinds.push((*kind).to_owned());
+                                        }
+                                    },
+                                    cx,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_notify(
-                                        |n| {
-                                            if on {
-                                                n.kinds.retain(|k| k != kind);
-                                            } else {
-                                                n.kinds.push((*kind).to_owned());
-                                            }
-                                        },
-                                        cx,
-                                    )
-                                })),
-                            )
+                            }))
                     })),
             )
         })
@@ -1049,29 +1032,34 @@ fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
         .gap_2()
         .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
             let on = kinds.iter().any(|k| k == kind);
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(move || format!("home-kind-{index}"))
-                        .child(div().tw_text_sm().child(*label))
-                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(*note)),
-                )
-                .child(choice(
-                    ("home-kind", index),
-                    if on { "出す" } else { "出さない" },
-                    on,
-                    change,
-                    move |this, cx| this.set_home_kind(kind, !on, cx),
-                    cx,
-                ))
+            let enabled = change.pending.is_none();
+            kind_row(("home-kind-row", index), index, "home-kind", label, note)
+                .child(switch(("home-kind", index), on, enabled))
+                .when(enabled, |row| {
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_home_kind(kind, !on, cx)))
+                })
         }))
         .children(error(change.error.as_ref()))
+}
+
+/// A kind of notification, its name over its note, as a row that turns it on and off with the switch put at its end
+/// (gasho-web's `<label>` around a `Switch`). `list` and `index` name its words for the tests.
+fn kind_row(
+    id: impl Into<gpui::ElementId>,
+    index: usize,
+    list: &'static str,
+    label: &'static str,
+    note: &'static str,
+) -> Stateful<Div> {
+    div().id(id).flex().items_center().justify_between().gap_3().child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .debug_selector(move || format!("{list}-{index}"))
+            .child(div().tw_text_sm().child(label))
+            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(note)),
+    )
 }
 
 /// `kinds` with `kind` turned on or off, in the order the settings list them.
@@ -1492,16 +1480,12 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
     let channel = release_channel::channel_of(live.machines.server.as_ref())?;
     let beta = channel == BETA;
     let enabled = matches!(live.link, Link::Online) && settings.channel.pending.is_none();
-    let action = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().text_color(rgb(MUTED_FG)).child(if beta { "On" } else { "Off" }))
-        .child(switch("release-channel", beta, enabled).when(enabled, |b| {
+    let action = switch("release-channel", beta, enabled)
+        .when(enabled, |b| {
             b.on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_release_channel(if beta { STABLE } else { BETA }, window, cx)
             }))
-        }))
+        })
         .into_any_element();
     let section = accordion(
         settings,
@@ -1598,29 +1582,6 @@ fn stable_versions(live: &Live) -> Div {
 }
 
 /// A switch, on or off, as gasho-web's.
-fn switch(id: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .items_center()
-        .when(on, |b| b.justify_end())
-        .w(px(36.))
-        .h(px(20.))
-        .px(px(2.))
-        .rounded_full()
-        .bg(rgb(if on { PRIMARY } else { SURFACE_RAISED }))
-        .border_1()
-        .border_color(border())
-        .child(
-            div()
-                .size(px(14.))
-                .rounded_full()
-                .bg(rgb(if on { PRIMARY_FG } else { MUTED_FG })),
-        )
-        .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-}
-
 fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Div {
     let hub = live.machines.server.as_ref();
     let rows = [

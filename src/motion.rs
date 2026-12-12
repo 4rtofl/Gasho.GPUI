@@ -140,6 +140,8 @@ impl Tween {
     pub const SIDEBAR_UNFOLD: Self = Self::new(220, CubicBezier::new(0.32, 0.72, 0., 1.));
     /// A session's page coming in from the side it was turned to (`session-pages.tsx`).
     pub const PAGE_TURN: Self = Self::new(200, ease::FRAMER_EASE_OUT);
+    /// One icon turning into another (`MorphingIcon`'s `TRANSITION`, `components/ui/morphing-icon.tsx`).
+    pub const MORPHING_ICON: Self = Self::new(300, ease::TAILWIND);
 
     pub const fn new(millis: u64, ease: CubicBezier) -> Self {
         Self {
@@ -210,6 +212,8 @@ impl Spring {
     pub const PAGE_PREVIEW: Self = Self::new(520., 36., 1.);
     /// A phone's list of a session's pages, from the bottom of the screen (`PhoneSheet`, `session-pages.tsx`).
     pub const PAGE_SHEET: Self = Self::new(420., 40., 1.);
+    /// A badge's words rolling to the next (`Badge`, `components/ui/badge.tsx`).
+    pub const BADGE: Self = Self::new(520., 36., 0.6);
 
     /// framer-motion's `mass` is 1 where gasho-web leaves it out.
     pub const fn new(stiffness: f64, damping: f64, mass: f64) -> Self {
@@ -929,6 +933,8 @@ mod tests {
             (Tween::SIDEBAR_UNFOLD, 220, (0.32, 0.72, 0., 1.)),
             // components/session-pages.tsx: `{ duration: 0.2, ease: "easeOut" }`, with motion-utils 14.7.0's easeOut.
             (Tween::PAGE_TURN, 200, (0., 0., 0.58, 1.)),
+            // components/ui/morphing-icon.tsx: `{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }`.
+            (Tween::MORPHING_ICON, 300, (0.4, 0., 0.2, 1.)),
         ];
         for (tween, millis, (x1, y1, x2, y2)) in tweens {
             assert_eq!(tween.duration, Duration::from_millis(millis), "{tween:?}");
@@ -1119,10 +1125,13 @@ mod tests {
                 [0.276458, 0.616236, 0.924657, 0.998608],
                 [500, 300, 500],
             ),
+            (Spring::BADGE, [0.428145, 0.783884, 0.977272, 1.], [400, 250, 400]),
         ];
         for (spring, along, rest) in framer {
             for (secs, want) in [0.05, 0.1, 0.2, 0.4].into_iter().zip(along) {
-                let at = spring.value(secs);
+                // Where a run of it has it: at its target once framer-motion finds it at rest.
+                let run = spring.run(1.);
+                let at = run.at(secs / run.duration().as_secs_f32());
                 assert!((at - want).abs() < 1e-5, "{spring:?} at {secs}s: {at} for {want}");
             }
             for (distance, millis) in [1., 6., 256.].into_iter().zip(rest) {
