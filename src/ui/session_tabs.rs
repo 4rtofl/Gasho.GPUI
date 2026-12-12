@@ -164,6 +164,15 @@ pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, u
     }
 }
 
+/// The working server and the session of each notification not read yet of a kind the home shows: with the sessions,
+/// what [`Unread`] is worked out from.
+pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str, &str)> {
+    machines
+        .home_notifications()
+        .filter(|n| !n.read)
+        .map(|n| (n.machine.as_str(), n.session_id.as_str()))
+}
+
 /// The sessions with a notification not read yet of a kind the home shows, under their own id or one they had before
 /// /clear (gasho-web's `unreadSessions`): their dots show a bell.
 #[derive(Debug)]
@@ -171,11 +180,7 @@ pub(super) struct Unread<'a>(HashSet<(&'a str, &'a str)>);
 
 impl<'a> Unread<'a> {
     pub(super) fn of(machines: &'a Machines) -> Self {
-        let notified: HashSet<(&str, &str)> = machines
-            .home_notifications()
-            .filter(|n| !n.read)
-            .map(|n| (n.machine.as_str(), n.session_id.as_str()))
-            .collect();
+        let notified: HashSet<(&str, &str)> = unread_notified(machines).collect();
         let sessions = machines.list.iter().flat_map(|m| {
             let notified = &notified;
             m.sessions

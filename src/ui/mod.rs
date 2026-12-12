@@ -4020,6 +4020,8 @@ struct ListInputs {
     folded: HashSet<String>,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
     heading_order: BTreeMap<String, Vec<String>>,
+    /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
+    unread: Vec<(String, String)>,
 }
 
 impl ListInputs {
@@ -4044,6 +4046,9 @@ impl ListInputs {
             folded: sidebar.folded.clone(),
             folded_groups: sidebar.folded_groups.clone(),
             heading_order: sidebar.heading_order.clone(),
+            unread: session_tabs::unread_notified(&live.machines)
+                .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
+                .collect(),
         }
     }
 
@@ -4065,6 +4070,7 @@ impl ListInputs {
             folded,
             folded_groups,
             heading_order,
+            unread,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
@@ -4085,6 +4091,10 @@ impl ListInputs {
             && *folded == sidebar.folded
             && *folded_groups == sidebar.folded_groups
             && *heading_order == sidebar.heading_order
+            && unread
+                .iter()
+                .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
+                .eq(session_tabs::unread_notified(&live.machines))
     }
 }
 
@@ -8837,7 +8847,25 @@ mod tests {
                     cx,
                 );
                 worked_out_again(root, "machines");
+                let notification = |id: &str, read: bool| {
+                    hub_event(serde_json::json!({
+                        "type": "notification",
+                        "notification": {
+                            "id": id, "machine": "m1", "sessionId": "s1", "at": 1, "kind": "done", "read": read
+                        }
+                    }))
+                };
+                root.ws_event(notification("n1", false), cx);
+                worked_out_again(root, "a notification come");
+                root.ws_event(
+                    hub_event(serde_json::json!({"type": "notification.read", "ids": ["n1"]})),
+                    cx,
+                );
+                worked_out_again(root, "a notification read");
                 assert_eq!(last.open, None);
+                // A notification already read shows no bell: the same.
+                root.ws_event(notification("n2", true), cx);
+                assert!(Rc::ptr_eq(&last, &kept_lists(root)));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
