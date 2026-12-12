@@ -129,8 +129,10 @@ impl Element for Arcs {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size = size(px(W).into(), px(H).into());
+        let style = Style {
+            size: size(px(W).into(), px(H).into()),
+            ..Style::default()
+        };
         (window.request_layout(style, [], cx), ())
     }
 
