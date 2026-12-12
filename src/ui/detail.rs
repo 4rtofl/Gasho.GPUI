@@ -479,6 +479,21 @@ pub(super) fn chat_px(size: f32, scale: f32) -> gpui::Pixels {
     px(size * scale)
 }
 
+/// Tailwind's `text-xs` and `text-sm` in the conversation: the size by the chat's scale, on lines of 16px and 20px at
+/// the standard size. The line height is a ratio, which the text inside inherits as CSS does a unitless one: without
+/// it, gpui's lines are 1.618 times the size.
+trait ChatText: Styled + Sized {
+    fn chat_xs(self, scale: f32) -> Self {
+        self.text_size(chat_px(12., scale)).line_height(relative(1. / 0.75))
+    }
+
+    fn chat_sm(self, scale: f32) -> Self {
+        self.text_size(chat_px(14., scale)).line_height(relative(1.25 / 0.875))
+    }
+}
+
+impl<E: Styled> ChatText for E {}
+
 pub(super) fn near_transcript_top(offset: Pixels, viewport_height: Pixels) -> bool {
     viewport_height > px(0.) && -offset <= viewport_height * 2.
 }
@@ -641,13 +656,7 @@ fn render_transcript(
         .take()
         .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
     // `text-center text-sm text-muted-foreground`.
-    let note = |text: &'static str| {
-        div()
-            .text_center()
-            .text_size(chat_px(14., scale))
-            .text_color(rgb(MUTED_FG))
-            .child(text)
-    };
+    let note = |text: &'static str| div().text_center().chat_sm(scale).text_color(rgb(MUTED_FG)).child(text);
     let failed = failed_message(detail);
     // Always the first child, so that the items keep their index for scrolling when it changes.
     let top = if transcript.start > 0 || failed.is_some() {
@@ -659,7 +668,7 @@ fn render_transcript(
             .justify_center()
             .items_center()
             .gap_2()
-            .text_size(chat_px(12., scale))
+            .chat_xs(scale)
             .text_color(rgb(MUTED_FG));
         if let Some(error) = failed {
             row.child(div().min_w_0().truncate().text_color(rgb(DESTRUCTIVE)).child(error))
@@ -688,7 +697,7 @@ fn render_transcript(
                 .justify_center()
                 .items_center()
                 .gap_2()
-                .text_size(chat_px(14., scale))
+                .chat_sm(scale)
                 .text_color(rgb(DESTRUCTIVE))
                 .child(said)
                 .child(
@@ -1246,7 +1255,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                 .min_w_0()
                 .items_baseline()
                 .gap_2()
-                .text_size(chat_px(14., scale))
+                .chat_sm(scale)
                 .child(pondering_star(shown))
                 .child(pondering_word(format!("{}…", work.phrase.text).into(), shown))
                 .when_some(work.meta(now), |b, meta| {
@@ -1254,7 +1263,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(chat_px(12., scale))
+                            .chat_xs(scale)
                             .tabular_nums()
                             .text_color(rgb(MUTED_FG))
                             .child(format!("({meta})")),
@@ -1268,7 +1277,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                     .min_w_0()
                     .gap_2()
                     .pl_7()
-                    .text_size(chat_px(12., scale))
+                    .chat_xs(scale)
                     .text_color(rgb(MUTED_FG))
                     .child("⎿")
                     .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
@@ -1500,7 +1509,7 @@ fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::State
         .rounded_full()
         .border_1()
         .border_color(border())
-        .text_size(chat_px(12., scale))
+        .chat_xs(scale)
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
         .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -1546,7 +1555,7 @@ pub(super) fn render_item(
             .flex()
             .flex_col()
             .gap_2()
-            .text_size(chat_px(14., scale))
+            .chat_sm(scale)
             .when(*is_sidechain, |b| b.child(sidechain_label(scale)))
             .child(tools_fold(
                 calls,
@@ -1622,7 +1631,7 @@ fn render_entry(
             .flex()
             .items_center()
             .gap_2()
-            .text_size(chat_px(12., scale))
+            .chat_xs(scale)
             .text_color(rgb(color))
             .child(icon(name, 14., rgb(color)))
     };
@@ -1655,7 +1664,7 @@ fn render_entry(
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_size(chat_px(12., scale))
+                .chat_xs(scale)
                 .text_color(rgb(MUTED_FG))
                 .child(icon("image", 14., rgb(MUTED_FG)))
                 .child("画像")
@@ -1704,7 +1713,7 @@ fn render_entry(
                     .rounded(px(16.))
                     .rounded_br(px(6.))
                     .bg(bubble_ground())
-                    .text_size(chat_px(14., scale))
+                    .chat_sm(scale)
                     .children(shown)
                     .children(time_of(entry, clock).map(|t| {
                         div()
@@ -1721,7 +1730,7 @@ fn render_entry(
         return div()
             .flex()
             .flex_col()
-            .text_size(chat_px(12., scale))
+            .chat_xs(scale)
             .italic()
             .text_color(rgb(MUTED_FG))
             .children(shown)
@@ -1735,7 +1744,7 @@ fn render_entry(
         .flex()
         .flex_col()
         .gap_2()
-        .text_size(chat_px(14., scale))
+        .chat_sm(scale)
         .when(only_results, |b| b.pl_5())
         .when(entry.is_sidechain, |b| b.child(sidechain_label(scale)))
         .children(shown)
@@ -1868,7 +1877,7 @@ fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Ro
         .py_1()
         .rounded(px(RADIUS_MD))
         .bg(rgba(0xffffff0f))
-        .text_size(chat_px(12., scale))
+        .chat_xs(scale)
         .child(icon("paperclip", 14., rgb(FOREGROUND)))
         .child(div().min_w_0().truncate().child(name.to_owned()))
         .when(image, |b| {
@@ -1922,7 +1931,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                 .rounded(px(16.))
                 .rounded_br(px(6.))
                 .bg(bubble_ground())
-                .text_size(chat_px(14., scale))
+                .chat_sm(scale)
                 .when(!pending.text.is_empty(), |b| {
                     b.child(markdown_body(
                         key,
@@ -1951,7 +1960,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
                                     .bg(alpha(0xffffff, 0x0f))
-                                    .text_size(chat_px(12., scale))
+                                    .chat_xs(scale)
                                     .child(icon("paperclip", 14., rgb(FOREGROUND)))
                                     .child(div().min_w_0().truncate().child(name.clone()))
                             })),
@@ -1996,7 +2005,7 @@ fn shell_card(
             .rounded(px(16.))
             .rounded_br(px(6.))
             .bg(bubble_ground())
-            .text_size(chat_px(14., scale))
+            .chat_sm(scale)
             .when_some(command, |b, command| {
                 b.child(
                     div()
@@ -2029,7 +2038,7 @@ fn shell_card(
                         .when(has_command, |b| b.border_t_1().border_color(fold_border()))
                         .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
-                        .text_size(chat_px(12., scale))
+                        .chat_xs(scale)
                         .line_height(relative(1.625))
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
@@ -2081,7 +2090,7 @@ fn render_compaction(
                 .items_center()
                 .gap_3()
                 .py_1()
-                .text_size(chat_px(12., scale))
+                .chat_xs(scale)
                 .text_color(rgb(MUTED_FG))
                 .when(summary.is_some(), |b| {
                     b.group(FOLD_LINE)
@@ -2115,7 +2124,7 @@ fn render_compaction(
                     .border_1()
                     .border_color(fold_border())
                     .bg(fold_ground())
-                    .text_size(chat_px(12., scale))
+                    .chat_xs(scale)
                     .text_color(rgba(0xfafafacc))
                     .child(markdown_body(
                         &format!("{key}-md"),
@@ -2348,7 +2357,7 @@ fn tools_fold(
         .border_1()
         .border_color(fold_border())
         .bg(fold_ground())
-        .text_size(chat_px(12., scale))
+        .chat_xs(scale)
         .child(
             div()
                 .debug_selector(|| "tools-line".into())
@@ -2624,7 +2633,7 @@ fn fold_box(
     div()
         .flex()
         .flex_col()
-        .text_size(chat_px(12., scale))
+        .chat_xs(scale)
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(fold_border())
@@ -2918,12 +2927,7 @@ fn render_sent(
         .gap_2()
         .when(!online, |b| {
             b.when_some(offline_note, |b, msg| {
-                b.child(
-                    div()
-                        .text_size(chat_px(12., scale))
-                        .text_color(rgb(MUTED_FG))
-                        .child(msg),
-                )
+                b.child(div().chat_xs(scale).text_color(rgb(MUTED_FG)).child(msg))
             })
         })
         .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
@@ -2978,7 +2982,7 @@ fn render_sent(
         .when_some(error, |b, error| {
             b.child(
                 div()
-                    .text_size(chat_px(12., scale))
+                    .chat_xs(scale)
                     .text_color(rgb(DESTRUCTIVE))
                     .child(format!("送れませんでした：{error}")),
             )
@@ -3013,7 +3017,7 @@ fn file_chip(
         .border_1()
         .border_color(fold_border())
         .bg(rgba(0xffffff0f))
-        .text_size(chat_px(12., scale))
+        .chat_xs(scale)
         .when(can_save, |b| {
             b.cursor_pointer()
                 .hover(|b| b.bg(rgba(0xffffff1a)).border_color(border_hover()))
@@ -3055,7 +3059,7 @@ fn render_image(
             .justify_center()
             .rounded(px(RADIUS_MD))
             .bg(rgba(0xffffff08))
-            .text_size(chat_px(12., scale))
+            .chat_xs(scale)
             .text_color(rgb(MUTED_FG))
             .child("画像を読み込み中…")
             .into_any_element(),
@@ -3090,7 +3094,7 @@ fn render_image(
                 .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(fold_border())
-                .text_size(chat_px(12., scale))
+                .chat_xs(scale)
                 .text_color(rgb(MUTED_FG))
                 .child(icon("image", 16., rgb(MUTED_FG)))
                 .child(
@@ -3112,7 +3116,7 @@ fn render_image(
                 .rounded(px(RADIUS_MD))
                 .border_1()
                 .border_color(fold_border())
-                .text_size(chat_px(12., scale))
+                .chat_xs(scale)
                 .child(
                     div()
                         .flex_1()
@@ -3592,7 +3596,7 @@ mod layer_tests {
     }
 
     #[test]
-    fn the_errors_of_the_tools_folded_end_the_line_and_its_parts_keep_their_gaps_open_or_shut() {
+    fn the_line_of_the_tools_folded_is_as_tall_as_gasho_web_s_and_its_errors_end_it_open_or_shut() {
         let entry = |role, blocks| TranscriptEntry {
             uuid: String::new(),
             ts: None,
@@ -3637,6 +3641,8 @@ mod layer_tests {
         // `px-2.5`, the chevron and the wrench (`size-3.5`) and the `gap-2` after each.
         let count_left = 10. + 14. + 8. + 14. + 8.;
         let [shut, count, errors] = line(cx);
+        // `py-1.5` around a line of `text-xs`, 16px.
+        assert_eq!(shut.size.height, px(6. + 16. + 6.));
         assert_eq!(count.left() - shut.left(), px(count_left), "shut");
         assert_eq!(shut.right() - errors.right(), px(10.), "shut");
 
