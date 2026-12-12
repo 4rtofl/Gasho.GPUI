@@ -1235,30 +1235,59 @@ mod tests {
         );
     }
 
+    /// The ids of the parts the palette, open on what "repo" finds (s1's worktree, then s1), laid out over its layer.
+    fn palette_found(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Entity<Layer>, Vec<String>) {
+        // Their rows first, where the list shows them without being scrolled to.
+        root.update(cx, |root, cx| root.set_value(PALETTE, "repo", cx));
+        let over_palette = root.read_with(cx, |root, _| root.parts.over_palette.clone());
+        let laid_out = over_palette.read_with(cx, |layer, _| layer.laid_out_ids());
+        (over_palette, laid_out)
+    }
+
+    /// The ids the palette names the dots of s1's worktree and of s1 by.
+    fn palette_dots() -> [String; 2] {
+        [
+            format!("palette-ping-worktree-{}", gasho_gpui::worktree::key("m1", "/repo")),
+            "palette-ping-session-m1-s1".to_owned(),
+        ]
+    }
+
     #[test]
-    fn a_worktree_at_work_pings_in_the_palette_over_its_layer_deferred_after_it() {
+    fn a_worktree_and_a_session_at_work_ping_in_the_palette_over_its_layer_deferred_after_it() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| {
             serving(root, working());
             root.palette = Some(0);
         });
-        // Its row first, where the list shows it without being scrolled to.
-        root.update(cx, |root, cx| root.set_value(PALETTE, "repo", cx));
-        let over_palette = root.read_with(cx, |root, _| root.parts.over_palette.clone());
-        let laid_out = |cx: &mut VisualTestContext| over_palette.read_with(cx, |layer, _| layer.laid_out_ids());
-        assert_eq!(laid_out(cx), ["palette-ping-0"]);
+        let (over_palette, laid_out) = palette_found(&root, cx);
+        assert_eq!(laid_out, palette_dots());
         // The palette is deferred: its layer is deferred after it, to read where it laid it out.
-        assert_eq!(drew(&over_palette, cx), 1, "drawn in the frame the palette is drawn in");
+        assert_eq!(drew(&over_palette, cx), 2, "drawn in the frame the palette is drawn in");
         a_frame_draws_only(&over_palette, root.entity_id(), &root, cx);
 
         change(&root, cx, |root| serving(root, idle()));
-        assert_eq!(laid_out(cx), Vec::<String>::new(), "at rest, it is still");
+        let laid_out = over_palette.read_with(cx, |layer, _| layer.laid_out_ids());
+        assert_eq!(laid_out, Vec::<String>::new(), "at rest, they are still");
     }
 
     /// A notification of s1 on m1, not read yet.
     fn not_read() -> gasho_gpui::state::GashoNotification {
         serde_json::from_value(json!({"id": "n1", "machine": "m1", "sessionId": "s1", "kind": "done", "title": "n1"}))
             .unwrap()
+    }
+
+    #[test]
+    fn a_bell_shakes_in_the_palette_over_its_layer_in_place_of_the_dots_of_what_has_a_notification_not_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            live(root).machines.notifications = vec![not_read()];
+            root.palette = Some(0);
+        });
+        let (over_palette, laid_out) = palette_found(&root, cx);
+        assert_eq!(laid_out, palette_dots().map(|dot| format!("{dot}-bell")));
+        assert_eq!(drew(&over_palette, cx), 2, "drawn in the frame the palette is drawn in");
+        a_frame_draws_only(&over_palette, root.entity_id(), &root, cx);
     }
 
     #[test]

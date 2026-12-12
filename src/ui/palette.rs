@@ -8,7 +8,7 @@ use super::dialogs::BACKDROP;
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
-use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut, state_dot};
+use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut, status_dot};
 use super::{PaletteEntry, Root};
 
 /// The priority the palette is deferred at: over the menus, and over the dialogs.
@@ -58,8 +58,8 @@ pub fn render(
             scroll.scroll_to_item(children);
         }
         children += 1;
-        let mark = match entry.dot {
-            Some((color, ping)) => state_dot(("palette-ping", row), color, 8., ping, Some(over)),
+        let mark = match &entry.dot {
+            Some((key, dot)) => status_dot(SharedString::from(format!("palette-ping-{key}")), *dot, 10., Some(over)),
             None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
         };
         let description = entry.unavailable.as_ref().unwrap_or(&entry.item.description);

@@ -687,7 +687,7 @@ fn section_button(id: &'static str, name: &'static str, on: bool) -> gpui::State
         .child(icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG })))
 }
 
-pub fn status_color(status: WorktreeStatus) -> u32 {
+fn status_color(status: WorktreeStatus) -> u32 {
     match status {
         WorktreeStatus::Waiting | WorktreeStatus::Busy => AMBER,
         WorktreeStatus::Idle => EMERALD,
@@ -697,7 +697,7 @@ pub fn status_color(status: WorktreeStatus) -> u32 {
 }
 
 /// Whether a worktree's dot pings: while its most pressing session works or waits (gasho-web's `StatusDot`).
-pub(super) fn status_ping(status: WorktreeStatus) -> Ping {
+fn status_ping(status: WorktreeStatus) -> Ping {
     Ping::if_working(matches!(status, WorktreeStatus::Busy | WorktreeStatus::Waiting))
 }
 
