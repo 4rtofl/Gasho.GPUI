@@ -476,7 +476,10 @@ pub(super) fn render(
     let cur = paging.current(turns.len());
     let last = turns.len().saturating_sub(1);
     let latest = cur == last;
-    let files = detail::Files::of(live);
+    let files = detail::Files {
+        narrow,
+        ..detail::Files::of(live)
+    };
     let note = |text: SharedString| {
         div()
             .flex()

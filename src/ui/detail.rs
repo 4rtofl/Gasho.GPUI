@@ -3,22 +3,22 @@
 
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
-use gasho_gpui::image_view::is_attached_image;
+use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    ATTACHMENT_THUMBNAILS, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
-    Animation, AnyElement, App, AvailableSpace, Bounds, BoxShadow, ContentMask, Context, Element, ElementId, Entity,
-    ExternalPaths, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels,
-    Rgba, ScrollHandle, SharedString, TextAlign, TextRun, Window, div, img, point, prelude::*, px, relative, rgb, rgba,
-    size,
+    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Element,
+    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, Hsla, InspectorElementId, LayoutId,
+    MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextAlign, TextRun, Window, canvas,
+    checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -54,6 +54,9 @@ pub(super) struct Files {
     pub(super) online: bool,
     pub(super) thumbnails: bool,
     pub(super) at_work: bool,
+    /// The window is narrower than a computer's screen (gasho-web's `md:`): the images sent take smaller slots. Set
+    /// where the conversation is drawn: which images are read does not depend on it.
+    pub(super) narrow: bool,
 }
 
 impl Files {
@@ -63,6 +66,7 @@ impl Files {
             online: session.is_some(),
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
             at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
+            narrow: false,
         }
     }
 }
@@ -460,7 +464,10 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let files = Files::of(live);
+    let files = Files {
+        narrow: view.narrow,
+        ..Files::of(live)
+    };
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.clone().zip(live.shown_turns()) {
         Some((query, turns)) => {
@@ -1679,7 +1686,7 @@ fn render_entry(
                     TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
                     _ => None,
                 });
-                render_sent(&fold_key(number, block), sent, error, detail, files.online, scale, cx).into_any_element()
+                render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
             }
             _ => div().into_any_element(),
         },
@@ -2854,88 +2861,86 @@ pub(super) fn render_visual(
         .into_any_element()
 }
 
-/// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
+/// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
+/// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
+/// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
+/// gasho-web plays it in the conversation and in the viewer.
+fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
+    let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
+    let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
+    let listed = sent
+        .files
+        .iter()
+        .filter(|f| !shown.iter().any(|s| std::ptr::eq(*s, *f)))
+        .collect();
+    (shown, listed, images.map(|f| f.path.clone()).collect())
+}
+
+/// Why the files of a call are neither shown nor saved while the working server is offline (gasho-web's `notReadable`):
+/// `media`, there are images or videos to show; `files`, other files to save.
+fn not_readable(media: bool, files: bool) -> &'static str {
+    match (media, files) {
+        (true, true) => "working server がオフラインのため、画像と動画の表示とファイルの保存ができません。",
+        (true, false) => "working server がオフラインのため、画像と動画を表示できません。",
+        _ => "working server がオフラインのため、ファイルを保存できません。",
+    }
+}
+
+/// The files Claude sent with SendUserFile, as gasho-web's `SentFiles` (`sent-files.tsx`): its images (one alone large,
+/// several a grid), then the other files by name, Claude's caption, and why the call failed when it did. While the
+/// working server is offline, none is shown: they are all listed, and none can be pressed.
 fn render_sent(
     key: &str,
     sent: &SentFiles,
     error: Option<&str>,
     detail: &Detail,
-    online: bool,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let images: Vec<&str> = sent
-        .files
-        .iter()
-        .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
-        .map(|f| f.path.as_str())
-        .collect();
-    let shown_images: Vec<&str> = images
-        .iter()
-        .copied()
-        .filter(|p| online || matches!(detail.media.get(*p), Some(MediaEntry::Loaded(_))))
-        .collect();
-    let unshown_images: Vec<_> = sent
-        .files
-        .iter()
-        .filter(|f| {
-            f.kind == SentFileKind::Image
-                && !sent.attach
-                && !online
-                && !matches!(detail.media.get(f.path.as_str()), Some(MediaEntry::Loaded(_)))
-        })
-        .collect();
-    let others: Vec<_> = sent
-        .files
-        .iter()
-        .filter(|f| f.kind != SentFileKind::Image || sent.attach)
-        .collect();
-    // What the viewer goes through: the images already read (accessible even if the working server disconnects later).
-    let viewable: Vec<String> = shown_images
-        .iter()
-        .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
-        .map(|p| (*p).to_owned())
-        .collect();
-    let picture = |i: usize, path: &str, cell: bool| {
-        let index = viewable.iter().position(|v| v == path);
-        render_image(
+    let online = files.online;
+    let (shown, listed, viewable) = sent_layout(sent);
+    let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
+    let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
+    let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
+    let picture = |i: usize, file: &SentFile, cell: bool| {
+        sent_picture(
             &format!("{key}-{i}"),
-            path,
-            detail.media.get(path),
+            &file.path,
+            detail.media.get(file.path.as_str()),
             cell,
-            viewable.clone(),
-            index,
+            files.narrow,
+            open(&file.path),
             scale,
             cx,
         )
     };
-    let has_saveable = !others.is_empty();
-    let has_unloaded_images = !unshown_images.is_empty();
-    let mut chips: Vec<_> = others;
-    chips.extend(unshown_images);
-    let offline_note = match (has_unloaded_images, has_saveable) {
-        (true, true) => Some("working server がオフラインのため、画像の表示とファイルの保存ができません。"),
-        (true, false) => Some("working server がオフラインのため、画像を表示できません。"),
-        (false, true) => Some("working server がオフラインのため、ファイルを保存できません。"),
-        (false, false) => None,
-    };
+    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .when(!online, |b| {
-            b.when_some(offline_note, |b, msg| {
-                b.child(div().tw_text_xs_by(scale).text_color(rgb(MUTED_FG)).child(msg))
-            })
-        })
-        .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
-        .when(shown_images.len() > 1, |b| {
+        .when(!online && (media || downloadable), |b| {
             b.child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .tw_text_xs_by(scale)
+                    .text_color(rgb(MUTED_FG))
+                    .child(icon("image-off", 14., rgb(MUTED_FG)))
+                    .child(not_readable(media, downloadable)),
+            )
+        })
+        .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
+        .when(online && shown.len() > 1, |b| {
+            b.child(
+                div()
+                    .debug_selector(|| "sent-grid".into())
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(if files.narrow { 2 } else { 3 })
                     .gap_2()
-                    .children(shown_images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+                    .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
         .when(!chips.is_empty(), |b| {
@@ -2945,25 +2950,17 @@ fn render_sent(
                     .flex_wrap()
                     .gap(px(6.))
                     .children(chips.iter().enumerate().map(|(i, file)| {
-                        let kind_icon = match file.kind {
-                            SentFileKind::Image => "image",
-                            SentFileKind::Video => "film",
-                            SentFileKind::File => "file-text",
+                        let press = match file.kind {
+                            _ if !online => None,
+                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+                            _ => Some(ChipPress::Save {
+                                saving: detail
+                                    .saving_file
+                                    .as_ref()
+                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            }),
                         };
-                        let saving = detail
-                            .saving_file
-                            .as_ref()
-                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
-                        let can_save = online && detail.saving_file.is_none();
-                        file_chip(
-                            &format!("{key}-file-{i}"),
-                            kind_icon,
-                            &file.path,
-                            can_save,
-                            saving,
-                            scale,
-                            cx,
-                        )
+                        file_chip(&format!("{key}-file-{i}"), file, press, scale, cx)
                     })),
             )
         })
@@ -2971,7 +2968,7 @@ fn render_sent(
             b.child(
                 div()
                     .text_size(chat_px(13., scale))
-                    .line_height(chat_px(22., scale))
+                    .leading_relaxed()
                     .text_color(rgba(0xfafafacc))
                     .child(caption),
             )
@@ -2991,17 +2988,28 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// A file Claude sent, by its name. Clicking it while the working server is online opens a save dialog.
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
+/// file, unless one is being saved already (`saving`: whether it is this one).
+enum ChipPress {
+    Open((Vec<String>, usize)),
+    Save { saving: Option<bool> },
+}
+
+/// A file Claude sent, by its name (gasho-web's `FileChip`). It is pressed only while the working server is online.
 fn file_chip(
     id: &str,
-    kind_icon: &'static str,
-    path: &str,
-    can_save: bool,
-    saving: bool,
+    file: &SentFile,
+    press: Option<ChipPress>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let target = path.to_owned();
+    let kind_icon = match file.kind {
+        SentFileKind::Image => "image",
+        SentFileKind::Video => "film",
+        SentFileKind::File => "file-text",
+    };
+    let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
+    let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
         .flex()
@@ -3011,19 +3019,23 @@ fn file_chip(
         .gap(px(6.))
         .px_2()
         .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(fold_border())
+        .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
         .tw_text_xs_by(scale)
-        .when(can_save, |b| {
-            b.cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)).border_color(border_hover()))
-                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx)))
+        .map(|b| match press {
+            Some(ChipPress::Open((paths, index))) => b
+                .cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx))),
+            Some(ChipPress::Save { saving: None }) => b
+                .cursor_pointer()
+                .hover(|b| b.bg(rgba(0xffffff1a)))
+                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx))),
+            Some(ChipPress::Save { .. }) | None => b,
         })
         .when(saving, |b| b.opacity(0.6))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
-        .child(div().min_w_0().truncate().child(file_name(path).to_owned()))
+        .child(div().min_w_0().truncate().child(file_name(&file.path).to_owned()))
         .when(saving, |b| {
             b.child(
                 div()
@@ -3034,101 +3046,155 @@ fn file_chip(
                     .child("保存中…"),
             )
         })
-        .when(can_save && !saving, |b| b.child(icon("download", 13., rgb(MUTED_FG))))
 }
 
+/// The height of an image's slot (gasho-web's `SLOT` and `CELL`): one alone takes a large slot, several a grid of
+/// cells, smaller where the window is narrow.
+fn slot_height(cell: bool, narrow: bool) -> f32 {
+    match (cell, narrow) {
+        (false, false) => 320.,
+        (false, true) => 240.,
+        (true, false) => 160.,
+        (true, true) => 128.,
+    }
+}
+
+/// Where an image goes in its slot (gasho-web's `MEDIA`): as large as it is, or as the slot holds it with its border of
+/// 1px, at the slot's left, or in the middle of a cell. The bounds are those of its border.
+fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -> Bounds<Pixels> {
+    let room = image_view::Size {
+        width: f32::from(slot.size.width) - 2.,
+        height: f32::from(slot.size.height) - 2.,
+    };
+    let scale = image_view::fit_scale(natural, room).max(0.);
+    let outer = size(px(natural.width * scale + 2.), px(natural.height * scale + 2.));
+    let left = if cell {
+        slot.left() + (slot.size.width - outer.width) / 2.
+    } else {
+        slot.left()
+    };
+    Bounds::new(point(left, slot.top() + (slot.size.height - outer.height) / 2.), outer)
+}
+
+/// An image Claude sent, in its slot (gasho-web's `Picture`), which opens it in the viewer when pressed. Before it has
+/// come, the slot is as high, and empty. When it cannot be shown, the slot says so instead (gasho-web's `Unavailable`).
 #[allow(clippy::too_many_arguments)]
-fn render_image(
+fn sent_picture(
     id: &str,
     path: &str,
     entry: Option<&MediaEntry>,
     cell: bool,
-    viewable: Vec<String>,
-    index: Option<usize>,
+    narrow: bool,
+    open: Option<(Vec<String>, usize)>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let height = if cell { 128. } else { 240. };
+    let slot = div()
+        .debug_selector(|| "sent-slot".into())
+        .h(px(slot_height(cell, narrow)))
+        .w_full()
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
     match entry {
-        None | Some(MediaEntry::Loading(_)) => div()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(RADIUS_MD))
-            .bg(rgba(0xffffff08))
-            .tw_text_xs_by(scale)
-            .text_color(rgb(MUTED_FG))
-            .child("画像を読み込み中…")
-            .into_any_element(),
-        Some(MediaEntry::Loaded(image)) => div()
-            .id(SharedString::from(format!("picture-{id}")))
-            .h(px(height))
-            .flex()
-            .items_center()
-            .when(cell, |b| b.justify_center().rounded(px(RADIUS_MD)).bg(rgba(0xffffff08)))
-            .cursor_pointer()
-            .when_some(index, |b, index| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(viewable.clone(), index, cx)))
-            })
-            .child(
-                img(image.clone())
-                    .max_w_full()
-                    .max_h_full()
-                    .rounded(px(RADIUS_MD))
-                    .border_1()
-                    .border_color(rgba(0xffffff18))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
+        None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
+        Some(MediaEntry::Loaded(image)) => {
+            let image = image.clone();
+            slot.id(SharedString::from(format!("picture-{id}")))
+                .cursor_pointer()
+                .when_some(open, |b, (paths, index)| {
+                    b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx)))
+                })
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |slot, _, window, _| {
+                            let natural = image.size(0);
+                            let natural = image_view::Size {
+                                width: natural.width.0 as f32,
+                                height: natural.height.0 as f32,
+                            };
+                            if natural.width <= 0. || natural.height <= 0. {
+                                return;
+                            }
+                            let frame = picture_bounds(natural, slot, cell);
+                            let inner = Bounds::new(
+                                point(frame.left() + px(1.), frame.top() + px(1.)),
+                                size(frame.size.width - px(2.), frame.size.height - px(2.)),
+                            );
+                            // Squares where it is transparent: 8px each, as gasho-web's `CHECKERS`.
+                            window.paint_quad(
+                                fill(frame, checkerboard(rgba(0x88888811), 8. * window.scale_factor()))
+                                    .corner_radii(px(RADIUS_LG)),
+                            );
+                            window
+                                .paint_image(inner, inner, Corners::all(px(RADIUS_LG - 1.)), image.clone(), 0, false)
+                                .ok();
+                            window.paint_quad(
+                                outline(frame, fold_border(), BorderStyle::Solid).corner_radii(px(RADIUS_LG)),
+                            );
+                        },
+                    )
+                    .size_full(),
+                )
+                .into_any_element()
+        }
         Some(MediaEntry::Unsupported(mime)) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .tw_text_xs_by(scale)
-                .text_color(rgb(MUTED_FG))
-                .child(icon("image", 16., rgb(MUTED_FG)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(format!("{}（この形式は表示できません: {mime}）", file_name(path))),
-                )
-                .into_any_element()
+            unavailable(
+                path,
+                &format!("：この形式は表示できません（{mime}）"),
+                cell,
+                narrow,
+                scale,
+            )
         }
-        Some(MediaEntry::Failed(error)) => {
-            let retry = path.to_owned();
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .tw_text_xs_by(scale)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(rgb(DESTRUCTIVE))
-                        .child(format!("{}: 画像を読み込めませんでした: {error}", file_name(path))),
-                )
-                .child(
-                    quiet_button(SharedString::from(format!("media-retry-{id}")), "再読み込み", true)
-                        .on_click(cx.listener(move |this, _, _, cx| this.retry_media(&retry, cx))),
-                )
-                .into_any_element()
-        }
+        Some(MediaEntry::Failed(_)) => unavailable(
+            path,
+            "：表示できません（ファイルが消えたか、移された可能性があります）",
+            cell,
+            narrow,
+            scale,
+        ),
     }
+}
+
+/// Says that an image could not be shown (gasho-web's `Unavailable`): on a line, or in its cell of a grid.
+fn unavailable(path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> AnyElement {
+    let name = file_name(path);
+    let text = format!("{name}{why}");
+    let named = HighlightStyle {
+        color: Some(rgba(0xfafafacc).into()),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    div()
+        .flex()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(fold_border())
+        .tw_text_xs_by(scale)
+        .text_color(rgb(MUTED_FG))
+        .map(|b| {
+            if cell {
+                b.h(px(slot_height(true, narrow)))
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .text_center()
+                    .bg(rgba(0xffffff08))
+            } else {
+                b.items_center()
+            }
+        })
+        .child(div().flex_none().child(icon("image-off", 16., rgb(MUTED_FG))))
+        .child(
+            div()
+                .min_w_0()
+                .child(StyledText::new(text).with_highlights([(0..name.len(), named)])),
+        )
+        .into_any_element()
 }
 
 /// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes. It comes
@@ -3257,6 +3323,72 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .child(enter::fade_in("viewer-enter", shown)),
         rgba(0x000000e6),
     )
+}
+
+#[cfg(test)]
+mod sent_tests {
+    use super::*;
+
+    fn sent(attach: bool) -> SentFiles {
+        serde_json::from_value(serde_json::json!({
+            "files": [
+                {"path": "/a.png", "kind": "image"},
+                {"path": "/b.mp4", "kind": "video"},
+                {"path": "/c.txt", "kind": "file"},
+                {"path": "/d.png", "kind": "image"}
+            ],
+            "attach": attach
+        }))
+        .expect("files sent")
+    }
+
+    fn paths(files: &[&SentFile]) -> Vec<String> {
+        files.iter().map(|f| f.path.clone()).collect()
+    }
+
+    // As gasho-web's `sentFilesLayout`, but for a video, which GPUI does not play: it is listed with the files.
+    #[test]
+    fn the_images_are_shown_and_the_rest_listed_unless_they_are_offered_as_files() {
+        let shown = sent(false);
+        let (images, listed, viewable) = sent_layout(&shown);
+        assert_eq!(paths(&images), ["/a.png", "/d.png"]);
+        assert_eq!(paths(&listed), ["/b.mp4", "/c.txt"]);
+        assert_eq!(viewable, ["/a.png", "/d.png"]);
+        let offered = sent(true);
+        let (images, listed, viewable) = sent_layout(&offered);
+        assert!(images.is_empty());
+        assert_eq!(paths(&listed), ["/a.png", "/b.mp4", "/c.txt", "/d.png"]);
+        assert_eq!(viewable, ["/a.png", "/d.png"], "the viewer still goes through them");
+    }
+
+    #[test]
+    fn what_cannot_be_done_offline_is_said_as_gasho_web_says_it() {
+        assert_eq!(
+            not_readable(true, true),
+            "working server がオフラインのため、画像と動画の表示とファイルの保存ができません。"
+        );
+        assert_eq!(
+            not_readable(true, false),
+            "working server がオフラインのため、画像と動画を表示できません。"
+        );
+        assert_eq!(
+            not_readable(false, true),
+            "working server がオフラインのため、ファイルを保存できません。"
+        );
+    }
+
+    // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
+    #[test]
+    fn an_image_keeps_its_size_or_fits_its_slot_at_the_left_or_in_the_middle_of_a_cell() {
+        let slot = Bounds::new(point(px(10.), px(20.)), size(px(600.), px(320.)));
+        let image = |width, height| image_view::Size { width, height };
+        let small = picture_bounds(image(40., 30.), slot, false);
+        assert_eq!(small, Bounds::new(point(px(10.), px(164.)), size(px(42.), px(32.))));
+        let wide = picture_bounds(image(1196., 100.), slot, false);
+        assert_eq!(wide, Bounds::new(point(px(10.), px(154.)), size(px(600.), px(52.))));
+        let tall = picture_bounds(image(318., 636.), slot, true);
+        assert_eq!(tall, Bounds::new(point(px(229.5), px(20.)), size(px(161.), px(320.))));
+    }
 }
 
 #[cfg(test)]
@@ -3568,6 +3700,102 @@ mod layer_tests {
     /// How many moving parts the conversation laid out for the layer over it.
     fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
         root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
+    }
+
+    /// The open session, of a working server connected (`online`), with a SendUserFile call of `files` in its
+    /// conversation, and `media` read.
+    fn sending(root: &mut Root, online: bool, files: &[(&str, &str)], media: Vec<(&str, MediaEntry)>) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "m1", "name": "box", "connected": online,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+            }))
+            .expect("a machine"),
+        ]
+        .into();
+        let files: Vec<_> = files
+            .iter()
+            .map(|(path, kind)| serde_json::json!({"path": path, "kind": kind}))
+            .collect();
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.loaded = true;
+        detail.transcript.entries = vec![
+            serde_json::from_value(serde_json::json!({
+                "uuid": "a", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}}
+                ]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+        detail
+            .media
+            .make_mut()
+            .extend(media.into_iter().map(|(path, entry)| (path.to_owned(), entry)));
+    }
+
+    fn picture(width: u32, height: u32, cx: &mut VisualTestContext) -> MediaEntry {
+        let bytes = super::super::tests::bmp(width, height);
+        MediaEntry::Loaded(cx.update(|_, cx| {
+            gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes)
+                .to_image_data(cx.svg_renderer())
+                .expect("a picture")
+        }))
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // As gasho-web's `SLOT` and `CELL`: one image alone in a slot 320px high (240px in a narrow window), several in cells
+    // 160px high, three a row (128px, two a row).
+    #[test]
+    fn the_images_claude_sent_take_gasho_web_s_slots_one_alone_large_several_in_cells() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let one = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![("/repo/a.bmp", one)])
+        });
+        redraw(&root, cx);
+        let slot = cx.debug_bounds("sent-slot").expect("the slot is drawn");
+        assert_eq!(slot.size.height, px(320.));
+        cx.simulate_resize(size(px(700.), px(900.)));
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("sent-slot").expect("the slot is drawn").size.height,
+            px(240.)
+        );
+
+        let three = [
+            ("/repo/a.bmp", "image"),
+            ("/repo/b.bmp", "image"),
+            ("/repo/c.bmp", "image"),
+        ];
+        root.update(cx, |root, _| sending(root, true, &three, vec![]));
+        redraw(&root, cx);
+        let grid = cx.debug_bounds("sent-grid").expect("the grid is drawn");
+        let cell = cx.debug_bounds("sent-slot").expect("a cell is drawn");
+        // Laid out to the half pixel.
+        let width = (grid.size.width - px(8.)) / 2.;
+        assert!((cell.size.width - width).abs() <= px(0.5), "{cell:?} in {grid:?}");
+        assert_eq!(cell.size.height, px(128.));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        let grid = cx.debug_bounds("sent-grid").expect("the grid is drawn");
+        let cell = cx.debug_bounds("sent-slot").expect("a cell is drawn");
+        // Laid out to the half pixel.
+        let width = (grid.size.width - px(16.)) / 3.;
+        assert!((cell.size.width - width).abs() <= px(0.5), "{cell:?} in {grid:?}");
+        assert_eq!(cell.size.height, px(160.));
     }
 
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
@@ -4208,6 +4436,7 @@ mod attachment_tests {
                 online: true,
                 thumbnails: true,
                 at_work: false,
+                narrow: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -4325,6 +4554,7 @@ mod attachment_tests {
                     online: true,
                     thumbnails: true,
                     at_work: false,
+                    narrow: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())

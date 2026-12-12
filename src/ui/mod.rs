@@ -2182,7 +2182,10 @@ impl Root {
             Screen::Connected(live) => MediaState::of(live),
             _ => MediaState::default(),
         };
-        if std::mem::take(&mut after.media) || media_now != media_was {
+        let asked = std::mem::take(&mut after.media);
+        if media_now.online && !media_was.online {
+            self.read_failed_media_again(cx);
+        } else if asked || media_now != media_was {
             self.fetch_media(cx);
         }
         self.sync_terminal(cx);
@@ -2227,6 +2230,7 @@ impl Root {
                 live.watching.forget();
                 live.sync_watch();
                 self.clear_inflight_inputs();
+                self.read_failed_media_again(cx);
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
@@ -2855,8 +2859,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Reads the images of the open transcript not asked for yet, each once: those Claude sent, and those the user sent
-    /// while they are small pictures and the working server is connected.
+    /// Reads the images of the open transcript not asked for yet, each once, while the working server is connected: those
+    /// Claude sent, and those the user sent while they are small pictures.
     fn fetch_media(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -2865,13 +2869,13 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
+        if !files.online {
+            return;
+        }
         let mut asked = HashSet::new();
         let mut wanted = Vec::new();
         for entry in &detail.transcript.entries {
-            let attached = (files.thumbnails && files.online)
-                .then(|| attached_images(entry))
-                .into_iter()
-                .flatten();
+            let attached = files.thumbnails.then(|| attached_images(entry)).into_iter().flatten();
             for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
                 if !detail.media.contains_key(path) && asked.insert(path) {
                     wanted.push(path.to_owned());
@@ -2881,6 +2885,21 @@ impl Root {
         for path in wanted {
             self.spawn_media(path, cx);
         }
+    }
+
+    /// Reads again the images that could not be read, once gasho-hub or the working server is connected again: they may
+    /// have failed only because it was away (gasho-web reads its pictures again as it connects).
+    fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail
+                .media
+                .values()
+                .any(|entry| matches!(entry, MediaEntry::Failed(_)))
+        {
+            let media = detail.media.make_mut();
+            media.retain(|_, entry| !matches!(entry, MediaEntry::Failed(_)));
+        }
+        self.fetch_media(cx);
     }
 
     /// Reads an image that could not be read again.
@@ -9461,13 +9480,48 @@ mod tests {
                 root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_event(s1_status(2, "busy"), cx);
                 assert!(media_asked(root).is_empty());
-                // The working server away and back does.
+                // While the working server is away, nothing is read (gasho-web shows no picture then); back, it is.
                 root.ws_events(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
+                assert!(media_asked(root).is_empty());
+                root.ws_event(numbered_snapshot(true), cx);
                 assert_eq!(media_asked(root), ["/a.png"]);
 
                 root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // As gasho-web's `Picture`, which reads again once connected: it may have failed only because a server was away.
+    #[test]
+    fn an_image_that_could_not_be_read_is_read_again_once_gasho_hub_or_the_working_server_is_back() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let failed = |root: &mut Root| {
+                    let media = root.detail_mut().unwrap().media.make_mut();
+                    media.insert("/a.png".into(), MediaEntry::Failed("接続できません".into()));
+                };
+                let state = |root: &Root| match root.detail_ref().unwrap().media.get("/a.png") {
+                    Some(MediaEntry::Failed(_)) => "failed",
+                    Some(MediaEntry::Loading(_)) => "reading",
+                    _ => "other",
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(sent_image("a", "/a.png"), cx);
+                failed(root);
+                root.ws_event(s1_status(2, "busy"), cx);
+                assert_eq!(state(root), "failed", "not at each message");
+                root.ws_event(ws::Event::Connected, cx);
+                assert_eq!(state(root), "reading", "gasho-hub connected again");
+
+                failed(root);
+                root.ws_event(numbered_snapshot(false), cx);
+                assert_eq!(state(root), "failed");
+                root.ws_event(numbered_snapshot(true), cx);
+                assert_eq!(state(root), "reading", "the working server connected again");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

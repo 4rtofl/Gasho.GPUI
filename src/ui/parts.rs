@@ -542,7 +542,10 @@ impl Root {
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
-            files: Files::of(live),
+            files: Files {
+                narrow: self.sidebar.narrow,
+                ..Files::of(live)
+            },
             working: self
                 .shown_working()
                 .map(|work| (work.started_at.is_some() || work.tokens.is_some(), work.tool.is_some())),
