@@ -370,18 +370,8 @@ fn render_list(
         .px_2()
         .pt(px(2.))
         .pb_2()
+        // Empty, it says nothing, as gasho-web's.
         .child(motion.marks(Part::List))
-        .when(list.entries.is_empty() && !collapsed, |b| {
-            b.child(div().px(px(10.)).py_2().tw_text_xs().text_color(rgb(SUBTLE_FG)).child(
-                if !live.machines.received {
-                    "一覧を待っています…"
-                } else if !state.repos.is_empty() {
-                    "絞り込んだリポジトリに worktree はありません"
-                } else {
-                    "worktree はまだありません"
-                },
-            ))
-        })
         .children(
             shown
                 .rows
