@@ -223,6 +223,132 @@ impl<T: 'static, const N: usize> Element for Presence<T, N> {
     }
 }
 
+/// What shows of what gives way to another ([`swap`]): its key, and how it shows.
+struct Swapping<T, const N: usize> {
+    key: usize,
+    present: Present<T, N>,
+}
+
+/// What shows at `now` of what showed (`swapping`), as `shown` is shown under `key`: shown at once at first; under
+/// another key, what showed goes, and once it has gone, what is shown comes.
+fn step_swap<T, const N: usize>(
+    swapping: Option<Swapping<T, N>>,
+    key: usize,
+    shown: T,
+    ways: &[Way; N],
+    now: Instant,
+) -> Swapping<T, N> {
+    let Some(mut swapping) = swapping else {
+        return Swapping {
+            key,
+            present: Present {
+                last: shown,
+                values: ways.map(|way| Course::at(way.to)),
+                leaving: false,
+            },
+        };
+    };
+    if swapping.key == key {
+        swapping.present = step(Some(swapping.present), Some(shown), ways, true, now).expect("shown");
+        return swapping;
+    }
+    match step(Some(swapping.present), None, ways, true, now) {
+        Some(present) => Swapping { present, ..swapping },
+        None => Swapping {
+            key,
+            present: step(None, Some(shown), ways, true, now).expect("shown"),
+        },
+    }
+}
+
+/// What `draw` draws of `shown`, under `key`, giving way to what is shown under another as framer-motion's
+/// `AnimatePresence mode="wait"` lets it: what showed goes by `ways`, and only then does the new one come. Shown at once
+/// as it is first drawn (`initial={false}`).
+pub(in crate::ui) fn swap<T: 'static, const N: usize>(
+    id: impl Into<ElementId>,
+    key: usize,
+    shown: T,
+    ways: [Way; N],
+    draw: impl Fn(&T, [f32; N]) -> AnyElement + 'static,
+) -> Swap<T, N> {
+    Swap {
+        id: id.into(),
+        key,
+        shown: Some(shown),
+        ways,
+        draw: Box::new(draw),
+    }
+}
+
+/// What gives way to another ([`swap`]).
+pub(in crate::ui) struct Swap<T, const N: usize> {
+    id: ElementId,
+    key: usize,
+    shown: Option<T>,
+    ways: [Way; N],
+    draw: Draw<T, N>,
+}
+
+impl<T: 'static, const N: usize> Element for Swap<T, N> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let now = Instant::now();
+        let id = id.expect("what gives way has an id");
+        let (key, shown) = (self.key, self.shown.take().expect("laid out once"));
+        let (mut element, moving) = window.with_element_state(id, |swapping: Option<Swapping<T, N>>, _| {
+            let swapping = step_swap(swapping, key, shown, &self.ways, now);
+            let present = &swapping.present;
+            let drawn = ((self.draw)(&present.last, present.at(now)), present.moving(now));
+            (drawn, swapping)
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
+
 /// The layout of nothing shown: out of the flow, taking no room.
 fn nothing(window: &mut Window, cx: &mut App) -> LayoutId {
     let style = Style {
@@ -607,5 +733,54 @@ mod tests {
         let at = gpui::point(px(4.), px(4.));
         assert_eq!((going.origin - frame.origin, coming.origin - frame.origin), (at, at));
         assert_eq!(frame.size.width, px(58.), "what goes takes no room");
+    }
+
+    // framer-motion's `AnimatePresence mode="wait"`, as semi-gauge.tsx's names give way: 4px up and out, then 4px
+    // down and in.
+    #[test]
+    fn what_gives_way_goes_first_and_only_then_does_what_is_shown_come() {
+        let start = Instant::now();
+        let at = |ms: u32| start + MS * ms;
+        let fade = Timing::Tween(Tween::GAUGE_FADE);
+        let ways = [Way {
+            from: 4.,
+            to: 0.,
+            gone: -4.,
+            enter: fade,
+            exit: fade,
+        }];
+        let half = Tween::GAUGE_FADE.ease.at(0.5);
+
+        let shown = step_swap(None, 0, "A", &ways, at(0));
+        assert_eq!(
+            (shown.present.last, shown.present.at(at(0))),
+            ("A", [0.]),
+            "shown at once at first"
+        );
+        let shown = step_swap(Some(shown), 0, "A2", &ways, at(0));
+        assert_eq!(
+            shown.present.last, "A2",
+            "under its key, what is shown changes in place"
+        );
+
+        let shown = step_swap(Some(shown), 1, "B", &ways, at(0));
+        assert_eq!((shown.key, shown.present.last), (0, "A2"), "what showed goes first");
+        assert_eq!(shown.present.at(at(80)), [-4. * half]);
+        let shown = step_swap(Some(shown), 1, "B", &ways, at(80));
+        assert_eq!(shown.present.last, "A2", "until it has gone");
+
+        let shown = step_swap(Some(shown), 1, "B", &ways, at(160));
+        assert_eq!((shown.key, shown.present.last), (1, "B"), "then what is shown comes");
+        assert_eq!(shown.present.at(at(160)), [4.]);
+        assert_eq!(shown.present.at(at(240)), [4. - 4. * half]);
+
+        let shown = step_swap(Some(shown), 2, "C", &ways, at(240));
+        let shown = step_swap(Some(shown), 1, "B", &ways, at(260));
+        assert_eq!(
+            (shown.key, shown.present.last),
+            (1, "B"),
+            "back under its key as it goes, it stays"
+        );
+        assert!(shown.present.moving(at(260)), "and comes back");
     }
 }

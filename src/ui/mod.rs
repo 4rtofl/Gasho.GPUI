@@ -20,6 +20,7 @@ mod files_panel;
 mod focus_ring;
 pub mod fonts;
 mod footer;
+mod gauge;
 mod graph_panel;
 mod home;
 pub mod icons;

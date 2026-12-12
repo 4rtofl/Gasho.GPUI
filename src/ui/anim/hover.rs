@@ -51,13 +51,6 @@ impl HoverColors {
     }
 
     /// The text's color (`hover:text-*`), which what it holds takes unless given its own.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the screens' `hover:text-*` come to it as their parents' sub-issues rebuild them"
-        )
-    )]
     pub(in crate::ui) fn text(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
         Self {
             text: Some((rest.into(), hovered.into())),

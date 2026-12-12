@@ -1,7 +1,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use std::collections::HashSet;
-use std::f32::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
@@ -12,14 +12,15 @@ use gasho_gpui::state::{
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, PromptButton, PromptLevel, SharedString,
-    Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful,
+    Task, Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::accordion::{unfold_body, unfold_title};
 use super::anim::Hovered;
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
+use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
 use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
@@ -1272,16 +1273,25 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
+/// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
+/// `components/session-controls.tsx`).
+const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
+    ("none", "None", "考えずに答える"),
+    ("minimal", "Minimal", "ほとんど考えずに答える"),
+    ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
+];
+
+/// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
+fn agent_effort(effort: &str) -> (&str, &str) {
+    EFFORTS
+        .iter()
+        .chain(&OTHER_EFFORTS)
+        .find(|(id, ..)| *id == effort)
+        .map_or((effort, ""), |(_, name, description)| (name, description))
+}
+
 fn agent_effort_name(effort: &str) -> &str {
-    match effort {
-        "none" => "None",
-        "minimal" => "Minimal",
-        "ultra" => "Ultra",
-        _ => EFFORTS
-            .iter()
-            .find(|(id, ..)| *id == effort)
-            .map_or(effort, |(_, name, _)| name),
-    }
+    agent_effort(effort).0
 }
 
 fn agent_defaults(
@@ -1355,12 +1365,12 @@ fn agent_defaults(
                 .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
                 .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
                 .collect();
+            let steps: Vec<&str> = levels.into_iter().chain(unlisted_effort).collect();
             let effort_options = std::iter::once((None, own.clone().into()))
                 .chain(
-                    levels
-                        .into_iter()
-                        .chain(unlisted_effort)
-                        .map(|id| (Some(id), agent_effort_name(id).to_owned().into())),
+                    steps
+                        .iter()
+                        .map(|&id| (Some(id), agent_effort_name(id).to_owned().into())),
                 )
                 .collect();
             div()
@@ -1374,8 +1384,11 @@ fn agent_defaults(
                         .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
                 .when(show_efforts, |b| {
-                    b.child(div().tw_text_sm().child(format!("{own}の Effort")))
-                        .child(pick(AgentDefaultField::Effort, "effort", effort_options, effort))
+                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if flat || steps.is_empty() {
+                        pick(AgentDefaultField::Effort, "effort", effort_options, effort)
+                    } else {
+                        agent_effort_gauge(agent, &own, &steps, effort, change, cx)
+                    })
                 })
                 .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
                     b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
@@ -1407,105 +1420,72 @@ fn agent_defaults(
 }
 
 fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
-    let selected = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
-    let (name, description) = selected.map_or(
-        (CLAUDE_DEFAULT, "working server の Claude Code の設定を使います。"),
-        |i| (EFFORTS[i].1, EFFORTS[i].2),
-    );
-    let span = PI / EFFORTS.len() as f32;
-    let at = |radius: f32, angle: f32| point(px(160. + radius * angle.sin()), px(138. - radius * angle.cos()));
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
+    let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
+    let steps = EFFORTS
+        .iter()
+        .map(|(_, name, description)| GaugeStep {
+            name: (*name).into(),
+            description: (*description).into(),
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: CLAUDE_DEFAULT.into(),
+        description: "working server の Claude Code の設定を使います。".into(),
+    };
+    let enabled = change.pending.is_none();
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(|this, &i: &usize, _, cx| {
+            this.set_default(Section::Effort, Some(EFFORTS[i].0), cx);
+        })) as Pick
+    });
+    semi_gauge("effort", steps, at, empty, pick, cx)
         .child(
-            div()
-                .relative()
-                .w(px(320.))
-                .h(px(150.))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            for i in 0..EFFORTS.len() {
-                                let width = if selected == Some(i) { 18. } else { 14. };
-                                let filled = selected.is_some_and(|index| i <= index);
-                                let start = -PI / 2. + i as f32 * span + 0.105;
-                                let length = span - 0.210;
-                                let mut path = PathBuilder::stroke(px(width));
-                                path.move_to(bounds.origin + at(100., start));
-                                for step in 1..=16 {
-                                    path.line_to(bounds.origin + at(100., start + length * step as f32 / 16.));
-                                }
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, if filled { rgb(PRIMARY) } else { rgba(0xffffff12) });
-                                }
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-                .children(EFFORTS.iter().enumerate().map(|(i, (id, label, _))| {
-                    let angle = -PI / 2. + (i as f32 + 0.5) * span;
-                    let label_position = at(128., angle);
-                    let hit_position = at(99., angle);
-                    let active = selected == Some(i);
-                    div()
-                        .absolute()
-                        .top(label_position.y - px(12.))
-                        .left(label_position.x - px(27.))
-                        .w(px(54.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            choice(
-                                ("effort-label", i),
-                                *label,
-                                active,
-                                change,
-                                move |this, cx| this.set_default(Section::Effort, Some(id), cx),
-                                cx,
-                            )
-                            .border_0()
-                            .bg(rgba(0x00000000))
-                            .text_color(rgb(if active { FOREGROUND } else { MUTED_FG })),
-                        )
-                        .child(
-                            div()
-                                .id(("effort-arc", i))
-                                .absolute()
-                                .size(px(36.))
-                                .left(hit_position.x - label_position.x + px(9.))
-                                .top(hit_position.y - label_position.y - px(6.))
-                                .when(change.pending.is_none(), |b| {
-                                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_default(Section::Effort, Some(id), cx);
-                                    }))
-                                }),
-                        )
-                }))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .w_full()
-                        .text_center()
-                        .tw_text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                ),
+            gauge_radio("effort-default", CLAUDE_DEFAULT, at.is_none()).when(enabled && at.is_some(), |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.set_default(Section::Effort, None, cx)))
+            }),
         )
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
-        .child(choice(
-            "effort-default",
-            CLAUDE_DEFAULT,
-            selected.is_none(),
-            change,
-            |this, cx| this.set_default(Section::Effort, None, cx),
-            cx,
-        ))
         .children(error(change.error.as_ref()))
+}
+
+/// The effort level a new session of `agent` starts with, on a gauge of `steps` (gasho-web's settings of one page).
+fn agent_effort_gauge(
+    agent: &'static str,
+    own: &str,
+    steps: &[&str],
+    effort: Option<&str>,
+    change: &Change,
+    cx: &Context<Root>,
+) -> Div {
+    let name = agent_name(agent);
+    let at = steps.iter().position(|&id| Some(id) == effort);
+    let gauge_steps = steps
+        .iter()
+        .map(|&id| {
+            let (name, description) = agent_effort(id);
+            GaugeStep {
+                name: name.to_owned().into(),
+                description: description.to_owned().into(),
+            }
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: "既定".into(),
+        description: format!("{name} の設定のまま起動します").into(),
+    };
+    let enabled = change.pending.is_none();
+    let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(move |this, &i: &usize, _, cx| {
+            this.set_agent_default(agent, AgentDefaultField::Effort, Some(&ids[i]), cx);
+        })) as Pick
+    });
+    semi_gauge("agent-effort", gauge_steps, at, empty, pick, cx).child(
+        gauge_radio("agent-effort-default", own.to_owned(), effort.is_none()).when(enabled && effort.is_some(), |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.set_agent_default(agent, AgentDefaultField::Effort, None, cx);
+            }))
+        }),
+    )
 }
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
