@@ -66,6 +66,27 @@ pub fn account_choices<'a>(machine: &'a MachineInfo, agent: &str) -> Vec<&'a Age
     accounts
 }
 
+/// What the menu of a 「＋」 that starts a session at once offers (gasho-web's `LaunchMenu`): each agent offered,
+/// Claude Code first, with why it cannot start where it cannot, and the accounts besides its default to start it with.
+/// None where only Claude Code with its default account can start: that 「＋」 has no menu.
+pub fn launch_menu(machine: &MachineInfo) -> Vec<(&'static str, Option<String>, Vec<&AgentAccount>)> {
+    let menu: Vec<_> = agent_choices(machine)
+        .map(|(agent, problem)| {
+            let accounts = if agent == CLAUDE || problem.is_none() {
+                account_choices(machine, agent)
+                    .into_iter()
+                    .filter(|a| !a.is_default)
+                    .collect()
+            } else {
+                vec![]
+            };
+            (agent, problem, accounts)
+        })
+        .collect();
+    let choice = menu.len() > 1 || menu.iter().any(|(_, _, accounts)| !accounts.is_empty());
+    if choice { menu } else { vec![] }
+}
+
 /// The account picked, while the working server still offers it for `agent`; `None` starts with the default.
 pub fn launch_account(machine: &MachineInfo, agent: &str, picked: Option<&str>) -> Option<String> {
     let picked = picked?;

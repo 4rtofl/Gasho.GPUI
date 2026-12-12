@@ -1,6 +1,6 @@
 use gasho_gpui::launch::{
-    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent, launch_title,
-    offers_agent_choice,
+    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent, launch_menu,
+    launch_title, offers_agent_choice,
 };
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
 use serde_json::{Value, json};
@@ -326,5 +326,56 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
     assert_eq!(
         serde_json::to_value(launch.message("r1", true)).unwrap()["account"],
         "a1"
+    );
+}
+
+/// gasho-web's `LaunchMenu`: what a 「＋」's right-click offers, by agent, its problem, and its accounts besides the default.
+#[test]
+fn a_plus_has_a_menu_only_where_another_agent_or_account_can_be_picked() {
+    let menu = |machine: &MachineInfo| {
+        launch_menu(machine)
+            .into_iter()
+            .map(|(agent, problem, accounts)| {
+                let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+                (agent, problem, ids)
+            })
+            .collect::<Vec<_>>()
+    };
+    let two = json!([account("home", "available", true), account("a1", "available", false)]);
+    assert!(
+        menu(&with_accounts(false, two.clone())).is_empty(),
+        "Claude Code alone, with its default"
+    );
+    assert_eq!(
+        menu(&with_accounts(true, two.clone())),
+        [(CLAUDE, None, vec!["a1".to_owned()])]
+    );
+    let with_codex = |status: &str| -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "desk", "connected": true, "canLaunch": true,
+            "canPickAccount": true, "canPickCodexAccount": true,
+            "agents": {"codex": {"canLaunch": true, "status": status}},
+            "accounts": {"claude": {"accounts": two}, "codex": {"accounts": two}},
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        menu(&with_codex("available")),
+        [
+            (CLAUDE, None, vec!["a1".to_owned()]),
+            (CODEX, None, vec!["a1".to_owned()])
+        ]
+    );
+    assert_eq!(
+        menu(&with_codex("loginRequired")),
+        [
+            (CLAUDE, None, vec!["a1".to_owned()]),
+            (
+                CODEX,
+                Some("desk で codex login を実行すると使えます。".to_owned()),
+                vec![]
+            )
+        ],
+        "an agent that cannot start offers no account"
     );
 }
