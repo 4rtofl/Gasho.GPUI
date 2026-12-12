@@ -106,19 +106,36 @@ pub const RADIUS_2XL: f32 = 18.0;
 /// The message box of the session screen.
 pub const RADIUS_COMPOSER: f32 = 24.0;
 
+/// `text-xs`'s line as a ratio of its size: 16px over 12px.
+const XS_LINE: f32 = 1. / 0.75;
+/// `text-sm`'s line as a ratio of its size: 20px over 14px.
+const SM_LINE: f32 = 1.25 / 0.875;
+
 /// Tailwind 4's text utilities as gasho-web uses them. Its sizes `text-xs` … `text-3xl` each come with their line
 /// height (`--text-xs--line-height` …, `tailwindcss/theme.css`), where gpui's `text_xs()` and the like set the size
-/// alone and leave the line at gpui's 1.618 times it. The line height is a ratio of the size, unitless as Tailwind's
-/// is, so text sized in px under it is set on lines of the same ratio, as in CSS.
+/// alone and leave the line to what they are in: the root's 1.5 times the size (`leading_normal`), as gasho-web's
+/// `html`. The line height is a ratio of the size, unitless as Tailwind's is, so text sized in px under it is set on
+/// lines of the same ratio, as in CSS.
 pub trait TwText: Styled + Sized {
     /// `text-xs`: 12px on lines of 16px.
     fn tw_text_xs(self) -> Self {
-        self.text_size(rems(0.75)).line_height(relative(1. / 0.75))
+        self.text_size(rems(0.75)).line_height(relative(XS_LINE))
+    }
+
+    /// `text-xs` in the conversation, whose sizes gasho-web's `.chat-text` multiplies by the size picked in the settings
+    /// (`--chat-scale`): 12px times `scale`, on lines of `text-xs`'s ratio.
+    fn tw_text_xs_by(self, scale: f32) -> Self {
+        self.text_size(px(12. * scale)).line_height(relative(XS_LINE))
     }
 
     /// `text-sm`: 14px on lines of 20px.
     fn tw_text_sm(self) -> Self {
-        self.text_size(rems(0.875)).line_height(relative(1.25 / 0.875))
+        self.text_size(rems(0.875)).line_height(relative(SM_LINE))
+    }
+
+    /// `text-sm` in the conversation, as [`Self::tw_text_xs_by`]: 14px times `scale`, on lines of `text-sm`'s ratio.
+    fn tw_text_sm_by(self, scale: f32) -> Self {
+        self.text_size(px(14. * scale)).line_height(relative(SM_LINE))
     }
 
     /// `text-base`: 16px on lines of 24px.
@@ -139,6 +156,18 @@ pub trait TwText: Styled + Sized {
     /// `text-3xl`: 30px on lines of 36px.
     fn tw_text_3xl(self) -> Self {
         self.text_size(rems(1.875)).line_height(relative(2.25 / 1.875))
+    }
+
+    /// `leading-normal`: lines 1.5 times the size, as Tailwind's preflight sets `html`'s, and so the text's of
+    /// gasho-web that sets no line of its own.
+    fn leading_normal(self) -> Self {
+        self.line_height(relative(1.5))
+    }
+
+    /// `leading-relaxed`: lines 1.625 times the size, which gasho-web sets for text to be read at length, such as the
+    /// conversation's.
+    fn leading_relaxed(self) -> Self {
+        self.line_height(relative(1.625))
     }
 
     /// `tabular-nums`: every digit as wide as the others (OpenType `tnum`), so numbers keep their places in a column
@@ -474,10 +503,29 @@ mod tests {
             ("text-lg", div().tw_text_lg(), (18., 28.)),
             ("text-xl", div().tw_text_xl(), (20., 28.)),
             ("text-3xl", div().tw_text_3xl(), (30., 36.)),
+            ("text-xs at 1.25", div().tw_text_xs_by(1.25), (15., 20.)),
+            ("text-sm at 1.25", div().tw_text_sm_by(1.25), (17.5, 25.)),
         ];
         for (name, el, want) in sizes {
             assert_eq!(size_and_line(&text_in(vec![el])), want, "{name}");
         }
+    }
+
+    #[test]
+    fn leading_sets_lines_of_tailwind_s_ratios_that_the_text_inside_keeps() {
+        let normal = text_in(vec![
+            div().text_size(rems(0.875)).leading_normal(),
+            div().text_size(px(10.)),
+        ]);
+        assert_eq!(size_and_line(&normal), (10., 15.));
+        // 19.5px, which gpui rounds to whole pixels, as it does every line.
+        let relaxed = text_in(vec![div().tw_text_xs().leading_relaxed()]);
+        assert_eq!(size_and_line(&relaxed), (12., 20.));
+        let relaxed = text_in(vec![div().leading_relaxed(), div().text_size(px(16.))]);
+        assert_eq!(size_and_line(&relaxed), (16., 26.));
+        // A Tailwind size inside sets its own line.
+        let sized = text_in(vec![div().leading_relaxed(), div().tw_text_sm()]);
+        assert_eq!(size_and_line(&sized), (14., 20.));
     }
 
     /// Tailwind's line heights are unitless, so text sized in px under one is set on lines of the same ratio.

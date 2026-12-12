@@ -753,6 +753,7 @@ fn render_permission(
                             .bg(rgba(0x0000004d))
                             .font_family(MONO)
                             .text_size(px(11.))
+                            .leading_relaxed()
                             .text_color(rgba(0xfafafacc))
                             .child(mono_text(clip(&request.input, 20_000))),
                     )
@@ -1046,6 +1047,7 @@ fn render_question(
                                             .bg(rgba(0x0000004d))
                                             .font_family(MONO)
                                             .text_size(px(11.))
+                                            .leading_relaxed()
                                             .text_color(rgba(0xfafafacc))
                                             .child(mono_text(preview)),
                                     )
