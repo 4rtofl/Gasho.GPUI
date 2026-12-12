@@ -1694,6 +1694,7 @@ fn render_entry(
         return div()
             // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
             // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
+            .debug_selector(|| "user-row".into())
             .w_full()
             .pl(relative(0.15))
             .flex()
@@ -1701,6 +1702,7 @@ fn render_entry(
             .items_end()
             .child(
                 div()
+                    .debug_selector(|| "user-bubble".into())
                     .max_w_full()
                     .flex()
                     .flex_col()
@@ -3566,6 +3568,36 @@ mod layer_tests {
     /// How many moving parts the conversation laid out for the layer over it.
     fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
         root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
+    }
+
+    // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
+    // message wraps.
+    #[test]
+    fn a_bubble_of_the_person_is_as_wide_as_its_text_up_to_85_percent_of_the_column() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let width = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                transcript.loaded = true;
+                transcript.entries = vec![TranscriptEntry {
+                    uuid: "u".into(),
+                    role: TranscriptRole::User,
+                    blocks: [TranscriptBlock::Text { text: text.into() }].into(),
+                    ..TranscriptEntry::default()
+                }];
+                transcript.revision += 1;
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+            });
+            cx.run_until_parked();
+            let column = cx.debug_bounds("user-row").expect("the row is drawn");
+            let bubble = cx.debug_bounds("user-bubble").expect("the bubble is drawn");
+            (bubble.size.width, column.size.width)
+        };
+        let (long, column) = width(&"前置きも後書きも付けないでください。".repeat(8), cx);
+        assert_eq!(long, column * 0.85, "a long message wraps in 85% of the column");
+        let (short, column) = width("はい", cx);
+        assert!(short < column * 0.85, "a short one is as wide as it says: {short:?}");
     }
 
     #[test]
