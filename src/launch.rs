@@ -29,6 +29,16 @@ pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static st
         })
 }
 
+/// What a 「＋」 that starts a session at once says it does, `what`: where another agent than Claude Code can be
+/// picked, also the agent it starts and that a right-click picks another (gasho-web's `launchTitle`).
+pub fn launch_title(machine: &MachineInfo, default: Option<&str>, what: &str) -> String {
+    if !offers_agent_choice(machine) {
+        return what.to_owned();
+    }
+    let agent = agent_name(launch_agent(machine, None, default));
+    format!("{what}：{agent}（右クリックか長押しで、エージェントを選べます）")
+}
+
 /// The hub reports the shared default, but an agent other than Claude Code has to be requested by the client.
 pub fn launch_agent<'a>(machine: &MachineInfo, picked: Option<&'a str>, default: Option<&'a str>) -> &'a str {
     picked

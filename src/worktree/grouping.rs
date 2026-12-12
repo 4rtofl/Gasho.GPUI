@@ -34,6 +34,9 @@ pub struct Group {
     /// The working server's id and the folder of the repository it stands for, which its heading's menu takes off.
     pub repo: Option<(String, String)>,
     pub folded: bool,
+    /// How many of its worktrees wait for an answer, those nested under another too, which its heading tells while
+    /// it is folded.
+    pub waiting: usize,
     pub rows: Vec<Row>,
 }
 
@@ -47,6 +50,7 @@ impl Group {
             launch: None,
             repo: None,
             folded: false,
+            waiting: 0,
             rows: Vec::new(),
         }
     }
@@ -139,7 +143,18 @@ pub fn groups(
                 .collect();
         }
     }
-    let rows = rows_in_order(entries, by_category.into_iter().flatten(), folded_parents, open);
+    // A row nested under a folded one still counts in its category.
+    let listed: Vec<usize> = by_category.into_iter().flatten().collect();
+    let mut of = category.clone();
+    for row in rows_in_order(entries, listed.iter().copied(), &HashSet::new(), open) {
+        if let Some(parent) = row.under {
+            of[row.index] = of[parent];
+        }
+        if entries[row.index].waits() {
+            groups[of[row.index]].waiting += 1;
+        }
+    }
+    let rows = rows_in_order(entries, listed, folded_parents, open);
     let mut shown = vec![false; groups.len()];
     for row in rows {
         if let Some(parent) = row.under {

@@ -1,5 +1,5 @@
 use gasho_gpui::launch::{
-    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent,
+    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent, launch_title,
     offers_agent_choice,
 };
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
@@ -107,6 +107,20 @@ fn launch_choices_follow_the_working_servers_agents() {
     assert_eq!(launch_agent(machine("login"), Some(CODEX), None), CLAUDE);
     assert_eq!(launch_agent(machine("unknown"), None, Some(CODEX)), CLAUDE);
     assert_eq!(launch_agent(machine("both"), Some(CODEX), None), CODEX);
+    // gasho-web's `launchTitle`: the agent a 「＋」 starts, only where another can be picked.
+    assert_eq!(
+        launch_title(machine("legacy"), None, "app で新しいセッションを起動"),
+        "app で新しいセッションを起動"
+    );
+    assert_eq!(
+        launch_title(machine("both"), Some(CODEX), "app で新しいセッションを起動"),
+        "app で新しいセッションを起動：Codex（右クリックか長押しで、エージェントを選べます）"
+    );
+    assert_eq!(
+        launch_title(machine("login"), Some(CODEX), "app で新しいセッションを起動"),
+        "app で新しいセッションを起動：Claude Code（右クリックか長押しで、エージェントを選べます）",
+        "the default agent cannot be used there"
+    );
 }
 
 #[test]
