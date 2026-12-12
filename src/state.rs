@@ -751,7 +751,7 @@ pub enum HubToClient {
     TranscriptPage {
         machine: String,
         session_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "readable_entries")]
         entries: Vec<TranscriptEntry>,
         #[serde(default)]
         start: u64,
@@ -776,7 +776,7 @@ pub enum HubToClient {
     TranscriptAppend {
         machine: String,
         session_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "readable_entries")]
         entries: Vec<TranscriptEntry>,
     },
     /// The answer to the commands with a `requestId`.
@@ -1932,7 +1932,28 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// Entries as the working server sent them, each kept in its place, as gasho-web's `readableEntries`: one that cannot
+/// be read (from a gasho-daemon of another version) would otherwise lose the whole page, so it is kept marked
+/// [`TranscriptEntry::unreadable`], with its uuid and time, and its row says so.
+fn readable_entries<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<TranscriptEntry>, D::Error> {
+    let Value::Array(list) = Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(list
+        .iter()
+        .map(|entry| {
+            TranscriptEntry::deserialize(entry).unwrap_or_else(|_| TranscriptEntry {
+                uuid: entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                ts: entry.get("ts").and_then(Value::as_str).map(str::to_owned),
+                role: TranscriptRole::System,
+                unreadable: true,
+                ..TranscriptEntry::default()
+            })
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptEntry {
     pub uuid: String,
@@ -1940,7 +1961,7 @@ pub struct TranscriptEntry {
     pub ts: Option<String>,
     #[serde(default)]
     pub role: TranscriptRole,
-    #[serde(default)]
+    /// What it says. An entry without them cannot be drawn (gasho-web reads none).
     pub blocks: Box<[TranscriptBlock]>,
     /// Claude Code's "[Request interrupted by user]" marker.
     #[serde(default)]
@@ -1958,6 +1979,9 @@ pub struct TranscriptEntry {
     /// A system entry with no blocks where a Stop hook kept Claude from ending its turn, and Claude went on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub stop_blocked: bool,
+    /// Not of the shape this app reads: kept without its blocks, so that its row says it cannot be shown.
+    #[serde(skip)]
+    pub unreadable: bool,
 }
 
 /// A turn of a conversation: one instruction of the person's, and what came of it until the next (the Beta feature

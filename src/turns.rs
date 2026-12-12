@@ -428,6 +428,7 @@ mod tests {
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 

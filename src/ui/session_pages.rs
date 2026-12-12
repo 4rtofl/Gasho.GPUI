@@ -579,8 +579,9 @@ fn page_turned(from: f32, delta: f32) -> (f32, f32) {
     (from * (1. - delta), delta)
 }
 
+/// The time of day of `ts` (gasho-web's `clockTime`).
 fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
-    ts.and_then(parse_iso).map(|at| clock.relative(at))
+    ts.and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
 fn state_badge(state: TurnState) -> impl IntoElement {
@@ -725,7 +726,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
-                detail::render_item(item, number, entries, first, clock, detail, files, scale, cx)
+                detail::render_item(item, number, entries, first, clock, detail, files, layer, scale, cx)
             })
             .collect()
     };

@@ -12,6 +12,7 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
         compaction: None,
         queued: false,
         stop_blocked: false,
+        unreadable: false,
     }
 }
 

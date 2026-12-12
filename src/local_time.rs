@@ -1,0 +1,87 @@
+//! The time of day where the app runs, as gasho-web's `clockTime` shows it in the browser's time zone. GPUI knows no
+//! time zones: only the offset from UTC is asked of the system, once a drawing, which follows a change to summer time.
+
+/// Japan's, when the system does not tell its own: the home screen's days are Japan's too (`dashboard.rs`).
+const JST_SECONDS: i64 = 9 * 3600;
+
+/// The system's offset from UTC at `at` (seconds since the epoch), in seconds east of it.
+pub fn offset_seconds(at: i64) -> i64 {
+    system_offset(at).unwrap_or(JST_SECONDS)
+}
+
+/// `at` (milliseconds since the epoch) as the time of day `offset` seconds east of UTC, two digits each: "09:07"
+/// (`toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })`).
+pub fn clock_time(at: f64, offset: i64) -> String {
+    let minutes = ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+#[cfg(unix)]
+#[allow(
+    clippy::useless_conversion,
+    reason = "`time_t` and `c_long` are narrower than `i64` on 32-bit systems"
+)]
+fn system_offset(at: i64) -> Option<i64> {
+    let at: libc::time_t = at.try_into().ok()?;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: `localtime_r` reads only `at` and writes only `local`, both alive through the call, and is safe to call
+    // from any thread. It reads the environment's `TZ` too, which no thread of this app writes (`std::env::set_var` is
+    // unsafe in edition 2024, and nothing calls it). It returns null without having filled `local` when it fails, and
+    // `local` is read only when it did not.
+    let local = unsafe {
+        if libc::localtime_r(&at, local.as_mut_ptr()).is_null() {
+            return None;
+        }
+        local.assume_init()
+    };
+    Some(i64::from(local.tm_gmtoff))
+}
+
+#[cfg(windows)]
+fn system_offset(_at: i64) -> Option<i64> {
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION};
+    /// What `GetTimeZoneInformation` returns while summer time is in effect (`Win32_System_SystemServices`).
+    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: `GetTimeZoneInformation` writes only the struct given, which lives through the call.
+    let id = unsafe { GetTimeZoneInformation(&mut zone) };
+    if id == TIME_ZONE_ID_INVALID {
+        return None;
+    }
+    // The bias is in minutes west of UTC: now, the time of year's added to it.
+    let bias = zone.Bias
+        + if id == TIME_ZONE_ID_DAYLIGHT {
+            zone.DaylightBias
+        } else {
+            zone.StandardBias
+        };
+    Some(-i64::from(bias) * 60)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn system_offset(_at: i64) -> Option<i64> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_of_day_is_two_digits_each_where_the_offset_puts_it() {
+        // 2026-06-11T00:07:59.999Z
+        let at = 1_781_136_479_999.;
+        assert_eq!(clock_time(at, JST_SECONDS), "09:07");
+        assert_eq!(clock_time(at, 0), "00:07");
+        assert_eq!(clock_time(at, -5 * 3600), "19:07");
+        assert_eq!(clock_time(at, 5 * 3600 + 45 * 60), "05:52");
+        assert_eq!(clock_time(at + 1., 0), "00:08");
+    }
+
+    #[test]
+    fn the_system_tells_an_offset_of_whole_minutes_within_a_day() {
+        let offset = offset_seconds(1_781_136_480);
+        assert_eq!(offset % 60, 0);
+        assert!(offset.abs() < 24 * 3600);
+    }
+}

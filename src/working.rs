@@ -3,7 +3,7 @@
 pub mod phrase;
 
 use crate::state::{
-    CLAUDE, MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use crate::usage::parse_iso;
 use phrase::Phrase;
@@ -25,7 +25,8 @@ pub fn shown(
     hooks: &[MachineHookEvent],
     entries: &[TranscriptEntry],
 ) -> Option<Working> {
-    if !machine.connected || session.status != SessionStatus::Busy || session.agent() != CLAUDE {
+    // Any agent's, as gasho-web's `Pondering`: waiting for an answer, it is still the same work.
+    if !machine.connected || session.status != SessionStatus::Busy {
         return None;
     }
 
@@ -306,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn hides_work_for_disconnected_machines_and_other_agents() {
+    fn shows_the_work_of_any_agent_busy_on_a_machine_connected() {
         let mut machine = MachineInfo::default();
         let mut session = SessionInfo {
             status: SessionStatus::Busy,
@@ -316,6 +317,8 @@ mod tests {
         machine.connected = true;
         assert_eq!(shown(&machine, &session, &[], &[]).unwrap().meta(5000.), None);
         session.agent = Some("codex".into());
+        assert!(shown(&machine, &session, &[], &[]).is_some());
+        session.status = SessionStatus::Waiting;
         assert_eq!(shown(&machine, &session, &[], &[]), None);
     }
 }
