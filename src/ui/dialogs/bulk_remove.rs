@@ -519,6 +519,22 @@ mod tests {
                 live.route = Route::Home;
                 live.machines.list = vec![machine("online", true, true)].into();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
+                // Kept from when they had sessions.
+                root.sidebar.kept = worktree::Kept {
+                    worktrees: root
+                        .live_mut()
+                        .unwrap()
+                        .machines
+                        .list
+                        .worktrees()
+                        .iter()
+                        .filter(|e| e.path != "/repo")
+                        .map(worktree::Remembered::of)
+                        .collect(),
+                    parents: Vec::new(),
+                };
+                let kept = |root: &Root, path: &str| root.sidebar.kept.worktrees.iter().any(|r| r.path == path);
+                assert!(kept(root, "/first") && kept(root, "/second"));
                 let keys = ["/first", "/repo", "/second"].map(|path| worktree::key("online", path));
                 root.open_bulk_remove(&keys, cx);
                 root.confirm_bulk_remove(cx);
@@ -554,7 +570,12 @@ mod tests {
                 assert!(matches!(d.targets[0].outcome, Outcome::Failed(..)));
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
                 assert!(matches!(d.targets[2].outcome, Outcome::Removed(_)));
+                assert!(
+                    kept(root, "/first") && !kept(root, "/second"),
+                    "only the one removed is forgotten"
+                );
 
+                let d = root.bulk_remove_mut().unwrap();
                 d.delete_branch = false;
                 root.confirm_bulk_remove(cx);
                 let retry = wire_rx.recv_timeout(wait).unwrap();
@@ -567,6 +588,7 @@ mod tests {
                 assert_eq!(d.candidates().count(), 0);
                 assert!(matches!(d.targets[0].outcome, Outcome::Removed(_)));
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
+                assert!(!kept(root, "/first"));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });

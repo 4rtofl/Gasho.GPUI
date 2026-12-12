@@ -6,8 +6,8 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui::worktree::{
-    self, Kept, MAX_PARENTS, MAX_REMEMBERED, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, narrowed,
-    parents, remember_order, reorder_shown, repo_choices, rows, to_restore, worktrees, worktrees_with,
+    self, Kept, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, narrowed, parents, remember_order,
+    reorder_shown, repo_choices, rows, to_restore, worktrees, worktrees_with,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -1192,17 +1192,18 @@ fn the_newest_worktrees_are_kept_first_one_kept_is_updated_where_it_is_and_the_o
         [("/c", "c"), ("/a", "a"), ("/b", "switched")]
     );
 
-    let many: Vec<SessionInfo> = (0..MAX_REMEMBERED + 5)
+    // gasho-web's `MAX` and `MAX_PARENTS` of `lib/remembered-worktrees.ts`.
+    let many: Vec<SessionInfo> = (0..105)
         .map(|i| session(&format!("{i}"), &format!("/{i}"), Some(1.)))
         .collect();
     let kept = Kept::default().with(&worktrees(&[machine("m1", many)])).unwrap();
-    assert_eq!(kept.worktrees.len(), MAX_REMEMBERED);
+    assert_eq!(kept.worktrees.len(), 100);
     assert_eq!(kept.worktrees[0].path, "/0");
 
-    let launched: Vec<SessionInfo> = (0..MAX_PARENTS + 2)
+    let launched: Vec<SessionInfo> = (0..302)
         .map(|i| launched_from(session(&format!("{i}"), &format!("/{i}"), Some(1.)), "/root"))
         .collect();
     let kept = Kept::default().with(&worktrees(&[machine("m1", launched)])).unwrap();
-    assert_eq!(kept.parents.len(), MAX_PARENTS);
+    assert_eq!(kept.parents.len(), 300);
     assert_eq!(kept.parents[0].0, key("m1", "/2"), "the oldest go first");
 }
