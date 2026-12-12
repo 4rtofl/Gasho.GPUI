@@ -3,6 +3,7 @@ use std::time::Duration;
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult};
 use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgb};
 
+use super::scrollbar::ScrollbarsExt;
 use super::theme::TwText;
 use super::{
     Link, Live, Root, Route, Screen, failed,
@@ -94,29 +95,36 @@ pub(super) fn render(live: &Live, cx: &Context<Root>) -> impl IntoElement + use<
             None => "Gasho サーバーから Beta 機能の一覧を受け取っていません。",
         }),
     };
-    div().id("beta").flex_1().min_w_0().h_full().overflow_y_scroll().child(
-        div()
-            .mx_auto()
-            .w_full()
-            .max_w(px(768.))
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
-            .when_some(note, |page, note| page.child(card().child(detail(note))))
-            .when(note.is_none(), |page| {
-                page.child(detail(
-                    "オン・オフの設定は、この Gasho サーバーにつながる全端末に適用されます。",
-                ))
-            })
-            .children(
-                features
-                    .into_iter()
-                    .flatten()
-                    .map(|feature| feature_card(feature, live, cx)),
-            ),
-    )
+    div()
+        .id("beta")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(768.))
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
+                .when_some(note, |page, note| page.child(card().child(detail(note))))
+                .when(note.is_none(), |page| {
+                    page.child(detail(
+                        "オン・オフの設定は、この Gasho サーバーにつながる全端末に適用されます。",
+                    ))
+                })
+                .children(
+                    features
+                        .into_iter()
+                        .flatten()
+                        .map(|feature| feature_card(feature, live, cx)),
+                ),
+        )
+        .scrollbars()
 }
 
 fn card() -> Div {

@@ -7,6 +7,7 @@ use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px
 use super::anim::{self, Hovered, Slots};
 use super::icons::icon;
 use super::parts::RootLayers;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
@@ -79,7 +80,7 @@ pub(super) fn render_worktree(
                             b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
                         })
                 })
-        ))
+        ).scrollbars())
 }
 
 /// 「この worktree で新しいセッションを起動」, which turns a loader before its label while a session starts (gasho-web's

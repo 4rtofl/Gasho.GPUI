@@ -21,6 +21,7 @@ use super::anim::{self, Slots};
 use super::devices::{card, note, row, small_button};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, TwText,
     border, button, quiet_button,
@@ -717,6 +718,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context
                     "作っているプラグインは、Gasho サーバーで npm run hub:plugin -- add --link <dist フォルダー> を実行して入れます。ビルドするたびに、画面と gasho-daemon が新しいバージョンに入れ替わります。",
                 )),
         )
+        .scrollbars()
 }
 
 /// Two buttons, the one for the value now filled: gasho-web's switches.

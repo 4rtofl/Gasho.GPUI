@@ -27,6 +27,7 @@ use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
@@ -606,7 +607,9 @@ pub fn modal(
                 .text_color(rgb(FOREGROUND))
                 .tw_text_sm()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(panel),
+                .child(panel)
+                .scrollbars()
+                .when_some(scroll, |b, scroll| b.handle(scroll)),
         ));
     deferred(enter::backdrop(
         SharedString::from(format!("{id}-backdrop")),
@@ -1030,6 +1033,8 @@ fn render_repos(
                                     .into_any_element()
                             })
                     }))
+                    .scrollbars()
+                    .when_some(focus.lists.get(&m.id), |b, list| b.handle(list))
                     .into_any_element(),
             };
             let id = m.id.clone();
@@ -1447,7 +1452,8 @@ fn render_worktree_names(
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
-                .children(rows),
+                .children(rows)
+                .scrollbars(),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
@@ -1701,7 +1707,8 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                                     .child(t),
                             )
                         })
-                })),
+                }))
+                .scrollbars(),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(

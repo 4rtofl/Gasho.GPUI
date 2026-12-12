@@ -13,6 +13,7 @@ use gpui::{
 
 use super::anim::{self, Slots};
 use super::input::{InputEvent, TextInput};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, TwText, border, command_line,
     quiet_button,
@@ -561,7 +562,8 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                             .child("この gasho-daemon は画面からのアカウント管理に対応していません。"),
                                     )
                                 })
-                        })),
+                        }))
+                        .scrollbars(),
                 ),
         )
         .into_any_element()

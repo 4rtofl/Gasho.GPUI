@@ -15,6 +15,7 @@ use gpui::{
     Window, div, prelude::*, px, rgb, rgba,
 };
 
+use super::scrollbar::ScrollbarsExt;
 use super::theme::TwText;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
@@ -655,7 +656,8 @@ pub(super) fn render(
                             }),
                     ),
                 ),
-        );
+        )
+        .scrollbars();
     devices.redraw_at.set(clock.changes.get());
     screen
 }

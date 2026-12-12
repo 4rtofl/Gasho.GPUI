@@ -10,6 +10,7 @@ use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div,
 
 use super::super::icons::icon;
 use super::super::input::TextInput;
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::sidebar::motion::{Drawn, Motion, Part};
 use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::theme::{
@@ -363,6 +364,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                 )
                 .children(sections(page, Some(shown.id), cx)),
         )
+        .scrollbars()
         .into_any_element()
 }
 
@@ -414,6 +416,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                 )
                 .when(found.is_empty(), |b| b.child(none_found().px_2())),
         )
+        .scrollbars()
         .into_any_element()
 }
 

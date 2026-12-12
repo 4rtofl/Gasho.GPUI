@@ -21,6 +21,7 @@ use super::composer::EFFORTS;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
@@ -597,6 +598,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                 )
                 .children(sections(page, None, cx)),
         )
+        .scrollbars()
         .into_any_element()
 }
 
