@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
 use gasho_gpui::state::{CODEX, SessionProfile};
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -1283,16 +1284,21 @@ mod tests {
                 let reason = chat_availability(&live.machines.plugins, &live.machines.list[1]).unwrap_err();
                 assert!(machines[1].label.contains(reason));
 
-                root.chat_live().unwrap().machines.list[0].connected = false;
-                let Screen::Connected(live) = &root.screen else {
-                    unreachable!()
-                };
-                assert!(
-                    !root
-                        .palette_entries(live, &[], &[])
+                // As gasho-web's, offered while Just Chat is enabled, though no working server can start one.
+                let has_chat = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    root.palette_entries(live, &[], &[])
                         .iter()
                         .any(|entry| entry.item.label.contains("Chat"))
-                );
+                        && live.has_chat()
+                };
+                root.chat_live().unwrap().machines.list[0].connected = false;
+                root.chat_live().unwrap().link = Link::Stopped;
+                assert!(has_chat(root));
+                root.chat_live().unwrap().machines.plugins[0].enabled = false;
+                assert!(!has_chat(root));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

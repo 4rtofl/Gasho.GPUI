@@ -21,7 +21,6 @@ pub const FOREGROUND: u32 = 0xfafafa;
 pub const SURFACE: u32 = 0x121212;
 /// oklch(0.205 0 0)
 pub const CARD: u32 = 0x171717;
-pub const POPOVER: u32 = CARD;
 /// oklch(0.22 0 0)
 pub const SURFACE_RAISED: u32 = 0x1b1b1b;
 /// oklch(0.26 0 0)

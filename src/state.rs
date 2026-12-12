@@ -2247,6 +2247,8 @@ pub struct Machines {
 #[derive(Debug)]
 pub struct MachineList {
     machines: Vec<MachineInfo>,
+    /// The worktrees the sidebar keeps once their sessions are gone, listed with the others.
+    kept: worktree::Kept,
     version: u64,
     worktrees: OnceLock<Vec<WorktreeEntry>>,
 }
@@ -2260,9 +2262,24 @@ impl MachineList {
         self.version
     }
 
-    /// [`worktree::worktrees`] of the list, worked out once for each version.
+    /// [`worktree::worktrees_with`] of the list and of what is kept, worked out once for each version.
     pub fn worktrees(&self) -> &[WorktreeEntry] {
-        self.worktrees.get_or_init(|| worktree::worktrees(&self.machines))
+        self.worktrees
+            .get_or_init(|| worktree::worktrees_with(&self.machines, &self.kept))
+    }
+
+    /// What the sidebar keeps of the worktrees.
+    pub fn kept(&self) -> &worktree::Kept {
+        &self.kept
+    }
+
+    /// Lists the worktrees `kept` with the others: a new version when that changes them.
+    pub fn keep(&mut self, kept: worktree::Kept) {
+        if kept != self.kept {
+            self.kept = kept;
+            self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+            self.worktrees = OnceLock::new();
+        }
     }
 }
 
@@ -2276,6 +2293,7 @@ impl From<Vec<MachineInfo>> for MachineList {
     fn from(machines: Vec<MachineInfo>) -> Self {
         Self {
             machines,
+            kept: worktree::Kept::default(),
             version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
             worktrees: OnceLock::new(),
         }
@@ -2292,6 +2310,7 @@ impl Clone for MachineList {
     fn clone(&self) -> Self {
         Self {
             machines: self.machines.clone(),
+            kept: self.kept.clone(),
             version: self.version,
             worktrees: self.worktrees.clone(),
         }

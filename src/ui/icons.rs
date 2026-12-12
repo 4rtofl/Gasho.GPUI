@@ -70,6 +70,11 @@ const ICONS: &[(&str, &str)] = &[
     ("check", r#"<path d="M20 6 9 17l-5-5"/>"#),
     // `stroke-[2.5]`: the check of a step done, on a timeline of tool calls.
     ("check-thick", r#"<path d="M20 6 9 17l-5-5" stroke-width="2.5"/>"#),
+    // gasho-web's `DrawCheckbox`'s own check, `M3.5 8.5 L6.5 11.5 L12.5 5` 2.4 wide in a box of 16, in Lucide's 24.
+    (
+        "draw-check",
+        r#"<path stroke-width="3.6" d="M5.25 12.75 9.75 17.25 18.75 7.5"/>"#,
+    ),
     (
         "folder-git-2",
         r#"<path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/>"#,
