@@ -1006,7 +1006,7 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -1055,18 +1055,18 @@ fn reads_a_transcript_page_with_every_block() {
     assert_eq!(entries[1].role, TranscriptRole::Assistant);
     assert!(entries[1].interrupted);
     assert_eq!(
-        entries[1].blocks,
+        entries[1].blocks.as_ref(),
         vec![
             TranscriptBlock::ToolUse {
                 id: Some("t1".into()),
                 name: "Bash".into(),
                 input: "{}".into(),
                 summary: Some("ls".into()),
-                sent: Some(SentFiles {
+                sent: Some(Box::new(SentFiles {
                     files: vec![],
                     caption: None,
                     attach: false,
-                }),
+                })),
             },
             TranscriptBlock::ToolResult {
                 tool_use_id: Some("t1".into()),
@@ -1104,7 +1104,10 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
         panic!()
     };
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
-    assert_eq!(entries[0].blocks, vec![TranscriptBlock::Text { text: "x".into() }]);
+    assert_eq!(
+        entries[0].blocks.as_ref(),
+        vec![TranscriptBlock::Text { text: "x".into() }]
+    );
     assert_eq!(entries[1].role, TranscriptRole::Unknown);
     assert!(entries[1].blocks.is_empty());
 }
@@ -1930,7 +1933,7 @@ fn tool_use(json: &str) -> TranscriptBlock {
 
 fn sent_of(block: TranscriptBlock) -> Option<SentFiles> {
     match block {
-        TranscriptBlock::ToolUse { sent, .. } => sent,
+        TranscriptBlock::ToolUse { sent, .. } => sent.map(|files| *files),
         other => panic!("{other:?}"),
     }
 }

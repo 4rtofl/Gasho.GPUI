@@ -767,6 +767,15 @@ impl TextInput {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        let shapes = self.shapes.get_mut();
+        if shapes
+            .text
+            .as_ref()
+            .is_some_and(|(version, _)| *version != self.buffer.version())
+        {
+            shapes.text = None;
+            shapes.lines.clear();
+        }
         self.follow_cursor = true;
         cx.notify();
     }
@@ -1364,6 +1373,9 @@ mod tests {
 
                 shape(field, 16., Some(200.));
                 assert_eq!(count(), 6, "another font size");
+                field.set_text("", cx);
+                assert!(field.shapes.borrow().text.is_none());
+                assert!(field.shapes.borrow().lines.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

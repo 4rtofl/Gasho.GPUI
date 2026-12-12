@@ -627,8 +627,8 @@ fn render_transcript(
             let entry = &entries[item.entry()];
             let number = transcript.start + item.entry() as u64;
             let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            let row = column(
-                div()
+            let row = centered_column(
+                column_content()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -1238,11 +1238,15 @@ impl Element for AnchorElement {
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
 pub(super) fn column(content: impl IntoElement) -> gpui::Div {
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(div().flex_1().min_w_0().max_w(px(COLUMN)).px_6().child(content))
+    centered_column(column_content().child(content))
+}
+
+fn column_content() -> gpui::Div {
+    div().flex_1().min_w_0().max_w(px(COLUMN)).px_6()
+}
+
+fn centered_column(content: gpui::Div) -> gpui::Div {
+    div().w_full().flex().justify_center().child(content)
 }
 
 /// A small round button of words, for loading the transcript.
@@ -1357,49 +1361,45 @@ fn render_message(
 ) -> AnyElement {
     let shown = blocks.iter().map(|&b| (b, &entry.blocks[b]));
     let body = |key: String| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(shown.clone().filter_map(move |(b, block)| {
-                match block {
-                    // The files sent from Gasho are in the user's text, which no one else's has.
-                    TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
-                        let markdown = entry.role != TranscriptRole::System;
-                        Some(user_text(
-                            &format!("{key}-{b}"),
-                            text,
-                            markdown,
-                            detail,
-                            files,
-                            scale,
-                            cx,
-                        ))
-                    }
-                    TranscriptBlock::Text { text } => Some(
-                        reply_body(
-                            &format!("{key}-{b}"),
-                            &detail.transcript_cache.markdown(text),
-                            detail,
-                            scale,
-                            cx,
-                        )
-                        .into_any_element(),
-                    ),
-                    TranscriptBlock::Image => Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_size(chat_px(12., scale))
-                            .text_color(rgb(MUTED_FG))
-                            .child(icon("image", 14., rgb(MUTED_FG)))
-                            .child("画像")
-                            .into_any_element(),
-                    ),
-                    _ => None,
+        shown.clone().filter_map(move |(b, block)| {
+            match block {
+                // The files sent from Gasho are in the user's text, which no one else's has.
+                TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
+                    let markdown = entry.role != TranscriptRole::System;
+                    Some(user_text(
+                        &format!("{key}-{b}"),
+                        text,
+                        markdown,
+                        detail,
+                        files,
+                        scale,
+                        cx,
+                    ))
                 }
-            }))
+                TranscriptBlock::Text { text } => Some(
+                    reply_body(
+                        &format!("{key}-{b}"),
+                        &detail.transcript_cache.markdown(text),
+                        detail,
+                        scale,
+                        cx,
+                    )
+                    .into_any_element(),
+                ),
+                TranscriptBlock::Image => Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(chat_px(12., scale))
+                        .text_color(rgb(MUTED_FG))
+                        .child(icon("image", 14., rgb(MUTED_FG)))
+                        .child("画像")
+                        .into_any_element(),
+                ),
+                _ => None,
+            }
+        })
     };
     let interrupted = entry.interrupted.then(|| {
         div()
@@ -1433,7 +1433,7 @@ fn render_message(
                         .rounded_br(px(6.))
                         .bg(bubble_ground())
                         .text_size(chat_px(14., scale))
-                        .child(body(key))
+                        .children(body(key))
                         .children(time_of(entry, clock).map(|t| {
                             div()
                                 .flex()
@@ -1453,7 +1453,7 @@ fn render_message(
             .text_size(chat_px(12., scale))
             .italic()
             .text_color(rgb(MUTED_FG))
-            .child(body(key))
+            .children(body(key))
             .children(interrupted)
             .into_any_element(),
         _ => div()
@@ -1461,7 +1461,7 @@ fn render_message(
             .flex_col()
             .gap_2()
             .text_size(chat_px(14., scale))
-            .child(body(key))
+            .children(body(key))
             .children(interrupted)
             .into_any_element(),
     }
@@ -2663,7 +2663,7 @@ mod history_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -3023,7 +3023,7 @@ mod cache_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,

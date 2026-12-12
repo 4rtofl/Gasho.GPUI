@@ -955,7 +955,7 @@ mod window_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,

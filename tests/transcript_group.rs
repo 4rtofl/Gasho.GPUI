@@ -6,7 +6,7 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
         uuid: String::new(),
         ts: None,
         role,
-        blocks,
+        blocks: blocks.into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -136,11 +136,11 @@ fn files_claude_sent_are_shown_on_their_own_and_not_run_with_the_calls() {
         name: "SendUserFile".into(),
         input: "{}".into(),
         summary: None,
-        sent: Some(SentFiles {
+        sent: Some(Box::new(SentFiles {
             files: vec![],
             caption: None,
             attach: false,
-        }),
+        })),
     };
     let entries = [
         claude(vec![call("t1", "Bash")]),
@@ -162,11 +162,11 @@ fn the_error_of_sending_files_stays_under_them() {
         name: "SendUserFile".into(),
         input: "{}".into(),
         summary: None,
-        sent: Some(SentFiles {
+        sent: Some(Box::new(SentFiles {
             files: vec![],
             caption: None,
             attach: false,
-        }),
+        })),
     };
     let entries = [claude(vec![send]), user(vec![result("t2", true)])];
     assert_eq!(
