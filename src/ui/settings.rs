@@ -1446,7 +1446,12 @@ fn effort_tabs(
         .flex()
         .flex_col()
         .gap_2()
-        .child(animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick))
+        // gasho-web's are in a block (`space-y-2`), where the bar's `self-start` does nothing: it takes the whole width.
+        .child(
+            animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick)
+                .self_stretch()
+                .debug_selector(move || format!("{id}-bar")),
+        )
         .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
 }
 

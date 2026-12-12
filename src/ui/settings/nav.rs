@@ -918,6 +918,21 @@ mod tests {
                 let body = |cx: &mut VisualTestContext, section: Section| {
                     bounds(cx, format!("settings-body-{}", section as usize))
                 };
+                // The Effort tabs' bar takes the whole width of the body, as gasho-web's in its block.
+                let tabs = match category {
+                    Category::Claude => Some(("effort-bar", Section::Effort)),
+                    Category::Codex => Some(("agent-effort-bar", Section::Codex)),
+                    Category::Antigravity => Some(("agent-effort-bar", Section::Antigravity)),
+                    _ => None,
+                };
+                if let Some((bar, section)) = tabs {
+                    let (bar, body) = (bounds(cx, bar.to_owned()), body(cx, section));
+                    assert_eq!(
+                        (bar.left(), bar.right()),
+                        (body.left(), body.right()),
+                        "the Effort tabs in {at}"
+                    );
+                }
                 match category {
                     Category::Notify => {
                         for (section, name) in [(Section::Notify, "notify-kind"), (Section::Home, "home-kind")] {
