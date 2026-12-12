@@ -1836,6 +1836,7 @@ dependencies = [
  "gasho-gpui-just-chat",
  "gpui",
  "gpui_platform",
+ "libc",
  "markdown",
  "notify-rust",
  "objc",

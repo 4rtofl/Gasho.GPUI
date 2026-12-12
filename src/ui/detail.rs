@@ -12,7 +12,7 @@ use gasho_gpui::state::{
     TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
-use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
+use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, ElementId, Entity,
@@ -746,13 +746,11 @@ fn render_sent_prompts(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    // The list says how long ago each was sent, as it is laid out after this.
-    let now = clock.now;
-    if open {
-        for at in sent.iter().filter_map(|item| item.at) {
-            clock.changes_at(relative_time_changes(at, now));
-        }
-    }
+    // The list says when each was sent, as it is laid out after this.
+    let times: Vec<Option<String>> = sent
+        .iter()
+        .map(|item| item.at.map(|at| clock.time_of_day(at)))
+        .collect();
     let transcript = detail.scroll.clone();
     let list = detail.sent_prompts_scroll.clone();
     let root = cx.entity().downgrade();
@@ -896,12 +894,8 @@ fn render_sent_prompts(
                                             let _ = root.update(cx, |this, cx| this.close_popover(cx));
                                         })
                                         .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
-                                        .children(item.at.map(|at| {
-                                            div()
-                                                .flex_none()
-                                                .tabular_nums()
-                                                .text_color(rgb(MUTED_FG))
-                                                .child(relative_time(at, now))
+                                        .children(times[index].clone().map(|time| {
+                                            div().flex_none().tabular_nums().text_color(rgb(MUTED_FG)).child(time)
                                         }))
                                 })),
                         ),
@@ -1303,7 +1297,14 @@ pub(super) fn render_item(
             scale,
         )
         .into_any_element(),
-        Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, scale, cx),
+        Item::Compaction { entry, summary } => render_compaction(
+            number,
+            summary.as_deref(),
+            time_of(&entries[*entry], clock),
+            detail,
+            scale,
+            cx,
+        ),
     }
 }
 
@@ -1326,9 +1327,9 @@ fn sent_by_person(entry: &TranscriptEntry) -> bool {
             .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
 }
 
-/// How long ago an entry was recorded.
+/// The time of day an entry was recorded (gasho-web's `clockTime`).
 pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
-    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.relative(at))
+    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
 /// An entry, as gasho-web's `EntryView` draws it: what the person sent in a bubble on the right, Claude Code's notes
@@ -1772,6 +1773,7 @@ fn shell_card(
 fn render_compaction(
     number: u64,
     summary: Option<&str>,
+    time: Option<String>,
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
@@ -1795,7 +1797,8 @@ fn render_compaction(
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(MUTED_FG))
                 .when(summary.is_some(), |b| {
-                    b.cursor_pointer()
+                    b.group(FOLD_LINE)
+                        .cursor_pointer()
                         .hover(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 })
@@ -1806,8 +1809,9 @@ fn render_compaction(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("fold-vertical", 14., rgb(MUTED_FG)))
+                        .child(line_icon("fold-vertical", MUTED_FG))
                         .child("会話を要約しました")
+                        .children(time.map(|time| div().tabular_nums().child(time)))
                         .when(summary.is_some(), |b| b.child(fold_chevron(open))),
                 )
                 .child(line()),
@@ -1990,7 +1994,7 @@ fn tool_fold(
         .min_w_0()
         .items_center()
         .gap_2()
-        .child(icon("wrench", 14., rgb(if error { DESTRUCTIVE } else { MUTED_FG })))
+        .child(line_icon("wrench", if error { DESTRUCTIVE } else { MUTED_FG }))
         .children(tool_label(shown.name, &shown.summary))
         .when(error, |b| {
             b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
@@ -2015,19 +2019,18 @@ fn orphan_result(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let part = FoldPart::result(content, is_error);
-    let color = rgb(if is_error { DESTRUCTIVE } else { MUTED_FG });
     let title = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
         .gap_2()
-        .child(icon("wrench", 14., color))
+        .child(line_icon("wrench", if is_error { DESTRUCTIVE } else { MUTED_FG }))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .when(is_error, |b| b.text_color(color))
+                .when(is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
                 .child(part.label.clone()),
         );
     fold_box(key, detail.toggled.contains(key), title, vec![part], scale, cx)
@@ -2062,6 +2065,7 @@ fn tools_fold(
         .child(
             div()
                 .id(SharedString::from(key.clone()))
+                .group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2072,11 +2076,7 @@ fn tools_fold(
                 .hover(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .child(fold_chevron(open))
-                .child(icon(
-                    "wrench",
-                    14.,
-                    rgb(if errors > 0 { DESTRUCTIVE } else { MUTED_FG }),
-                ))
+                .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE } else { MUTED_FG }))
                 .child(
                     div()
                         .flex_none()
@@ -2154,13 +2154,15 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
                     .border_2()
                     .border_color(alpha(EMERALD, 0x33)),
             )
+            // `motion-reduce:animate-none`.
             .child(place(
                 anim::spinner(
                     SharedString::from(format!("step-running-{key}")),
                     "rotate-cw",
                     12.,
                     rgb(FOREGROUND),
-                ),
+                )
+                .reduced_to(0.),
                 layer,
             )),
         CallState::Success => mark
@@ -2201,6 +2203,7 @@ fn timeline_step(
         .child(
             div()
                 .id(SharedString::from(format!("step-{key}")))
+                .group(FOLD_LINE)
                 .relative()
                 .flex()
                 .items_center()
@@ -2284,15 +2287,29 @@ fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
         .child(mono_text(clip(text, 20_000)))
 }
 
+/// The group of a fold's line, whose icons are drawn in its text's color as it is hovered.
+const FOLD_LINE: &str = "fold-line";
+
+/// An icon on a fold's line, lit with its text as the line is hovered.
+fn line_icon(name: &'static str, color: u32) -> gpui::Svg {
+    let icon = icon(name, 14., rgb(color));
+    if color == MUTED_FG {
+        icon.group_hover(FOLD_LINE, |icon| icon.text_color(rgb(FOREGROUND)))
+    } else {
+        icon
+    }
+}
+
 /// The chevron on a fold's line, turning a quarter as it opens (`transition-transform group-open:rotate-90`). It is
 /// drawn in the line, which has the fold's id: its own id need not tell the folds apart.
 fn fold_chevron(open: bool) -> impl IntoElement {
-    anim::chevron(
+    anim::chevron_lit(
         "fold-chevron",
         Turn::Quarter,
         open,
         14.,
         rgb(MUTED_FG),
+        FOLD_LINE,
         Tween::TRANSITION,
     )
 }
@@ -2319,6 +2336,7 @@ fn fold_box(
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
+                .group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()

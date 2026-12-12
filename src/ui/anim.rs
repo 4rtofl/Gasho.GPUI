@@ -39,7 +39,7 @@ use gpui::{
 };
 
 use super::icons::icon;
-use super::theme::AMBER;
+use super::theme::{AMBER, FOREGROUND};
 
 mod hover;
 mod layout;
@@ -830,6 +830,24 @@ impl Turn {
             Self::Half => 0.5,
         }
     }
+}
+
+/// As [`chevron`], lit as the text is while `group`, the line it is on, is hovered: it takes the line's color in
+/// gasho-web (`currentColor`).
+pub(super) fn chevron_lit(
+    id: impl Into<ElementId>,
+    turn: Turn,
+    open: bool,
+    size: f32,
+    color: impl Into<Hsla>,
+    group: &'static str,
+    tween: Tween,
+) -> Transition<Svg> {
+    icon(turn.icon(), size, color)
+        .group_hover(group, |icon| icon.text_color(rgb(FOREGROUND)))
+        .with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
+            icon.with_transformation(Transformation::rotate(percentage(turned)))
+        })
 }
 
 /// A chevron that turns as `open` changes (`transition-transform`), over `tween`: [`Tween::TRANSITION`], or
