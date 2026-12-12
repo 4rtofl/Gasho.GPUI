@@ -972,13 +972,23 @@ fn render_repos(
                                     div()
                                         .flex_1()
                                         .min_w_0()
+                                        // On one line, as gasho-web's `<span>` in its `<p>`: a block of gpui's
+                                        // under the name would go to the next.
                                         .child(
-                                            div().truncate().tw_text_sm().child(name).child(
-                                                div()
-                                                    .tw_text_xs()
-                                                    .text_color(rgb(MUTED_FG))
-                                                    .child(format!(" · worktree {}", r.worktrees.len())),
-                                            ),
+                                            div()
+                                                .debug_selector(|| "registered-repo-name".into())
+                                                .flex()
+                                                .items_end()
+                                                .tw_text_sm()
+                                                .child(div().min_w_0().truncate().child(name))
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| "registered-repo-count".into())
+                                                        .flex_none()
+                                                        .tw_text_xs()
+                                                        .text_color(rgb(MUTED_FG))
+                                                        .child(format!(" · worktree {}", r.worktrees.len())),
+                                                ),
                                         )
                                         .child(
                                             div()
@@ -3516,6 +3526,12 @@ mod root_tests {
             cx.notify();
         });
         cx.run_until_parked();
+        // A repository registered: its name and its count of worktrees on one line (`text-sm` and `text-xs`).
+        let line = cx.debug_bounds("registered-repo-name").expect("drawn");
+        let count = cx.debug_bounds("registered-repo-count").expect("drawn");
+        assert_eq!((line.size.height, count.size.height), (gpui::px(20.), gpui::px(16.)));
+        assert_eq!(count.bottom(), line.bottom());
+        assert!(line.left() < count.left() && count.right() <= line.right());
         let unregister = root.read_with(cx, |root, _| {
             root.dialog_focus.controls[&Control::Unregister(m("m1"), m("/r1"))]
                 .handle
