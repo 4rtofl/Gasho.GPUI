@@ -1,12 +1,14 @@
 use std::{
     cell::Cell,
     collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
+    motion::{DurationSpring, Tween},
     state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
     usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
@@ -19,7 +21,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::theme::TwText;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
-    anim::{self, Slots},
+    anim::{self, Slots, Timing},
     clock::Clock,
     dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
     icons::icon,
@@ -1375,6 +1377,18 @@ fn device_table(
         };
         if devices.reverse { order.reverse() } else { order }
     });
+    // Each row moves to where it is laid out anew as the rows shown or their order change (gasho-web's
+    // `layout="position"`), but where less motion is asked for.
+    let order = {
+        let mut hasher = DefaultHasher::new();
+        rows.iter().for_each(|d| d.id.hash(&mut hasher));
+        hasher.finish()
+    };
+    let slide: Timing = if anim::motion_reduced(cx) {
+        Tween::TRANSITION.lasting(0).into()
+    } else {
+        ROW_SLIDE.into()
+    };
     let sort_header = |sort, label, width: Option<f32>| {
         let active = devices.sort == sort;
         row()
@@ -1458,15 +1472,21 @@ fn device_table(
                                 .child(div().w(px(198.)).flex_none()),
                         )
                     })
-                    .children(
-                        rows.into_iter()
-                            .enumerate()
-                            .map(|(i, device)| device_row(i, device, live, enabled, narrow, clock, cx)),
-                    ),
+                    .children(rows.into_iter().enumerate().map(|(i, device)| {
+                        anim::Slide::new(
+                            SharedString::from(format!("device-{}", device.id)),
+                            order,
+                            slide,
+                            device_row(i, device, live, enabled, narrow, clock, cx),
+                        )
+                    })),
             )
         })
         .into_any_element()
 }
+
+/// How a row of the table slides to where it is laid out anew (gasho-web's `DataTable`).
+const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
 
 fn device_row(
     i: usize,
@@ -1540,7 +1560,9 @@ fn device_row(
                 }))
             }),
         );
+    let id = device.id.clone();
     let base = div()
+        .debug_selector(move || format!("device-row-{id}"))
         .flex()
         .gap_3()
         .px_3()
@@ -1905,5 +1927,74 @@ mod dialog_tests {
     fn a_browser_is_named_as_one() {
         let d = DeviceDialog::new(&device("dev3", "Firefox", "browser", false));
         assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
+    }
+
+    /// A window on the devices' screen listing alpha, beta and gamma, registered in that order.
+    fn table(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = devices_root(cx);
+            root.devices.rows = Some(
+                ["alpha", "beta", "gamma"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| DeviceInfo {
+                        created_at: i as f64,
+                        ..device(name, name, "browser", false)
+                    })
+                    .collect(),
+            );
+            root
+        });
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn top(cx: &mut gpui::VisualTestContext, id: &'static str) -> f32 {
+        let selector: &'static str = format!("device-row-{id}").leak();
+        f32::from(cx.debug_bounds(selector).expect("drawn").top())
+    }
+
+    // gasho-web's `DataTable`: `layout="position"` by `{ type: "spring", duration: 0.55, bounce: 0.04 }`.
+    #[gpui::test]
+    fn the_rows_slide_to_their_places_as_the_order_turns(app: &mut gpui::TestAppContext) {
+        let (root, cx) = table(app);
+        let (first, last) = (top(cx, "alpha"), top(cx, "gamma"));
+        assert!(first < last);
+        let earliest = Instant::now();
+        root.update(cx, |root, _| root.devices.change_sort(Sort::Created));
+        redraw(&root, cx);
+        let latest = Instant::now();
+        assert_eq!(top(cx, "alpha"), first, "drawn where it was as it sets off");
+        std::thread::sleep(Duration::from_millis(150));
+        let before = Instant::now();
+        redraw(&root, cx);
+        let after = Instant::now();
+        let along = (top(cx, "alpha") - first) / (last - first);
+        let run = ROW_SLIDE.run();
+        let part = |from: Instant, to: Instant| run.at((to - from).as_secs_f32() / 0.55);
+        // Within a pixel, as the rows are laid out to whole pixels.
+        let pixel = 1. / (last - first);
+        let (least, most) = (part(latest, before) - pixel, part(earliest, after) + pixel);
+        assert!(least <= along && along <= most, "{along} not in {least}..={most}");
+        std::thread::sleep(Duration::from_millis(450));
+        redraw(&root, cx);
+        assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
+        assert_eq!(ROW_SLIDE, DurationSpring::new(0.55, 0.04));
+    }
+
+    // `layout={reduce ? false : "position"}`.
+    #[gpui::test]
+    fn the_rows_go_to_their_places_at_once_where_less_motion_is_asked_for(app: &mut gpui::TestAppContext) {
+        let (root, cx) = table(app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let (first, last) = (top(cx, "alpha"), top(cx, "gamma"));
+        root.update(cx, |root, _| root.devices.change_sort(Sort::Created));
+        redraw(&root, cx);
+        assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
     }
 }
