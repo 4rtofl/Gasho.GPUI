@@ -74,6 +74,19 @@ pub struct List<'a> {
     pub ordered: bool,
 }
 
+/// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
+/// `updateToTell`, `hubUpdateToTell`).
+fn devices_badge(live: &Live) -> Option<String> {
+    (!gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+}
+
+/// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
+fn plugins_badge(live: &Live) -> Option<String> {
+    Some(super::plugins::update_count(live) + super::plugins::not_in_catalog_count(live))
+        .filter(|n| *n > 0)
+        .map(|n| n.to_string())
+}
+
 impl List<'_> {
     /// The worktrees' title: with the repositories it is narrowed to, in the menu's order.
     fn title(&self) -> String {
@@ -229,15 +242,19 @@ fn render_list(
         )
     });
     let pages = pages
-        .child(page("devices", "端末", "key-round", Route::Devices, None))
+        .child(page(
+            "devices",
+            "端末",
+            "key-round",
+            Route::Devices,
+            devices_badge(live),
+        ))
         .child(page(
             "plugins",
             "プラグイン",
             "puzzle",
             Route::Plugins,
-            Some(super::plugins::update_count(live))
-                .filter(|n| *n > 0)
-                .map(|n| n.to_string()),
+            plugins_badge(live),
         ))
         .when(live.machines.beta_features().is_some(), |b| {
             b.child(page("beta", "Beta 機能", "flask-conical", Route::Beta, None))
@@ -1469,6 +1486,49 @@ mod tests {
         assert_eq!(menu.right(), button.right());
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
+    #[test]
+    fn devices_tell_an_update_and_plugins_count_those_the_catalog_no_longer_lists() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                assert_eq!(devices_badge(live), None);
+                live.machines.latest =
+                    serde_json::from_value(serde_json::json!({"daemon": "1.2.0", "hub": "1.5.0"})).unwrap();
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({"id": "m1", "name": "box", "connected": true,
+                        "daemonVersion": "1.1.0", "update": {"canUpdate": true}}))
+                    .unwrap(),
+                ]
+                .into();
+                assert_eq!(devices_badge(live).as_deref(), Some("更新"), "an older gasho-daemon");
+                // Gone back by itself from that very version: its row tells why, the badge does not.
+                live.machines.list[0].update = serde_json::from_value(serde_json::json!({"canUpdate": true,
+                    "rolledBack": {"from": "1.2.0", "to": "1.1.0", "at": 1.0}}))
+                .unwrap();
+                assert_eq!(devices_badge(live), None);
+                live.machines.server = serde_json::from_value(serde_json::json!({"version": "1.4.0",
+                    "update": {"canUpdate": true}}))
+                .unwrap();
+                assert_eq!(devices_badge(live).as_deref(), Some("更新"), "an older Gasho server");
+
+                live.machines.plugins = serde_json::from_value(serde_json::json!([
+                    {"id": "a", "manifest": {"version": "1.0.0"}},
+                    {"id": "gone", "manifest": {"version": "1.0.0"}},
+                    {"id": "mine", "dev": true, "manifest": {"version": "1.0.0"}}]))
+                .unwrap();
+                live.machines.catalog = serde_json::from_value(serde_json::json!({"repo": "r", "checkedAt": 1,
+                    "plugins": [{"id": "a", "version": "1.1.0", "api": "1.0"}]}))
+                .unwrap();
+                assert_eq!(plugins_badge(live).as_deref(), Some("2"), "a's update, and gone");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
     }
 
     // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.

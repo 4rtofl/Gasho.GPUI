@@ -516,6 +516,11 @@ pub(super) fn update_count(live: &Live) -> usize {
         .count()
 }
 
+/// How many installed plugins the catalog no longer lists (the sidebar's badge counts them too).
+pub(super) fn not_in_catalog_count(live: &Live) -> usize {
+    plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).len()
+}
+
 pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
     let machines = &live.machines;
     let online = matches!(live.link, Link::Online);
