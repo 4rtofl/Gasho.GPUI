@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use crate::model;
@@ -73,7 +74,7 @@ pub struct QueuedFile {
     pub size: usize,
     pub mime: Option<String>,
     pub dedup: Option<DedupKey>,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
 }
 
 /// Raw file read from disk or clipboard before validation and insertion.
@@ -202,7 +203,7 @@ impl AttachmentQueue {
                 size,
                 mime: file.mime,
                 dedup: file.dedup,
-                bytes: file.bytes,
+                bytes: Arc::new(file.bytes),
             });
             added_ids.push(id);
         }

@@ -278,7 +278,7 @@ pub struct SkillUse<'a> {
 
 /// The skill a note of a typed slash command ("/impl-review 245") ran, with its arguments; none for one not listed.
 pub fn typed_skill<'a>(entry: &TranscriptEntry, skills: &'a [SkillInfo]) -> Option<SkillUse<'a>> {
-    let [TranscriptBlock::Text { text }] = entry.blocks.as_slice() else {
+    let [TranscriptBlock::Text { text }] = entry.blocks.as_ref() else {
         return None;
     };
     if entry.role != TranscriptRole::System {
@@ -422,7 +422,7 @@ mod tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,

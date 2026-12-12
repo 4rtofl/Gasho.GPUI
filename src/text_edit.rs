@@ -338,6 +338,9 @@ impl TextBuffer {
                 self.utf16_len += text.encode_utf16().count();
             }
             self.text.replace_range(range, text);
+            if self.text.capacity() > 64 * 1024 && self.text.len() < self.text.capacity() / 4 {
+                self.text.shrink_to_fit();
+            }
             self.version += 1;
         }
     }
@@ -372,4 +375,13 @@ impl TextBuffer {
             .next()
             .map_or(self.text.len(), |c| offset + c.len_utf8())
     }
+}
+
+#[test]
+fn replacing_a_large_paste_releases_the_unused_space() {
+    let mut buffer = TextBuffer::new(true);
+    buffer.set_text(&"あ".repeat(100_000));
+    buffer.set_text("続き");
+    assert_eq!(buffer.text(), "続き");
+    assert!(buffer.text.capacity() < 64 * 1024);
 }
