@@ -4,7 +4,7 @@
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::is_attached_image;
-use gasho_gpui::markdown::{self, Alignment, Block, Inline};
+use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
@@ -16,9 +16,9 @@ use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
 use gasho_gpui::working::Working;
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, ElementId, Entity,
-    ExternalPaths, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hsla, InspectorElementId, InteractiveText,
-    LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StrikethroughStyle, StyledText,
-    TextAlign, TextRun, UnderlineStyle, Window, div, img, point, prelude::*, px, relative, rgb, rgba, size,
+    ExternalPaths, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels,
+    Rgba, ScrollHandle, SharedString, TextAlign, TextRun, Window, div, img, point, prelude::*, px, relative, rgb, rgba,
+    size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -34,6 +34,7 @@ use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::markdown_view::{self, Md};
 use super::parts::RootLayers;
 use super::theme::*;
 use super::{
@@ -108,8 +109,8 @@ struct Rows {
 #[derive(Default)]
 struct MarkdownCache {
     hasher: RandomState,
-    /// By whether it was read as GFM, the text's length and its hash.
-    parsed: HashMap<(bool, usize, u64), Parsed>,
+    /// By what becomes of its HTML, the text's length and its hash.
+    parsed: HashMap<(Html, usize, u64), Parsed>,
     /// The frames swept, counted.
     frame: u64,
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
@@ -131,27 +132,22 @@ struct Parsed {
 }
 
 impl TranscriptCache {
-    /// `text` as the conversation's Markdown.
+    /// `text` as Claude's Markdown, a plan's or a file's (`MarkdownText`).
     pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, true)
+        self.parsed(text, Html::Skip)
     }
 
-    /// `text` as [`markdown::parse_basic`] reads it.
-    fn basic_markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, false)
+    /// `text` as what the user typed (`UserMarkdown`).
+    pub(super) fn user_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, Html::Text)
     }
 
-    fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
+    fn parsed(&self, text: &str, html: Html) -> Rc<[Block]> {
         let mut cache = self.markdown.borrow_mut();
-        let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let key = (html, text.len(), cache.hasher.hash_one(text));
         let frame = cache.frame;
         let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
-            blocks: if gfm {
-                markdown::parse(text)
-            } else {
-                markdown::parse_basic(text)
-            }
-            .into(),
+            blocks: markdown::parse(text, html).into(),
             drawn: frame,
         });
         parsed.drawn = frame;
@@ -160,8 +156,8 @@ impl TranscriptCache {
 
     /// The `gasho-ui` block `code` of a reply as a title and a table, when the Beta feature reply-visuals is on and it
     /// reads.
-    fn visual(&self, lang: Option<&str>, code: &str) -> Option<Rc<Visual>> {
-        if lang != Some(reply_visual::LANG) {
+    pub(super) fn visual(&self, lang: &str, code: &str) -> Option<Rc<Visual>> {
+        if lang != reply_visual::LANG {
             return None;
         }
         let mut cache = self.markdown.borrow_mut();
@@ -1377,7 +1373,16 @@ fn render_message(
                 match block {
                     // The files sent from Gasho are in the user's text, which no one else's has.
                     TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
-                        Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
+                        let markdown = entry.role != TranscriptRole::System;
+                        Some(user_text(
+                            &format!("{key}-{b}"),
+                            text,
+                            markdown,
+                            detail,
+                            files,
+                            scale,
+                            cx,
+                        ))
                     }
                     TranscriptBlock::Text { text } => Some(
                         reply_body(
@@ -1475,6 +1480,7 @@ fn render_message(
 pub(super) fn user_text(
     key: &str,
     text: &str,
+    markdown: bool,
     detail: &Detail,
     files: Files,
     scale: f32,
@@ -1488,9 +1494,14 @@ pub(super) fn user_text(
             // The first part keeps the key the whole text had, and the code blocks in it what was copied.
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
-                MessagePart::Text(typed) => {
-                    markdown_body(&key, &detail.transcript_cache.markdown(&typed), detail, scale, cx).into_any_element()
+                MessagePart::Text(typed) if markdown => {
+                    markdown_body(&key, &detail.transcript_cache.user_markdown(&typed), detail, scale, cx)
                 }
+                // A system entry's text, as written (`whitespace-pre-wrap`).
+                MessagePart::Text(typed) => div()
+                    .line_height(relative(1.625))
+                    .child(typed.trim_matches('\n').to_owned())
+                    .into_any_element(),
                 MessagePart::Files(sent) => div()
                     .flex()
                     .flex_wrap()
@@ -2064,8 +2075,9 @@ fn fold_box(
         })
 }
 
+/// A plan's Markdown (`MarkdownText`).
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, &detail.transcript_cache.basic_markdown(text), detail, 1., cx)
+    markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., cx)
 }
 
 pub(super) fn markdown_body(
@@ -2074,212 +2086,38 @@ pub(super) fn markdown_body(
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    md_body(key, blocks, false, detail, scale, cx)
-}
-
-/// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
-pub(super) fn reply_body(
-    key: &str,
-    blocks: &[Block],
-    detail: &Detail,
-    scale: f32,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    md_body(key, blocks, true, detail, scale, cx)
-}
-
-fn md_body(
-    key: &str,
-    blocks: &[Block],
-    reply: bool,
-    detail: &Detail,
-    scale: f32,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    div().min_w_0().flex().flex_col().gap_3().children(
-        blocks
-            .iter()
-            .enumerate()
-            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, reply, detail, scale, cx)),
+) -> AnyElement {
+    markdown_view::body(
+        key,
+        blocks,
+        &Md {
+            detail,
+            scale,
+            reply: false,
+            cx,
+        },
     )
 }
 
-fn render_md_block(
-    key: &str,
-    block: &Block,
-    reply: bool,
-    detail: &Detail,
-    scale: f32,
-    cx: &Context<Root>,
-) -> AnyElement {
-    match block {
-        Block::Paragraph(spans) => div()
-            .min_w_0()
-            .line_height(px(22. * scale))
-            .child(styled(key, spans))
-            .into_any_element(),
-        Block::Heading { level, spans } => div()
-            .min_w_0()
-            .font_weight(FontWeight::SEMIBOLD)
-            .map(|b| match level {
-                1 => b.text_size(px(20. * scale)),
-                2 => b.text_size(px(18. * scale)),
-                _ => b.text_size(px(16. * scale)),
-            })
-            .child(styled(key, spans))
-            .into_any_element(),
-        Block::CodeBlock { lang, code } => {
-            if reply && let Some(visual) = detail.transcript_cache.visual(lang.as_deref(), code) {
-                return render_visual(key, &visual, code, detail, scale, cx);
-            }
-            let copied = detail.copied.as_deref() == Some(key);
-            let (copy_key, copy_code) = (key.to_owned(), code.clone());
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(border())
-                .bg(rgb(CARD))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_3()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(border())
-                        .bg(rgb(SURFACE_RAISED))
-                        .text_size(px(12. * scale))
-                        .text_color(rgb(MUTED_FG))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(lang.clone().unwrap_or_else(|| "text".into())),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("copy-{key}")))
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded(px(RADIUS_SM))
-                                .cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
-                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
-                                .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
-                                .child(if copied { "コピーしました" } else { "コピー" }),
-                        ),
-                )
-                // Long lines wrap: the pane may be narrow.
-                .child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .font_family(MONO)
-                        .text_size(px(12. * scale))
-                        .line_height(px(18. * scale))
-                        .text_color(rgb(FOREGROUND))
-                        .child(mono_text(code.clone())),
-                )
-                .into_any_element()
-        }
-        Block::List { ordered, items } => div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(items.iter().enumerate().map(|(i, item)| {
-                let mark = match (ordered, item.number) {
-                    (true, Some(n)) => format!("{n}."),
-                    _ => "•".to_owned(),
-                };
-                let (marker, spans) = match item.spans.split_first() {
-                    Some((Inline::TaskMarker(true), rest)) => ("☑".to_owned(), rest),
-                    Some((Inline::TaskMarker(false), rest)) => ("☐".to_owned(), rest),
-                    _ => (mark, item.spans.as_slice()),
-                };
-                div()
-                    .flex()
-                    .gap_2()
-                    .pl(px(16. * item.depth.min(6) as f32))
-                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(MUTED_FG)).child(marker))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(styled(&format!("{key}-item-{i}"), spans)),
-                    )
-            }))
-            .into_any_element(),
-        Block::Table { alignments, rows } => div()
-            .id(SharedString::from(format!("{key}-table")))
-            .min_w_0()
-            .overflow_x_scroll()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(border())
-            .child(
-                div()
-                    .min_w(px(120. * scale * alignments.len() as f32))
-                    .flex()
-                    .flex_col()
-                    .text_size(px(13. * scale))
-                    .children(rows.iter().enumerate().map(|(row, cells)| {
-                        div()
-                            .flex()
-                            .when(row == 0, |b| {
-                                b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .when(row + 1 < rows.len(), |b| b.border_b_1().border_color(border()))
-                            .children(cells.iter().zip(alignments).enumerate().map(|(col, (spans, align))| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .py_1()
-                                    .when(col + 1 < alignments.len(), |b| b.border_r_1().border_color(border()))
-                                    .text_align(match align {
-                                        Alignment::Left => TextAlign::Left,
-                                        Alignment::Center => TextAlign::Center,
-                                        Alignment::Right => TextAlign::Right,
-                                    })
-                                    .child(styled(&format!("{key}-cell-{row}-{col}"), spans))
-                            }))
-                    })),
-            )
-            .into_any_element(),
-        Block::Quote(blocks) => div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pl_3()
-            .border_l_2()
-            .border_color(border_hover())
-            .text_color(rgb(MUTED_FG))
-            .children(
-                blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, reply, detail, scale, cx)),
-            )
-            .into_any_element(),
-    }
+/// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
+pub(super) fn reply_body(key: &str, blocks: &[Block], detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+    markdown_view::body(
+        key,
+        blocks,
+        &Md {
+            detail,
+            scale,
+            reply: true,
+            cx,
+        },
+    )
 }
 
+/// How long the button of a `gasho-ui` block says it copied its JSON (`reply-visual.tsx`).
+const JSON_COPIED_FOR: Duration = Duration::from_millis(1600);
+
 /// A `gasho-ui` block as its title, caption and table, where it came from, and that the Web screen draws the chart.
-fn render_visual(
+pub(super) fn render_visual(
     key: &str,
     visual: &Visual,
     code: &str,
@@ -2401,7 +2239,9 @@ fn render_visual(
                                 .rounded(px(RADIUS_SM))
                                 .cursor_pointer()
                                 .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
-                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
+                                }))
                                 .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
                                 .child(if copied {
                                     "コピーしました"
@@ -2412,94 +2252,6 @@ fn render_visual(
                 ),
         )
         .into_any_element()
-}
-
-/// GPUI wraps the whole line and uses the same byte ranges to draw marks and hit-test links.
-fn styled(key: &str, spans: &[Inline]) -> AnyElement {
-    let mut runs = InlineRuns::default();
-    runs.append(spans, HighlightStyle::default());
-    let text = StyledText::new(runs.text).with_highlights(runs.highlights);
-    if runs.links.is_empty() {
-        return text.into_any_element();
-    }
-    let (ranges, urls): (Vec<_>, Vec<_>) = runs.links.into_iter().unzip();
-    InteractiveText::new(SharedString::from(format!("{key}-links")), text)
-        .on_click(ranges, move |i, _, cx| cx.open_url(&urls[i]))
-        .into_any_element()
-}
-
-#[derive(Default)]
-struct InlineRuns {
-    text: String,
-    highlights: Vec<(Range<usize>, HighlightStyle)>,
-    links: Vec<(Range<usize>, String)>,
-}
-
-impl InlineRuns {
-    fn append(&mut self, spans: &[Inline], inherited: HighlightStyle) {
-        for span in spans {
-            let start = self.text.len();
-            let mut style = inherited;
-            let text = match span {
-                Inline::Text(text) => text,
-                Inline::Code(text) => {
-                    style.color = Some(rgb(FOREGROUND).into());
-                    style.background_color = Some(rgba(0xffffff14).into());
-                    text
-                }
-                Inline::Bold(text) => {
-                    style.font_weight = Some(FontWeight::SEMIBOLD);
-                    text
-                }
-                Inline::Strong(children) => {
-                    style.font_weight = Some(FontWeight::SEMIBOLD);
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Italic(children) => {
-                    style.font_style = Some(FontStyle::Italic);
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Strike(children) => {
-                    style.strikethrough = Some(StrikethroughStyle {
-                        thickness: px(1.),
-                        color: None,
-                    });
-                    style.color = Some(rgb(MUTED_FG).into());
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Link { label, url } => {
-                    style.underline = Some(UnderlineStyle {
-                        thickness: px(1.),
-                        ..UnderlineStyle::default()
-                    });
-                    self.append(label, style);
-                    if start < self.text.len() && conversation_url(url) {
-                        self.links.push((start..self.text.len(), url.clone()));
-                    }
-                    continue;
-                }
-                Inline::TaskMarker(_) => continue,
-            };
-            self.text.push_str(text);
-            if start < self.text.len() && style != HighlightStyle::default() {
-                self.highlights.push((start..self.text.len(), style));
-            }
-        }
-    }
-}
-
-fn conversation_url(url: &str) -> bool {
-    // Transcript text can provide a URL to the OS, but only for the protocols allowed by the Web conversation.
-    let Some((scheme, destination)) = url.split_once(':') else {
-        return false;
-    };
-    !url.contains(|c: char| c.is_control() || c.is_whitespace())
-        && (scheme.eq_ignore_ascii_case("mailto") && !destination.is_empty()
-            || (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
-                && destination.strip_prefix("//").is_some_and(|host| !host.is_empty()))
 }
 
 /// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
@@ -3020,36 +2772,6 @@ mod history_tests {
 }
 
 #[cfg(test)]
-mod markdown_tests {
-    use super::*;
-
-    #[test]
-    fn link_click_ranges_follow_utf8_labels_and_allowed_protocols() {
-        let mut runs = InlineRuns::default();
-        runs.append(
-            &markdown::inlines("前 [*参照*](https://example.com) [禁止](file:///tmp/a) https://example.org"),
-            HighlightStyle::default(),
-        );
-
-        assert_eq!(runs.text, "前 参照 禁止 https://example.org");
-        assert_eq!(
-            runs.links
-                .iter()
-                .map(|(range, url)| (&runs.text[range.clone()], url.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("参照", "https://example.com"),
-                ("https://example.org", "https://example.org")
-            ]
-        );
-        let (range, style) = &runs.highlights[0];
-        assert_eq!(&runs.text[range.clone()], "参照");
-        assert_eq!(style.font_style, Some(FontStyle::Italic));
-        assert!(style.underline.is_some());
-    }
-}
-
-#[cfg(test)]
 mod motion_tests {
     use super::*;
 
@@ -3334,29 +3056,29 @@ mod cache_tests {
         let cache = TranscriptCache::default();
         let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
         // Off: the code block it was.
-        assert!(cache.visual(Some("gasho-ui"), block).is_none());
+        assert!(cache.visual("gasho-ui", block).is_none());
 
         cache.set_reply_visuals(true);
-        let visual = cache.visual(Some("gasho-ui"), block).unwrap();
+        let visual = cache.visual("gasho-ui", block).unwrap();
         assert_eq!(visual.title, "内訳");
         // Read once while it is drawn.
-        assert!(Rc::ptr_eq(&visual, &cache.visual(Some("gasho-ui"), block).unwrap()));
+        assert!(Rc::ptr_eq(&visual, &cache.visual("gasho-ui", block).unwrap()));
         // Another language, a block not JSON, a component a reply cannot use: the code block they were.
-        assert!(cache.visual(Some("json"), block).is_none());
-        assert!(cache.visual(None, block).is_none());
+        assert!(cache.visual("json", block).is_none());
+        assert!(cache.visual("text", block).is_none());
         assert!(
             cache
-                .visual(Some("gasho-ui"), r#"{"component": "donut-chart", "data": ["#)
+                .visual("gasho-ui", r#"{"component": "donut-chart", "data": ["#)
                 .is_none()
         );
         assert!(
             cache
-                .visual(Some("gasho-ui"), r#"{"component": "live-line-chart", "points": []}"#)
+                .visual("gasho-ui", r#"{"component": "live-line-chart", "points": []}"#)
                 .is_none()
         );
 
         cache.set_reply_visuals(false);
-        assert!(cache.visual(Some("gasho-ui"), block).is_none());
+        assert!(cache.visual("gasho-ui", block).is_none());
 
         // Forgotten once not drawn.
         cache.set_reply_visuals(true);
@@ -3392,15 +3114,16 @@ mod cache_tests {
             false,
         );
         let grown = cache.markdown(text_of(&t.entries[0]));
-        assert_eq!(*grown, *markdown::parse("途中まで**書いた**"));
+        assert_eq!(*grown, *markdown::parse("途中まで**書いた**", Html::Skip));
         assert_ne!(*grown, *first);
 
-        // Texts are told apart by themselves, not by their entry's uuid (some have none), and a text read without GFM
-        // is parsed apart from the same text read with it.
-        let table = "| a |\n|---|\n| 1 |";
+        // Texts are told apart by themselves, not by their entry's uuid (some have none), and the user's text is parsed
+        // apart from the same text of Claude's, whose HTML is left out.
+        let html = "前 <b>太字</b>";
         assert_ne!(*cache.markdown("一つめ"), *cache.markdown("二つめ"));
-        assert!(matches!(*cache.markdown(table), [Block::Table { .. }]));
-        assert!(matches!(*cache.basic_markdown(table), [Block::Paragraph(_)]));
+        assert_eq!(*cache.markdown(html), *markdown::parse(html, Html::Skip));
+        assert_eq!(*cache.user_markdown(html), *markdown::parse(html, Html::Text));
+        assert_ne!(*cache.markdown(html), *cache.user_markdown(html));
     }
 
     #[test]

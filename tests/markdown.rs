@@ -1,4 +1,10 @@
-use gasho_gpui::markdown::{Alignment, Block, Inline, ListItem, inlines, parse, parse_basic};
+use gasho_gpui::markdown::{
+    Alignment, Block, Html, Inline, List, ListItem, Table, image_label, opens, parse, safe_href,
+};
+
+fn claude(text: &str) -> Vec<Block> {
+    parse(text, Html::Skip)
+}
 
 fn text(s: &str) -> Inline {
     Inline::Text(s.into())
@@ -15,171 +21,179 @@ fn heading(level: u8, s: &str) -> Block {
     }
 }
 
-fn code(lang: Option<&str>, code: &str) -> Block {
+fn code(lang: &str, code: &str) -> Block {
     Block::CodeBlock {
-        lang: lang.map(Into::into),
+        lang: lang.into(),
         code: code.into(),
     }
 }
 
-fn item(number: Option<u64>, depth: usize, s: &str) -> ListItem {
-    ListItem {
-        number,
-        depth,
-        spans: vec![text(s)],
+fn item(blocks: Vec<Block>) -> ListItem {
+    ListItem { checked: None, blocks }
+}
+
+fn list(ordered: bool, start: u32, loose: bool, items: Vec<ListItem>) -> Block {
+    Block::List(List {
+        ordered,
+        start,
+        loose,
+        items,
+    })
+}
+
+/// The one paragraph's spans of `text`.
+fn spans(text: &str) -> Vec<Inline> {
+    match claude(text).as_slice() {
+        [Block::Paragraph(spans)] => spans.clone(),
+        other => panic!("not one paragraph: {other:?}"),
     }
 }
 
+fn link(label: Vec<Inline>, url: &str) -> Inline {
+    Inline::Link { label, url: url.into() }
+}
+
 #[test]
-fn reads_headings_of_three_levels() {
+fn reads_six_levels_of_headings_without_their_closing_hashes() {
     assert_eq!(
-        parse("# One\n## Two\n### Three"),
-        vec![heading(1, "One"), heading(2, "Two"), heading(3, "Three")]
+        claude("# 一\n## 二 ##\n### 三\n#### 四\n##### 五\n###### 六 #"),
+        (1..=6)
+            .zip(["一", "二", "三", "四", "五", "六"])
+            .map(|(level, s)| heading(level, s))
+            .collect::<Vec<_>>()
     );
-}
-
-#[test]
-fn draws_deeper_headings_as_the_third_level() {
+    assert_eq!(claude("####### 七"), vec![paragraph("####### 七")]);
+    assert_eq!(claude("#tag と #タグ"), vec![paragraph("#tag と #タグ")]);
     assert_eq!(
-        parse("#### Four\n###### Six"),
-        vec![heading(3, "Four"), heading(3, "Six")]
-    );
-}
-
-#[test]
-fn reads_a_hash_without_a_space_as_a_paragraph() {
-    assert_eq!(parse("#H1"), vec![paragraph("#H1")]);
-    assert_eq!(parse("#tag と #タグ"), vec![paragraph("#tag と #タグ")]);
-}
-
-#[test]
-fn reads_an_empty_heading() {
-    let empty = Block::Heading {
-        level: 1,
-        spans: vec![],
-    };
-    assert_eq!(parse("#"), vec![empty.clone()]);
-    assert_eq!(parse("#   "), vec![empty]);
-}
-
-#[test]
-fn keeps_a_fenced_code_block_with_its_language() {
-    assert_eq!(
-        parse("```rust\nfn main() {}\n\n    let x = 1;\n```"),
-        vec![code(Some("rust"), "fn main() {}\n\n    let x = 1;")]
-    );
-}
-
-#[test]
-fn keeps_a_fenced_code_block_without_a_language() {
-    assert_eq!(
-        parse("```\nplain\n```\nafter"),
-        vec![code(None, "plain"), paragraph("after")]
-    );
-    assert_eq!(parse("~~~\ntilde\n~~~"), vec![code(None, "tilde")]);
-}
-
-#[test]
-fn closes_a_fence_never_closed_at_the_end() {
-    assert_eq!(
-        parse("before\n```sh\nls\n\npwd"),
-        vec![paragraph("before"), code(Some("sh"), "ls\n\npwd")]
-    );
-    assert_eq!(parse("```"), vec![code(None, "")]);
-}
-
-#[test]
-fn keeps_markdown_inside_a_fence_as_written() {
-    let inside = "# not a heading\n- not a list\n**not bold** `not code`\n> not a quote\n1. not ordered";
-    assert_eq!(parse(&format!("```md\n{inside}\n```")), vec![code(Some("md"), inside)]);
-}
-
-#[test]
-fn closes_a_fence_only_with_its_own_mark() {
-    assert_eq!(parse("````\n```\n````"), vec![code(None, "```")]);
-    assert_eq!(parse("~~~\n```\n~~~"), vec![code(None, "```")]);
-}
-
-#[test]
-fn reads_bullet_lists() {
-    assert_eq!(
-        parse("- one\n* two\n- **three**"),
-        vec![Block::List {
-            ordered: false,
-            items: vec![
-                item(None, 0, "one"),
-                item(None, 0, "two"),
-                ListItem {
-                    number: None,
-                    depth: 0,
-                    spans: vec![Inline::Bold("three".into())],
-                }
-            ],
+        claude("#"),
+        vec![Block::Heading {
+            level: 1,
+            spans: vec![]
         }]
     );
 }
 
 #[test]
-fn reads_a_dash_without_a_space_as_a_paragraph() {
-    assert_eq!(parse("-a"), vec![paragraph("-a")]);
-    assert_eq!(parse("1.a"), vec![paragraph("1.a")]);
-    assert_eq!(parse("-"), vec![paragraph("-")]);
-}
-
-#[test]
-fn reads_ordered_lists_with_their_numbers() {
+fn reads_a_line_under_text_as_its_heading_and_a_rule_after_a_blank_line() {
+    assert_eq!(claude("a\n---"), vec![heading(2, "a")]);
+    assert_eq!(claude("a\n==="), vec![heading(1, "a")]);
+    for rule in ["---", "***", "___", "- - -", " *  *  * ", "_____"] {
+        assert_eq!(
+            claude(&format!("前\n\n{rule}\n\n後")),
+            vec![paragraph("前"), Block::Rule, paragraph("後")],
+            "{rule}"
+        );
+    }
     assert_eq!(
-        parse("1. one\n2. two\n10. ten"),
-        vec![Block::List {
-            ordered: true,
-            items: vec![
-                item(Some(1), 0, "one"),
-                item(Some(2), 0, "two"),
-                item(Some(10), 0, "ten")
-            ],
-        }]
+        claude("前\n***\n後"),
+        vec![paragraph("前"), Block::Rule, paragraph("後")]
     );
 }
 
 #[test]
-fn reads_nested_items_and_lines_going_on_with_an_item() {
+fn keeps_a_fenced_code_block_with_the_first_word_of_its_language() {
     assert_eq!(
-        parse("- one\n  - inner\n    more\n- two"),
-        vec![Block::List {
-            ordered: false,
-            items: vec![item(None, 0, "one"), item(None, 1, "inner\nmore"), item(None, 0, "two")],
-        }]
+        claude("```rust title=\"a.rs\"\nfn main() {}\n\n    let x = 1;\n```"),
+        vec![code("rust", "fn main() {}\n\n    let x = 1;")]
     );
+    assert_eq!(claude("```c++\nx\n```"), vec![code("c++", "x")]);
+    assert_eq!(
+        claude("```\nplain\n```\nafter"),
+        vec![code("text", "plain"), paragraph("after")]
+    );
+    assert_eq!(claude("~~~\ntilde\n~~~"), vec![code("text", "tilde")]);
+    assert_eq!(claude("    indented\n    code"), vec![code("text", "indented\ncode")]);
 }
 
 #[test]
-fn ends_a_list_where_the_other_kind_starts() {
+fn closes_a_fence_never_closed_at_the_end_and_only_with_its_own_mark() {
     assert_eq!(
-        parse("- a\n1. b"),
+        claude("before\n```sh\nls\n\npwd"),
+        vec![paragraph("before"), code("sh", "ls\n\npwd")]
+    );
+    assert_eq!(claude("```"), vec![code("text", "")]);
+    assert_eq!(claude("````\n```\n````"), vec![code("text", "```")]);
+    assert_eq!(claude("~~~\n```\n~~~"), vec![code("text", "```")]);
+}
+
+#[test]
+fn keeps_markdown_and_html_inside_a_fence_as_written() {
+    let inside = "# not a heading\n- not a list\n**not bold** `not code`\n> not a quote\n<b>not html</b>";
+    assert_eq!(claude(&format!("```md\n{inside}\n```")), vec![code("md", inside)]);
+}
+
+#[test]
+fn reads_lists_of_each_mark_counting_from_their_first_number() {
+    let one = |s: &str| item(vec![paragraph(s)]);
+    assert_eq!(
+        claude("- a\n* b\n+ c"),
         vec![
-            Block::List {
-                ordered: false,
-                items: vec![item(None, 0, "a")],
-            },
-            Block::List {
-                ordered: true,
-                items: vec![item(Some(1), 0, "b")],
-            },
+            list(false, 1, false, vec![one("a")]),
+            list(false, 1, false, vec![one("b")]),
+            list(false, 1, false, vec![one("c")]),
         ]
     );
+    assert_eq!(
+        claude("1. a\n1. b\n1. c"),
+        vec![list(true, 1, false, vec![one("a"), one("b"), one("c")])]
+    );
+    assert_eq!(
+        claude("3) a\n4) b"),
+        vec![list(true, 3, false, vec![one("a"), one("b")])]
+    );
+    assert_eq!(claude("-a\n\n1.a"), vec![paragraph("-a"), paragraph("1.a")]);
 }
 
 #[test]
-fn reads_quotes_as_blocks_of_their_own() {
+fn reads_blocks_inside_an_item_in_it() {
     assert_eq!(
-        parse("> first\n> second\n>\n> - item\n\nafter"),
+        claude("1. one\n\n   more of one\n\n   ```sh\n   ls\n   ```\n   - inner\n2. two"),
+        vec![list(
+            true,
+            1,
+            true,
+            vec![
+                item(vec![
+                    paragraph("one"),
+                    paragraph("more of one"),
+                    code("sh", "ls"),
+                    list(false, 1, false, vec![item(vec![paragraph("inner")])]),
+                ]),
+                item(vec![paragraph("two")]),
+            ],
+        )]
+    );
+}
+
+#[test]
+fn reads_task_items_with_their_boxes() {
+    let task = |checked, s: &str| ListItem {
+        checked: Some(checked),
+        blocks: vec![paragraph(s)],
+    };
+    let Block::List(tasks) = &claude("- [x] 済んだ\n- [ ] まだ\n- [X]そのまま")[0] else {
+        panic!("a list")
+    };
+    assert_eq!(
+        tasks.items,
+        vec![
+            task(true, "済んだ"),
+            task(false, "まだ"),
+            item(vec![paragraph("[X]そのまま")])
+        ]
+    );
+    assert!(tasks.has_tasks());
+    assert_eq!(claude("[x] 文"), vec![paragraph("[x] 文")]);
+}
+
+#[test]
+fn reads_quotes_with_the_lines_going_on_without_a_mark() {
+    assert_eq!(
+        claude("> first\nsecond\n>\n> - item\n\nafter"),
         vec![
             Block::Quote(vec![
-                paragraph("first\nsecond"),
-                Block::List {
-                    ordered: false,
-                    items: vec![item(None, 0, "item")],
-                }
+                Block::Paragraph(vec![text("first"), Inline::Break, text("second")]),
+                list(false, 1, false, vec![item(vec![paragraph("item")])]),
             ]),
             paragraph("after"),
         ]
@@ -187,77 +201,217 @@ fn reads_quotes_as_blocks_of_their_own() {
 }
 
 #[test]
-fn separates_paragraphs_at_blank_lines() {
+fn breaks_a_line_at_each_newline_and_collapses_spaces_as_the_screen_does() {
     assert_eq!(
-        parse("one\ntwo\n\n\n\nthree"),
-        vec![paragraph("one\ntwo"), paragraph("three")]
+        spans("1 行目\n2 行目  \n   3  行目\t\n4"),
+        vec![
+            text("1 行目"),
+            Inline::Break,
+            text("2 行目"),
+            Inline::Break,
+            text("3 行目"),
+            Inline::Break,
+            text("4"),
+        ]
     );
+    assert_eq!(
+        claude("one\ntwo\n\n\n\nthree"),
+        vec![
+            Block::Paragraph(vec![text("one"), Inline::Break, text("two")]),
+            paragraph("three")
+        ]
+    );
+    assert_eq!(spans("a\r\nb"), vec![text("a"), Inline::Break, text("b")]);
 }
 
 #[test]
 fn reads_nothing_from_empty_or_blank_text() {
     for blank in ["", " ", "\n\n\n", "  \t \n \r\n"] {
-        assert_eq!(parse(blank), vec![], "{blank:?}");
+        assert_eq!(claude(blank), vec![], "{blank:?}");
     }
 }
 
 #[test]
-fn ends_a_paragraph_where_a_block_starts() {
+fn reads_the_same_text_the_same_way_whatever_else_is_in_its_paragraph() {
     assert_eq!(
-        parse("text\n# Title\nmore\n- item"),
-        vec![
-            paragraph("text"),
-            heading(1, "Title"),
-            paragraph("more"),
-            Block::List {
-                ordered: false,
-                items: vec![item(None, 0, "item")],
-            },
-        ]
-    );
-}
-
-#[test]
-fn reads_inline_code_and_bold() {
-    assert_eq!(
-        inlines("run `cargo test` and **check** it"),
+        spans("run `cargo test` and **check** it"),
         vec![
             text("run "),
             Inline::Code("cargo test".into()),
             text(" and "),
-            Inline::Bold("check".into()),
+            Inline::Strong(vec![text("check")]),
             text(" it"),
+        ]
+    );
+    assert_eq!(
+        spans("run `cargo test` and **check** it, ~~not~~ [this](https://example.com)")[..4],
+        spans("run `cargo test` and **check** it")[..4]
+    );
+}
+
+#[test]
+fn resolves_escapes_and_character_references() {
+    assert_eq!(
+        spans("関数は \\*args と \\_\\_init\\_\\_"),
+        vec![text("関数は *args と __init__")]
+    );
+    assert_eq!(spans("A &amp; B &lt;c&gt; &#x41;"), vec![text("A & B <c> A")]);
+    assert_eq!(
+        spans("`\\*` と `&amp;`"),
+        vec![Inline::Code("\\*".into()), text(" と "), Inline::Code("&amp;".into())]
+    );
+}
+
+#[test]
+fn reads_code_between_double_backticks_and_marks_never_closed_as_text() {
+    assert_eq!(spans("``a`b``"), vec![Inline::Code("a`b".into())]);
+    assert_eq!(spans("`` `x` ``"), vec![Inline::Code("`x`".into())]);
+    for open in ["a `b", "a **b", "``", "2 * 3 * 4", "~~閉じない _印"] {
+        assert_eq!(spans(open), vec![text(open)], "{open}");
+    }
+    assert_eq!(claude("****"), vec![Block::Rule]);
+    assert_eq!(claude("** **"), vec![Block::Rule]);
+}
+
+#[test]
+fn reads_strikethrough_and_emphasis_with_nested_marks() {
+    assert_eq!(
+        spans("~~旧 *文*~~、**太字**、_斜体_、__強調__"),
+        vec![
+            Inline::Strike(vec![text("旧 "), Inline::Emphasis(vec![text("文")])]),
+            text("、"),
+            Inline::Strong(vec![text("太字")]),
+            text("、"),
+            Inline::Emphasis(vec![text("斜体")]),
+            text("、"),
+            Inline::Strong(vec![text("強調")]),
         ]
     );
 }
 
 #[test]
-fn reads_code_between_double_backticks() {
-    assert_eq!(inlines("``a`b``"), vec![Inline::Code("a`b".into())]);
-    assert_eq!(inlines("`` `x` ``"), vec![Inline::Code("`x`".into())]);
-}
-
-#[test]
-fn keeps_marks_never_closed_as_text() {
-    assert_eq!(inlines("a `b"), vec![text("a `b")]);
-    assert_eq!(inlines("a **b"), vec![text("a **b")]);
-    assert_eq!(inlines("****"), vec![text("****")]);
-    assert_eq!(inlines("``"), vec![text("``")]);
-    assert_eq!(inlines("2 * 3 * 4"), vec![text("2 * 3 * 4")]);
-    assert_eq!(inlines("** **"), vec![text("** **")]);
-}
-
-#[test]
-fn reads_crlf_as_lf() {
+fn reads_links_autolinks_references_and_images() {
     assert_eq!(
-        parse("# Title\r\n\r\n- a\r\n- b\r\n```\r\ncode\r\n```\r\n"),
+        spans("[*日本語*](https://example.com/a_(b) \"題\") と https://example.org/q, www.example.net"),
         vec![
-            heading(1, "Title"),
-            Block::List {
-                ordered: false,
-                items: vec![item(None, 0, "a"), item(None, 0, "b")],
+            link(
+                vec![Inline::Emphasis(vec![text("日本語")])],
+                "https://example.com/a_(b)"
+            ),
+            text(" と "),
+            link(vec![text("https://example.org/q")], "https://example.org/q"),
+            text(", "),
+            link(vec![text("www.example.net")], "http://www.example.net"),
+        ]
+    );
+    assert_eq!(
+        spans("<https://example.com> と dev@example.net"),
+        vec![
+            link(vec![text("https://example.com")], "https://example.com"),
+            text(" と "),
+            link(vec![text("dev@example.net")], "mailto:dev@example.net"),
+        ]
+    );
+    assert_eq!(
+        claude("[参照][r] と ![図][r]\n\n[r]: https://example.com/r"),
+        vec![Block::Paragraph(vec![
+            link(vec![text("参照")], "https://example.com/r"),
+            text(" と "),
+            Inline::Image {
+                alt: "図".into(),
+                url: "https://example.com/r".into()
             },
-            code(None, "code"),
+        ])]
+    );
+    assert_eq!(
+        spans("`https://example.com *コード*`"),
+        vec![Inline::Code("https://example.com *コード*".into())]
+    );
+}
+
+#[test]
+fn reads_tables_right_under_a_paragraph_fitting_their_rows_to_the_head() {
+    assert_eq!(
+        claude(
+            "前の文\n名前 | 状態 | 文字 | 無\n:--- | :---: | ---: | ---\n**甲** | *済* | `\\|`\n丙 | 保留 | x | y | 余分\n\n次"
+        ),
+        vec![
+            paragraph("前の文"),
+            Block::Table(Table {
+                aligns: vec![
+                    Some(Alignment::Left),
+                    Some(Alignment::Center),
+                    Some(Alignment::Right),
+                    None
+                ],
+                head: vec![
+                    vec![text("名前")],
+                    vec![text("状態")],
+                    vec![text("文字")],
+                    vec![text("無")]
+                ],
+                rows: vec![
+                    vec![
+                        vec![Inline::Strong(vec![text("甲")])],
+                        vec![Inline::Emphasis(vec![text("済")])],
+                        vec![Inline::Code("|".into())],
+                        vec![],
+                    ],
+                    vec![vec![text("丙")], vec![text("保留")], vec![text("x")], vec![text("y")]],
+                ],
+            }),
+            paragraph("次"),
+        ]
+    );
+    assert_eq!(
+        claude("a | b\n| --- |"),
+        vec![Block::Paragraph(vec![text("a | b"), Inline::Break, text("| --- |")])]
+    );
+}
+
+#[test]
+fn leaves_html_out_of_claude_s_text_and_shows_the_user_s_as_typed() {
+    let typed = "前 <img src=\"https://evil.test/x.png\" onerror=\"alert(1)\"> <b>太字</b> 後\n\n<div>\n  箱\n</div>";
+    assert_eq!(claude(typed), vec![paragraph("前 太字 後")]);
+    assert_eq!(
+        parse(typed, Html::Text),
+        vec![
+            paragraph("前 <img src=\"https://evil.test/x.png\" onerror=\"alert(1)\"> <b>太字</b> 後"),
+            Block::Html("<div> 箱 </div>".into()),
+        ]
+    );
+}
+
+#[test]
+fn numbers_footnotes_by_their_first_reference_and_lists_them_at_the_end() {
+    assert_eq!(spans("注[^1]"), vec![text("注[^1]")]);
+    let note = |n: &str, label: &str| link(vec![text(n)], &format!("#user-content-fn-{label}"));
+    let back = |label: &str| link(vec![text("↩")], &format!("#user-content-fnref-{label}"));
+    assert_eq!(
+        claude("後[^b]と前[^a]、また[^b]\n\n[^a]: 前の注\n[^b]: 後の注\n[^c]: 使わない"),
+        vec![
+            Block::Paragraph(vec![
+                text("後"),
+                note("1", "b"),
+                text("と前"),
+                note("2", "a"),
+                text("、また"),
+                note("1", "b"),
+            ]),
+            list(
+                true,
+                1,
+                true,
+                vec![
+                    item(vec![Block::Paragraph(vec![
+                        text("後の注 "),
+                        back("b"),
+                        text(" "),
+                        link(vec![text("↩2")], "#user-content-fnref-b-2"),
+                    ])]),
+                    item(vec![Block::Paragraph(vec![text("前の注 "), back("a")])]),
+                ]
+            ),
         ]
     );
 }
@@ -265,11 +419,11 @@ fn reads_crlf_as_lf() {
 #[test]
 fn reads_japanese_and_emoji_without_breaking_characters() {
     assert_eq!(
-        parse("## 見出し🎉\n**太字**と`コード`😀\n> 引用"),
+        claude("## 見出し🎉\n**太字**と`コード`😀\n> 引用"),
         vec![
             heading(2, "見出し🎉"),
             Block::Paragraph(vec![
-                Inline::Bold("太字".into()),
+                Inline::Strong(vec![text("太字")]),
                 text("と"),
                 Inline::Code("コード".into()),
                 text("😀")
@@ -287,147 +441,51 @@ fn reads_japanese_and_emoji_without_breaking_characters() {
         "````🎉",
         "１. 全角数字",
     ] {
-        parse(odd);
+        claude(odd);
     }
 }
 
 #[test]
-fn keeps_the_indent_of_lines_in_a_paragraph() {
+fn opens_only_web_and_mail_links_without_credentials_as_the_browser_writes_them() {
     assert_eq!(
-        parse("def f(x):\n    if x:\n        return 1  \n    return 0"),
-        vec![paragraph("def f(x):\n    if x:\n        return 1\n    return 0")]
+        safe_href("https://github.com/4rtofl/Gasho").as_deref(),
+        Some("https://github.com/4rtofl/Gasho")
     );
+    assert_eq!(
+        safe_href("  HTTPS://Example.COM:443/a b").as_deref(),
+        Some("https://example.com/a%20b")
+    );
+    assert_eq!(safe_href("http://example.com").as_deref(), Some("http://example.com/"));
+    assert_eq!(
+        safe_href("mailto:dev@example.net").as_deref(),
+        Some("mailto:dev@example.net")
+    );
+    for unsafe_href in [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "data:text/html,x",
+        "file:///etc/passwd",
+        "https://github.com@example.com",
+        "https://user:pass@example.com",
+        "https://exa\tmple.com",
+        "",
+        "   ",
+    ] {
+        assert_eq!(safe_href(unsafe_href), None, "{unsafe_href:?}");
+    }
+    for relative in ["/docs", "#節", "./x", "?q=1"] {
+        assert_eq!(safe_href(relative).as_deref(), Some(relative));
+        assert!(!opens(relative), "{relative}");
+    }
+    assert!(opens("https://example.com/"));
 }
 
 #[test]
-fn reads_table_alignment_and_fits_body_rows_to_the_header() {
+fn names_an_image_by_its_description_or_else_its_address() {
+    assert_eq!(image_label("図", "https://example.test/a.png"), "画像：図");
     assert_eq!(
-        parse("名前 | 状態 | 文字\n:--- | :---: | ---:\n**甲** | *済* | `\\|`\n乙\n丙 | 保留 | x | 余分\n\n次"),
-        vec![
-            Block::Table {
-                alignments: vec![Alignment::Left, Alignment::Center, Alignment::Right],
-                rows: vec![
-                    vec![vec![text("名前")], vec![text("状態")], vec![text("文字")]],
-                    vec![
-                        vec![Inline::Bold("甲".into())],
-                        vec![Inline::Italic(vec![text("済")])],
-                        vec![Inline::Code("|".into())],
-                    ],
-                    vec![vec![text("乙")], vec![], vec![]],
-                    vec![vec![text("丙")], vec![text("保留")], vec![text("x")]],
-                ],
-            },
-            paragraph("次"),
-        ]
+        image_label("", "https://example.test/a.png"),
+        "画像：https://example.test/a.png"
     );
-    assert_eq!(parse("a | b\n| --- |"), vec![paragraph("a | b\n| --- |")]);
-    assert_eq!(parse("a\n---"), vec![paragraph("a\n---")]);
-    assert_eq!(
-        parse("a | b\n--- | ---\n*italic* | b\n# 次"),
-        vec![
-            Block::Table {
-                alignments: vec![Alignment::Left, Alignment::Left],
-                rows: vec![
-                    vec![vec![text("a")], vec![text("b")]],
-                    vec![vec![Inline::Italic(vec![text("italic")])], vec![text("b")]],
-                ],
-            },
-            heading(1, "次"),
-        ]
-    );
-}
-
-#[test]
-fn reads_task_states_only_at_the_start_of_list_items() {
-    assert_eq!(
-        parse("- [ ] あとで\n  - [x] 済\n- [X] 完了\n- [x]そのまま\n\n1. [ ] 順番"),
-        vec![
-            Block::List {
-                ordered: false,
-                items: vec![
-                    ListItem {
-                        spans: vec![Inline::TaskMarker(false), text("あとで")],
-                        ..item(None, 0, "")
-                    },
-                    ListItem {
-                        spans: vec![Inline::TaskMarker(true), text("済")],
-                        ..item(None, 1, "")
-                    },
-                    ListItem {
-                        spans: vec![Inline::TaskMarker(true), text("完了")],
-                        ..item(None, 0, "")
-                    },
-                    item(None, 0, "[x]そのまま"),
-                ],
-            },
-            Block::List {
-                ordered: true,
-                items: vec![ListItem {
-                    spans: vec![Inline::TaskMarker(false), text("順番")],
-                    ..item(Some(1), 0, "")
-                }],
-            },
-        ]
-    );
-    assert_eq!(parse("[x] 文"), vec![paragraph("[x] 文")]);
-}
-
-#[test]
-fn reads_strikethrough_and_emphasis_with_nested_marks() {
-    assert_eq!(
-        inlines("~~旧 *文*~~、**太字**、_斜体_、__強調__"),
-        vec![
-            Inline::Strike(vec![text("旧 "), Inline::Italic(vec![text("文")])]),
-            text("、"),
-            Inline::Bold("太字".into()),
-            text("、"),
-            Inline::Italic(vec![text("斜体")]),
-            text("、"),
-            Inline::Strong(vec![text("強調")]),
-        ]
-    );
-    assert_eq!(inlines("~~閉じない _印"), vec![text("~~閉じない _印")]);
-}
-
-#[test]
-fn reads_inline_links_and_autolinks() {
-    let link = |label, url: &str| Inline::Link { label, url: url.into() };
-    assert_eq!(
-        inlines("[*日本語*](https://example.com/a_(b) \"題\") と https://example.org/q, www.example.net"),
-        vec![
-            link(vec![Inline::Italic(vec![text("日本語")])], "https://example.com/a_(b)"),
-            text(" と "),
-            link(vec![text("https://example.org/q")], "https://example.org/q"),
-            text(", "),
-            link(vec![text("www.example.net")], "http://www.example.net"),
-        ]
-    );
-    assert_eq!(
-        inlines("<https://example.com> と dev@example.net"),
-        vec![
-            link(vec![text("https://example.com")], "https://example.com"),
-            text(" と "),
-            link(vec![text("dev@example.net")], "mailto:dev@example.net"),
-        ]
-    );
-    assert_eq!(
-        inlines("`https://example.com *コード*`"),
-        vec![Inline::Code("https://example.com *コード*".into())]
-    );
-}
-
-#[test]
-fn keeps_gfm_as_written_in_code_and_file_previews() {
-    let body = "| A |\n| --- |\n| [例](https://example.com) |\n\n- [x] ~~済~~ *次*";
-    assert_eq!(parse(&format!("```md\n{body}\n```")), vec![code(Some("md"), body)]);
-    assert_eq!(
-        parse_basic(body),
-        vec![
-            paragraph("| A |\n| --- |\n| [例](https://example.com) |"),
-            Block::List {
-                ordered: false,
-                items: vec![item(None, 0, "[x] ~~済~~ *次*")]
-            },
-        ]
-    );
+    assert_eq!(image_label("", "javascript:x"), "画像：");
 }

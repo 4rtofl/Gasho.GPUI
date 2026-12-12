@@ -15,7 +15,7 @@ use gasho_gpui::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
-    markdown::{Block, parse_basic},
+    markdown::{Block, Html, parse},
     state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
@@ -143,7 +143,7 @@ impl Shown {
     /// The Markdown of the file's text: `text`, the one this was worked out from, as it was read.
     fn markdown(&self, text: &str) -> &[Block] {
         self.markdown
-            .get_or_init(|| parse_basic(text.strip_prefix('\u{feff}').unwrap_or(text)))
+            .get_or_init(|| parse(text.strip_prefix('\u{feff}').unwrap_or(text), Html::Skip))
     }
 }
 
@@ -1890,7 +1890,7 @@ mod tests {
                 // Worked out once, however often the panel is drawn.
                 let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
                 assert!(std::ptr::eq(shown.markdown(&text), shown.markdown(&text)));
-                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n\r\n本文\r\n"));
+                assert_eq!(shown.markdown(&text), parse("# 見出し\r\n\r\n本文\r\n", Html::Skip));
                 assert!(Rc::ptr_eq(&shown.lines(), &shown.lines()));
                 let lines = shown.lines();
                 assert_eq!(lines.lines, ["# 見出し", "", "本文"]);
@@ -1924,7 +1924,7 @@ mod tests {
                 assert_eq!(shown.line_count, 1);
                 let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
                 assert_eq!(text, "\u{feff}# 見出し\r\n");
-                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n"));
+                assert_eq!(shown.markdown(&text), parse("# 見出し\r\n", Html::Skip));
 
                 root.open_file("other.md".into(), cx);
                 assert!(root.files.shown.is_none());

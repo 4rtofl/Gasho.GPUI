@@ -4,7 +4,7 @@
 //! each with whether the check passes it, and, for those it passes, the table the prototype's `toTable` makes of it.
 //! `fixtures/reply_visuals_format.json` holds what the prototype's `formatters(format).full` writes of numbers.
 
-use gasho_gpui::markdown::{Block, parse};
+use gasho_gpui::markdown::{Block, Html, parse};
 use gasho_gpui::reply_visual::{self, Format, Table, Visual, WEB_NOTICE};
 use gasho_gpui::state::{BETA_FEATURES, Machines, REPLY_VISUALS};
 use serde_json::{Value, json};
@@ -147,11 +147,11 @@ fn only_a_code_block_of_gasho_ui_is_read() {
 
     // As the reply's Markdown reads it.
     let reply = format!("今週のまとめです。\n\n```gasho-ui\n{block}\n```\n\n以上です。");
-    let blocks = parse(&reply);
+    let blocks = parse(&reply, Html::Skip);
     let [_, Block::CodeBlock { lang, code }, _] = blocks.as_slice() else {
         panic!("{blocks:?}");
     };
-    let Visual { component, table, .. } = reply_visual::of_code_block(lang.as_deref(), code).unwrap();
+    let Visual { component, table, .. } = reply_visual::of_code_block(Some(lang), code).unwrap();
     assert_eq!(component, "stat-card");
     assert_eq!(table.rows, [["マージした PR", "12", "9", ""]]);
 }

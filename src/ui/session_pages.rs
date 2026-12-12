@@ -743,6 +743,7 @@ fn page_view(
                         TranscriptBlock::Text { text } => Some(detail::user_text(
                             &format!("{key}-{}-{b}", first + at as u64),
                             text,
+                            true,
                             detail,
                             files,
                             scale,

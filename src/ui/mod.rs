@@ -25,10 +25,12 @@ mod input;
 mod just_chat;
 mod launcher;
 mod lazy_rows;
+mod markdown_view;
 mod pages;
 mod palette;
 mod parts;
 mod plugins;
+mod rich_text;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -816,8 +818,10 @@ struct Detail {
     send_pressed: bool,
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
-    /// The code block copied last, by its key.
+    /// The code block copied last, by its key, while its button says so.
     copied: Option<String>,
+    /// Ends what [`Detail::copied`] says, once its time is up.
+    copied_until: Option<gpui::Task<()>>,
     /// A session to open once this message is taken (a fork, a resumed conversation).
     open_next: Option<(String, String)>,
     /// The page shown, while the conversation shows a turn at a time.
@@ -894,6 +898,7 @@ impl Detail {
             send_pressed: false,
             waking: None,
             copied: None,
+            copied_until: None,
             open_next: None,
             paging: session_pages::Paging::default(),
             cancelling: None,
@@ -6230,10 +6235,23 @@ impl Root {
         cx.notify();
     }
 
-    fn copy_code(&mut self, key: &str, code: &str, cx: &mut Context<Self>) {
+    /// Copies a code block's `code`, and has its button say so for `hold`.
+    fn copy_code(&mut self, key: &str, code: &str, hold: Duration, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_owned()));
+        let timer = cx.background_executor().timer(hold);
+        let until = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if let Some(detail) = this.detail_mut() {
+                    detail.copied = None;
+                }
+                cx.notify();
+            })
+            .ok();
+        });
         if let Some(detail) = self.detail_mut() {
             detail.copied = Some(key.to_owned());
+            detail.copied_until = Some(until);
         }
         cx.notify();
     }
@@ -6652,6 +6670,31 @@ mod tests {
             }
             cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
         });
+    }
+
+    // gasho-web's `useCopy`: a code block's button says it copied for 1.8 seconds from the last copy.
+    #[test]
+    fn a_copied_code_block_says_so_until_its_time_is_up() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        let copied = |app: &mut gpui::TestAppContext| {
+            root.read_with(app, |root, _| {
+                root.detail_ref().and_then(|detail| detail.copied.clone())
+            })
+        };
+        let copy = |app: &mut gpui::TestAppContext, key: &str| {
+            root.update(app, |root, cx| root.copy_code(key, "ls", markdown_view::COPIED_FOR, cx));
+        };
+        copy(&mut app, "a");
+        assert_eq!(app.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("ls"));
+        app.executor().advance_clock(Duration::from_millis(1000));
+        copy(&mut app, "b");
+        app.executor().advance_clock(Duration::from_millis(1799));
+        app.run_until_parked();
+        assert_eq!(copied(&mut app).as_deref(), Some("b"));
+        app.executor().advance_clock(Duration::from_millis(1));
+        app.run_until_parked();
+        assert_eq!(copied(&mut app), None);
     }
 
     // gasho-web's `MOVE_ERROR_MS`: why a worktree could not be put under another heading is told for 10 seconds.
