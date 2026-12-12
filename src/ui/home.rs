@@ -28,6 +28,7 @@ use gpui::{
 use super::anim::{Slots, Transition, TransitionExt};
 use super::badge;
 use super::icons::icon;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
     RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
@@ -662,6 +663,8 @@ pub fn render_home(
                 )
                 .child(grid),
         )
+        .scrollbars()
+        .handle(&root.home_scroll)
 }
 
 /// The surface of every tile: as the page's ground, with a shadow only.

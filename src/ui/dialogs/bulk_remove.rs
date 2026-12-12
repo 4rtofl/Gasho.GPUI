@@ -4,6 +4,7 @@ use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, SessionStatus, 
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem, shown_status};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::{Dialog, LOST, Root, Route, changes_text, danger, icon, secondary, shows_removed_worktree, with_warning};
 
@@ -191,6 +192,7 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             })
                     }),
             )
+            .scrollbars()
     };
     let heading = |text| div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
 

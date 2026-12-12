@@ -33,6 +33,7 @@ mod palette;
 mod parts;
 mod plugins;
 mod rich_text;
+mod scrollbar;
 mod session_pages;
 mod session_tabs;
 mod settings;
