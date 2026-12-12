@@ -41,6 +41,7 @@ mod session_tabs;
 mod settings;
 mod sidebar;
 mod sortable;
+mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]

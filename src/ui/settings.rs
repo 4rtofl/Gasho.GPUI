@@ -12,8 +12,8 @@ use gasho_gpui::state::{
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful,
-    Task, Window, div, prelude::*, px, relative, rgb, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString,
+    Stateful, Task, Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::accordion::{unfold_body, unfold_title};
@@ -24,6 +24,7 @@ use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
 use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
+use super::tabs::animated_tabs;
 use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
@@ -718,7 +719,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                         .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
                 )
                 .into_any_element(),
-            || effort_gauge(effort, &settings.effort, cx),
+            || effort_gauge(effort, flat, &settings.effort, cx),
             cx,
         ));
     }
@@ -1384,10 +1385,11 @@ fn agent_defaults(
                         .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
                 .when(show_efforts, |b| {
-                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if flat || steps.is_empty() {
+                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if steps.is_empty() {
                         pick(AgentDefaultField::Effort, "effort", effort_options, effort)
                     } else {
-                        agent_effort_gauge(agent, &own, &steps, effort, change, cx)
+                        agent_effort_picker(agent, &own, &steps, effort, flat, change, cx)
+                            .debug_selector(move || format!("{agent}-effort"))
                     })
                 })
                 .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
@@ -1419,7 +1421,36 @@ fn agent_defaults(
     )
 }
 
-fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
+/// What is done with an effort level picked from tabs: a step by its index, or none for `既定`.
+type PickOrOwn = Rc<dyn Fn(&Option<usize>, &mut Window, &mut App)>;
+
+/// An effort level picked from tabs, `既定` first, with what the one picked does under them, `own` saying what `既定`
+/// does (gasho-web's `EffortTabs`, `views/settings-nav.tsx`). `pick` picks a step, or none for `既定`.
+fn effort_tabs(
+    id: &'static str,
+    steps: Vec<GaugeStep>,
+    at: Option<usize>,
+    own: SharedString,
+    pick: Option<PickOrOwn>,
+) -> Div {
+    let description = at
+        .and_then(|at| steps.get(at))
+        .map_or(own, |step| step.description.clone());
+    let tabs = std::iter::once("既定".into())
+        .chain(steps.into_iter().map(|step| step.name))
+        .collect();
+    let pick = pick.map(|pick| {
+        Rc::new(move |&i: &usize, window: &mut Window, cx: &mut App| pick(&i.checked_sub(1), window, cx)) as Pick
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
+}
+
+fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context<Root>) -> Div {
     let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
     let steps = EFFORTS
         .iter()
@@ -1433,6 +1464,14 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
         description: "working server の Claude Code の設定を使います。".into(),
     };
     let enabled = change.pending.is_none();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
+                this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
+            })) as PickOrOwn
+        });
+        return effort_tabs("effort", steps, at, empty.description, pick).children(error(change.error.as_ref()));
+    }
     let pick = enabled.then(|| {
         Rc::new(cx.listener(|this, &i: &usize, _, cx| {
             this.set_default(Section::Effort, Some(EFFORTS[i].0), cx);
@@ -1447,12 +1486,14 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
         .children(error(change.error.as_ref()))
 }
 
-/// The effort level a new session of `agent` starts with, on a gauge of `steps` (gasho-web's settings of one page).
-fn agent_effort_gauge(
+/// The effort level a new session of `agent` starts with, one of `steps`: on a gauge on gasho-web's settings of one
+/// page, and from tabs on its settings in categories (`flat`).
+fn agent_effort_picker(
     agent: &'static str,
     own: &str,
     steps: &[&str],
     effort: Option<&str>,
+    flat: bool,
     change: &Change,
     cx: &Context<Root>,
 ) -> Div {
@@ -1474,6 +1515,16 @@ fn agent_effort_gauge(
     };
     let enabled = change.pending.is_none();
     let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(move |this, &i: &Option<usize>, _, cx| {
+                let effort = i.map(|i| ids[i].as_str());
+                this.set_agent_default(agent, AgentDefaultField::Effort, effort, cx);
+            })) as PickOrOwn
+        });
+        let own = format!("{name} の設定のまま起動します。").into();
+        return effort_tabs("agent-effort", gauge_steps, at, own, pick);
+    }
     let pick = enabled.then(|| {
         Rc::new(cx.listener(move |this, &i: &usize, _, cx| {
             this.set_agent_default(agent, AgentDefaultField::Effort, Some(&ids[i]), cx);
