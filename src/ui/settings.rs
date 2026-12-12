@@ -759,8 +759,12 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
 
 /// The sidebar's content while the settings are open in categories on a wide window; none otherwise.
 pub(super) fn sidebar(page: &Page, state: &super::SidebarState, cx: &Context<Root>) -> Option<AnyElement> {
-    (!page.narrow && page.live.route == super::Route::Settings && page.live.machines.beta_enabled(SETTINGS_SIDEBAR))
-        .then(|| nav::render_sidebar(page, state.collapsed, &state.motion, cx))
+    replaces_list(page).then(|| nav::render_sidebar(page, state.collapsed, &state.motion, cx))
+}
+
+/// Whether the settings' categories take the place of the sidebar's list.
+pub(super) fn replaces_list(page: &Page) -> bool {
+    !page.narrow && page.live.route == super::Route::Settings && page.live.machines.beta_enabled(SETTINGS_SIDEBAR)
 }
 
 /// Whether Fable can be the default model: some working server, or none known, is not on the Pro plan.

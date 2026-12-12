@@ -354,53 +354,37 @@ pub const MAX_SAVED_ORDER: usize = 200;
 /// `entries` in the order `saved` holds (the keys of the worktrees as they were dragged into). A worktree it does not
 /// have (one that got its first session since) comes first, in the order given; a key of one that is gone is left out.
 pub fn arrange(entries: Vec<WorktreeEntry>, saved: &[String]) -> Vec<WorktreeEntry> {
+    arrange_by(entries, saved, |e| &e.key)
+}
+
+/// `items` in the order `saved` holds, by the key `key` gives each, as [`arrange`] puts the worktrees.
+pub fn arrange_by<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> Vec<T> {
     if saved.is_empty() {
-        return entries;
+        return items;
     }
     let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
-    let (mut placed, mut fresh): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| at.contains_key(e.key.as_str()));
-    placed.sort_by_key(|e| at[e.key.as_str()]);
+    let (mut placed, mut fresh): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| at.contains_key(key(item)));
+    placed.sort_by_key(|item| at[key(item)]);
     fresh.extend(placed);
     fresh
 }
 
-/// The keys of the worktrees at the same level as `key` (under the same parent, or all at the top), in the order given.
-pub fn siblings(entries: &[WorktreeEntry], key: &str) -> Vec<String> {
-    let parents = parents(entries);
-    let parent = parents.get(key);
-    entries
-        .iter()
-        .filter(|e| parents.get(&e.key) == parent)
-        .map(|e| e.key.clone())
+/// `all` (the keys of every worktree, in order) once those of them shown (the list narrowed to some repositories) were
+/// put in the order `shown`: they take their places among the others, which stay where they were (gasho-web's
+/// `reorderShown`).
+pub fn reorder_shown(all: &[String], shown: &[String]) -> Vec<String> {
+    let picked: HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let mut next = shown.iter();
+    all.iter()
+        .map(|key| {
+            let key = if picked.contains(key.as_str()) {
+                next.next().unwrap_or(key)
+            } else {
+                key
+            };
+            key.clone()
+        })
         .collect()
-}
-
-/// `all` (the keys of every worktree, in order) once `from` took the place of `to` among `siblings`: the others stay
-/// where they were, those of another level and of another parent too. `None` when either is not among them, or both
-/// are one.
-pub fn move_among(all: &[String], siblings: &[String], from: &str, to: &str) -> Option<Vec<String>> {
-    let (from, to) = (
-        siblings.iter().position(|k| k == from)?,
-        siblings.iter().position(|k| k == to)?,
-    );
-    if from == to {
-        return None;
-    }
-    let mut moved = siblings.to_vec();
-    let key = moved.remove(from);
-    moved.insert(to, key);
-    let mut next = moved.into_iter();
-    Some(
-        all.iter()
-            .map(|k| {
-                if siblings.contains(k) {
-                    next.next().unwrap_or_else(|| k.clone())
-                } else {
-                    k.clone()
-                }
-            })
-            .collect(),
-    )
 }
 
 /// What to save after the worktrees were put in `order`: that order, then the saved keys not in it, at most

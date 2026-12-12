@@ -370,6 +370,7 @@ impl Render for Shell {
                     this.drag_panel_image(event, cx);
                     this.drag_attached_image(event, cx);
                     this.drag_notification(event, cx);
+                    this.drag_sorted(event.position, cx);
                 }),
             )
             .on_mouse_up(
@@ -380,6 +381,7 @@ impl Render for Shell {
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
                     this.release_notification(cx);
+                    this.release_sorted(cx);
                 }),
             )
             .relative()
@@ -648,10 +650,17 @@ fn draw_dock(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElem
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.overlays_motion.clear();
+    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
+    if root.sidebar.narrow && matches!(root.screen, Screen::Connected(_)) {
+        if drawer_shown {
+            root.sorting_frame(window);
+        } else {
+            root.list_gone();
+        }
+    }
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
     let drawer = (root.sidebar.narrow && drawer_shown).then(|| {
         let lists = root.lists(live);
         let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
@@ -1054,6 +1063,46 @@ mod tests {
             serving(root, session);
             cx.notify();
         });
+    }
+
+    #[test]
+    fn a_row_dragged_pings_where_it_is_drawn_as_it_is_drawn_after_the_layer_of_the_window_s_state() {
+        use gasho_gpui::worktree::{self, grouping::Grouping};
+        use gpui::{Modifiers, MouseButton};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            root.sidebar.grouping = Grouping::Flat;
+        });
+        let key = worktree::key("m1", "/repo");
+        let ping = format!("sidebar-ping-{key}");
+        let laid_over = |cx: &mut VisualTestContext| moving(&root, cx).0.contains(&ping);
+        assert!(laid_over(cx));
+        let row = cx
+            .debug_bounds(format!("sortable-{key}").leak())
+            .expect("the row is drawn")
+            .center();
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(row, MouseButton::Left, none);
+        cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
+        cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(
+            !laid_over(cx),
+            "the layer, drawn before the row lifted, would not draw its ping"
+        );
+        cx.simulate_mouse_up(row, MouseButton::Left, none);
+        // Settled into its place, it lays it out over the layer again.
+        for _ in 0..20 {
+            if laid_over(cx) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(laid_over(cx));
     }
 
     #[test]

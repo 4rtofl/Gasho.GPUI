@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::{SessionStatus, WorktreeHeading};
 
-use super::{Row, WorktreeEntry, basename, key, rows_in_order};
+use super::{Row, WorktreeEntry, arrange_by, basename, key, rows_in_order};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,14 +46,26 @@ impl Group {
 /// The category of the worktrees put under no heading, or under one removed since, as gasho-web's.
 pub const OTHER: &str = "\u{1f}other";
 
-/// What [`Grouping::Manual`] needs besides the worktrees.
+/// What puts the categories and their rows in order besides the worktrees' own last-used order.
 #[derive(Clone, Copy)]
-pub struct Manual<'a> {
-    /// gasho-hub's headings, in their order.
+pub struct Order<'a> {
+    /// gasho-hub's headings, in their order: the categories of [`Grouping::Manual`].
     pub headings: &'a [WorktreeHeading],
+    /// The ids of the categories in the order dragged into (gasho-web's `CategoryPrefs.categories`).
+    pub categories: &'a [String],
     /// The keys of the worktrees of each category, by its id, in the order dragged into (kept on this device, as
-    /// gasho-web keeps it in each browser).
-    pub order: &'a BTreeMap<String, Vec<String>>,
+    /// gasho-web keeps them in each browser).
+    pub rows: &'a BTreeMap<String, Vec<String>>,
+    /// The categories as they showed when the list was held, with their worktrees: while the pointer is over the list,
+    /// each worktree stays in the category it showed in, in the order it showed, as gasho-web's `keepHeld`.
+    pub held: Option<&'a [Held]>,
+}
+
+/// A category as it showed when the list was held: its id, and the keys of its worktrees in the order they showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub id: String,
+    pub keys: Vec<String>,
 }
 
 /// Classifies the narrowed list in its last-used order. A child follows its parent across categories.
@@ -64,7 +76,7 @@ pub fn groups(
     folded: &[String],
     folded_parents: &HashSet<String>,
     open: Option<&str>,
-    manual: Manual,
+    order: Order,
 ) -> Vec<Group> {
     if entries.is_empty() && grouping != Grouping::Manual {
         return Vec::new();
@@ -73,8 +85,23 @@ pub fn groups(
         Grouping::Flat => return Vec::new(),
         Grouping::Repo => repo_groups(entries, several),
         Grouping::Status => status_groups(entries),
-        Grouping::Manual => manual_groups(entries, manual.headings),
+        Grouping::Manual => manual_groups(entries, order.headings),
     };
+    let held = order.held.unwrap_or_default();
+    if !held.is_empty() {
+        // A worktree that showed stays in the category it showed in, while that is one still.
+        let at: HashMap<&str, usize> = groups.iter().enumerate().map(|(i, g)| (g.id.as_str(), i)).collect();
+        let was: HashMap<&str, usize> = held
+            .iter()
+            .filter_map(|c| Some((c, *at.get(c.id.as_str())?)))
+            .flat_map(|(c, group)| c.keys.iter().map(move |k| (k.as_str(), group)))
+            .collect();
+        for (entry, group) in entries.iter().zip(&mut category) {
+            if let Some(&was) = was.get(entry.key.as_str()) {
+                *group = was;
+            }
+        }
+    }
     for group in &mut groups {
         group.folded = folded.contains(&group.id);
     }
@@ -82,11 +109,20 @@ pub fn groups(
     for (i, &group) in category.iter().enumerate() {
         by_category[group].push(i);
     }
-    if grouping == Grouping::Manual {
-        for (group, indices) in groups.iter().zip(&mut by_category) {
-            if let Some(saved) = manual.order.get(&group.id) {
-                *indices = arrange_indices(entries, indices, saved);
-            }
+    // As held, then as dragged into: one that came since comes first.
+    for (group, indices) in groups.iter().zip(&mut by_category) {
+        for saved in [
+            held.iter().find(|c| c.id == group.id).map(|c| &c.keys),
+            order.rows.get(&group.id),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let keyed = indices.iter().map(|&i| (i, entries[i].key.as_str())).collect();
+            *indices = arrange_by(keyed, saved, |&(_, key)| key)
+                .into_iter()
+                .map(|(i, _)| i)
+                .collect();
         }
     }
     let rows = rows_in_order(entries, by_category.into_iter().flatten(), folded_parents, open);
@@ -115,36 +151,9 @@ pub fn groups(
         // 「その他」 shows only while a worktree is in it, as in Web.
         groups.pop();
     }
-    groups
-}
-
-/// The keys of a category's rows (`shown`, as they show) once the row `key` was dropped there in the place of the row
-/// `before`, or first without one: from within it, it takes that place, the others moving up or down; from another
-/// category, it comes before that row. `None` when that changes nothing, or `before` is not one of them.
-pub fn drop_order(shown: &[String], key: &str, before: Option<&str>) -> Option<Vec<String>> {
-    let at = match before {
-        Some(before) => shown.iter().position(|k| k == before)?,
-        None => 0,
-    };
-    let mut order = shown.to_vec();
-    if let Some(from) = order.iter().position(|k| k == key) {
-        if from == at {
-            return None;
-        }
-        order.remove(from);
-    }
-    order.insert(at.min(order.len()), key.to_owned());
-    Some(order)
-}
-
-/// `indices` in the order `saved` holds, as [`super::arrange`] puts the flat list: one it does not have comes first.
-fn arrange_indices(entries: &[WorktreeEntry], indices: &[usize], saved: &[String]) -> Vec<usize> {
-    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
-    let (mut placed, mut fresh): (Vec<usize>, Vec<usize>) =
-        indices.iter().partition(|&&i| at.contains_key(entries[i].key.as_str()));
-    placed.sort_by_key(|&i| at[entries[i].key.as_str()]);
-    fresh.extend(placed);
-    fresh
+    let held: Vec<String> = held.iter().map(|c| c.id.clone()).collect();
+    let groups = arrange_by(groups, &held, |g| g.id.as_str());
+    arrange_by(groups, order.categories, |g| g.id.as_str())
 }
 
 /// A category per heading, in their order, even an empty one (a row can be dropped only in one that shows), then

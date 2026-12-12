@@ -1,0 +1,826 @@
+//! gasho-web's `lib/sortable.ts`, for lists: items put in another order by dragging them with the mouse. Pressed, an
+//! item is lifted once the pointer has moved [`DRAG_THRESHOLD`], and follows it up and down within the area its list's
+//! items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into
+//! its place by the same spring. Esc puts the order back. Near an end of the list it is dragged in, the list scrolls.
+//!
+//! A [`Sorter`] keeps the drag and the order it shows ([`Sorter::order`]); the view draws each item in a [`Sortable`],
+//! which lays it out where the order puts it and draws it where it is to show: an item laid out elsewhere within the
+//! item around it (or within the list) as `generation` changes slides there from where it was drawn, as framer-motion's
+//! `layout="position"` moves it; the one dragged is drawn under the pointer, cut to what its list shows.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gasho_gpui::motion::{MotionValue, Spring};
+use gpui::{
+    AnyElement, App, Bounds, ContentMask, CursorStyle, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, Point, ScrollHandle, Window, point, prelude::*, px,
+};
+
+/// A press becomes a drag once the pointer has moved this far (px); a shorter move is still a click.
+pub(super) const DRAG_THRESHOLD: f32 = 4.;
+/// The order changes at most this often while dragging: a pointer shaking on a border does not flicker.
+pub(super) const MOVE_INTERVAL: Duration = Duration::from_millis(60);
+/// Within this distance of the ends of the scrolling list (px), it scrolls, faster nearer the edge.
+pub(super) const SCROLL_EDGE: f32 = 56.;
+/// How far it scrolls in a frame at the edge (px).
+pub(super) const SCROLL_SPEED: f32 = 18.;
+
+/// Where the item at `from` goes in a list laid out at `rects`, its top shown at `top`: up past each item whose middle
+/// its top is above, else down past each whose middle its bottom is below (gasho-web's `listIndex`).
+pub(super) fn list_index(rects: &[Bounds<Pixels>], from: usize, top: Pixels) -> usize {
+    let Some(item) = rects.get(from) else {
+        return from;
+    };
+    let middle = |r: &Bounds<Pixels>| r.top() + r.size.height / 2.;
+    let mut to = from;
+    while to > 0 && top < middle(&rects[to - 1]) {
+        to -= 1;
+    }
+    if to != from {
+        return to;
+    }
+    let bottom = top + item.size.height;
+    while to + 1 < rects.len() && bottom > middle(&rects[to + 1]) {
+        to += 1;
+    }
+    to
+}
+
+/// `ids` in the order `preview` shows them: one that came meanwhile goes first, and one that went is left out (the
+/// order of gasho-web's `useSortable`).
+pub(super) fn previewed(ids: &[String], preview: &[String]) -> Vec<String> {
+    let placed: HashSet<&str> = preview.iter().map(String::as_str).collect();
+    let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    ids.iter()
+        .filter(|id| !placed.contains(id.as_str()))
+        .chain(preview.iter().filter(|id| shown.contains(id.as_str())))
+        .cloned()
+        .collect()
+}
+
+/// `order` with the item at `from` moved to `to`.
+pub(super) fn moved(order: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut order = order.to_vec();
+    let item = order.remove(from);
+    order.insert(to.min(order.len()), item);
+    order
+}
+
+/// How far to scroll the list laid out at `view` in a frame, the pointer at `y`: toward the end it is near.
+fn scroll_step(view: Bounds<Pixels>, y: Pixels) -> f32 {
+    let (start, end, at) = (f32::from(view.top()), f32::from(view.bottom()), f32::from(y));
+    let edge = SCROLL_EDGE.min((end - start) / 4.);
+    if edge <= 0. {
+        return 0.;
+    }
+    let speed = |depth: f32| (depth / edge).min(1.) * SCROLL_SPEED;
+    let (before, after) = (start + edge - at, at - (end - edge));
+    if before > 0. {
+        -speed(before).ceil()
+    } else if after > 0. {
+        speed(after).ceil()
+    } else {
+        0.
+    }
+}
+
+/// What the items and the [`Sorter`] share: where the items were laid out, and where the one dragged shows.
+struct Shared<L> {
+    /// Each item as last laid out, without the offsets the items are drawn at, by its list and id.
+    places: HashMap<(L, String), Bounds<Pixels>>,
+    /// The item dragged, and where its corner shows.
+    follow: Option<((L, String), Point<Pixels>)>,
+    /// The item drawn over the others: dragged, or settling into its place once let go.
+    active: Option<(L, String)>,
+    /// What the items scroll in: where they lie in it, and not where it is scrolled to, is where they slide to.
+    scroller: Option<ScrollHandle>,
+    /// What the item laid out now lies in: the offset it is drawn at, and where it was laid out (the corner of the item
+    /// around it, if any).
+    around: Around,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Around {
+    offset: Point<Pixels>,
+    laid: Option<Point<Pixels>>,
+}
+
+/// The items of lists (each by a list `L` and an id) put in another order by dragging them.
+pub(super) struct Sorter<L> {
+    shared: Rc<RefCell<Shared<L>>>,
+    drag: Option<Drag<L>>,
+    /// A drag ended while the button was held: the click its release makes is not one on the item.
+    swallow: bool,
+}
+
+/// An item pressed, and once it moved far enough, dragged.
+struct Drag<L> {
+    list: L,
+    id: String,
+    start: Point<Pixels>,
+    point: Point<Pixels>,
+    /// Where the pointer is on the item.
+    grab: Point<Pixels>,
+    started: bool,
+    /// The order when it was pressed.
+    before: Vec<String>,
+    /// The order shown.
+    order: Vec<String>,
+    /// The first place it can go to: below the items it cannot go above.
+    first: usize,
+    /// When the order last changed.
+    moved: Option<Instant>,
+}
+
+/// A drag let go: the order it was pressed in, and the one it was let go in.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Dropped<L> {
+    pub(super) list: L,
+    pub(super) id: String,
+    pub(super) before: Vec<String>,
+    pub(super) order: Vec<String>,
+}
+
+impl<L> Dropped<L> {
+    /// The order of `ids` (the items of the list now) once dropped, unless it is the one they would show had the item
+    /// stayed (gasho-web's `finish`): one that came meanwhile goes first, and one that went is left out.
+    pub(super) fn next(&self, ids: &[String]) -> Option<Vec<String>> {
+        let next = previewed(ids, &self.order);
+        (next != previewed(ids, &self.before)).then_some(next)
+    }
+}
+
+impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
+    pub(super) fn new() -> Self {
+        Self {
+            shared: Rc::new(RefCell::new(Shared {
+                places: HashMap::new(),
+                follow: None,
+                active: None,
+                scroller: None,
+                around: Around::default(),
+            })),
+            drag: None,
+            swallow: false,
+        }
+    }
+
+    /// The items are scrolled in `scroller`: it scrolls while one is dragged near its ends.
+    pub(super) fn scroll_in(&self, scroller: &ScrollHandle) {
+        self.shared.borrow_mut().scroller = Some(scroller.clone());
+    }
+
+    /// The item `id` of `list`, drawn as `child`. It slides to where it is laid out anew within what is around it each
+    /// time `generation` changes.
+    pub(super) fn item(&self, list: L, id: impl Into<String>, generation: u64, child: impl IntoElement) -> Sortable<L> {
+        let id = id.into();
+        let lift = Rc::new(Cell::new(None));
+        Sortable {
+            element: ElementId::Name(format!("sortable-{id}").into()),
+            key: (list, id),
+            generation,
+            shared: self.shared.clone(),
+            lift: lift.clone(),
+            child: Some(
+                Lifted {
+                    shared: self.shared.clone(),
+                    lift,
+                    child: child.into_any_element(),
+                }
+                .into_any_element(),
+            ),
+        }
+    }
+
+    /// The item `id` of `list` pressed at `at`, the items of `list` being `order`, of which it cannot go above the
+    /// first `first`. Only an item laid out already can be.
+    pub(super) fn press(&mut self, list: L, id: &str, order: Vec<String>, first: usize, at: Point<Pixels>) {
+        if self.drag.is_some() || !order.iter().any(|i| i == id) {
+            return;
+        }
+        let Some(place) = self.shared.borrow().places.get(&(list.clone(), id.to_owned())).copied() else {
+            return;
+        };
+        self.drag = Some(Drag {
+            list,
+            id: id.to_owned(),
+            start: at,
+            point: at,
+            grab: at - place.origin,
+            started: false,
+            before: order.clone(),
+            order,
+            first,
+            moved: None,
+        });
+    }
+
+    /// The pointer moved to `at`, the button held: whether the item dragged is to be drawn again.
+    pub(super) fn pointer(&mut self, at: Point<Pixels>) -> bool {
+        let Some(d) = &mut self.drag else {
+            return false;
+        };
+        d.point = at;
+        if !d.started {
+            let gone = d.point - d.start;
+            if f32::from(gone.x).hypot(f32::from(gone.y)) < DRAG_THRESHOLD {
+                return false;
+            }
+            d.started = true;
+            self.shared.borrow_mut().active = Some((d.list.clone(), d.id.clone()));
+        }
+        true
+    }
+
+    /// Follows the pointer, as the view draws the items again: scrolls the list near its ends, shows the item dragged
+    /// under the pointer, and changes the order where it is over another place. Whether to draw them again at the next
+    /// frame (it scrolls, or the order is to change once [`MOVE_INTERVAL`] has passed).
+    pub(super) fn frame(&mut self, now: Instant) -> bool {
+        let Some(d) = self.drag.as_mut().filter(|d| d.started) else {
+            return false;
+        };
+        let mut shared = self.shared.borrow_mut();
+        let mut again = false;
+        if let Some(scroller) = &shared.scroller {
+            let step = scroll_step(scroller.bounds(), d.point.y);
+            let offset = scroller.offset();
+            let lowest = -scroller.max_offset().height;
+            let to = (offset.y - px(step)).max(lowest).min(px(0.));
+            if to != offset.y {
+                scroller.set_offset(point(offset.x, to));
+                again = true;
+            }
+        }
+        let rects: Option<Vec<Bounds<Pixels>>> = d
+            .order
+            .iter()
+            .map(|id| shared.places.get(&(d.list.clone(), id.clone())).copied())
+            .collect();
+        let Some(rects) = rects else {
+            return again;
+        };
+        let Some(from) = d.order.iter().position(|id| *id == d.id) else {
+            return again;
+        };
+        let item = rects[from];
+        // Within the area the items take up: past it, scrolling at the list's edge would go on into empty space.
+        let area = rects.iter().skip(1).fold(rects[0], |area, r| area.union(r));
+        let lowest = f32::from(area.bottom() - item.size.height);
+        let top = f32::from(d.point.y - d.grab.y).min(lowest).max(f32::from(area.top()));
+        let shown = point(item.origin.x, px(top));
+        shared.follow = Some(((d.list.clone(), d.id.clone()), shown));
+        let to = list_index(&rects, from, shown.y).max(d.first);
+        let next = moved(&d.order, from, to);
+        if next != d.order {
+            if d.moved
+                .is_some_and(|t| now.saturating_duration_since(t) < MOVE_INTERVAL)
+            {
+                return true;
+            }
+            d.moved = Some(now);
+            d.order = next;
+        }
+        again
+    }
+
+    /// Forgets where the items were laid out, as the view draws them anew: those it draws lay themselves out again.
+    pub(super) fn drawing(&self) {
+        self.shared.borrow_mut().places.clear();
+    }
+
+    /// The button was let go: the drop, once the item was dragged.
+    pub(super) fn release(&mut self) -> Option<Dropped<L>> {
+        let d = self.drag.take()?;
+        d.started.then(|| {
+            self.end();
+            Dropped {
+                list: d.list,
+                id: d.id,
+                before: d.before,
+                order: d.order,
+            }
+        })
+    }
+
+    /// Esc: the order dragged goes back. Whether there was one, as Esc then does nothing else.
+    pub(super) fn cancel(&mut self) -> bool {
+        match self.drag.take() {
+            Some(d) if d.started => {
+                self.end();
+                true
+            }
+            d => {
+                self.drag = d;
+                false
+            }
+        }
+    }
+
+    fn end(&mut self) {
+        self.swallow = true;
+        self.shared.borrow_mut().follow = None;
+    }
+
+    /// The order the items of `list` show while one of them is dragged.
+    pub(super) fn order(&self, list: &L) -> Option<&[String]> {
+        self.drag
+            .as_ref()
+            .filter(|d| d.started && d.list == *list)
+            .map(|d| d.order.as_slice())
+    }
+
+    /// Whether an item is dragged.
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.started)
+    }
+
+    /// Whether the item `id` of `list` is dragged.
+    pub(super) fn lifted(&self, list: &L, id: &str) -> bool {
+        self.drag
+            .as_ref()
+            .is_some_and(|d| d.started && d.list == *list && d.id == id)
+    }
+
+    /// Whether the item `id` of `list` is drawn over the others: dragged, or settling into its place once let go. It is
+    /// drawn after the layers of the moving parts, which therefore cannot draw those in it ([`super::anim::Motion::over`]).
+    pub(super) fn raised(&self, list: &L, id: &str) -> bool {
+        self.shared
+            .borrow()
+            .active
+            .as_ref()
+            .is_some_and(|(l, i)| l == list && i == id)
+    }
+
+    /// Whether the click the button's release makes ends a drag, and is not one on the item.
+    pub(super) fn swallows_click(&self) -> bool {
+        self.swallow || self.dragging()
+    }
+
+    /// The button was let go, and its click went where it goes.
+    pub(super) fn clicked(&mut self) {
+        self.swallow = false;
+    }
+}
+
+/// What a [`Sortable`] is drawn in, written for its [`Lifted`] to be drawn there over the others.
+type Lift = Rc<Cell<Option<(ContentMask<Pixels>, Around)>>>;
+
+/// An item of a [`Sorter`]'s list: laid out where the order puts it, and drawn where it shows.
+pub(super) struct Sortable<L> {
+    element: ElementId,
+    key: (L, String),
+    generation: u64,
+    shared: Rc<RefCell<Shared<L>>>,
+    /// What the item is drawn in, for it drawn over the others.
+    lift: Lift,
+    /// The item, in a [`Lifted`]; taken to be drawn over the others.
+    child: Option<AnyElement>,
+}
+
+/// Where a [`Sortable`] was laid out within what is around it, and how far from there it is drawn.
+#[derive(Clone, Copy)]
+struct Place {
+    generation: u64,
+    at: Point<Pixels>,
+    x: MotionValue,
+    y: MotionValue,
+}
+
+impl Place {
+    fn new(generation: u64, at: Point<Pixels>, now: Instant) -> Self {
+        Self {
+            generation,
+            at,
+            x: MotionValue::new(0., now),
+            y: MotionValue::new(0., now),
+        }
+    }
+
+    /// Laid out at `at` within what is around it at `now`, for the order `generation`: drawn `follow` from there while
+    /// dragged; else from where it was drawn to there by [`Spring::SORT`], once laid out elsewhere for another order or
+    /// let go (framer-motion's `layout="position"`, and gasho-web's `settle`).
+    fn laid(mut self, generation: u64, at: Point<Pixels>, follow: Option<Point<Pixels>>, now: Instant) -> Self {
+        if let Some(offset) = follow {
+            self.x.set(f32::from(offset.x), now);
+            self.y.set(f32::from(offset.y), now);
+        } else if (generation != self.generation && at != self.at) || self.x.target() != 0. || self.y.target() != 0. {
+            let from = self.at + self.offset(now) - at;
+            self.x.spring_from(Spring::SORT, f32::from(from.x), 0., now);
+            self.y.spring_from(Spring::SORT, f32::from(from.y), 0., now);
+        }
+        Self { generation, at, ..self }
+    }
+
+    fn offset(&self, now: Instant) -> Point<Pixels> {
+        point(px(self.x.at(now)), px(self.y.at(now)))
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.x.is_moving(now) || self.y.is_moving(now)
+    }
+}
+
+impl<L: Clone + Eq + Hash + 'static> IntoElement for Sortable<L> {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.element.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let child = self.child.as_mut().expect("laid out once");
+        (child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let now = Instant::now();
+        let mut shared = self.shared.borrow_mut();
+        let around = shared.around;
+        let laid = bounds.origin - around.offset;
+        shared.places.insert(self.key.clone(), Bounds::new(laid, bounds.size));
+        let follow = shared
+            .follow
+            .as_ref()
+            .filter(|(key, _)| *key == self.key)
+            .map(|(_, at)| *at);
+        // Where it lies in what is around it: that moving (or the list scrolling) does not move it there.
+        let at = match around.laid {
+            Some(corner) => laid - corner,
+            None => {
+                laid - shared
+                    .scroller
+                    .as_ref()
+                    .map_or_else(Point::default, ScrollHandle::offset)
+            }
+        };
+        let generation = self.generation;
+        let follow = follow.map(|shown| shown - bounds.origin);
+        let (offset, moving) = window.with_element_state(id.expect("a sortable item has an id"), |place, _| {
+            let place = place
+                .unwrap_or_else(|| Place::new(generation, at, now))
+                .laid(generation, at, follow, now);
+            ((place.offset(now), place.moving(now)), place)
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        let mut lifted = shared.active.as_ref() == Some(&self.key);
+        if lifted && follow.is_none() && !moving {
+            // Settled into its place.
+            shared.active = None;
+            lifted = false;
+        }
+        drop(shared);
+        self.lift.set(Some((
+            window.content_mask(),
+            Around {
+                offset: around.offset + offset,
+                laid: Some(laid),
+            },
+        )));
+        let mut child = self.child.take().expect("prepainted once");
+        if lifted {
+            window.defer_draw(child, window.element_offset() + offset, 0);
+        } else {
+            window.with_element_offset(offset, |window| child.prepaint(window, cx));
+            self.child = Some(child);
+        }
+        follow.is_some()
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        dragged: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *dragged {
+            window.set_window_cursor_style(CursorStyle::ClosedHand);
+        }
+        if let Some(child) = &mut self.child {
+            child.paint(window, cx);
+        }
+    }
+}
+
+/// What a [`Sortable`] draws, cut to what its list shows and with what is around it for the items in it, wherever it
+/// is drawn: in its place, or over the others (`defer_draw` keeps neither).
+struct Lifted<L> {
+    shared: Rc<RefCell<Shared<L>>>,
+    lift: Lift,
+    child: AnyElement,
+}
+
+impl<L: 'static> IntoElement for Lifted<L> {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<L: 'static> Element for Lifted<L> {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<ContentMask<Pixels>>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<ContentMask<Pixels>> {
+        let Some((mask, around)) = self.lift.take() else {
+            self.child.prepaint(window, cx);
+            return None;
+        };
+        let outer = std::mem::replace(&mut self.shared.borrow_mut().around, around);
+        window.with_content_mask(Some(mask.clone()), |window| self.child.prepaint(window, cx));
+        self.shared.borrow_mut().around = outer;
+        Some(mask)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        mask: &mut Option<ContentMask<Pixels>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(mask.clone(), |window| self.child.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::size;
+
+    use super::*;
+
+    fn rows(heights: &[f32]) -> Vec<Bounds<Pixels>> {
+        let mut top = 0.;
+        heights
+            .iter()
+            .map(|&h| {
+                let r = Bounds::new(point(px(0.), px(top)), size(px(200.), px(h)));
+                top += h + 2.;
+                r
+            })
+            .collect()
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
+    #[test]
+    fn an_item_goes_past_another_once_its_edge_is_past_that_one_s_middle() {
+        // Tops 0, 38, 76, 114 (36 high, 2 apart): middles 18, 56, 94, 132.
+        let rects = rows(&[36., 36., 36., 36.]);
+        assert_eq!(list_index(&rects, 1, px(38.)), 1);
+        // Its bottom (top + 36) past 94, the middle of the one below.
+        assert_eq!(list_index(&rects, 1, px(58.)), 1);
+        assert_eq!(list_index(&rects, 1, px(58.5)), 2);
+        assert_eq!(list_index(&rects, 1, px(96.5)), 3);
+        // Its top above 18, the middle of the one above.
+        assert_eq!(list_index(&rects, 1, px(18.)), 1);
+        assert_eq!(list_index(&rects, 1, px(17.5)), 0);
+        assert_eq!(list_index(&rects, 3, px(-40.)), 0);
+        // Of other heights (a category with its rows): by the middle of the one passed. Tops 0, 22, 124; middles 10,
+        // 72, 134.
+        let rects = rows(&[20., 100., 20.]);
+        assert_eq!(list_index(&rects, 1, px(10.)), 1);
+        assert_eq!(list_index(&rects, 1, px(9.5)), 0);
+        assert_eq!(list_index(&rects, 0, px(51.5)), 0);
+        assert_eq!(list_index(&rects, 0, px(52.5)), 1);
+        assert_eq!(list_index(&rects, 0, px(114.5)), 2);
+    }
+
+    #[test]
+    fn the_order_dragged_into_keeps_the_items_that_came_first_and_leaves_out_those_gone() {
+        assert_eq!(
+            previewed(&ids(&["a", "b", "c"]), &ids(&["c", "a", "b"])),
+            ids(&["c", "a", "b"])
+        );
+        assert_eq!(
+            previewed(&ids(&["n", "a", "c"]), &ids(&["c", "b", "a"])),
+            ids(&["n", "c", "a"])
+        );
+        assert_eq!(moved(&ids(&["a", "b", "c"]), 0, 2), ids(&["b", "c", "a"]));
+        assert_eq!(moved(&ids(&["a", "b", "c"]), 2, 0), ids(&["c", "a", "b"]));
+    }
+
+    #[test]
+    fn a_drop_changes_the_order_only_where_it_is_not_the_one_had_the_item_stayed() {
+        let drop = Dropped {
+            list: (),
+            id: "a".to_owned(),
+            before: ids(&["a", "b", "c"]),
+            order: ids(&["b", "a", "c"]),
+        };
+        assert_eq!(drop.next(&ids(&["a", "b", "c"])), Some(ids(&["b", "a", "c"])));
+        // One that came meanwhile goes first, and one gone is left out.
+        assert_eq!(drop.next(&ids(&["n", "a", "b"])), Some(ids(&["n", "b", "a"])));
+        let back = Dropped {
+            order: ids(&["a", "b", "c"]),
+            ..drop
+        };
+        assert_eq!(back.next(&ids(&["a", "b", "c"])), None);
+    }
+
+    #[test]
+    fn the_list_scrolls_near_its_ends_faster_nearer_the_edge() {
+        let view = Bounds::new(point(px(0.), px(100.)), size(px(200.), px(400.)));
+        assert_eq!(scroll_step(view, px(300.)), 0.);
+        assert_eq!(scroll_step(view, px(156.)), 0.);
+        assert_eq!(scroll_step(view, px(100.)), -SCROLL_SPEED);
+        assert_eq!(scroll_step(view, px(128.)), -9.);
+        assert_eq!(scroll_step(view, px(472.)), 9.);
+        assert_eq!(scroll_step(view, px(520.)), SCROLL_SPEED);
+        // A short list: within a quarter of it.
+        let short = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(80.)));
+        assert_eq!(scroll_step(short, px(20.)), 0.);
+        assert_eq!(scroll_step(short, px(10.)), -SCROLL_SPEED / 2.);
+    }
+
+    #[test]
+    fn an_item_laid_out_elsewhere_slides_there_by_the_sort_spring_and_one_let_go_settles_from_where_it_showed() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let y = |place: &Place, ms: u64| f32::from(place.offset(at(ms)).y);
+        let near = |got: f32, want: f32| (got - want).abs() < 1e-3;
+        let down = |y: f32| point(px(0.), px(y));
+
+        // Laid out 38 lower for another order: drawn where it was, it slides there as gasho-web's SORT_SPRING moves it.
+        let place = Place::new(1, down(0.), t0).laid(2, down(38.), None, t0);
+        let spring = Spring::SORT.set_off(-38., 0., 0.);
+        assert_eq!(y(&place, 0), -38.);
+        for ms in [16, 50, 100, 200, 300] {
+            assert!(
+                near(y(&place, ms), spring.value(ms as f32 / 1000.)),
+                "{ms}ms: {}",
+                y(&place, ms)
+            );
+        }
+        assert!(place.moving(at(16)));
+        assert!(!place.moving(t0 + spring.duration()));
+        // Laid out elsewhere for the same order (the window or the sidebar changed size): there at once.
+        let still = place.laid(2, down(60.), None, at(1000));
+        assert_eq!(y(&still, 1000), 0.);
+        assert!(!still.moving(at(1000)));
+
+        // Dragged, it shows where it follows the pointer; let go one place lower, it settles from where it showed,
+        // from rest, by the same spring.
+        let dragged = still.laid(2, down(60.), Some(down(25.)), at(1000));
+        assert_eq!(y(&dragged, 1010), 25.);
+        let dropped = dragged.laid(3, down(98.), None, at(1010));
+        let spring = Spring::SORT.set_off(-13., 0., 0.);
+        assert_eq!(y(&dropped, 1010), -13.);
+        assert!(near(y(&dropped, 1060), spring.value(0.05)));
+        // Let go where it was: it settles back too.
+        let back = dragged.laid(2, down(60.), None, at(1010));
+        assert_eq!(y(&back, 1010), 25.);
+        assert!(near(y(&back, 1060), Spring::SORT.set_off(25., 0., 0.).value(0.05)));
+    }
+
+    /// A sorter whose list `()` of `n` rows 36 high and 2 apart was laid out.
+    fn laid_out(n: usize) -> Sorter<()> {
+        let sorter = Sorter::new();
+        let heights = vec![36.; n];
+        for (i, r) in rows(&heights).into_iter().enumerate() {
+            sorter.shared.borrow_mut().places.insert(((), format!("{i}")), r);
+        }
+        sorter
+    }
+
+    fn all(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{i}")).collect()
+    }
+
+    #[test]
+    fn a_press_drags_once_the_pointer_has_moved_four_px_and_the_item_follows_it_within_the_list() {
+        let t0 = Instant::now();
+        let mut sorter = laid_out(4);
+        sorter.press((), "1", all(4), 0, point(px(10.), px(50.)));
+        assert!(!sorter.pointer(point(px(10.), px(53.))));
+        assert!(!sorter.dragging());
+        assert!(sorter.pointer(point(px(10.), px(54.))));
+        assert!(sorter.dragging() && sorter.lifted(&(), "1") && !sorter.lifted(&(), "0"));
+        assert!(!sorter.frame(t0));
+        // Grabbed 12 below its top (38): its top shows 12 above the pointer.
+        let shown = |s: &Sorter<()>| s.shared.borrow().follow.as_ref().map(|(_, at)| f32::from(at.y));
+        assert_eq!(shown(&sorter), Some(42.));
+        assert_eq!(sorter.order(&()), Some(all(4).as_slice()));
+        // Not above the first item, nor below the last.
+        sorter.pointer(point(px(10.), px(-100.)));
+        sorter.frame(t0);
+        assert_eq!(shown(&sorter), Some(0.));
+        assert_eq!(sorter.order(&()), Some(ids(&["1", "0", "2", "3"]).as_slice()));
+        sorter.pointer(point(px(10.), px(900.)));
+        // Not again within 60ms: the next frame is to look again.
+        assert!(sorter.frame(t0 + Duration::from_millis(59)));
+        assert_eq!(sorter.order(&()), Some(ids(&["1", "0", "2", "3"]).as_slice()));
+        assert!(!sorter.frame(t0 + MOVE_INTERVAL));
+        assert_eq!(shown(&sorter), Some(114.));
+        assert_eq!(sorter.order(&()), Some(ids(&["0", "2", "3", "1"]).as_slice()));
+        let dropped = sorter.release().expect("dragged");
+        assert_eq!(dropped.order, ids(&["0", "2", "3", "1"]));
+        assert_eq!(dropped.before, all(4));
+        assert!(!sorter.dragging() && sorter.swallows_click());
+        sorter.clicked();
+        assert!(!sorter.swallows_click());
+    }
+
+    #[test]
+    fn a_press_let_go_before_it_moved_is_a_click_and_esc_puts_the_order_back() {
+        let t0 = Instant::now();
+        let mut sorter = laid_out(3);
+        sorter.press((), "0", all(3), 0, point(px(10.), px(10.)));
+        sorter.pointer(point(px(12.), px(12.)));
+        assert_eq!(sorter.release(), None);
+        assert!(!sorter.swallows_click());
+        assert!(!sorter.cancel());
+
+        sorter.press((), "0", all(3), 0, point(px(10.), px(10.)));
+        sorter.pointer(point(px(10.), px(80.)));
+        sorter.frame(t0);
+        assert_ne!(sorter.order(&()), Some(all(3).as_slice()));
+        assert!(sorter.cancel());
+        assert_eq!(sorter.order(&()), None);
+        assert_eq!(sorter.release(), None);
+        assert!(sorter.swallows_click());
+    }
+
+    #[test]
+    fn an_item_does_not_go_above_the_first_place_it_can_go_to() {
+        let t0 = Instant::now();
+        let mut sorter = laid_out(4);
+        sorter.press((), "2", all(4), 1, point(px(10.), px(80.)));
+        sorter.pointer(point(px(10.), px(0.)));
+        sorter.frame(t0);
+        assert_eq!(sorter.order(&()), Some(ids(&["0", "2", "1", "3"]).as_slice()));
+        // An item not laid out is not pressed.
+        let mut sorter = laid_out(2);
+        sorter.press((), "9", ids(&["0", "9"]), 0, point(px(10.), px(10.)));
+        sorter.pointer(point(px(10.), px(80.)));
+        assert!(!sorter.dragging());
+    }
+}
