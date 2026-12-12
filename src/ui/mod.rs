@@ -4073,7 +4073,7 @@ impl Render for Root {
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(menu.is_some() || self.sidebar.filter_open, |b| {
-            b.child(dialogs::menu_backdrop(cx))
+            b.child(dialogs::menu_backdrop(window, cx))
         });
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {

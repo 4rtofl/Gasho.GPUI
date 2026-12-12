@@ -269,21 +269,16 @@ pub(in crate::ui) fn launch_menu_items(
             agent,
             account: None,
             label: agent_name(agent).into(),
+            account_name: None,
             enabled: problem.is_none(),
         });
-        items.extend(accounts.into_iter().map(|account| {
-            LaunchItem {
-                key: key.to_owned(),
-                agent,
-                account: Some(account.id.clone()),
-                label: format!(
-                    "{} · {}",
-                    agent_name(agent),
-                    super::super::accounts::account_name(account)
-                )
-                .into(),
-                enabled: true,
-            }
+        items.extend(accounts.into_iter().map(|account| LaunchItem {
+            key: key.to_owned(),
+            agent,
+            account: Some(account.id.clone()),
+            label: agent_name(agent).into(),
+            account_name: Some(super::super::accounts::account_name(account).to_owned().into()),
+            enabled: true,
         }));
         problems.extend(problem);
     }
@@ -300,7 +295,10 @@ pub(in crate::ui) struct LaunchItem {
     pub key: String,
     pub agent: &'static str,
     pub account: Option<String>,
+    /// The agent's name.
     pub label: SharedString,
+    /// The account's name, told after the agent's in the muted color.
+    pub account_name: Option<SharedString>,
     pub enabled: bool,
 }
 
@@ -596,14 +594,22 @@ mod tests {
         assert_eq!(label, "エージェントとアカウントを選んで起動");
         let shown: Vec<_> = items
             .iter()
-            .map(|i| (i.label.as_ref(), i.agent, i.account.as_deref(), i.enabled))
+            .map(|i| {
+                (
+                    i.label.as_ref(),
+                    i.account_name.as_deref(),
+                    i.agent,
+                    i.account.as_deref(),
+                    i.enabled,
+                )
+            })
             .collect();
         assert_eq!(
             shown,
             [
-                ("Claude Code", CLAUDE, None, true),
-                ("Claude Code · work@example.com", CLAUDE, Some("a1"), true),
-                ("Codex", CODEX, None, true),
+                ("Claude Code", None, CLAUDE, None, true),
+                ("Claude Code", Some("work@example.com"), CLAUDE, Some("a1"), true),
+                ("Codex", None, CODEX, None, true),
             ]
         );
         assert!(problems.is_empty());

@@ -6,10 +6,8 @@ use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::worktree::UnregisterPlan;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
-use super::super::fonts::mono_text;
 use super::super::theme::*;
-use super::super::tooltip;
-use super::{Dialog, LOST, Root, danger, error_text, secondary};
+use super::{Dialog, Fact, LOST, Root, danger, error_text, facts, secondary};
 
 pub struct RepoUnregister {
     pub machine: String,
@@ -55,23 +53,6 @@ pub(super) fn render(d: &RepoUnregister, cx: &Context<Root>) -> impl IntoElement
         sessions,
         leaving,
     } = d.plan;
-    let fact = |label: &'static str, value: String, mono: bool| {
-        div()
-            .id(label)
-            .flex()
-            .gap_3()
-            .tw_text_xs()
-            .child(div().flex_none().text_color(rgb(MUTED_FG)).child(label))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(mono, |b| b.font_family(MONO))
-                    .child(mono_text(value.clone())),
-            )
-            .when(mono, |b| b.tooltip(tooltip::text(value)))
-    };
     div()
         .flex()
         .flex_col()
@@ -102,20 +83,10 @@ pub(super) fn render(d: &RepoUnregister, cx: &Context<Root>) -> impl IntoElement
                     b.child(format!("セッションの無い worktree {leaving} 件は、一覧から消えます。"))
                 }),
         )
-        .child(
-            div()
-                .mt_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .child(fact("フォルダー", d.path.clone(), true))
-                .child(fact("working server", d.machine_name.clone(), false)),
-        )
+        .child(facts(&[
+            Fact::path("フォルダー", d.path.clone()),
+            Fact::text("working server", d.machine_name.clone()),
+        ]))
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
             div()

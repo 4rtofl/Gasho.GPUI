@@ -16,8 +16,9 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
-    SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
+    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
+    div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
@@ -1516,21 +1517,6 @@ fn changes_text(c: &WorktreeChanges) -> String {
 fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy.is_some();
     let n = d.sessions.len();
-    let fact = |label: &'static str, value: String, mono: bool| {
-        div()
-            .flex()
-            .gap_3()
-            .tw_text_xs()
-            .child(div().w(px(96.)).flex_none().text_color(rgb(MUTED_FG)).child(label))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(mono, |b| b.font_family(MONO))
-                    .child(mono_text(value)),
-            )
-    };
     div()
         .flex()
         .flex_col()
@@ -1555,21 +1541,14 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
                 })
                 .when(n > 0, |b| b.child(format!("会話の記録は {} に残ります。", d.machine_name))),
         )
-        .child(
-            div()
-                .mt_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .child(fact("フォルダー", d.path.clone(), true))
-                .child(fact("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()), true))
-                .child(fact("working server", d.machine_name.clone(), false)),
-        )
+        .child(facts(&[
+            Fact::path("フォルダー", d.path.clone()),
+            Fact {
+                mono: true,
+                ..Fact::text("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()))
+            },
+            Fact::text("working server", d.machine_name.clone()),
+        ]))
         .when(n > 0, |b| {
             b.child(
                 div()
@@ -1590,7 +1569,7 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
                             .child(state_dot(
                                 SharedString::from(format!("worktree-remove-ping-{id}")),
                                 *color,
-                                8.,
+                                10.,
                                 *ping,
                                 Some(layer),
                             ))
@@ -1708,7 +1687,7 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                         .child(state_dot(
                             SharedString::from(format!("end-outside-ping-{}", s.session_id)),
                             s.dot,
-                            8.,
+                            10.,
                             Ping::if_working(s.working),
                             Some(layer),
                         ))
@@ -1750,10 +1729,75 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
         )
 }
 
+/// A line of [`facts`]: its label, and its value, in the mono font or not, whole in its tooltip or not.
+pub(super) struct Fact {
+    label: &'static str,
+    value: String,
+    mono: bool,
+    titled: bool,
+}
+
+impl Fact {
+    pub(super) fn text(label: &'static str, value: String) -> Self {
+        Self {
+            label,
+            value,
+            mono: false,
+            titled: false,
+        }
+    }
+
+    /// A path: in the mono font, whole in its tooltip.
+    pub(super) fn path(label: &'static str, value: String) -> Self {
+        Self {
+            mono: true,
+            titled: true,
+            ..Self::text(label, value)
+        }
+    }
+}
+
+/// What a dialog is about, in a box: each label, and its value after the longest label (gasho-web's `<dl>` of
+/// `grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs`). GPUI's grid has no column as wide as its content: the
+/// labels and the values are two columns of lines of one height.
+pub(super) fn facts(lines: &[Fact]) -> gpui::Div {
+    let column = || div().flex().flex_col().gap_1();
+    div()
+        .mt_3()
+        .flex()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tw_text_xs()
+        .child(
+            column()
+                .flex_none()
+                .text_color(rgb(MUTED_FG))
+                .children(lines.iter().map(|f| div().child(f.label))),
+        )
+        .child(column().flex_1().min_w_0().children(lines.iter().map(|f| {
+            div()
+                .id(f.label)
+                .debug_selector(move || format!("fact-{}", f.label))
+                .truncate()
+                .when(f.mono, |b| b.font_family(MONO))
+                .when(f.titled, |b| b.tooltip(super::tooltip::text(f.value.clone())))
+                .child(mono_text(f.value.clone()))
+        })))
+}
+
 /// What lies under the menus while one is open, over the rest of the window: as Radix's modal menus leave the page out
 /// of the pointer's reach, nothing else is hovered or scrolled, and a press outside the menu only closes it. The menus
 /// are deferred after it, of its priority or above.
-pub(super) fn menu_backdrop(cx: &Context<Root>) -> impl IntoElement {
+pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl IntoElement {
+    // GPUI tells hover on a move: without one once it lies under the pointer, what it covers keeps the look it had
+    // hovered, and a tooltip that waited to show there shows over the menu, until the pointer moves.
+    window.use_keyed_state("menu-backdrop-moved", cx, |window, _| {
+        window.on_next_frame(move_in_place)
+    });
     deferred(
         div()
             .id("menu-backdrop")
@@ -1769,8 +1813,19 @@ pub(super) fn menu_backdrop(cx: &Context<Root>) -> impl IntoElement {
     .with_priority(1)
 }
 
+/// Moves the pointer where it is, as a browser does once what lies under the pointer changes (Chromium's fake mouse
+/// move).
+pub(super) fn move_in_place(window: &mut Window, cx: &mut App) {
+    let event = MouseMoveEvent {
+        position: window.mouse_position(),
+        pressed_button: None,
+        modifiers: window.modifiers(),
+    };
+    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+}
+
 /// An item of a menu that says what it does without an icon (gasho-web's `MENU_ITEM` with text alone).
-fn text_item(id: impl Into<gpui::ElementId>, label: SharedString, enabled: bool) -> gpui::Stateful<gpui::Div> {
+fn text_item(id: impl Into<gpui::ElementId>, label: impl IntoElement, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()
@@ -1925,7 +1980,21 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 .children(items.into_iter().enumerate().map(|(i, item)| {
                     let enabled = item.enabled;
                     let (key, agent, account) = (item.key, item.agent, item.account);
-                    text_item(("menu-launch", i), item.label, enabled).when(enabled, |b| {
+                    // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
+                    let from = item.label.len();
+                    let label = match item.account_name {
+                        Some(name) => format!("{} · {name}", item.label),
+                        None => item.label.to_string(),
+                    };
+                    let muted = from..label.len();
+                    let label = StyledText::new(label).with_highlights([(
+                        muted,
+                        HighlightStyle {
+                            color: Some(rgb(MUTED_FG).into()),
+                            ..HighlightStyle::default()
+                        },
+                    )]);
+                    text_item(("menu-launch", i), label, enabled).when(enabled, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
                             this.menu = None;
                             this.launch_in(&key, Some(agent), account.clone(), cx);

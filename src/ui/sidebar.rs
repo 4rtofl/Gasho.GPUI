@@ -287,8 +287,10 @@ fn render_list(
         })
         .child(page("settings", "設定", "settings", Route::Settings, None));
     let heading = if collapsed {
+        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
         div()
-            .mx(px(10.))
+            .debug_selector(|| "list-title-divider".into())
+            .mx(px(18.))
             .my_2()
             .h(px(1.))
             .bg(rgb(SIDEBAR_BORDER))
@@ -1043,7 +1045,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
         .child(slot(status_dot(
             SharedString::from(format!("sidebar-ping-{}", entry.key)),
             worktree_dot(entry, unread),
-            8.,
+            10.,
             look.over,
         )))
         .when(look.labelled(), |b| {
@@ -1802,7 +1804,13 @@ mod tests {
         let group = "m1\u{1f}/r1".to_owned();
         root.update(cx, |root, cx| root.toggle_sidebar(cx));
         cx.run_until_parked();
-        assert!(cx.debug_bounds(format!("heading-divider-{group}").leak()).is_some());
+        let line = cx
+            .debug_bounds(format!("heading-divider-{group}").leak())
+            .expect("a line");
+        let title = cx
+            .debug_bounds("list-title-divider")
+            .expect("the worktrees' title, a line");
+        assert_eq!((title.left(), title.right()), (line.left(), line.right()));
         assert!(cx.debug_bounds(format!("heading-{group}").leak()).is_none());
 
         root.update(cx, |root, cx| root.toggle_fold_group(&group, cx));
@@ -1843,6 +1851,51 @@ mod tests {
                 "nothing opens"
             );
         });
+    }
+
+    // A browser moves the pointer where it is once the menu lies under it, and Radix's modal menu leaves the page out of
+    // its reach: the heading's title (its hint) waiting to show does not.
+    #[test]
+    fn a_menu_opened_on_a_heading_leaves_its_hint_unshown_though_the_pointer_stays() {
+        use gpui::{Modifiers, MouseButton};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        let heading = cx.debug_bounds("heading-m1\u{1f}/r1").expect("the heading");
+        cx.simulate_mouse_move(heading.center(), None, Modifiers::none());
+        cx.simulate_mouse_down(heading.center(), MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(heading.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.menu.is_some()), "its menu opens");
+        // The frame after the menu's is drawn: a test window runs no callback of the next frame.
+        cx.update(super::super::dialogs::move_in_place);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none());
+    }
+
+    // gasho-web's `UnregisterDialog`, whose facts are a grid of `auto` labels and their values.
+    #[test]
+    fn taking_a_repository_off_lines_its_facts_up_after_the_longest_label() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        root.update(cx, |root, cx| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list[0].repos =
+                    serde_json::from_value(serde_json::json!([{"path": "/r1", "worktrees": []}])).unwrap();
+            }
+            root.open_repo_unregister("m1", "/r1", "gasho", cx);
+        });
+        cx.run_until_parked();
+        let open = root.read_with(cx, |root, _| {
+            matches!(&root.screen, Screen::Connected(live)
+                if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
+        });
+        assert!(open, "m1 has /r1 registered");
+        let folder = cx.debug_bounds("fact-フォルダー").expect("its folder");
+        let server = cx.debug_bounds("fact-working server").expect("its working server");
+        assert_eq!(folder.left(), server.left());
+        assert!(server.top() > folder.top());
     }
 
     // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.
