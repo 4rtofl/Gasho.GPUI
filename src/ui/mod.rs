@@ -193,6 +193,8 @@ pub struct SidebarState {
     sort: sortable::Sorter<sidebar::sorting::SortList>,
     /// What the worktrees scroll in.
     list_scroll: ScrollHandle,
+    /// What brings the open worktree's row into its view.
+    reveal: sidebar::Reveal,
     /// The row or heading pressed last, which Alt+↑↓ moves, until the mouse is pressed outside the list.
     focused: Option<(sidebar::sorting::SortList, String)>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
@@ -265,6 +267,7 @@ impl SidebarState {
                 sort
             },
             list_scroll,
+            reveal: sidebar::Reveal::default(),
             focused: None,
             placing: Vec::new(),
             move_error: None,

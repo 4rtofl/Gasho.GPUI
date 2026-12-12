@@ -1,13 +1,15 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use gpui::{
-    AnimationExt, AnyElement, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    SharedString, Stateful, div, prelude::*, px, rgb, rgba,
+    AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, ScrollHandle, SharedString, Stateful, canvas, div, prelude::*, px, rgb, rgba,
 };
 
 use gasho_gpui::motion::Tween;
@@ -321,14 +323,18 @@ fn render_list(
     let shown = list.shown(|sorted| state.sort.order(sorted));
     let generation = shown.generation;
     // A row at the top with those nested under it, dragged as one in `sorted`, if it can be.
+    state.reveal.open_row.set(None);
     let block = |rows: &[Row], sorted: Option<SortList>, look: Look| -> AnyElement {
         let key = list.entries[rows[0].index].key.clone();
         let look = look.raised(sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)));
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .children(rows.iter().map(|r| render_row(&list, r, look, several, &unread, cx)));
+        let body = div().flex().flex_col().gap(px(2.)).children(rows.iter().map(|r| {
+            let row = render_row(&list, r, look, several, &unread, cx);
+            if list.open == Some(list.entries[r.index].key.as_str()) {
+                state.reveal.at_open_row(row)
+            } else {
+                row
+            }
+        }));
         match sorted {
             Some(sorted) => sortable(state, sorted, key, generation, true, body, cx),
             None => body.into_any_element(),
@@ -336,6 +342,7 @@ fn render_list(
     };
     let rows = div()
         .id("worktrees")
+        .debug_selector(|| "worktrees".into())
         .track_scroll(&state.list_scroll)
         .flex_1()
         .min_h_0()
@@ -419,7 +426,8 @@ fn render_list(
                     .children(rows.iter().map(|rows| block(rows, sorted.clone(), look)));
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
-        });
+        })
+        .child(state.reveal.open_in_view(list.open, &state.list_scroll));
     div().flex_1().min_h_0().flex().flex_col().child(header).child(
         list_area("sidebar-list", true, cx)
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
@@ -432,6 +440,67 @@ fn render_list(
             .children(notice)
             .child(rows),
     )
+}
+
+/// What brings the row of the worktree opened into the list's view, as gasho-web's sidebar does once its `activeId`
+/// changes (`scrollIntoView({ block: "nearest" })`): the open row's place as last drawn, and the worktree it was
+/// brought into view for.
+#[derive(Default)]
+pub struct Reveal {
+    open_row: Rc<Cell<Option<Bounds<Pixels>>>>,
+    revealed: Rc<RefCell<Option<String>>>,
+}
+
+impl Reveal {
+    /// The open row `row`, telling where it is drawn.
+    fn at_open_row(&self, row: AnyElement) -> AnyElement {
+        let at = self.open_row.clone();
+        div()
+            .relative()
+            .child(row)
+            .child(
+                canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .into_any_element()
+    }
+
+    /// Put last in the list that scrolls in `scroll`: once `open` changes, scrolls it as little as brings the open
+    /// row, drawn before it, whole into view.
+    fn open_in_view(&self, open: Option<&str>, scroll: &ScrollHandle) -> impl IntoElement + use<> {
+        let (at, revealed, scroll) = (self.open_row.clone(), self.revealed.clone(), scroll.clone());
+        let open = open.map(str::to_owned);
+        canvas(
+            move |_, window, _| {
+                if *revealed.borrow() == open {
+                    return;
+                }
+                let Some(row) = at.get() else {
+                    // Not drawn (narrowed out, folded away): brought into view once it is.
+                    if open.is_none() {
+                        *revealed.borrow_mut() = None;
+                    }
+                    return;
+                };
+                let view = scroll.bounds();
+                let mut offset = scroll.offset();
+                if row.top() < view.top() {
+                    offset.y += view.top() - row.top();
+                } else if row.bottom() > view.bottom() {
+                    offset.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
+                }
+                if offset != scroll.offset() {
+                    scroll.set_offset(offset);
+                    window.request_animation_frame();
+                }
+                *revealed.borrow_mut() = open.clone();
+            },
+            |_, _, _, _| {},
+        )
+        .flex_none()
+        .h_0()
+    }
 }
 
 /// `body`, the item `id` of the list `sorted`, which a press on it drags (or, without `press`, a press on a part of it
@@ -1398,6 +1467,73 @@ mod tests {
         let menu = at(cx, "repo-filter-menu").expect("the menu opens");
         assert_eq!(menu.top(), button.bottom() + px(4.));
         assert_eq!(menu.right(), button.right());
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.
+    #[test]
+    fn the_worktree_opened_by_ctrl_alt_down_is_brought_into_the_list_s_view() {
+        use gpui::{VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = Grouping::Flat;
+            let sessions: Vec<serde_json::Value> = (0..20)
+                .map(|i| {
+                    serde_json::json!({"sessionId": format!("s{i:02}"), "cwd": format!("/w{i:02}"), "status": "idle",
+                        "lastActivityAt": 1000. - f64::from(i)})
+                })
+                .collect();
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = vec![
+                    serde_json::from_value(
+                        serde_json::json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions}),
+                    )
+                    .unwrap(),
+                ]
+                .into();
+                live.route = Route::Session {
+                    machine: "m1".into(),
+                    session_id: "s00".into(),
+                };
+            }
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(500.)));
+        let row = |cx: &mut VisualTestContext, i: usize| {
+            let selector = format!("sortable-{}", worktree::key("m1", &format!("/w{i:02}"))).leak();
+            cx.debug_bounds(selector).expect("the row is drawn")
+        };
+        let view = cx.debug_bounds("worktrees").expect("the list");
+        assert!(row(cx, 19).bottom() > view.bottom(), "the last is out of view at first");
+        for _ in 0..19 {
+            cx.simulate_keystrokes("ctrl-alt-down");
+        }
+        // The frame it asked for, in which it scrolled.
+        root.update(cx, |_, cx| cx.notify());
+        let open = root.read_with(cx, |root, _| match &root.screen {
+            Screen::Connected(live) => live.route.clone(),
+            _ => unreachable!(),
+        });
+        assert!(
+            matches!(&open, Route::Session { session_id, .. } if session_id == "s19"),
+            "{open:?}"
+        );
+        let last = row(cx, 19);
+        assert!(
+            last.top() >= view.top() && last.bottom() <= view.bottom(),
+            "{last:?} in {view:?}"
+        );
+        assert_eq!(last.bottom(), view.bottom(), "scrolled as little as it takes");
+
+        // Up again to the first: it comes back into view at the top.
+        for _ in 0..19 {
+            cx.simulate_keystrokes("ctrl-alt-up");
+        }
+        root.update(cx, |_, cx| cx.notify());
+        assert_eq!(row(cx, 0).top(), view.top());
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
