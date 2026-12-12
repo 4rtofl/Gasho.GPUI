@@ -2896,6 +2896,7 @@ impl Root {
                     if let Some(warning) = result.warning.clone() {
                         self.notice = Some(warning.into());
                     }
+                    self.forget_worktree(&worktree::key(&machine, &path));
                     if shows {
                         self.go(Route::Home, cx);
                     }

@@ -176,6 +176,8 @@ pub struct SidebarState {
     group_order: BTreeMap<Grouping, Vec<String>>,
     /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
     row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
+    /// The worktrees kept in the list once their sessions are gone, as the working servers' list lists them.
+    kept: worktree::Kept,
     /// The list as it showed when the pointer came over it, or the drawer opened: it shows so meanwhile.
     held: Option<sidebar::sorting::Held>,
     /// The pointer is over the list.
@@ -244,6 +246,7 @@ impl SidebarState {
                 }
                 rows
             },
+            kept: kept.kept.clone(),
             held: None,
             over_list: false,
             sort: {
@@ -2108,6 +2111,7 @@ impl Root {
         if !after.any {
             return;
         }
+        self.remember_worktrees();
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         if after.restore {
@@ -4448,6 +4452,33 @@ impl Root {
         self.in_order(live.machines.list.worktrees().to_vec())
     }
 
+    /// Keeps the worktrees with sessions, so that they stay in the list once their sessions are gone, as gasho-web's
+    /// `rememberWorktrees`; the list lists those kept.
+    fn remember_worktrees(&mut self) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        live.machines.list.keep(self.sidebar.kept.clone());
+        let Some(kept) = self.sidebar.kept.with(live.machines.list.worktrees()) else {
+            return;
+        };
+        live.machines.list.keep(kept.clone());
+        self.sidebar.kept = kept;
+        self.keep_sidebar();
+    }
+
+    /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
+    pub(super) fn forget_worktree(&mut self, key: &str) {
+        let Some(kept) = self.sidebar.kept.without(key) else {
+            return;
+        };
+        if let Screen::Connected(live) = &mut self.screen {
+            live.machines.list.keep(kept.clone());
+        }
+        self.sidebar.kept = kept;
+        self.keep_sidebar();
+    }
+
     /// Keeps how the sidebar was left, so that the app opens it the same next time.
     fn keep_sidebar(&mut self) {
         let sorted = |set: &HashSet<String>| {
@@ -4466,6 +4497,7 @@ impl Root {
             group_order: self.sidebar.group_order.clone(),
             row_order: self.sidebar.row_order.clone(),
             heading_order: BTreeMap::new(),
+            kept: self.sidebar.kept.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
         };

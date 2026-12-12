@@ -334,6 +334,7 @@ impl Root {
             return;
         };
         let t = &mut d.targets[i];
+        let removed = result.ok.then(|| t.entry.key.clone());
         let shows = if result.ok {
             let mut ended = result.ended.clone();
             ended.extend(t.sessions.iter().map(|(id, _)| id.clone()));
@@ -343,6 +344,9 @@ impl Root {
             false
         };
         t.outcome = Outcome::from_result(result);
+        if let Some(key) = removed {
+            self.forget_worktree(&key);
+        }
         if shows {
             self.go(Route::Home, cx);
         }

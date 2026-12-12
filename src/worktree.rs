@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::state::{MachineInfo, SessionInfo, SessionStatus};
 
 pub mod grouping;
@@ -250,9 +252,119 @@ pub fn is_inside(dir: &str, root: &str) -> bool {
     dir == root || dir.starts_with(&format!("{}/", root.trim_end_matches('/')))
 }
 
+/// A worktree the sidebar keeps once its sessions are gone, until it is removed (gasho-web's `RememberedWorktree`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remembered {
+    pub machine: String,
+    pub path: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// In a git repository: [`WorktreeEntry::git`].
+    pub git: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_folder: Option<String>,
+}
+
+impl Remembered {
+    /// What is kept of `entry`.
+    pub fn of(entry: &WorktreeEntry) -> Self {
+        Self {
+            machine: entry.machine_id.clone(),
+            path: entry.path.clone(),
+            label: entry.label.clone(),
+            repo: entry.repo.clone(),
+            git: entry.git,
+            branch: entry.branch.clone(),
+            repo_folder: entry.repo_folder.clone(),
+        }
+    }
+
+    fn key(&self) -> String {
+        key(&self.machine, &self.path)
+    }
+}
+
+/// How many worktrees are kept at most: the oldest go first (gasho-web's `remembered-worktrees.ts`).
+pub const MAX_REMEMBERED: usize = 100;
+/// How many folders the worktrees were started from are kept at most: the oldest go first.
+pub const MAX_PARENTS: usize = 300;
+
+/// What the sidebar keeps of the worktrees once their sessions are gone: the worktrees, the latest first, and the folder
+/// each was started from by its key, the oldest first (gasho-web's `gasho.worktrees` and `gasho.worktreeParents`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub worktrees: Vec<Remembered>,
+    pub parents: Vec<(String, String)>,
+}
+
+impl Kept {
+    pub fn is_empty(&self) -> bool {
+        self.worktrees.is_empty() && self.parents.is_empty()
+    }
+
+    /// What is kept once the worktrees with sessions among `entries` were kept, as gasho-web's `rememberWorktrees` and
+    /// `rememberParents`: a new worktree first, one kept already updated where it is (a branch switched, say); a new or
+    /// changed folder last. `None` when that changes nothing.
+    pub fn with(&self, entries: &[WorktreeEntry]) -> Option<Self> {
+        let used: Vec<&WorktreeEntry> = entries.iter().filter(|e| !e.sessions.is_empty()).collect();
+        let mut worktrees = self.worktrees.clone();
+        let mut added: Vec<Remembered> = Vec::new();
+        for entry in &used {
+            let now = Remembered::of(entry);
+            match worktrees.iter_mut().find(|r| r.key() == entry.key) {
+                Some(kept) => *kept = now,
+                None if !added.iter().any(|a| a.key() == entry.key) => added.push(now),
+                None => {}
+            }
+        }
+        added.extend(worktrees);
+        added.truncate(MAX_REMEMBERED);
+        let mut parents = self.parents.clone();
+        for entry in &used {
+            let Some(from) = &entry.launched_from else {
+                continue;
+            };
+            if parents.iter().any(|(k, f)| *k == entry.key && f == from) {
+                continue;
+            }
+            parents.retain(|(k, _)| *k != entry.key);
+            parents.push((entry.key.clone(), from.clone()));
+        }
+        let gone = parents.len().saturating_sub(MAX_PARENTS);
+        parents.drain(..gone);
+        let next = Self {
+            worktrees: added,
+            parents,
+        };
+        (next != *self).then_some(next)
+    }
+
+    /// What is kept once the worktree `key` was removed: it is no longer listed while it has no session.
+    pub fn without(&self, key: &str) -> Option<Self> {
+        let worktrees: Vec<Remembered> = self.worktrees.iter().filter(|r| r.key() != key).cloned().collect();
+        (worktrees.len() != self.worktrees.len()).then(|| Self {
+            worktrees,
+            parents: self.parents.clone(),
+        })
+    }
+}
+
 /// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
 /// servers list them in when used at the same time), then the other worktrees of the registered repositories.
 pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
+    worktrees_with(machines, &Kept::default())
+}
+
+/// [`worktrees`], then the worktrees `kept` that have no session now, in the order kept, as gasho-web's
+/// `worktreesByLastUse` lists them: one of a working server not listed, or in a registered repository (whose list tells
+/// whether it is still there) is left out. One whose sessions do not tell the folder it was started from (they are
+/// gone) is nested under the folder kept.
+pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntry> {
     let mut list: Vec<WorktreeEntry> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for machine in machines {
@@ -336,7 +448,44 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
             }
         }
     }
+    for r in &kept.worktrees {
+        let k = r.key();
+        let Some(machine) = machines.iter().find(|m| m.id == r.machine) else {
+            continue;
+        };
+        let registered = machine
+            .repos
+            .iter()
+            .any(|repo| Some(&repo.path) == r.repo_folder.as_ref());
+        if at.contains_key(&k) || registered {
+            continue;
+        }
+        at.insert(k.clone(), list.len());
+        list.push(WorktreeEntry {
+            key: k,
+            machine_id: machine.id.clone(),
+            machine_name: machine.name.clone(),
+            connected: machine.connected,
+            path: r.path.clone(),
+            label: r.label.clone(),
+            name: None,
+            heading: None,
+            repo: r.repo.clone(),
+            branch: r.branch.clone(),
+            git: r.git,
+            repo_folder: r.repo_folder.clone(),
+            launched_from: None,
+            sessions: vec![],
+        });
+    }
     for entry in &mut list {
+        if entry.launched_from.is_none() {
+            entry.launched_from = kept
+                .parents
+                .iter()
+                .find(|(k, _)| *k == entry.key)
+                .map(|(_, f)| f.clone());
+        }
         let machine = machines.iter().find(|m| m.id == entry.machine_id);
         entry.name = machine
             .and_then(|m| m.worktree_names.get(&entry.path))

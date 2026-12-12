@@ -1806,6 +1806,80 @@ mod tests {
         });
     }
 
+    // gasho-web's `remembered-worktrees.ts`: a worktree stays in the list once its sessions are gone, until it is
+    // removed.
+    #[test]
+    fn a_worktree_whose_sessions_are_gone_stays_listed_as_the_app_opens_again_until_it_is_removed() {
+        gpui::Application::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let snapshot = |sessions: serde_json::Value| {
+                    ws::Event::Message(
+                        serde_json::from_value(serde_json::json!({"type": "snapshot", "machines": [{
+                            "id": "m1", "name": "box", "connected": true, "canRemoveWorktree": true,
+                            "sessions": sessions,
+                        }]}))
+                        .unwrap(),
+                    )
+                };
+                let listed = |root: &Root| -> Vec<String> {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    live.machines.list.worktrees().iter().map(|e| e.path.clone()).collect()
+                };
+                root.ws_event(
+                    snapshot(serde_json::json!([
+                        {"sessionId": "sw", "cwd": "/wt", "status": "idle", "lastActivityAt": 200.0,
+                         "worktree": {"path": "/wt", "repo": "/repo", "branch": "wt"}},
+                        {"sessionId": "sl", "cwd": "/loose", "status": "idle", "lastActivityAt": 100.0}
+                    ])),
+                    cx,
+                );
+                root.ws_event(snapshot(serde_json::json!([])), cx);
+                assert_eq!(listed(root), ["/wt", "/loose"]);
+                assert_eq!(
+                    written(&path)["kept"]["worktrees"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|r| r["path"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    ["/wt", "/loose"]
+                );
+
+                // Opened again: the list gasho-hub sends lists them too.
+                let mut again = root_for_test("m1", "sb", cx);
+                again.restore_sidebar(saved(&path));
+                again.ws_event(snapshot(serde_json::json!([])), cx);
+                assert_eq!(listed(&again), ["/wt", "/loose"]);
+
+                root.open_worktree_remove(&worktree::key("m1", "/wt"), cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                let Some(Dialog::WorktreeRemove(d)) = &mut live.dialog else {
+                    panic!("the dialog to remove it opens");
+                };
+                d.busy = Some("r1".into());
+                root.ws_event(
+                    ws::Event::Message(
+                        serde_json::from_value(serde_json::json!({
+                            "type": "command.result", "requestId": "r1", "machine": "m1", "result": {"ok": true}
+                        }))
+                        .unwrap(),
+                    ),
+                    cx,
+                );
+                assert_eq!(listed(root), ["/loose"]);
+                assert_eq!(saved(&path).kept.worktrees.len(), 1);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+        });
+    }
+
     #[test]
     fn a_row_dropped_under_another_heading_is_put_there_on_gasho_hub() {
         use std::{net::TcpListener, sync::mpsc, thread, time::Duration};

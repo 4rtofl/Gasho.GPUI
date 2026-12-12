@@ -91,6 +91,9 @@ pub struct Sidebar {
     /// `row_order`, and not written.
     #[serde(skip_serializing)]
     pub heading_order: BTreeMap<String, Vec<String>>,
+    /// The worktrees kept in the list once their sessions are gone.
+    #[serde(skip_serializing_if = "crate::worktree::Kept::is_empty")]
+    pub kept: crate::worktree::Kept,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,
     /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when
