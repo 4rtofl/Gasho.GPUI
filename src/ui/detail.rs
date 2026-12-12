@@ -3564,6 +3564,7 @@ mod motion_tests {
 mod layer_tests {
     use gpui::{TestAppContext, VisualTestContext};
 
+    use super::super::Screen;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -3652,6 +3653,72 @@ mod layer_tests {
         let [open, count, errors] = line(cx);
         assert_eq!(count.left() - open.left(), px(count_left), "open");
         assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // As Radix's menu takes the focus from the field that had it.
+    #[test]
+    fn the_list_of_the_messages_sent_opened_from_its_pill_takes_the_keys_from_the_message_box() {
+        let entry = |role, text: &str| TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+            unreadable: false,
+        };
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            // A session gasho-daemon runs: the message box is drawn under the conversation.
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.loaded = true;
+            transcript.entries = std::iter::once(entry(TranscriptRole::User, "直して"))
+                .chain((0..100).map(|i| entry(TranscriptRole::Assistant, &format!("{i} 行目"))))
+                .collect();
+            transcript.revision += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Read at its end, the message sent is above: the pill says it.
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        root.update_in(cx, |root, window, cx| root.toggle_sent_prompts(window, cx));
+        cx.run_until_parked();
+        let state = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                (
+                    root.popover,
+                    root.detail_ref().expect("the session is open").sent_highlight,
+                    root.inputs[INPUT].read(cx).text().to_owned(),
+                )
+            })
+        };
+        assert_eq!(state(cx), (Some(Popover::SentPrompts), None, String::new()));
+
+        cx.simulate_keystrokes("down");
+        assert_eq!(state(cx), (Some(Popover::SentPrompts), Some(0), String::new()));
+        cx.simulate_keystrokes("enter");
+        let (popover, _, written) = state(cx);
+        assert_eq!((popover, written), (None, String::new()), "picked, and nothing written");
     }
 }
 

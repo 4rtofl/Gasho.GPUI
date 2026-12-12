@@ -3865,6 +3865,8 @@ impl Render for Root {
             && !self.panel_image_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
+            // The list of the messages sent took the keys from the field as it opened.
+            && !(self.popover == Some(Popover::SentPrompts) && self.focus.is_focused(window))
         {
             match visible.first() {
                 Some(&first) => window.focus(&self.focus(first, cx), cx),
