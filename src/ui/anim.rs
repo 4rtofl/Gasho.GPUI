@@ -41,10 +41,12 @@ use gpui::{
 use super::icons::icon;
 use super::theme::{AMBER, FOREGROUND};
 
+mod focus;
 mod hover;
 mod layout;
 mod presence;
 
+pub(super) use focus::{FocusAlong, focus_along};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
 pub(super) use hover::{HoverColors, HoverColorsExt, Hovered, mix_oklab};

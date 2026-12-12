@@ -8,14 +8,16 @@ use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
 
+use super::super::anim::FocusAlong;
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::search_bar::search_bar;
 use super::super::sidebar::motion::{Drawn, Motion, Part};
 use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::theme::{
-    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_LG, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY,
-    SKY_600, SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
+    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
+    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
@@ -399,7 +401,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("設定"),
                 )
-                .child(search_field(page.inputs))
+                .child(search_field(page.inputs, cx))
                 .children(
                     groups(&found, !query.trim().is_empty())
                         .into_iter()
@@ -511,7 +513,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                             .text_color(rgb(FOREGROUND))
                             .child("設定"),
                     )
-                    .child(search_field(page.inputs))
+                    .child(search_field(page.inputs, cx))
                     .when(found.is_empty(), |b| b.child(none_found().px(px(10.)))),
             )
         })
@@ -585,19 +587,17 @@ fn tile(row: &Row, size: f32, glyph: f32) -> Div {
         .child(icon(row.icon, glyph, rgb(0xffffff)))
 }
 
-fn search_field(inputs: &[Entity<TextInput>]) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(36.))
-        .px_3()
-        .rounded(px(RADIUS_LG))
-        .bg(rgb(SURFACE_RAISED))
-        .border_1()
-        .border_color(border())
-        .child(icon("search", 16., rgb(MUTED_FG)))
-        .child(div().flex_1().min_w_0().child(inputs[SETTINGS_QUERY].clone()))
+fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> FocusAlong {
+    search_bar(
+        "settings-search",
+        &inputs[SETTINGS_QUERY],
+        cx.listener(|this, _, window, cx| {
+            this.set_value(SETTINGS_QUERY, "", cx);
+            window.focus(&this.focus(SETTINGS_QUERY, cx), cx);
+            cx.notify();
+        }),
+        cx,
+    )
 }
 
 fn none_found() -> Div {
@@ -962,6 +962,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn esc_in_the_search_box_clears_what_was_typed_then_leaves_the_box() {
+        use gpui::TestAppContext;
+        use serde_json::json;
+
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server =
+                Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        let in_settings = |root: &Root, _: &gpui::App| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings);
+        cx.run_until_parked();
+        let field = root.read_with(cx, |root, cx| root.focus(SETTINGS_QUERY, cx));
+        assert!(
+            !cx.update(|window, _| field.is_focused(window)),
+            "not in the box by itself"
+        );
+        cx.update(|window, cx| window.focus(&field, cx));
+        root.update(cx, |root, cx| root.set_value(SETTINGS_QUERY, "通知", cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(root.read_with(cx, |root, cx| root.value(SETTINGS_QUERY, cx)), "");
+        assert!(cx.update(|window, _| field.is_focused(window)), "still in the box");
+        assert!(root.read_with(cx, in_settings), "still in the settings");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!cx.update(|window, _| field.is_focused(window)), "out of the box");
+        assert!(root.read_with(cx, in_settings), "still in the settings");
     }
 
     #[test]
