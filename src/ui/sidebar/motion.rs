@@ -457,6 +457,11 @@ impl Motion {
     }
 
     /// The mouse came over `row` of the list, or left the list (none).
+    /// Where `row` was laid out in the last frame, in the window.
+    pub(in crate::ui) fn laid(&self, row: &ElementId) -> Option<Bounds<Pixels>> {
+        self.marks.borrow().laid.rows.get(row).map(|&(_, bounds)| bounds)
+    }
+
     pub(in crate::ui) fn hover(&mut self, row: Option<ElementId>) {
         self.marks.borrow_mut().hovered = row;
     }

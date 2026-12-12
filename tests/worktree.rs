@@ -7,7 +7,7 @@ use gasho_gpui::state::{
 use gasho_gpui::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui::worktree::{
     self, Kept, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, narrowed, parents, remember_order,
-    reorder_shown, repo_choices, rows, to_restore, worktrees, worktrees_with,
+    reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees, worktrees_with,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -117,8 +117,54 @@ fn repo_groups_use_the_server_and_repo_folder_and_only_resolve_unambiguous_names
         ]
     );
     assert_eq!(groups[0].description, "フォルダー不明 · a-name");
-    assert_eq!(groups[2].description, "/r/app · a-name");
+    assert_eq!(groups[2].description, "/r · a-name");
+    assert_eq!(groups[3].description, "/other · a-name");
     assert_eq!(groups[4].title, "リポジトリの外");
+    // gasho-web's `hint`, `launch` and `repo` of `grouping-repo.ts`.
+    let of = |g: &worktree::grouping::Group| (g.hint.clone(), g.launch.clone(), g.repo.clone());
+    assert_eq!(
+        of(&groups[0]),
+        ("a-name · app".into(), Some(key("a", "/name-only")), None)
+    );
+    assert_eq!(
+        of(&groups[2]),
+        (
+            "a-name · /r/app".into(),
+            Some(key("a", "/main")),
+            Some(("a".into(), "/r/app".into()))
+        ),
+        "without its main worktree, the one used last"
+    );
+    assert_eq!(
+        of(&groups[4]),
+        ("a-name · リポジトリの外のフォルダー".into(), None, None)
+    );
+}
+
+#[test]
+fn a_repository_s_plus_starts_in_its_main_worktree_though_another_was_used_last() {
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/app-wt", Some(2.)), "/app-wt", "/app", None),
+            in_worktree(session("s2", "/app", Some(1.)), "/app", "/app", None),
+        ],
+    )]);
+    let by_repo = groups(Grouping::Repo, &entries, false, &[], &HashSet::new(), None, no_manual());
+    assert_eq!(by_repo[0].launch, Some(key("a", "/app")));
+    assert_eq!(by_repo[0].description, "", "one working server, no name shared");
+
+    let by_status = groups(
+        Grouping::Status,
+        &entries,
+        false,
+        &[],
+        &HashSet::new(),
+        None,
+        no_manual(),
+    );
+    let busy = by_status.iter().find(|g| g.id == "busy").expect("作業中");
+    assert_eq!(busy.hint, "Claude が作業しているセッションのある worktree");
 }
 
 #[test]
@@ -1206,4 +1252,122 @@ fn the_newest_worktrees_are_kept_first_one_kept_is_updated_where_it_is_and_the_o
     let kept = Kept::default().with(&worktrees(&[machine("m1", launched)])).unwrap();
     assert_eq!(kept.parents.len(), 300);
     assert_eq!(kept.parents[0].0, key("m1", "/2"), "the oldest go first");
+}
+
+/// gasho-web's `test/repo-menu.test.tsx`: the repository registered on mac, with two sessions in its worktree issue-1
+/// and none in the others.
+fn mac_with_gasho() -> MachineInfo {
+    let in_repo = |id, path| in_worktree(session(id, path, Some(1.)), path, "/w/gasho", None);
+    let mut m = machine(
+        "mac",
+        vec![
+            in_repo("s1", "/w/issue-1"),
+            in_repo("s2", "/w/issue-1"),
+            in_worktree(session("s3", "/w/lib", Some(1.)), "/w/lib", "/w/lib", None),
+        ],
+    );
+    m.name = "Mac".into();
+    m.repos = vec![gasho_repo()];
+    m
+}
+
+fn gasho_repo() -> RegisteredRepo {
+    let worktree = |path: &str, branch: &str| RepoWorktree {
+        path: path.into(),
+        branch: Some(branch.into()),
+    };
+    RegisteredRepo {
+        path: "/w/gasho".into(),
+        worktrees: vec![
+            worktree("/w/gasho", "main"),
+            worktree("/w/issue-1", "feat/1"),
+            worktree("/w/issue-2", "feat/2"),
+        ],
+        ..RegisteredRepo::default()
+    }
+}
+
+#[test]
+fn a_repository_can_be_taken_off_a_working_server_that_is_connected_and_has_it_registered() {
+    assert_eq!(unregister_problem(&mac_with_gasho(), "/w/gasho"), None);
+    let offline = MachineInfo {
+        connected: false,
+        ..mac_with_gasho()
+    };
+    assert_eq!(
+        unregister_problem(&offline, "/w/gasho").as_deref(),
+        Some("Mac はオフラインです。")
+    );
+    assert_eq!(
+        unregister_problem(&mac_with_gasho(), "/w/lib").as_deref(),
+        Some("Mac に登録していないリポジトリです。")
+    );
+}
+
+#[test]
+fn once_taken_off_its_worktrees_with_sessions_stay_and_those_without_leave_but_those_kept() {
+    let plan = |machines: &[MachineInfo], kept: &Kept, machine: &str| {
+        let p = unregister_plan(machines, kept, machine, "/w/gasho");
+        (p.staying, p.sessions, p.leaving)
+    };
+    assert_eq!(plan(&[mac_with_gasho()], &Kept::default(), "mac"), (1, 2, 2));
+    // A worktree kept since its sessions went comes back to the list.
+    let kept_at = |path: &str, branch: &str| Kept {
+        worktrees: vec![Remembered {
+            machine: "mac".into(),
+            path: path.into(),
+            label: branch.into(),
+            repo: None,
+            git: true,
+            branch: Some(branch.into()),
+            repo_folder: Some("/w/gasho".into()),
+        }],
+        parents: vec![],
+    };
+    assert_eq!(
+        plan(&[mac_with_gasho()], &kept_at("/w/issue-2", "feat/2"), "mac"),
+        (1, 2, 1)
+    );
+    // One kept that git no longer lists shows again once taken off: the two without sessions still leave.
+    assert_eq!(
+        plan(&[mac_with_gasho()], &kept_at("/w/issue-9", "feat/9"), "mac"),
+        (1, 2, 2)
+    );
+    // Another working server's repository of the same folder is not this one.
+    let mut pc = machine("pc", vec![]);
+    pc.repos = vec![gasho_repo()];
+    assert_eq!(plan(&[mac_with_gasho(), pc], &Kept::default(), "pc"), (0, 0, 3));
+}
+
+#[test]
+fn a_folded_category_counts_its_worktrees_that_wait_nested_ones_too() {
+    let waiting = |s: SessionInfo| SessionInfo {
+        status: SessionStatus::Waiting,
+        ..s
+    };
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(waiting(session("s1", "/app", Some(3.))), "/app", "/app", None),
+            in_worktree(
+                waiting(launched_from(session("s2", "/app-wt", Some(2.)), "/app")),
+                "/app-wt",
+                "/app",
+                None,
+            ),
+            in_worktree(session("s3", "/app-idle", Some(1.)), "/app-idle", "/app", None),
+        ],
+    )]);
+    let parent_folded = HashSet::from([key("a", "/app")]);
+    let groups = groups(
+        Grouping::Repo,
+        &entries,
+        false,
+        &["a\u{1f}/app".to_owned()],
+        &parent_folded,
+        None,
+        no_manual(),
+    );
+    assert_eq!(groups[0].waiting, 2);
+    assert!(groups[0].rows.is_empty());
 }

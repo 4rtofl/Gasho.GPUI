@@ -16,8 +16,9 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
-    SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
+    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
+    div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
@@ -36,7 +37,9 @@ use super::{
 };
 
 mod bulk_remove;
+mod repo_unregister;
 use bulk_remove::BulkRemove;
+pub use repo_unregister::RepoUnregister;
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -67,6 +70,7 @@ pub enum Dialog {
     EndOutside(EndOutside),
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
+    RepoUnregister(RepoUnregister),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -284,6 +288,7 @@ impl Dialog {
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::RepoUnregister(d) => d.busy.is_some(),
         }
     }
 
@@ -336,6 +341,7 @@ impl Dialog {
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
+            Self::RepoUnregister(d) => d.connection_lost(),
         }
     }
 }
@@ -520,6 +526,14 @@ pub enum Menu {
     Worktrees(Vec<String>),
     /// A session's tab.
     Session { machine: String, session_id: String },
+    /// The 「＋」 of a category of the worktrees, which starts a session in the worktree of this key.
+    Launch(String),
+    /// The heading of a category that stands for the repository at `path` on `machine`.
+    Repo {
+        machine: String,
+        path: String,
+        title: String,
+    },
 }
 
 pub struct OpenMenu {
@@ -545,6 +559,8 @@ impl Menu {
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+            Self::Launch(key) => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
+            Self::Repo { machine, .. } => live.machines.list.iter().any(|m| m.id == *machine),
         }
     }
 }
@@ -835,6 +851,7 @@ pub fn render(
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, layer, cx), None, cx),
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), None, cx),
+        Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, cx), None, cx),
     }
 }
 
@@ -1500,21 +1517,6 @@ fn changes_text(c: &WorktreeChanges) -> String {
 fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy.is_some();
     let n = d.sessions.len();
-    let fact = |label: &'static str, value: String, mono: bool| {
-        div()
-            .flex()
-            .gap_3()
-            .tw_text_xs()
-            .child(div().w(px(96.)).flex_none().text_color(rgb(MUTED_FG)).child(label))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(mono, |b| b.font_family(MONO))
-                    .child(mono_text(value)),
-            )
-    };
     div()
         .flex()
         .flex_col()
@@ -1539,21 +1541,14 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
                 })
                 .when(n > 0, |b| b.child(format!("会話の記録は {} に残ります。", d.machine_name))),
         )
-        .child(
-            div()
-                .mt_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .child(fact("フォルダー", d.path.clone(), true))
-                .child(fact("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()), true))
-                .child(fact("working server", d.machine_name.clone(), false)),
-        )
+        .child(facts(&[
+            Fact::path("フォルダー", d.path.clone()),
+            Fact {
+                mono: true,
+                ..Fact::text("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()))
+            },
+            Fact::text("working server", d.machine_name.clone()),
+        ]))
         .when(n > 0, |b| {
             b.child(
                 div()
@@ -1574,7 +1569,7 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
                             .child(state_dot(
                                 SharedString::from(format!("worktree-remove-ping-{id}")),
                                 *color,
-                                8.,
+                                10.,
                                 *ping,
                                 Some(layer),
                             ))
@@ -1692,7 +1687,7 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                         .child(state_dot(
                             SharedString::from(format!("end-outside-ping-{}", s.session_id)),
                             s.dot,
-                            8.,
+                            10.,
                             Ping::if_working(s.working),
                             Some(layer),
                         ))
@@ -1732,6 +1727,115 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                     }),
                 ),
         )
+}
+
+/// A line of [`facts`]: its label, and its value, in the mono font or not, whole in its tooltip or not.
+pub(super) struct Fact {
+    label: &'static str,
+    value: String,
+    mono: bool,
+    titled: bool,
+}
+
+impl Fact {
+    pub(super) fn text(label: &'static str, value: String) -> Self {
+        Self {
+            label,
+            value,
+            mono: false,
+            titled: false,
+        }
+    }
+
+    /// A path: in the mono font, whole in its tooltip.
+    pub(super) fn path(label: &'static str, value: String) -> Self {
+        Self {
+            mono: true,
+            titled: true,
+            ..Self::text(label, value)
+        }
+    }
+}
+
+/// What a dialog is about, in a box: each label, and its value after the longest label (gasho-web's `<dl>` of
+/// `grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs`). GPUI's grid has no column as wide as its content: the
+/// labels and the values are two columns of lines of one height.
+pub(super) fn facts(lines: &[Fact]) -> gpui::Div {
+    let column = || div().flex().flex_col().gap_1();
+    div()
+        .mt_3()
+        .flex()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tw_text_xs()
+        .child(
+            column()
+                .flex_none()
+                .text_color(rgb(MUTED_FG))
+                .children(lines.iter().map(|f| div().child(f.label))),
+        )
+        .child(column().flex_1().min_w_0().children(lines.iter().map(|f| {
+            div()
+                .id(f.label)
+                .debug_selector(move || format!("fact-{}", f.label))
+                .truncate()
+                .when(f.mono, |b| b.font_family(MONO))
+                .when(f.titled, |b| b.tooltip(super::tooltip::text(f.value.clone())))
+                .child(mono_text(f.value.clone()))
+        })))
+}
+
+/// What lies under the menus while one is open, over the rest of the window: as Radix's modal menus leave the page out
+/// of the pointer's reach, nothing else is hovered or scrolled, and a press outside the menu only closes it. The menus
+/// are deferred after it, of its priority or above.
+pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl IntoElement {
+    // GPUI tells hover on a move: without one once it lies under the pointer, what it covers keeps the look it had
+    // hovered, and a tooltip that waited to show there shows over the menu, until the pointer moves.
+    window.use_keyed_state("menu-backdrop-moved", cx, |window, _| {
+        window.on_next_frame(move_in_place)
+    });
+    deferred(
+        div()
+            .id("menu-backdrop")
+            .debug_selector(|| "menu-backdrop".into())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.sidebar.filter_open = false;
+                this.close_menu(cx);
+            })),
+    )
+    .with_priority(1)
+}
+
+/// Moves the pointer where it is, as a browser does once what lies under the pointer changes (Chromium's fake mouse
+/// move).
+pub(super) fn move_in_place(window: &mut Window, cx: &mut App) {
+    let event = MouseMoveEvent {
+        position: window.mouse_position(),
+        pressed_button: None,
+        modifiers: window.modifiers(),
+    };
+    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+}
+
+/// An item of a menu that says what it does without an icon (gasho-web's `MENU_ITEM` with text alone).
+fn text_item(id: impl Into<gpui::ElementId>, label: impl IntoElement, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .child(div().min_w_0().truncate().child(label))
+        .when(!enabled, |b| b.opacity(0.4))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))))
 }
 
 fn menu_item(
@@ -1858,6 +1962,109 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child("選んだ worktree は、どれも削除できません。"),
+                    )
+                })
+        }
+        Menu::Launch(key) => {
+            let entries = live.machines.list.worktrees();
+            let Some(machine) = entries
+                .iter()
+                .find(|e| e.key == *key)
+                .and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id))
+            else {
+                return div().into_any_element();
+            };
+            let (label, items, problems) = super::sidebar::launch_menu_items(machine, key);
+            div()
+                .child(header(label.to_owned()))
+                .children(items.into_iter().enumerate().map(|(i, item)| {
+                    let enabled = item.enabled;
+                    let (key, agent, account) = (item.key, item.agent, item.account);
+                    // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
+                    let from = item.label.len();
+                    let label = match item.account_name {
+                        Some(name) => format!("{} · {name}", item.label),
+                        None => item.label.to_string(),
+                    };
+                    let muted = from..label.len();
+                    let label = StyledText::new(label).with_highlights([(
+                        muted,
+                        HighlightStyle {
+                            color: Some(rgb(MUTED_FG).into()),
+                            ..HighlightStyle::default()
+                        },
+                    )]);
+                    text_item(("menu-launch", i), label, enabled).when(enabled, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.launch_in(&key, Some(agent), account.clone(), cx);
+                        }))
+                    })
+                }))
+                .children(problems.into_iter().map(|problem| {
+                    div()
+                        .max_w(px(240.))
+                        .px(px(10.))
+                        .pt(px(6.))
+                        .pb_1()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(problem)
+                }))
+        }
+        Menu::Repo { machine, path, title } => {
+            let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
+                return div().into_any_element();
+            };
+            let problem = worktree::unregister_problem(m, path);
+            let place = format!("{} · {path}", m.name);
+            let (machine, path, title) = (machine.clone(), path.clone(), title.clone());
+            div()
+                .child(
+                    div()
+                        .max_w(px(288.))
+                        .px(px(10.))
+                        .pt_1()
+                        .pb(px(6.))
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(div().truncate().child(title.clone()))
+                        .child(
+                            div()
+                                .id("menu-repo-place")
+                                .truncate()
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .child(mono_text(place))
+                                .tooltip(super::tooltip::text(path.clone())),
+                        ),
+                )
+                .child(separator())
+                .child(
+                    menu_item(
+                        "menu-repo-unregister",
+                        "circle-minus",
+                        "登録を外す…",
+                        problem.is_none(),
+                        true,
+                    )
+                    .when(problem.is_none(), |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.open_repo_unregister(&machine, &path, &title, cx);
+                        }))
+                    }),
+                )
+                .when_some(problem, |b, problem| {
+                    b.child(
+                        div()
+                            .max_w(px(240.))
+                            .px(px(10.))
+                            .pt(px(6.))
+                            .pb_1()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(problem),
                     )
                 })
         }
@@ -2998,6 +3205,11 @@ impl Root {
             }
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
         }
         cx.notify();
     }

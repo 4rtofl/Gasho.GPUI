@@ -44,6 +44,7 @@ mod terminal;
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
 mod theme;
+mod tooltip;
 
 pub use parts::Shell;
 
@@ -195,6 +196,8 @@ pub struct SidebarState {
     list_scroll: ScrollHandle,
     /// What brings the open worktree's row into its view.
     reveal: sidebar::Reveal,
+    /// The tooltip beside a row.
+    tip: sidebar::Tip,
     /// The row or heading pressed last, which Alt+↑↓ moves, until the mouse is pressed outside the list.
     focused: Option<(sidebar::sorting::SortList, String)>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
@@ -268,6 +271,7 @@ impl SidebarState {
             },
             list_scroll,
             reveal: sidebar::Reveal::default(),
+            tip: sidebar::Tip::default(),
             focused: None,
             placing: Vec::new(),
             move_error: None,
@@ -405,6 +409,8 @@ struct Live {
     removing: Option<(String, String, String)>,
     /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
     tab_launch: Option<(String, String, String)>,
+    /// The session a category's 「＋」 started, until its answer comes.
+    heading_launch: Option<sidebar::Launching>,
     /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
     /// or page opens (gasho-web's `useWorktreeLaunch`).
     tab_launch_error: Option<SharedString>,
@@ -1196,6 +1202,7 @@ impl Live {
     fn connection_lost(&mut self, had_inflight_send: bool) {
         self.removing = None;
         self.tab_launch = None;
+        self.heading_launch = None;
         self.worktree_history.connection_lost();
         if let Some(detail) = &mut self.detail {
             detail.connection_lost(had_inflight_send);
@@ -2061,6 +2068,7 @@ impl Root {
             launcher: None,
             removing: None,
             tab_launch: None,
+            heading_launch: None,
             tab_launch_error: None,
             protocol: None,
             dialog: None,
@@ -2347,6 +2355,14 @@ impl Root {
                 {
                     tab_launched = Some((machine, cwd, result.clone()));
                 }
+                let heading_launched = match &message {
+                    Some(HubToClient::CommandResult { request_id, result, .. })
+                        if live.heading_launch.as_ref().is_some_and(|l| l.answers(request_id)) =>
+                    {
+                        Some((request_id.clone(), result.clone()))
+                    }
+                    _ => None,
+                };
                 let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
                 if snapshot {
                     live.snapshot_for_detail();
@@ -2375,6 +2391,9 @@ impl Root {
                 }
                 if let Some((machine, session_id)) = open_next {
                     self.open_session(&machine, &session_id, cx);
+                }
+                if let Some((request_id, result)) = heading_launched {
+                    self.heading_launched(&request_id, &result, cx);
                 }
                 if let Some((machine, cwd, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
@@ -4052,6 +4071,10 @@ impl Render for Root {
             (None, None) => None,
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
+        // Before the sidebar, whose filter menu is deferred after it.
+        let page = page.when(menu.is_some() || self.sidebar.filter_open, |b| {
+            b.child(dialogs::menu_backdrop(window, cx))
+        });
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
@@ -4775,6 +4798,7 @@ impl Root {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
             self.sidebar.collapsed = !self.sidebar.collapsed;
+            self.sidebar.tip.go();
         }
         cx.notify();
     }
@@ -7100,6 +7124,7 @@ mod tests {
             launcher: None,
             removing: None,
             tab_launch: None,
+            heading_launch: None,
             tab_launch_error: None,
             protocol: None,
             dialog: None,

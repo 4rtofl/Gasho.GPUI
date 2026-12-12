@@ -29,6 +29,16 @@ pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static st
         })
 }
 
+/// What a 「＋」 that starts a session at once says it does, `what`: where another agent than Claude Code can be
+/// picked, also the agent it starts and that a right-click picks another (gasho-web's `launchTitle`).
+pub fn launch_title(machine: &MachineInfo, default: Option<&str>, what: &str) -> String {
+    if !offers_agent_choice(machine) {
+        return what.to_owned();
+    }
+    let agent = agent_name(launch_agent(machine, None, default));
+    format!("{what}：{agent}（右クリックか長押しで、エージェントを選べます）")
+}
+
 /// The hub reports the shared default, but an agent other than Claude Code has to be requested by the client.
 pub fn launch_agent<'a>(machine: &MachineInfo, picked: Option<&'a str>, default: Option<&'a str>) -> &'a str {
     picked
@@ -54,6 +64,27 @@ pub fn account_choices<'a>(machine: &'a MachineInfo, agent: &str) -> Vec<&'a Age
     }
     accounts.sort_by_key(|a| !a.is_default);
     accounts
+}
+
+/// What the menu of a 「＋」 that starts a session at once offers (gasho-web's `LaunchMenu`): each agent offered,
+/// Claude Code first, with why it cannot start where it cannot, and the accounts besides its default to start it with.
+/// None where only Claude Code with its default account can start: that 「＋」 has no menu.
+pub fn launch_menu(machine: &MachineInfo) -> Vec<(&'static str, Option<String>, Vec<&AgentAccount>)> {
+    let menu: Vec<_> = agent_choices(machine)
+        .map(|(agent, problem)| {
+            let accounts = if agent == CLAUDE || problem.is_none() {
+                account_choices(machine, agent)
+                    .into_iter()
+                    .filter(|a| !a.is_default)
+                    .collect()
+            } else {
+                vec![]
+            };
+            (agent, problem, accounts)
+        })
+        .collect();
+    let choice = menu.len() > 1 || menu.iter().any(|(_, _, accounts)| !accounts.is_empty());
+    if choice { menu } else { vec![] }
 }
 
 /// The account picked, while the working server still offers it for `agent`; `None` starts with the default.

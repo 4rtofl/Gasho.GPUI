@@ -360,6 +360,50 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
     worktrees_with(machines, &Kept::default())
 }
 
+/// Why the repository at `path` cannot be taken off `machine` (`repo.unregister`), for people; none when it can
+/// (gasho-web's `unregisterRepoProblem`).
+pub fn unregister_problem(machine: &MachineInfo, path: &str) -> Option<String> {
+    if !machine.connected {
+        return Some(format!("{} はオフラインです。", machine.name));
+    }
+    (!machine.repos.iter().any(|r| r.path == path))
+        .then(|| format!("{} に登録していないリポジトリです。", machine.name))
+}
+
+/// What the sidebar lists of a repository once it is taken off its working server (gasho-web's `UnregisterPlan`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnregisterPlan {
+    /// Its worktrees with sessions, which stay in the list.
+    pub staying: usize,
+    /// The sessions in them.
+    pub sessions: usize,
+    /// Its worktrees that leave the list (those without a session).
+    pub leaving: usize,
+}
+
+/// [`UnregisterPlan`] of the repository at `path` on `machine`, as the list is now (gasho-web's `unregisterRepoPlan`).
+pub fn unregister_plan(machines: &[MachineInfo], kept: &Kept, machine: &str, path: &str) -> UnregisterPlan {
+    let of = |machines: &[MachineInfo]| -> Vec<WorktreeEntry> {
+        worktrees_with(machines, kept)
+            .into_iter()
+            .filter(|w| w.machine_id == machine && w.repo_folder.as_deref() == Some(path))
+            .collect()
+    };
+    let before = of(machines);
+    let mut taken_off = machines.to_vec();
+    for m in taken_off.iter_mut().filter(|m| m.id == machine) {
+        m.repos.retain(|r| r.path != path);
+    }
+    let after = of(&taken_off);
+    let staying: Vec<_> = after.iter().filter(|w| !w.sessions.is_empty()).collect();
+    UnregisterPlan {
+        staying: staying.len(),
+        sessions: staying.iter().map(|w| w.sessions.len()).sum(),
+        // Not a difference of counts: those kept that git no longer lists come back to the list.
+        leaving: before.iter().filter(|w| !after.iter().any(|a| a.key == w.key)).count(),
+    }
+}
+
 /// [`worktrees`], then the worktrees `kept` that have no session now, in the order kept, as gasho-web's
 /// `worktreesByLastUse` lists them: one of a working server not listed, or in a registered repository (whose list tells
 /// whether it is still there) is left out. One whose sessions do not tell the folder it was started from (they are

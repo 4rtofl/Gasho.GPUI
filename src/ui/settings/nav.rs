@@ -471,7 +471,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
     let item = |row: &Row| {
         let id = row.id;
         let active = shown == Some(id);
-        item_row(("settings-category", id as usize), Part::List, active, motion, cx)
+        item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
             .py(px(6.))
             // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
             .child(tile(row, 28., 16.).mx(px(-4.)))
