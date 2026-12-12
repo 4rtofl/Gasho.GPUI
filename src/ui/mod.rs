@@ -1,6 +1,7 @@
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
+mod accordion;
 mod accounts;
 mod anim;
 mod attached_image;

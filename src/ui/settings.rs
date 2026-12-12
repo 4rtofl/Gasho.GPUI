@@ -16,6 +16,7 @@ use gpui::{
     Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
 };
 
+use super::accordion::{unfold_body, unfold_title};
 use super::anim::Hovered;
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
@@ -162,6 +163,8 @@ struct PendingChange {
 #[derive(Default)]
 pub(super) struct Settings {
     open: [bool; 11],
+    /// The sections opened once: what they hold is drawn from then on, folded too, as gasho-web keeps it.
+    drawn: [bool; 11],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
@@ -793,48 +796,63 @@ fn accordion(
     flat: bool,
     section: Section,
     action: AnyElement,
-    body: impl FnOnce() -> Div,
+    body_of: impl FnOnce() -> Div,
     cx: &Context<Root>,
 ) -> Div {
     let (glyph, title, description) = section.heading();
     let index = section as usize;
+    // Always open in a category: nothing to fold (gasho-web's `SettingsCard`).
     let open = flat || settings.open[index];
-    let heading = div()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(glyph, 16., rgb(FOREGROUND)))
-                .child(div().flex_1().min_w_0().child(title)),
-        )
-        .child(div().mt_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(description));
-    // Always open in a category: nothing to fold.
     let title = if flat {
-        heading.into_any_element()
-    } else {
         div()
-            .id(("settings-section", index))
-            .flex_1()
-            .min_w_0()
             .flex()
-            .gap_2()
-            .cursor_pointer()
-            .hover(|b| b.text_color(rgb(PRIMARY)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.open[index] = !this.settings.open[index];
-                cx.notify();
-            }))
-            .child(icon(
-                if open { "chevron-down" } else { "chevron-right" },
-                16.,
-                rgb(MUTED_FG),
-            ))
-            .child(heading)
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .gap_y_1()
+                    .tw_text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon(glyph, 16., rgb(FOREGROUND)))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .mt(px(2.))
+                    .tw_text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(description),
+            )
+            .into_any_element()
+    } else {
+        unfold_title(
+            ("settings-section", index),
+            open,
+            glyph,
+            title.into(),
+            description.into(),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let open = !this.settings.open[index];
+            this.settings.open[index] = open;
+            this.settings.drawn[index] |= open;
+            cx.notify();
+        }))
+        .into_any_element()
+    };
+    // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
+    // so the rows were squeezed or ran out of the card.
+    let body = |body: Div| {
+        div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pb_4()
+            .child(body.debug_selector(move || format!("settings-body-{index}")))
             .into_any_element()
     };
     div()
@@ -846,26 +864,40 @@ fn accordion(
         .border_color(border())
         .debug_selector(move || format!("settings-card-{index}"))
         .child(
-            div().flex().items_start().gap_3().p_4().child(title).child(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .tw_text_sm()
-                    .debug_selector(move || format!("settings-action-{index}"))
-                    .child(action),
-            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .justify_between()
+                .gap_x_3()
+                .gap_y_2()
+                .p_4()
+                // Wide enough for the title before what is beside it goes under it (`basis-60`).
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(240.))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .tw_text_sm()
+                        .debug_selector(move || format!("settings-action-{index}"))
+                        .child(action),
+                ),
         )
-        // A column, not a block: in the app, a block gave its body the width of the body's content instead of the
-        // card's, so the rows were squeezed or ran out of the card.
-        .when(open, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .px_4()
-                    .pb_4()
-                    .child(body().debug_selector(move || format!("settings-body-{index}"))),
-            )
+        .map(|card| {
+            if flat {
+                card.child(body(body_of()))
+            } else {
+                let drawn = (open || settings.drawn[index]).then(|| body(body_of()));
+                card.child(unfold_body(("settings-fold", index), open, drawn, cx))
+            }
         })
 }
 
