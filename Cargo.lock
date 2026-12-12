@@ -2010,11 +2010,13 @@ dependencies = [
 name = "gasho-gpui"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.11.1",
  "async-channel 2.5.0",
  "gasho-gpui-just-chat",
  "gpui",
  "markdown",
  "notify-rust",
+ "objc",
  "rustls",
  "serde",
  "serde_json",
@@ -2023,6 +2025,7 @@ dependencies = [
  "url",
  "vt100",
  "webpki-roots 1.0.12",
+ "windows 0.61.3",
 ]
 
 [[package]]

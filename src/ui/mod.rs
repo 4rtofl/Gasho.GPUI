@@ -15,6 +15,7 @@ mod dialogs;
 mod dock_panel;
 mod enter;
 mod files_panel;
+mod focus_ring;
 pub mod fonts;
 mod footer;
 mod graph_panel;
@@ -1666,6 +1667,7 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        anim::read_reduced_motion(cx);
         window.focus(&inputs[CODE].read(cx).focus_handle(cx));
         cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
@@ -3994,6 +3996,9 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
 impl Root {
     fn window_activation_changed(&mut self, active: bool, cx: &mut Context<Self>) {
         self.window_active = active;
+        if active {
+            anim::read_reduced_motion(cx);
+        }
         self.mark_open_session_read(cx);
     }
 

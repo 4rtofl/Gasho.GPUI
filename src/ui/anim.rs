@@ -23,6 +23,9 @@
 //!
 //! A layer draws a part out of the element it is laid out in, which does not dim it: a part in a disabled button
 //! (`disabled:opacity-50`) is drawn in a [`dimmed`] color.
+//!
+//! Where the OS asks for less motion ([`motion_reduced`]), a part gasho-web stops (`motion-reduce:animate-none`,
+//! `useReducedMotion`) is drawn still ([`Motion::reduced_to`]), and asks for no frames.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -30,19 +33,73 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringMove, SpringRun, Tween};
 use gpui::{
-    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty,
-    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div,
-    percentage, prelude::*, px, radians, rgb,
+    Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty, Global, GlobalElementId,
+    Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div, percentage,
+    prelude::*, px, radians, rgb,
 };
 
 use super::icons::icon;
 use super::theme::AMBER;
 
+mod hover;
 mod layout;
 mod presence;
 
+#[cfg(test)]
+pub(super) use hover::frames as hover_frames;
+pub(super) use hover::{HoverColors, HoverColorsExt, Hovered};
 pub(super) use layout::{fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list};
+
+/// Whether the OS asks for less motion, as read last ([`read_reduced_motion`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ReducedMotion {
+    reduce: bool,
+    /// Whether it failed to be read before, and that was logged.
+    failed: bool,
+}
+
+impl Global for ReducedMotion {}
+
+/// Whether the OS asks for less motion (`prefers-reduced-motion: reduce`): not, before it is read or where it cannot be.
+pub(super) fn motion_reduced(cx: &App) -> bool {
+    cx.try_global::<ReducedMotion>().is_some_and(|motion| motion.reduce)
+}
+
+/// Has the window's OS ask for less motion, or not, as [`read_reduced_motion`] would have read it.
+#[cfg(test)]
+pub(super) fn set_motion_reduced(cx: &mut App, reduce: bool) {
+    cx.set_global(ReducedMotion { reduce, failed: false });
+}
+
+/// Asks the OS whether it asks for less motion, and draws the windows again if that changed: run as the window comes
+/// to the front, after the OS's settings may have been changed. Not read, motion is not reduced; only the first failure
+/// is logged, as it fails alike each time.
+pub(super) fn read_reduced_motion(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let read = gasho_gpui::reduced_motion::os_reduces_motion().await;
+        cx.update(|cx| {
+            let was = cx.try_global::<ReducedMotion>().copied().unwrap_or_default();
+            let now = match read {
+                Ok(reduce) => ReducedMotion { reduce, ..was },
+                Err(e) => {
+                    if !was.failed {
+                        eprintln!("OS の「動きを減らす」の設定を読めませんでした。動きは減らしません: {e}");
+                    }
+                    ReducedMotion {
+                        reduce: false,
+                        failed: true,
+                    }
+                }
+            };
+            cx.set_global(now);
+            if now.reduce != was.reduce {
+                cx.refresh_windows();
+            }
+        })
+    })
+    .detach();
+}
 
 /// A part that moves for as long as it is drawn, as a CSS animation that repeats, or once as it is first drawn, by an
 /// animation run once. Drawn as an element where nothing around it is cached; in a cached view, [`Self::over`] it.
@@ -51,6 +108,8 @@ pub(super) struct Motion {
     id: ElementId,
     animation: Animation,
     draw: Rc<dyn Fn(f32) -> AnyElement>,
+    /// The delta it stands still at where the OS asks for less motion; where none, it moves all the same.
+    reduced: Option<f32>,
 }
 
 impl Motion {
@@ -64,6 +123,17 @@ impl Motion {
             id: id.into(),
             animation,
             draw: Rc::new(draw),
+            reduced: None,
+        }
+    }
+
+    /// The part drawn still at `delta` where the OS asks for less motion, as gasho-web stops it there
+    /// (`motion-reduce:animate-none`). A part not so set moves all the same, as gasho-web's `animate-spin` does where
+    /// it is not told otherwise.
+    pub(super) fn reduced_to(self, delta: f32) -> Self {
+        Self {
+            reduced: Some(delta),
+            ..self
         }
     }
 
@@ -80,13 +150,97 @@ impl Motion {
 }
 
 impl IntoElement for Motion {
-    type Element = AnimationElement<AnyElement>;
+    type Element = Self;
 
-    fn into_element(self) -> Self::Element {
-        let draw = self.draw;
-        Empty
-            .into_any_element()
-            .with_animation(self.id, self.animation, move |_, delta| draw(delta))
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Motion {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let mut part = match self.reduced.filter(|_| motion_reduced(cx)) {
+            Some(delta) => (self.draw)(delta),
+            None => {
+                #[cfg(test)]
+                moving::count(window.current_view());
+                let draw = self.draw.clone();
+                Empty
+                    .into_any_element()
+                    .with_animation(self.id.clone(), self.animation.clone(), move |_, delta| draw(delta))
+                    .into_any_element()
+            }
+        };
+        (part.request_layout(window, cx), part)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        part: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        part.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        part: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        part.paint(window, cx);
+    }
+}
+
+/// How many parts each view drew moving, each of which asks for frames for it: the tests' measure of the parts drawn
+/// still.
+#[cfg(test)]
+pub(super) mod moving {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use gpui::EntityId;
+
+    thread_local! {
+        static TIMES: RefCell<HashMap<EntityId, usize>> = RefCell::default();
+    }
+
+    pub(super) fn count(view: EntityId) {
+        TIMES.with_borrow_mut(|times| *times.entry(view).or_default() += 1);
+    }
+
+    pub(in super::super) fn times(view: EntityId) -> usize {
+        TIMES.with_borrow(|times| times.get(&view).copied().unwrap_or(0))
+    }
+
+    /// Forgets the counts, for a new app whose views take the ids of the last one's.
+    pub(super) fn forget() {
+        TIMES.with_borrow_mut(HashMap::clear);
     }
 }
 
@@ -255,7 +409,8 @@ pub(super) fn dimmed(color: u32) -> Hsla {
 const PING_OPACITY: f32 = 0.6;
 
 /// A round dot of a state, `size` across, that pings: behind it, `animate-ping` grows a dot of its color to twice its
-/// size and fades it out, each second.
+/// size and fades it out, each second. Where the OS asks for less motion, the ping stays under the dot, as large
+/// (`motion-reduce:animate-none`).
 pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Motion {
     Motion::new(id, motion::ping(), move |delta| {
         let (grown, opacity) = ping_grown(size, delta);
@@ -277,13 +432,15 @@ pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Mo
             .child(div().absolute().inset_0().rounded_full().bg(rgb(color)))
             .into_any_element()
     })
+    .reduced_to(0.)
 }
 
 /// How big the bell is (`size-3.5`): over the place of the dot it stands in, it spills out of it (`-inset-0.5`).
 const BELL_SIZE: f32 = 14.;
 
 /// The bell gasho-web's `StatusDot` shows in place of a dot `size` across while what the dot stands for has a
-/// notification not read yet: Lucide's `Bell` in amber, over the dot's place, shaking once as it comes.
+/// notification not read yet: Lucide's `Bell` in amber, over the dot's place, shaking once as it comes, unless the OS
+/// asks for less motion (`useReducedMotion`).
 pub(super) fn shaking_bell(id: impl Into<ElementId>, size: f32) -> Motion {
     Motion::new(id, motion::bell_shake(), move |delta| {
         let from = px((size - BELL_SIZE) / 2.);
@@ -300,6 +457,7 @@ pub(super) fn shaking_bell(id: impl Into<ElementId>, size: f32) -> Motion {
             )
             .into_any_element()
     })
+    .reduced_to(0.)
 }
 
 /// How far across the ping behind a dot `size` across is, and how opaque, `delta` of the way through its round. gpui
@@ -936,6 +1094,82 @@ mod tests {
             slots.shown().is_empty(),
             "drawn without the part, the layer asks for no frames"
         );
+    }
+
+    /// A view of parts drawn where nothing is cached.
+    struct Parts(Vec<Motion>);
+
+    impl Render for Parts {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().children(self.0.clone())
+        }
+    }
+
+    /// How many of `parts` are drawn moving, by a window whose OS does or does not ask for less motion, as a view
+    /// draws them and as a layer draws them.
+    fn drawn_moving(reduce: bool, parts: impl Fn() -> Vec<Motion>) -> (usize, usize) {
+        moving::forget();
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| set_motion_reduced(cx, reduce));
+        let (view, _) = app.add_window_view(|_, _| Parts(parts()));
+
+        let slots = Slots::default();
+        let spot = Bounds::new(point(px(10.), px(10.)), size(px(16.), px(16.)));
+        for part in parts() {
+            drop(part.over(&slots));
+            slots
+                .0
+                .borrow()
+                .last()
+                .expect("kept for the layer")
+                .at
+                .set(Some((spot, spot)));
+        }
+        let (layer, _) = app.add_window_view(|_, _| Layer::new(slots));
+        (moving::times(view.entity_id()), moving::times(layer.entity_id()))
+    }
+
+    #[test]
+    fn where_the_os_asks_for_less_motion_what_gasho_web_stops_is_drawn_still_and_asks_for_no_frames() {
+        let stopped = || {
+            vec![
+                pinging_dot("ping", AMBER, 8.),
+                shaking_bell("bell", 10.),
+                spinner("stopped-spin", "loader-circle", 16., gpui::white()).reduced_to(0.),
+            ]
+        };
+        let moving_all_the_same = || {
+            vec![
+                spinner("spin", "loader-circle", 16., gpui::white()),
+                pulse("pulse", 1., div),
+            ]
+        };
+        assert_eq!(drawn_moving(true, stopped), (0, 0));
+        assert_eq!(drawn_moving(false, stopped), (3, 3));
+        assert_eq!(drawn_moving(true, moving_all_the_same), (2, 2));
+        assert_eq!(drawn_moving(false, moving_all_the_same), (2, 2));
+    }
+
+    #[test]
+    fn a_part_stopped_where_the_os_asks_for_less_motion_is_drawn_where_gasho_web_leaves_it() {
+        let drawn = Rc::new(Cell::new(None));
+        let part = Motion::new("spin", motion::spin(), {
+            let drawn = drawn.clone();
+            move |delta| {
+                drawn.set(Some(delta));
+                Empty.into_any_element()
+            }
+        })
+        .reduced_to(0.25);
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| set_motion_reduced(cx, true));
+        app.add_empty_window()
+            .draw(point(px(0.), px(0.)), size(px(40.), px(40.)), |_, _| part);
+        assert_eq!(drawn.get(), Some(0.25));
+
+        // gasho-web's ping stands still as large as its dot, under it; its bell, unturned.
+        assert_eq!(ping_grown(8., 0.), (8., 0.6));
+        assert_eq!(motion::bell_angle(0.), 0.);
     }
 
     #[test]

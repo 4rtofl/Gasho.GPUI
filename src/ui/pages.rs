@@ -4,7 +4,7 @@ use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
-use super::anim::{self, Slots};
+use super::anim::{self, Hovered, Slots};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::theme::*;
@@ -84,7 +84,7 @@ pub(super) fn render_worktree(
 
 /// 「この worktree で新しいセッションを起動」, which turns a loader before its label while a session starts (gasho-web's
 /// `NoSession`), laid out `over` the window's layer.
-fn launch_button(live: &Live, can_launch: bool, over: &Slots, cx: &Context<Root>) -> Stateful<Div> {
+fn launch_button(live: &Live, can_launch: bool, over: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     let (label, mark) = match live.tab_launch {
         Some(_) => {
             let spinner = anim::spinner("worktree-launching", "loader-circle", 16., anim::dimmed(PRIMARY_FG));

@@ -16,6 +16,7 @@ use gpui::{
     Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
 };
 
+use super::anim::Hovered;
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -1212,7 +1213,7 @@ fn choice(
     change: &Change,
     pick: impl Fn(&mut Root, &mut Context<Root>) + 'static,
     cx: &Context<Root>,
-) -> Stateful<Div> {
+) -> Hovered<Stateful<Div>> {
     (if selected {
         button(id, label, change.pending.is_none())
     } else {
