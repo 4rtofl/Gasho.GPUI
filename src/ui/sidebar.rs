@@ -131,6 +131,12 @@ impl Look<'_> {
     fn labelled(self) -> bool {
         !self.collapsed || self.labels > 0.
     }
+
+    /// For the rows of an item drawn over the others, when `raised` ([`super::sortable::Sorter::raised`]): they draw
+    /// their moving parts themselves, as a layer is drawn before them.
+    fn raised(self, raised: bool) -> Self {
+        if raised { Self { over: None, ..self } } else { self }
+    }
 }
 
 /// The logo, and the list: the pages, the worktrees' title, and the worktrees.
@@ -304,17 +310,16 @@ fn render_list(
     let shown = list.shown(|sorted| state.sort.order(sorted));
     let generation = shown.generation;
     // A row at the top with those nested under it, dragged as one in `sorted`, if it can be.
-    let block = |rows: &[Row], sorted: Option<SortList>| -> AnyElement {
+    let block = |rows: &[Row], sorted: Option<SortList>, look: Look| -> AnyElement {
+        let key = list.entries[rows[0].index].key.clone();
+        let look = look.raised(sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)));
         let body = div()
             .flex()
             .flex_col()
             .gap(px(2.))
             .children(rows.iter().map(|r| render_row(&list, r, look, several, &unread, cx)));
         match sorted {
-            Some(sorted) => {
-                let key = list.entries[rows[0].index].key.clone();
-                sortable(state, sorted, key, generation, true, body, cx)
-            }
+            Some(sorted) => sortable(state, sorted, key, generation, true, body, cx),
             None => body.into_any_element(),
         }
     };
@@ -342,7 +347,12 @@ fn render_list(
                 },
             ))
         })
-        .children(shown.rows.iter().map(|rows| block(rows, Some(SortList::Worktrees))))
+        .children(
+            shown
+                .rows
+                .iter()
+                .map(|rows| block(rows, Some(SortList::Worktrees), look)),
+        )
         .when(!flat, |b| {
             b.children(shown.groups.iter().map(|(group, rows)| {
                 let id = group.id.clone();
@@ -354,6 +364,7 @@ fn render_list(
                 } else {
                     (!group.folded && rows.len() > 1).then(|| SortList::Rows(id.clone()))
                 };
+                let look = look.raised(state.sort.raised(&SortList::Groups, &id));
                 let body = div()
                     .flex_none()
                     .flex()
@@ -394,7 +405,7 @@ fn render_list(
                                 })),
                         )
                     })
-                    .children(rows.iter().map(|rows| block(rows, sorted.clone())));
+                    .children(rows.iter().map(|rows| block(rows, sorted.clone(), look)));
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
         });

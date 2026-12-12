@@ -999,6 +999,46 @@ mod tests {
     }
 
     #[test]
+    fn a_row_dragged_pings_where_it_is_drawn_as_it_is_drawn_after_the_layer_of_the_window_s_state() {
+        use gasho_gpui::worktree::{self, grouping::Grouping};
+        use gpui::{Modifiers, MouseButton};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            root.sidebar.grouping = Grouping::Flat;
+        });
+        let key = worktree::key("m1", "/repo");
+        let ping = format!("sidebar-ping-{key}");
+        let laid_over = |cx: &mut VisualTestContext| moving(&root, cx).0.contains(&ping);
+        assert!(laid_over(cx));
+        let row = cx
+            .debug_bounds(format!("sortable-{key}").leak())
+            .expect("the row is drawn")
+            .center();
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(row, MouseButton::Left, none);
+        cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
+        cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(
+            !laid_over(cx),
+            "the layer, drawn before the row lifted, would not draw its ping"
+        );
+        cx.simulate_mouse_up(row, MouseButton::Left, none);
+        // Settled into its place, it lays it out over the layer again.
+        for _ in 0..20 {
+            if laid_over(cx) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(laid_over(cx));
+    }
+
+    #[test]
     fn the_message_box_turns_its_ring_over_the_window_s_state_and_pulses_its_glow_under_it_while_its_session_works() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));

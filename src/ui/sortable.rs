@@ -345,6 +345,16 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
             .is_some_and(|d| d.started && d.list == *list && d.id == id)
     }
 
+    /// Whether the item `id` of `list` is drawn over the others: dragged, or settling into its place once let go. It is
+    /// drawn after the layers of the moving parts, which therefore cannot draw those in it ([`super::anim::Motion::over`]).
+    pub(super) fn raised(&self, list: &L, id: &str) -> bool {
+        self.shared
+            .borrow()
+            .active
+            .as_ref()
+            .is_some_and(|(l, i)| l == list && i == id)
+    }
+
     /// Whether the click the button's release makes ends a drag, and is not one on the item.
     pub(super) fn swallows_click(&self) -> bool {
         self.swallow || self.dragging()
