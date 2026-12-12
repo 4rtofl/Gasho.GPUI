@@ -936,12 +936,14 @@ fn render_sent_prompts(
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(0.),
                         spread_radius: px(1.),
+                        inset: false,
                     },
                     BoxShadow {
                         color: alpha(0x000000, 0x99).into(),
                         offset: point(px(0.), px(10.)),
                         blur_radius: px(30.),
                         spread_radius: px(0.),
+                        inset: false,
                     },
                 ])
                 .text_size(chat_px(12., scale))

@@ -996,10 +996,7 @@ impl Detail {
             return;
         };
         let offset = self.scroll.offset();
-        let to = detail::sent_offset(
-            bounds.top() - self.scroll.bounds().top(),
-            self.scroll.max_offset().height,
-        );
+        let to = detail::sent_offset(bounds.top() - self.scroll.bounds().top(), self.scroll.max_offset().y);
         if (to - offset.y).abs() < px(1.) {
             return;
         }
@@ -6351,7 +6348,7 @@ impl Root {
         }
         if open {
             // As Radix gives its menu the focus: the keys go to the list, not to the message box.
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -6739,7 +6736,7 @@ mod tests {
     // tells it while the connection says so.
     #[test]
     fn the_open_list_of_the_messages_sent_takes_the_keys_as_radix_s_menu() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let detail = root.detail_mut().unwrap();
@@ -6765,7 +6762,7 @@ mod tests {
                 assert!(root.sent_prompts_key("space", cx));
                 assert_eq!(root.popover, None);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
