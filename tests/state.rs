@@ -3384,3 +3384,16 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
     machines.list = vec![machine("m2", "laptop")].into();
     assert!(paths(&machines).is_empty());
 }
+
+#[test]
+fn single_session_change_reuses_the_ordered_list() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with("m", Some(1), &[("a", "/a"), ("b", "/b")])]));
+    let list = machines.list[0].sessions.as_ptr();
+    machines.apply(sessions_message("m", 2, &["a", "b"], &[("b", "/new")]));
+    assert_eq!(machines.list[0].sessions.as_ptr(), list);
+    assert_eq!(session_ids(&machines, "m"), ["a:/a", "b:/new"]);
+    machines.apply(sessions_message("m", 3, &["a", "b"], &[]));
+    assert_eq!(machines.list[0].sessions_seq, Some(3));
+    assert!(machines.take_stale().is_empty());
+}
