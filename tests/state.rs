@@ -1,10 +1,11 @@
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
-    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_NOTIFICATIONS,
-    MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
-    QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
+    MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles,
+    SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker,
+    display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1343,6 +1344,10 @@ fn entries_appended_before_the_first_page_stay_after_it() {
     t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 2, None, false);
     assert_eq!(uuids(&t), ["a", "b", "new"]);
     assert_eq!((t.start, t.total), (0, 3));
+    // Shown from then on: appended again, it is not added twice.
+    assert!(t.shows("new"));
+    t.apply_append("m1", "s1", vec![entry("new", "x")]);
+    assert_eq!(uuids(&t), ["a", "b", "new"]);
 }
 
 #[test]
@@ -1351,17 +1356,19 @@ fn the_entries_shown_are_known_by_their_uuids_through_pages_and_appends() {
     t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
     t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 4, None, true);
     assert!(["a", "b", "c", "d"].iter().all(|uuid| t.shows(uuid)));
-    assert!(!t.shows("") && !t.shows("e"));
+    assert!(!t.shows("e"));
     // The latest page read again keeps the older ones that reach it.
     t.apply_page("m1", "s1", vec![entry("c", "3"), entry("e", "5")], 2, 5, None, false);
     assert_eq!(uuids(&t), ["a", "b", "c", "e"]);
-    assert!(t.shows("e") && !t.shows("d"));
+    assert!(["a", "b", "c", "e"].iter().all(|uuid| t.shows(uuid)));
+    assert!(!t.shows("d"));
     // One that does not: those it leaves out are no longer shown, and come again when appended.
     t.apply_page("m1", "s1", vec![entry("x", "9")], 9, 10, None, false);
     assert!(t.shows("x") && !t.shows("a") && !t.shows("e"));
-    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9")]);
-    assert_eq!(uuids(&t), ["x", "e"]);
-    assert!(t.shows("e"));
+    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9"), entry("", "10")]);
+    assert_eq!(uuids(&t), ["x", "e", ""]);
+    // One without a uuid is never taken for one shown.
+    assert!(t.shows("e") && !t.shows(""));
 }
 
 #[test]
@@ -2224,7 +2231,7 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
 }
 
 #[test]
-fn keeps_the_latest_notifications_as_gasho_web_does() {
+fn keeps_the_notifications_of_the_latest_times() {
     let mut machines = Machines::default();
     machines.apply(snapshot(vec![]));
     let told = |id: usize, at: f64| HubToClient::Notification {
@@ -2234,12 +2241,14 @@ fn keeps_the_latest_notifications_as_gasho_web_does() {
             ..Default::default()
         },
     };
-    // Told late: the oldest goes first.
     machines.apply(told(0, 5.));
     for id in 1..MAX_NOTIFICATIONS {
         machines.apply(told(id, 10. + id as f64));
     }
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    // Told late, older than all those kept: it is the one that goes. Not as gasho-web's `slice(0, 200)`, which keeps
+    // the ones told last: the list here has the snapshot's newest first, then those told after it, oldest first, so no
+    // place in it is the oldest. Both forget the same one, unless one with an older time comes late like this.
     machines.apply(told(MAX_NOTIFICATIONS, 1.));
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     assert!(
@@ -2586,8 +2595,21 @@ fn keeps_the_token_days_and_puts_the_changed_ones_in() {
     );
     assert_eq!(days["m2"], vec![TokenDay("2026-12-01".into(), 3)]);
     assert!(machines.token_days_reported);
+    // A day before those kept goes before them.
+    machines.apply(read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-06",2]]}"#,
+    ));
+    assert_eq!(
+        machines.token_days.as_ref().unwrap()["m1"][..2],
+        [TokenDay("2026-12-06".into(), 2), TokenDay("2026-12-07".into(), 10)]
+    );
     machines.apply(read(r#"{"type":"machine.removed","id":"m2"}"#));
     assert!(!machines.token_days.as_ref().unwrap().contains_key("m2"));
+    // The year told again says anew whether a working server has told its days.
+    machines.apply(read(r#"{"type":"token.days","days":{},"reported":false}"#));
+    assert!(!machines.token_days_reported);
+    machines.apply(read(r#"{"type":"token.days","days":{},"reported":true}"#));
+    assert!(machines.token_days_reported);
 }
 
 #[test]
@@ -2612,6 +2634,21 @@ fn keeps_the_operations_of_the_snapshot_and_the_events_named_gasho() {
     ));
     let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(events, ["Gasho:folder.create"]);
+}
+
+#[test]
+fn a_snapshot_keeps_the_latest_events_and_takes_the_operations_from_all_it_tells() {
+    let event = |name: &str, at: usize| json!({"machine":"m1","sessionId":"s1","event":name,"at":at});
+    // An older gasho-hub: an operation among more events than are kept, before the ones kept.
+    let events: Vec<Value> = std::iter::once(event("Gasho:session.input", 0))
+        .chain((1..=MAX_EVENTS).map(|at| event("Stop", at)))
+        .collect();
+    let mut machines = Machines::default();
+    machines.apply(serde_json::from_value(json!({"type":"snapshot","machines":[],"events":events})).unwrap());
+    let times: Vec<f64> = machines.events.iter().map(|e| e.at).collect();
+    assert_eq!(times, (1..=MAX_EVENTS).map(|at| at as f64).collect::<Vec<_>>());
+    let operations: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(operations, ["Gasho:session.input"]);
 }
 
 #[test]
@@ -3299,6 +3336,15 @@ fn keeps_the_usage_of_each_account_apart() {
     ));
     assert!(machines.usage_of("m1", "claude", Some("a1")).is_none());
     machines.apply(read(r#"{"type":"machine.removed","id":"m1"}"#));
+    assert!(machines.account_usage.is_empty());
+
+    // A snapshot forgets them too, as gasho-web does: it tells none.
+    machines.apply(snapshot(vec![machine("m1", "desk")]));
+    machines.apply(read(
+        r#"{"type":"machine.usage","machine":"m1","agent":"codex","account":"home","usage":{"codex":{"at":5}}}"#,
+    ));
+    assert!(machines.usage_of("m1", "codex", Some("home")).is_some());
+    machines.apply(snapshot(vec![machine("m1", "desk")]));
     assert!(machines.account_usage.is_empty());
 }
 

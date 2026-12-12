@@ -2313,7 +2313,8 @@ impl<'a> IntoIterator for &'a MachineList {
 
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
-const MAX_EVENTS: usize = 300;
+/// The most hook events kept, as gasho-web keeps them.
+pub const MAX_EVENTS: usize = 300;
 /// The most notifications kept, as gasho-web keeps them: gasho-hub sends the latest 100 with the snapshot.
 pub const MAX_NOTIFICATIONS: usize = 200;
 
