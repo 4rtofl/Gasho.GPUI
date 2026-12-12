@@ -1126,6 +1126,7 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             working: None,
             page_query: None,
             narrow: false,
+            window_height: gpui::px(root.sidebar.window_height),
             layer: None,
         };
         let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);

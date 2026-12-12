@@ -431,6 +431,25 @@ pub fn fetch_media_with_limit(
             format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
         }));
     }
+    read_media(&mut response, max_bytes)
+}
+
+/// An image on the web, at `url`, for a picture of Claude's Markdown (the Beta feature reply-images): asked for as a
+/// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
+pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|e| other(format!("画像を読めませんでした: {e}")))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(other(format!("画像を読めませんでした（{status}）")));
+    }
+    read_media(&mut response, MAX_MEDIA_BYTES)
+}
+
+/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
+fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize) -> Result<Media, Error> {
     let too_large = || {
         other(format!(
             "ファイルが大きすぎます（上限 {} MiB）",

@@ -463,12 +463,13 @@ pub(super) fn render(
     detail: &Detail,
     turns: &[TranscriptTurn],
     query: Entity<TextInput>,
-    narrow: bool,
+    files: detail::Files,
     layer: Option<&Slots>,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let narrow = files.narrow;
     let session = live.open_session().map(|(_, s)| s);
     let status = session.map_or(SessionStatus::Unknown, |s| s.status);
     let states = states(turns, status);
@@ -476,10 +477,6 @@ pub(super) fn render(
     let cur = paging.current(turns.len());
     let last = turns.len().saturating_sub(1);
     let latest = cur == last;
-    let files = detail::Files {
-        narrow,
-        ..detail::Files::of(live)
-    };
     let note = |text: SharedString| {
         div()
             .flex()
@@ -832,7 +829,7 @@ fn page_view(
                         })
                         .child(turns::heading_of(turn).to_owned()),
                 )
-                .child(answers(&parts, entries, first, mark, detail, scale, cx))
+                .child(answers(&parts, entries, first, mark, detail, files, layer, scale, cx))
                 .when(!uses.is_empty(), |b| {
                     b.child(div().mt_4().child(skill_trail(&uses, false, scale)))
                 })
@@ -919,12 +916,15 @@ fn page_view(
 
 /// A page's answers, whole: Claude's answer before each place a Stop hook kept it going, then its last. `mark`: the
 /// title was taken from the last answer's first line, which is left out.
+#[allow(clippy::too_many_arguments)]
 fn answers(
     parts: &PageParts,
     entries: &[TranscriptEntry],
     first: u64,
     mark: bool,
     detail: &Detail,
+    files: detail::Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -935,6 +935,8 @@ fn answers(
             &format!("page-answer-{}", first + at as u64),
             &detail.transcript_cache.markdown(text),
             detail,
+            files,
+            layer,
             scale,
             cx,
         ))

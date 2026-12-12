@@ -8,8 +8,8 @@ use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    ATTACHMENT_THUMBNAILS, REPLY_IMAGES, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::parse_iso;
@@ -35,7 +35,7 @@ use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, Md};
+use super::markdown_view::{self, Md, Pictures};
 use super::parts::RootLayers;
 use super::theme::*;
 use super::{
@@ -57,6 +57,11 @@ pub(super) struct Files {
     /// The window is narrower than a computer's screen (gasho-web's `md:`): the images sent take smaller slots. Set
     /// where the conversation is drawn: which images are read does not depend on it.
     pub(super) narrow: bool,
+    /// The images of Claude's replies are pictures (the Beta feature reply-images).
+    pub(super) pictures: bool,
+    /// The window's height, of which a picture of Claude's is at most 70 % high. Set where the conversation is drawn,
+    /// as `narrow`.
+    pub(super) window_height: Pixels,
 }
 
 impl Files {
@@ -67,6 +72,8 @@ impl Files {
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
             at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
             narrow: false,
+            pictures: live.machines.beta_enabled(REPLY_IMAGES),
+            window_height: Pixels::ZERO,
         }
     }
 }
@@ -274,6 +281,8 @@ pub struct TranscriptView<'a> {
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
+    /// As [`Files::window_height`].
+    pub window_height: Pixels,
     /// The layer that draws the parts of the transcript that go on moving, where the transcript is drawn in a cached
     /// view: without one, they move where they are.
     pub(super) layer: Option<&'a Slots>,
@@ -466,13 +475,13 @@ pub(super) fn render_transcript_area(
 ) -> AnyElement {
     let files = Files {
         narrow: view.narrow,
+        window_height: view.window_height,
         ..Files::of(live)
     };
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.clone().zip(live.shown_turns()) {
         Some((query, turns)) => {
-            session_pages::render(live, detail, turns, query, view.narrow, view.layer, scale, clock, cx)
-                .into_any_element()
+            session_pages::render(live, detail, turns, query, files, view.layer, scale, clock, cx).into_any_element()
         }
         None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
     }
@@ -1548,6 +1557,7 @@ pub(super) fn render_item(
             clock,
             detail,
             files,
+            layer,
             scale,
             cx,
         ),
@@ -1627,6 +1637,7 @@ fn render_entry(
     clock: &Clock,
     detail: &Detail,
     files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1658,6 +1669,8 @@ fn render_entry(
                 &format!("{key}-{b}"),
                 &detail.transcript_cache.markdown(text),
                 detail,
+                files,
+                layer,
                 scale,
                 cx,
             ),
@@ -2703,13 +2716,23 @@ pub(super) fn markdown_body(
             detail,
             scale,
             reply: false,
+            pictures: None,
             cx,
         },
     )
 }
 
 /// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
-pub(super) fn reply_body(key: &str, blocks: &[Block], detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+/// Its images are pictures while the Beta feature reply-images is on (`files.pictures`).
+pub(super) fn reply_body(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    files: Files,
+    layer: Option<&Slots>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
@@ -2717,6 +2740,11 @@ pub(super) fn reply_body(key: &str, blocks: &[Block], detail: &Detail, scale: f3
             detail,
             scale,
             reply: true,
+            pictures: files.pictures.then_some(Pictures {
+                online: files.online,
+                window_height: files.window_height,
+                layer,
+            }),
             cx,
         },
     )
@@ -3970,6 +3998,140 @@ mod layer_tests {
         assert_eq!(stage.size.height, px(630.));
     }
 
+    /// The Beta feature reply-images on or off.
+    fn reply_images(root: &mut Root, on: bool) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.beta = serde_json::from_value(serde_json::json!({
+            "channel": "beta",
+            "features": [{
+                "id": REPLY_IMAGES, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#576", "status": "trial",
+                "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on, "missing": []
+            }]
+        }))
+        .expect("the Beta features");
+        // The session's folder, from the list of sessions [`sending`] set.
+        live.follow_open_session();
+    }
+
+    /// Claude's reply, `text`, as the conversation.
+    fn replied(root: &mut Root, text: &str) {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.entries = vec![
+            serde_json::from_value(serde_json::json!({
+                "uuid": "r", "role": "assistant", "blocks": [{"type": "text", "text": text}]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+    }
+
+    // As gasho-web's `ReplyImage` (`IMG`): with the Beta feature reply-images, an image of Claude's is a picture as large
+    // as it is, at most as wide as the text and 70 % of the window high. Without the feature, once it cannot be read,
+    // and while the working server it is on is away, it is its link.
+    #[test]
+    fn claude_s_images_are_pictures_as_large_as_they_are_within_the_text_and_seven_tenths_of_the_window() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let said = |root: &mut Root, online: bool, media: Vec<(&str, MediaEntry)>| {
+            sending(root, online, &[], media);
+            replied(
+                root,
+                "縦長：\n![縦](https://example.test/tall.png)\n\n![横](https://example.test/wide.png) ![小](/tmp/small.png)\n\n![消えた](docs/gone.png)",
+            );
+        };
+        let (tall, wide, small) = (picture(200, 2000, cx), picture(4000, 300, cx), picture(40, 30, cx));
+        root.update(cx, |root, _| {
+            said(
+                root,
+                true,
+                vec![
+                    ("https://example.test/tall.png", tall),
+                    ("https://example.test/wide.png", wide),
+                    ("/tmp/small.png", small),
+                    ("/repo/docs/gone.png", MediaEntry::Failed),
+                ],
+            );
+            reply_images(root, true);
+        });
+        redraw(&root, cx);
+        let tall = cx
+            .debug_bounds("reply-image:https://example.test/tall.png")
+            .expect("a picture");
+        assert_eq!(tall.size, size(px(63.), px(630.)), "70 % of the window high");
+        let row = cx
+            .debug_bounds("reply-picture:https://example.test/wide.png")
+            .expect("a picture");
+        let wide = cx
+            .debug_bounds("reply-image:https://example.test/wide.png")
+            .expect("a picture");
+        assert!(wide.size.width < px(768.));
+        assert_eq!(wide.size.width, row.size.width, "as wide as the text");
+        assert!((wide.size.height - wide.size.width * 0.075).abs() < px(0.5));
+        let small = cx.debug_bounds("reply-image:/tmp/small.png").expect("a picture");
+        assert_eq!(small.size, size(px(40.), px(30.)), "as large as it is");
+        assert!(small.top() >= wide.bottom(), "on the next line");
+        assert!(cx.debug_bounds("reply-picture:docs/gone.png").is_none(), "its link");
+
+        // The images of the working server are not read while it is away; those on the web are.
+        root.update(cx, |root, _| said(root, false, vec![]));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("reply-image:https://example.test/tall.png").is_some());
+        assert!(cx.debug_bounds("reply-picture:/tmp/small.png").is_none());
+
+        root.update(cx, |root, _| reply_images(root, false));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("reply-picture:https://example.test/tall.png").is_none());
+    }
+
+    // As gasho-web's `FolderImage`: an image in the session's folder is read as the files panel reads its files, with a
+    // pulsing box as large as a small picture standing for it meanwhile.
+    #[test]
+    fn an_image_in_the_session_s_folder_is_read_with_file_get_and_a_box_stands_for_it_meanwhile() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![("/repo/docs/a.png", MediaEntry::Loading(7))]);
+            replied(root, "![図](./docs/a.png)");
+            reply_images(root, true);
+            let detail = root.detail_mut().unwrap();
+            detail
+                .asked_files
+                .insert("docs/a.png".into(), ("/repo/docs/a.png".into(), 7));
+        });
+        redraw(&root, cx);
+        let reading = cx.debug_bounds("reply-picture:./docs/a.png").expect("a box");
+        assert_eq!(reading.size.height, px(96.));
+
+        let answer = |path: &str| {
+            gasho_gpui::state::HubToClient::File {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+            file: Some(
+                serde_json::from_value(serde_json::json!({
+                    "path": path, "size": 1, "mtime": 0, "writable": false,
+                    "image": {"mime": "image/bmp", "data": gasho_gpui::attachment::base64_encode(&super::super::tests::bmp(40, 30))}
+                }))
+                .unwrap(),
+            ),
+            error: None,
+        }
+        };
+        root.update(cx, |root, cx| {
+            root.reply_file_received(&answer("docs/other.png"), cx);
+            root.reply_file_received(&answer("docs/a.png"), cx);
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        let read = cx.debug_bounds("reply-image:./docs/a.png").expect("a picture");
+        assert_eq!(read.size, size(px(40.), px(30.)));
+        root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
+    }
+
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
     // message wraps.
     #[test]
@@ -4609,6 +4771,8 @@ mod attachment_tests {
                 thumbnails: true,
                 at_work: false,
                 narrow: false,
+                pictures: false,
+                window_height: Pixels::ZERO,
             };
             let off = Files {
                 thumbnails: false,
@@ -4727,6 +4891,8 @@ mod attachment_tests {
                     thumbnails: true,
                     at_work: false,
                     narrow: false,
+                    pictures: false,
+                    window_height: Pixels::ZERO,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())

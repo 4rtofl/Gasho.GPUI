@@ -493,8 +493,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
 /// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
-/// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], and the
-/// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`].
+/// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
+/// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], and the images of the replies as pictures with
+/// [`REPLY_IMAGES`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -503,6 +504,7 @@ pub const BETA_FEATURES: &[&str] = &[
     ATTACHMENT_THUMBNAILS,
     SETTINGS_SIDEBAR,
     REPLY_VISUALS,
+    REPLY_IMAGES,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -522,6 +524,10 @@ pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
 /// The `gasho-ui` blocks an agent puts in its reply, which GPUI shows as a title and a table rather than a chart
 /// (4rtofl/Gasho.Epic#647, 4rtofl/Gasho.GPUI#257): [`crate::reply_visual`].
 pub const REPLY_VISUALS: &str = "reply-visuals";
+
+/// The images of Claude's Markdown (`![説明](…)`), shown as pictures rather than as links to them
+/// (4rtofl/Gasho.Epic#576): [`crate::reply_image`].
+pub const REPLY_IMAGES: &str = "reply-images";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {

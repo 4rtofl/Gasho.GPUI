@@ -604,6 +604,7 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
             .map(|work| (work, root.parts.working_slot.clone())),
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         narrow: root.sidebar.narrow,
+        window_height: gpui::px(root.sidebar.window_height),
         layer: Some(&root.parts.conversation_motion),
     };
     let clock = Clock::new(now_ms());
