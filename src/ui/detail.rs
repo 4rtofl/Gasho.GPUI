@@ -2383,23 +2383,22 @@ fn tools_fold(
                         .tabular_nums()
                         .child(format!("ツール {} 回", calls.len())),
                 )
-                // Open too, it fills the line to put the errors at its end: gpui drops a line's gaps when one of
-                // its parts has an auto margin and room is left, so `ml-auto` is not ported.
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .when_some(latest.filter(|_| !open), |b, latest| {
-                            b.children(tool_label(latest.name, &latest.summary))
-                        }),
-                )
+                .when_some(latest.filter(|_| !open), |b, latest| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .children(tool_label(latest.name, &latest.summary)),
+                    )
+                })
                 .when(errors > 0, |b| {
                     b.child(
                         div()
                             .debug_selector(|| "tools-errors".into())
+                            .ml_auto()
                             .flex_none()
                             .text_color(rgb(DESTRUCTIVE))
                             .child(format!("エラー {errors} 回")),
