@@ -531,6 +531,79 @@ mod tests {
         }
     }
 
+    /// What `laid` lays out, drawn in a window, as tall as it is.
+    struct Laid(fn() -> gpui::Div);
+
+    impl gpui::Render for Laid {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().child((self.0)())
+        }
+    }
+
+    /// A part `width` across and 10 high, found by `name`.
+    fn part(name: &'static str, width: f32) -> gpui::Div {
+        div()
+            .debug_selector(move || name.to_owned())
+            .flex_none()
+            .w(px(width))
+            .h(px(10.))
+    }
+
+    /// Where `laid` puts each of `parts`, drawn in a window.
+    fn laid_out<const N: usize>(laid: fn() -> gpui::Div, parts: [&'static str; N]) -> [(f32, f32); N] {
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Laid(laid));
+        parts.map(|name| {
+            let at = cx.debug_bounds(name).expect("the part is drawn").origin;
+            (f32::from(at.x), f32::from(at.y))
+        })
+    }
+
+    /// Parts 200 and 150 across, then one `last` across pushed to the end, in a row 400 across with gaps of 8 that
+    /// wraps.
+    fn wrapping(last: f32) -> gpui::Div {
+        div()
+            .w(px(400.))
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(part("a", 200.))
+            .child(part("b", 150.))
+            .child(part("c", last).ml_auto())
+    }
+
+    /// The screens push parts to the end with `ml_auto` and `mt_auto` where gasho-web has `ml-auto` and `mt-auto`.
+    /// gpui 0.2.2's Taffy laid a line's parts one against the other once an auto margin took the room left, without
+    /// its gaps; 0.3.0's keeps them, as a browser does.
+    #[test]
+    fn an_auto_margin_keeps_the_gaps_and_wraps_as_in_a_browser() {
+        let row = || {
+            div()
+                .w(px(400.))
+                .flex()
+                .gap(px(8.))
+                .child(part("a", 20.))
+                .child(part("b", 20.))
+                .child(part("c", 20.).ml_auto())
+        };
+        assert_eq!(laid_out(row, ["a", "b", "c"]).map(|(x, _)| x), [0., 28., 380.]);
+        // 200 + 8 + 150 + 8 + 30 = 396: at the end of the line; 466: at the end of the next, under it and a gap.
+        assert_eq!(laid_out(|| wrapping(30.), ["c"]), [(370., 0.)]);
+        assert_eq!(laid_out(|| wrapping(100.), ["c"]), [(300., 18.)]);
+
+        let column = || {
+            div()
+                .h(px(200.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(part("a", 20.))
+                .child(part("b", 20.))
+                .child(part("c", 20.).mt_auto())
+        };
+        assert_eq!(laid_out(column, ["a", "b", "c"]).map(|(_, y)| y), [0., 18., 190.]);
+    }
+
     #[test]
     fn tabular_nums_sets_the_tnum_feature() {
         let style = text_in(vec![div().tabular_nums(), div().tw_text_sm()]);

@@ -1493,11 +1493,15 @@ impl Element for AnchorElement {
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
 pub(super) fn column(content: impl IntoElement) -> gpui::Div {
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(div().flex_1().min_w_0().max_w(px(COLUMN)).px_6().child(content))
+    centered_column(column_content().child(content))
+}
+
+fn column_content() -> gpui::Div {
+    div().flex_1().min_w_0().max_w(px(COLUMN)).px_6()
+}
+
+fn centered_column(content: gpui::Div) -> gpui::Div {
+    div().w_full().flex().justify_center().child(content)
 }
 
 /// A small round button of words, for loading the transcript.
@@ -3279,7 +3283,7 @@ mod history_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -3599,11 +3603,11 @@ mod layer_tests {
 
     #[test]
     fn the_line_of_the_tools_folded_is_as_tall_as_gasho_web_s_and_its_errors_end_it_open_or_shut() {
-        let entry = |role, blocks| TranscriptEntry {
+        let entry = |role, blocks: Vec<TranscriptBlock>| TranscriptEntry {
             uuid: String::new(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -3661,7 +3665,7 @@ mod layer_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -3919,7 +3923,7 @@ mod cache_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,

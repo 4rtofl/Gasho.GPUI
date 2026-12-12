@@ -245,7 +245,10 @@ fn shell_mode_rejects_attachments_and_send_validation() {
 fn to_input_files_and_session_input_serialization() {
     let mut q = AttachmentQueue::default();
     q.add_incoming(vec![mk_nodedup("hello.txt", b"foobar".to_vec())], vec![], false);
-    let files = q.to_input_files();
+    let sending = q.clone();
+    assert!(std::sync::Arc::ptr_eq(&q.items()[0].bytes, &sending.items()[0].bytes));
+    q.clear();
+    let files = sending.to_input_files();
     assert_eq!(
         files,
         vec![InputFile {

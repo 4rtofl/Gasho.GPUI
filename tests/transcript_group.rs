@@ -6,7 +6,7 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
         uuid: String::new(),
         ts: None,
         role,
-        blocks,
+        blocks: blocks.into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -60,11 +60,11 @@ fn sending(id: &str) -> TranscriptBlock {
         name: "SendUserFile".into(),
         input: "{}".into(),
         summary: None,
-        sent: Some(SentFiles {
+        sent: Some(Box::new(SentFiles {
             files: vec![],
             caption: None,
             attach: false,
-        }),
+        })),
     }
 }
 

@@ -1962,7 +1962,7 @@ pub struct TranscriptEntry {
     #[serde(default)]
     pub role: TranscriptRole,
     /// What it says. An entry without them cannot be drawn (gasho-web reads none).
-    pub blocks: Vec<TranscriptBlock>,
+    pub blocks: Box<[TranscriptBlock]>,
     /// Claude Code's "[Request interrupted by user]" marker.
     #[serde(default)]
     pub interrupted: bool,
@@ -2057,7 +2057,7 @@ pub enum TranscriptBlock {
         summary: Option<String>,
         /// The call sent files to the person (SendUserFile): shown as those files instead of as a call.
         #[serde(default)]
-        sent: Option<SentFiles>,
+        sent: Option<Box<SentFiles>>,
     },
     #[serde(rename = "tool_result")]
     ToolResult {

@@ -1093,12 +1093,16 @@ fn session_card(
                         AMBER_300,
                     ))
                 })
-                .child(div().flex_1())
                 .when_some(tokens, |b, t| {
-                    b.child(div().tabular_nums().child(format!("{} トークン", compact(t))))
+                    b.child(div().ml_auto().tabular_nums().child(format!("{} トークン", compact(t))))
                 })
                 .when_some(s.cost_usd, |b, cost| {
-                    b.child(div().tabular_nums().child(format!("${cost:.2}")))
+                    b.child(
+                        div()
+                            .when(tokens.is_none(), |b| b.ml_auto())
+                            .tabular_nums()
+                            .child(format!("${cost:.2}")),
+                    )
                 }),
         )
         .into_any_element()

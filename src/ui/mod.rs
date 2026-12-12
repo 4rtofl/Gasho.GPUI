@@ -6747,7 +6747,7 @@ mod tests {
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
-                        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+                        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
                         ..TranscriptEntry::default()
                     })
                     .to_vec();
