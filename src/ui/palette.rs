@@ -8,7 +8,9 @@ use super::dialogs::BACKDROP;
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
-use super::theme::{BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, border, shortcut, status_dot};
+use super::theme::{
+    BACKGROUND, CARD, FOREGROUND, MUTED_FG, RADIUS_MD, SURFACE_RAISED, TwText, border, shortcut, status_dot,
+};
 use super::{PaletteEntry, Root};
 
 /// The priority the palette is deferred at: over the menus, and over the dialogs.
@@ -46,7 +48,7 @@ pub fn render(
                     .px(px(10.))
                     .pt_2()
                     .pb_1()
-                    .text_xs()
+                    .tw_text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(MUTED_FG))
                     .child(entry.item.group.clone()),
@@ -97,7 +99,7 @@ pub fn render(
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .tw_text_sm()
                                 .when(entry.unavailable.is_some(), |b| b.opacity(0.5))
                                 .child(entry.item.label.clone()),
                         )
@@ -105,7 +107,7 @@ pub fn render(
                             b.child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(description.clone()),
                             )
@@ -121,7 +123,7 @@ pub fn render(
                 .py_8()
                 .flex()
                 .justify_center()
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child(format!("「{}」に合うものがありません", input.read(cx).text().trim())),
         );
@@ -162,7 +164,7 @@ pub fn render(
                 .py_2()
                 .border_t_1()
                 .border_color(border())
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(
                     div()

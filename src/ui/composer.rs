@@ -38,13 +38,6 @@ mod motion;
 
 use motion::{DropTarget, Origin, scaled_face};
 
-const AMBER_300: u32 = 0xfcd34d;
-const AMBER_400: u32 = 0xfbbf24;
-const SKY_300: u32 = 0x7dd3fc;
-const SKY_400: u32 = 0x38bdf8;
-const VIOLET_300: u32 = 0xc4b5fd;
-const VIOLET_400: u32 = 0xa78bfa;
-const RED_400: u32 = 0xf87171;
 const NEUTRAL_500: u32 = 0x737373;
 
 /// Claude Code's effort levels, lowest first, with its own names.
@@ -243,7 +236,7 @@ fn render_waiting(
             .bg(rgb(SURFACE))
             .child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child(format!("送った指示 {} 件", rows.len())),
             )
@@ -268,10 +261,16 @@ fn render_waiting(
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_sm().text_color(rgba(0xfafafad9)).child(row.text))
                             .child(
                                 div()
-                                    .text_xs()
+                                    .truncate()
+                                    .tw_text_sm()
+                                    .text_color(rgba(0xfafafad9))
+                                    .child(row.text),
+                            )
+                            .child(
+                                div()
+                                    .tw_text_xs()
                                     .text_color(rgb(if row.uncancellable { AMBER_400 } else { MUTED_FG }))
                                     .child(row.note),
                             ),
@@ -377,7 +376,7 @@ fn render_carded(
     let line = detail
         .error
         .clone()
-        .map(|e| (e, 0xf43f5e))
+        .map(|e| (e, DESTRUCTIVE))
         .or_else(|| detail.notice.clone().map(|n| (n, AMBER_400)));
     div()
         .min_h_0()
@@ -413,7 +412,7 @@ fn render_carded(
                         .px_1()
                         .pt_2()
                         .when(queued, |b| {
-                            b.child(div().flex_1().min_w_0().text_xs().text_color(rgb(MUTED_FG)).child(
+                            b.child(div().flex_1().min_w_0().tw_text_xs().text_color(rgb(MUTED_FG)).child(
                                 if asking.questions.is_some() {
                                     "答えずに止めると、送った指示の 1 件目が次の指示になります"
                                 } else {
@@ -431,7 +430,7 @@ fn render_carded(
                 ),
         )
         .when_some(line, |b, (text, color)| {
-            b.child(div().mt(px(6.)).px_3().text_xs().text_color(rgb(color)).child(text))
+            b.child(div().mt(px(6.)).px_3().tw_text_xs().text_color(rgb(color)).child(text))
         })
 }
 
@@ -440,7 +439,7 @@ fn note(text: &'static str) -> impl IntoElement {
         .flex_1()
         .min_w_0()
         .py_2()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(text)
 }
@@ -467,14 +466,14 @@ fn card_button(
         .px_3()
         .py(px(6.))
         .rounded(px(RADIUS_LG))
-        .text_xs()
+        .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
         .child(label);
     let b = match look {
         Look::Primary => b
             .bg(rgb(PRIMARY))
             .text_color(rgb(PRIMARY_FG))
-            .when(enabled, |b| b.hover(|b| b.bg(rgb(0xcfcfcf)))),
+            .when(enabled, |b| b.hover(|b| b.bg(alpha(PRIMARY, 0xe6)))),
         Look::Secondary => b
             .bg(rgba(0xffffff14))
             .text_color(rgb(FOREGROUND))
@@ -483,8 +482,8 @@ fn card_button(
             b.hover(|b| b.bg(rgba(0xffffff0f)).text_color(rgb(FOREGROUND)))
         }),
         Look::Deny => b
-            .text_color(rgb(RED_400))
-            .when(enabled, |b| b.hover(|b| b.bg(rgba(0xef44441a)))),
+            .text_color(rgb(DESTRUCTIVE))
+            .when(enabled, |b| b.hover(|b| b.bg(soft(RED_500)))),
     };
     b.when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
@@ -492,7 +491,11 @@ fn card_button(
 
 /// A card of what waits for an answer, in the color of its kind.
 fn card(edge_color: u32) -> gpui::Div {
-    card_face(edge_color).flex().flex_col().rounded(px(RADIUS_XL)).text_sm()
+    card_face(edge_color)
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_XL))
+        .tw_text_sm()
 }
 
 /// The background, border and shadow of a card.
@@ -511,7 +514,7 @@ fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<Shared
         .gap_2()
         .px_3()
         .pt(px(10.))
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(text))
         .child(icon(name, 16., rgb(color)))
         .child(title.into())
@@ -571,7 +574,7 @@ fn render_terminal_answer(
             AMBER_300,
             format!("{prefix}{} からの質問（端末で答える）", agent_speaker(session.agent())),
         ))
-        .child(div().px_3().pt_1().text_xs().child(reason))
+        .child(div().px_3().pt_1().tw_text_xs().child(reason))
         .when(!questions.is_empty(), |b| {
             b.child(
                 div()
@@ -592,13 +595,13 @@ fn render_terminal_answer(
                     .children(questions.iter().map(|question| {
                         div()
                             .when_some(question.header.clone(), |b, header| {
-                                b.child(div().text_xs().text_color(rgb(SKY_300)).child(header))
+                                b.child(div().tw_text_xs().text_color(rgb(SKY_300)).child(header))
                             })
                             .child(div().font_weight(FontWeight::MEDIUM).child(question.question.clone()))
                             .children(question.options.iter().map(|option| {
                                 div()
                                     .pl_2()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(format!("• {}", option.label))
                             }))
@@ -615,7 +618,7 @@ fn render_terminal_answer(
                 .gap_1()
                 .px_3()
                 .py(px(10.))
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(instructions)
                 .child(command_line(("copy-attach", index), command))
@@ -682,7 +685,7 @@ fn render_permission(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_xs().text_color(rgb(AMBER_300)).child(format!("{prefix}権限の確認")))
+                        .child(div().tw_text_xs().text_color(rgb(AMBER_300)).child(format!("{prefix}権限の確認")))
                         .child(
                             div()
                                 .mt(px(2.))
@@ -704,7 +707,7 @@ fn render_permission(
                                             .min_w_0()
                                             .flex_1()
                                             .truncate()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(MUTED_FG))
                                             .child(mono_text(clip(&summary, 200))),
                                     )
@@ -722,7 +725,7 @@ fn render_permission(
                         .flex()
                         .items_center()
                         .gap_1()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
                         .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -760,7 +763,7 @@ fn render_permission(
                 div()
                     .px_3()
                     .pt_2()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
             )
@@ -851,7 +854,7 @@ fn render_questions(
                 div()
                     .px_3()
                     .pt_1()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("回答は次のメッセージとして送られます"),
             )
@@ -911,7 +914,7 @@ fn render_questions(
         );
     motion::panel(
         SharedString::from(format!("questions-panel-{}", request.id)),
-        div().flex().flex_col().p(px(1.)).text_sm(),
+        div().flex().flex_col().p(px(1.)).tw_text_sm(),
         card_face(SKY),
         RADIUS_XL,
         body,
@@ -938,8 +941,8 @@ fn render_question(
             .px(px(10.))
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(if picked { rgba(0x38bdf899) } else { border() })
-            .when(picked, |b| b.bg(rgba(0x0ea5e91a)))
+            .border_color(if picked { alpha(SKY_400, 0x99) } else { border() })
+            .when(picked, |b| b.bg(soft(SKY)))
     };
     div()
         .flex()
@@ -956,7 +959,7 @@ fn render_question(
                             .px(px(6.))
                             .py(px(2.))
                             .rounded(px(RADIUS_SM))
-                            .bg(rgba(0x0ea5e926))
+                            .bg(alpha(SKY, 0x26))
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(SKY_300))
@@ -1022,7 +1025,13 @@ fn render_question(
                                 .flex_col()
                                 .child(div().text_color(rgb(FOREGROUND)).child(option.label.clone()))
                                 .when_some(option.description.clone(), |b, description| {
-                                    b.child(div().mt(px(2.)).text_xs().text_color(rgb(MUTED_FG)).child(description))
+                                    b.child(
+                                        div()
+                                            .mt(px(2.))
+                                            .tw_text_xs()
+                                            .text_color(rgb(MUTED_FG))
+                                            .child(description),
+                                    )
                                 })
                                 .when_some(option.preview.clone().filter(|_| picked), |b, preview| {
                                     b.child(
@@ -1096,7 +1105,7 @@ fn render_plan(
             div()
                 .px_3()
                 .pt_1()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
@@ -1239,9 +1248,9 @@ fn render_background(
                     div()
                         .flex_none()
                         .whitespace_nowrap()
-                        .text_xs()
+                        .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xa3a3a3))
+                        .text_color(rgb(NEUTRAL_400))
                         .child("バックグラウンドで実行中"),
                 )
                 .child(
@@ -1251,8 +1260,9 @@ fn render_background(
                         .rounded_full()
                         .bg(rgba(0xffffff14))
                         .text_size(px(10.5))
+                        .tabular_nums()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xa3a3a3))
+                        .text_color(rgb(NEUTRAL_400))
                         .child(tasks.len().to_string()),
                 )
                 .child(div().flex_1())
@@ -1323,7 +1333,7 @@ fn render_background(
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(NEUTRAL_500))
                                         .child(task_line(task, now)),
                                 ),
@@ -1404,12 +1414,12 @@ fn render_hibernation(
             .items_center()
             .gap_x_3()
             .gap_y_1()
-            .text_xs()
+            .tw_text_xs()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_color(rgb(if failed { RED_400 } else { MUTED_FG }))
+                    .text_color(rgb(if failed { DESTRUCTIVE } else { MUTED_FG }))
                     .child(text),
             )
             .when(failed, |b| {
@@ -1544,7 +1554,11 @@ fn render_prompt(
             .rounded(px(RADIUS_COMPOSER))
             .bg(rgb(SURFACE))
             .border_1()
-            .border_color(if shell { rgba(0xfbbf2466) } else { rgba(0xffffff17) })
+            .border_color(if shell {
+                alpha(AMBER_400, 0x66)
+            } else {
+                rgba(0xffffff17)
+            })
             .shadow_lg()
             .when(!managed, |b| b.opacity(0.6))
             .child(render_slash(slash, detail.slash_scroll.clone(), &on))
@@ -1591,7 +1605,7 @@ fn render_prompt(
                                         .gap_1()
                                         .px(px(10.))
                                         .rounded(px(RADIUS_LG))
-                                        .bg(rgba(0xf59e0b26))
+                                        .bg(alpha(AMBER, 0x26))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(AMBER_300))
@@ -1681,6 +1695,7 @@ fn render_prompt(
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
+                                            .tabular_nums()
                                             .child(
                                                 spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
                                                     .over(view.layers.root),
@@ -1901,7 +1916,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: ScrollHandle, on: &Listeners<Ro
         let underline = HighlightStyle {
             underline: Some(UnderlineStyle {
                 thickness: px(1.),
-                color: Some(rgb(0xa3a3a3).into()),
+                color: Some(rgb(NEUTRAL_400).into()),
                 wavy: false,
             }),
             ..HighlightStyle::default()
@@ -2066,7 +2081,7 @@ fn picker_row(
                         .child(name),
                 )
                 .when_some(description, |b, d| {
-                    b.child(div().mt(px(2.)).text_xs().text_color(rgb(NEUTRAL_500)).child(d))
+                    b.child(div().mt(px(2.)).tw_text_xs().text_color(rgb(NEUTRAL_500)).child(d))
                 }),
         )
         .when(on, |b| b.child(icon("check", 16., rgb(0xf5f5f5))))
@@ -2213,7 +2228,7 @@ fn render_hints(
         div()
             .flex_1()
             .min_w_0()
-            .text_color(rgb(RED_400))
+            .text_color(rgb(DESTRUCTIVE))
             .child("チャットではシェルを使えません。")
             .into_any_element()
     } else if let Some(error) = detail.error.clone() {
@@ -2221,7 +2236,7 @@ fn render_hints(
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_color(rgb(0xf43f5e))
+            .text_color(rgb(ROSE_500))
             .child(error)
             .into_any_element()
     } else if let Some(notice) = detail.notice.clone() {
@@ -2263,15 +2278,16 @@ fn render_hints(
         .gap_3()
         .px_3()
         .pt_2()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(NEUTRAL_500))
         .child(left)
         .when(session.managed, |b| {
             b.child(
                 div()
                     .flex_none()
+                    .tabular_nums()
                     .text_color(rgb(if count > MAX_INPUT {
-                        0xf43f5e
+                        ROSE_500
                     } else if count > MAX_INPUT * 85 / 100 {
                         AMBER_400
                     } else {
@@ -2368,7 +2384,7 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .justify_center()
                 .map(|b| match chip.thumb.clone() {
                     Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                    None => b.child(icon(chip.icon, 18., rgb(0xa3a3a3))),
+                    None => b.child(icon(chip.icon, 18., rgb(NEUTRAL_500))),
                 }),
         )
         .child(

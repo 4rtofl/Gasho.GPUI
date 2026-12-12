@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, border};
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, TwText, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
 
 pub(super) const DEFAULT_WIDTH: f32 = 420.;
@@ -393,7 +393,7 @@ pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Stateful<
         .flex_none()
         .items_center()
         .gap_1()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
         .hover(|b| b.text_color(rgb(FOREGROUND)))

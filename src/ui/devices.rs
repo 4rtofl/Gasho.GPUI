@@ -15,6 +15,7 @@ use gpui::{
     Window, div, prelude::*, px, rgb, rgba,
 };
 
+use super::theme::TwText;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
     anim::{self, Slots},
@@ -618,7 +619,7 @@ pub(super) fn render(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
+                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
                                 .child(
                                     div()
                                         .text_size(px(13.))
@@ -636,14 +637,14 @@ pub(super) fn render(
                 .child(pairing_card(live, devices, enabled, clock, cx))
                 .child(updates_card(live, devices, clock, over, cx))
                 .when_some(devices.error.clone(), |b, error| {
-                    b.child(div().text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
+                    b.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
                 })
                 .child(device_table(live, devices, enabled, width < 700., clock, cx))
                 .child(
                     div().flex().justify_end().child(
                         danger_button("devices-logout", "この端末からログアウト", enabled)
                             .h_7()
-                            .text_xs()
+                            .tw_text_xs()
                             .border_1()
                             .border_color(edge(DESTRUCTIVE))
                             .child(icon("log-out", 14., rgb(DESTRUCTIVE)))
@@ -667,11 +668,16 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
     div()
         .flex()
         .flex_col()
-        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
+        .child(
+            div()
+                .tw_text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("名前を変更"),
+        )
         .child(
             div()
                 .mt_2()
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child(if d.kind == "machine" {
                     "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
@@ -683,7 +689,7 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
             div()
                 .mt_3()
                 .truncate()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(target_label(d)),
         )
@@ -728,14 +734,14 @@ pub(super) fn render_revoke(d: &DeviceDialog, cx: &Context<Root>) -> impl IntoEl
         .flex_col()
         .child(
             div()
-                .text_base()
+                .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(revoke_title(d)),
         )
         .child(
             div()
                 .mt_2()
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child("取り消すと、もう一度登録するまで使えません。"),
         )
@@ -796,18 +802,14 @@ pub(super) fn card() -> Div {
 fn title(name: &'static str, label: &'static str) -> Div {
     row()
         .gap_2()
-        .text_sm()
+        .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(icon(name, 16., rgb(FOREGROUND)))
         .child(div().flex_1().min_w_0().child(label))
 }
 
 pub(super) fn note(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_xs()
-        .line_height(px(16.))
-        .text_color(rgb(MUTED_FG))
-        .child(text.into())
+    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.into())
 }
 
 pub(super) fn small_button(
@@ -841,7 +843,7 @@ fn small_button_marked(
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(if danger { edge(DESTRUCTIVE) } else { border() })
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(color))
         .children(mark)
         .child(label.into())
@@ -907,7 +909,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                             .flex_wrap()
                             .justify_between()
                             .gap_2()
-                            .child(div().font_family(MONO).text_size(px(30.)).child(code))
+                            .child(div().font_family(MONO).tw_text_3xl().child(code))
                             .child(
                                 note(if seconds == 0 {
                                     "期限切れ".into()
@@ -982,7 +984,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                             });
                             b.child(
                                 button_marked("devices-update-all", all_label, mark, all_enabled)
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .when(all_enabled, |b| {
                                         b.on_click(cx.listener(move |this, _, window, cx| {
                                             this.confirm_device_action(Confirm::UpdateAll(targets.clone()), window, cx)
@@ -1283,7 +1285,7 @@ fn update_row(
         .children(newer.filter(|_| can_start).map(|v| {
             let target = item.target(v, false);
             button(("update-start", i), format!("{v} に更新"), !busy)
-                .text_xs()
+                .tw_text_xs()
                 .when(!busy, |b| {
                     b.on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_device_action(Confirm::Update(target.clone()), window, cx)
@@ -1330,7 +1332,7 @@ fn badge(label: &'static str, with_dot: bool) -> Div {
         .rounded_full()
         .bg(soft(EMERALD))
         .text_color(rgb(EMERALD))
-        .text_xs()
+        .tw_text_xs()
         .when(with_dot, |b| {
             b.child(div().size(px(6.)).rounded_full().bg(rgb(EMERALD)))
         })
@@ -1420,7 +1422,8 @@ fn device_table(
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
+                        .tw_text_xs()
+                        .tabular_nums()
                         .text_color(rgb(SUBTLE_FG))
                         .child(format!("{} 件", rows.len())),
                 ),
@@ -1445,7 +1448,7 @@ fn device_table(
                                 .gap_3()
                                 .h_11()
                                 .px_3()
-                                .text_xs()
+                                .tw_text_xs()
                                 .child(sort_header(Sort::Name, "名前", None))
                                 .child(sort_header(Sort::Kind, "種類", Some(140.)))
                                 .child(sort_header(Sort::Created, "登録", Some(98.)))
@@ -1498,9 +1501,9 @@ fn device_row(
     let time = |label, at| {
         div()
             .text_right()
-            .text_sm()
+            .tw_text_sm()
             .flex_none()
-            .when(narrow, |b| b.text_xs().text_color(rgb(MUTED_FG)))
+            .when(narrow, |b| b.tw_text_xs().text_color(rgb(MUTED_FG)))
             .when(!narrow, |b| b.w(px(98.)))
             .child(if narrow {
                 format!("{label} {}", time_label(at, clock))

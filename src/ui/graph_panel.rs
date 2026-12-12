@@ -19,15 +19,15 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SURFACE_RAISED, border,
-    soft,
+    BACKGROUND, DESTRUCTIVE, EMERALD, EMERALD_950, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY,
+    SURFACE_RAISED, TwText, border, soft,
 };
 
 const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
-const HEAD_BACKGROUND: u32 = 0x0a1611;
+const HEAD_BACKGROUND: u32 = 0x091612;
 /// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
 const BODY_PADDING: f32 = 16.;
 /// From this body width the author and the short id get columns, as Web's `@md` (28rem) gives the id one.
@@ -139,7 +139,7 @@ pub(super) fn render(
                                 .child(icon("git-branch", 16., rgb(FOREGROUND)))
                                 .child(div().flex_1().min_w_0().truncate().child("Git グラフ")),
                         )
-                        .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(root)),
+                        .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(root)),
                 )
                 .when_some(graph.and_then(github_url), |header, url| {
                     let url = url.to_owned();
@@ -214,7 +214,7 @@ pub(super) fn render(
 }
 
 fn status(message: &str, color: u32) -> Div {
-    div().text_sm().text_color(rgb(color)).child(message.to_owned())
+    div().tw_text_sm().text_color(rgb(color)).child(message.to_owned())
 }
 
 fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
@@ -229,7 +229,7 @@ fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
         .border_1()
         .border_color(border())
         .rounded(px(RADIUS_MD))
-        .text_xs()
+        .tw_text_xs()
         .when(!enabled, |button| button.opacity(0.5))
         .when(enabled, |button| {
             button.cursor_pointer().hover(|button| button.bg(rgb(SURFACE_RAISED)))
@@ -256,7 +256,7 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .py_2()
                 .border_b_2()
                 .border_color(rgb(if active { FOREGROUND } else { BACKGROUND }))
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
                 .cursor_pointer()
                 .hover(|button| button.text_color(rgb(FOREGROUND)))
@@ -272,7 +272,7 @@ fn summary(graph: &GitGraph) -> Div {
         .items_center()
         .gap_x_4()
         .gap_y_1()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(
             div()
@@ -344,7 +344,7 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_sm()
+                .tw_text_sm()
                 .cursor_pointer()
                 .child(anim::chevron(
                     "graph-branches-chevron",
@@ -435,7 +435,13 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
 }
 
 fn upstream_state(branch: &GitBranch) -> Div {
-    let state = div().flex_none().flex().gap_2().text_xs().text_color(rgb(MUTED_FG));
+    let state = div()
+        .flex_none()
+        .flex()
+        .gap_2()
+        .tw_text_xs()
+        .tabular_nums()
+        .text_color(rgb(MUTED_FG));
     let ahead = branch.ahead.unwrap_or(0);
     let behind = branch.behind.unwrap_or(0);
     if branch.upstream_gone {
@@ -460,7 +466,11 @@ fn has_columns(panel_width: f32) -> bool {
 }
 
 fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
-    let section = div().flex().flex_col().gap_2().child(div().text_sm().child("コミット"));
+    let section = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().tw_text_sm().child("コミット"));
     if graph.commits.is_empty() {
         return section.child(status("コミットはまだありません。", MUTED_FG));
     }
@@ -477,7 +487,7 @@ fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
         .when(graph.truncated, |section| {
             section.child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child(format!("新しいものから {} 件を表示しています。", graph.commits.len())),
             )
@@ -527,7 +537,7 @@ fn commit_row(
         div()
             .flex_none()
             .whitespace_nowrap()
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(MUTED_FG))
             .child(commit.author.clone())
     };
@@ -577,7 +587,7 @@ fn commit_row(
                 .flex_none()
                 .whitespace_nowrap()
                 .text_right()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(relative_time(commit.at, now)),
         )
@@ -593,7 +603,7 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Di
         .id(("graph-commit-link", index))
         .flex_none()
         .whitespace_nowrap()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .font_family(MONO)
         .child(short)
@@ -677,7 +687,9 @@ fn badge(label: String, tone: &str, on_remote: bool) -> Div {
         .bg(soft(color))
         .text_size(px(11.))
         .text_color(rgb(color))
-        .when(tone == "head", |pill| pill.bg(rgb(EMERALD)).text_color(rgb(0x022c22)))
+        .when(tone == "head", |pill| {
+            pill.bg(rgb(EMERALD)).text_color(rgb(EMERALD_950))
+        })
         .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(color))))
         .child(div().whitespace_nowrap().font_family(MONO).child(mono_text(label)))
         .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(color))))

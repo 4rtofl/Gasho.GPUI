@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::fonts::cjk_in_sans;
-use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
+use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
@@ -1028,10 +1028,10 @@ impl Render for TextInput {
             .border_color(if focused { border_hover() } else { input_border() })
             .bg(rgb(BACKGROUND))
             .text_color(rgb(FOREGROUND))
-            .text_sm()
-            .when(self.code, |b| b.text_lg().font_family(MONO))
+            .tw_text_sm()
+            .when(self.code, |b| b.tw_text_lg().font_family(MONO))
             .when(self.bare, |b| {
-                b.px_0().border_0().bg(gpui::transparent_black()).text_base()
+                b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.prompt, |b| {
                 b.px(px(12.))
@@ -1050,7 +1050,7 @@ impl Render for TextInput {
                 b.max_h(px(480.))
                     .min_h(px(180.))
                     .font_family(MONO)
-                    .text_xs()
+                    .tw_text_xs()
                     .line_height(px(20.))
                     .when(!wrap, |b| b.overflow_x_scroll())
             })

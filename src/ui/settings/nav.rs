@@ -13,7 +13,8 @@ use super::super::input::TextInput;
 use super::super::sidebar::motion::{Drawn, Motion, Part};
 use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SECONDARY, SUBTLE_FG, SURFACE_RAISED, border,
+    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_LG, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY,
+    SKY_600, SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
@@ -124,7 +125,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Display,
             name: "表示",
             icon: "type",
-            tile: 0x0284c7,
+            tile: SKY_600,
             value: format!("会話の文字 {size}px"),
             default: false,
             scope: Some(THIS_DEVICE),
@@ -133,7 +134,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Notify,
             name: "通知",
             icon: "bell",
-            tile: 0xe11d48,
+            tile: ROSE_600,
             value: if notify.enabled {
                 format!("オン・{} 種類", notify.kinds.len())
             } else {
@@ -153,7 +154,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Claude,
             name: agent_name(CLAUDE),
             icon: "square-terminal",
-            tile: 0xc2410c,
+            tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE),
@@ -180,7 +181,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
                         id: Category::of_agent(agent),
                         name: agent_name(agent),
                         icon: "code-xml",
-                        tile: if agent == ANTIGRAVITY { 0x4f46e5 } else { 0x047857 },
+                        tile: if agent == ANTIGRAVITY { INDIGO_600 } else { EMERALD_700 },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
                         scope: Some(EVERY_DEVICE),
@@ -193,7 +194,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Sidebar,
             name: "サイドバー",
             icon: "panel-left",
-            tile: 0x7c3aed,
+            tile: VIOLET_600,
             value: if headings.is_empty() {
                 "worktree の見出し なし".to_owned()
             } else {
@@ -357,13 +358,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                         .items_center()
                         .gap_x_3()
                         .gap_y_1()
-                        .child(
-                            div()
-                                .text_xl()
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(shown.name),
-                        )
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
                         .children(shown.scope.map(scope_chip)),
                 )
                 .children(sections(page, Some(shown.id), cx)),
@@ -398,8 +393,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                 .child(
                     div()
                         .px_1()
-                        .text_xl()
-                        .line_height(px(28.))
+                        .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("設定"),
                 )
@@ -413,7 +407,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when_some(title, |b, title| {
-                                    b.child(div().px_2().pb_1().text_xs().text_color(rgb(MUTED_FG)).child(title))
+                                    b.child(div().px_2().pb_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(title))
                                 })
                                 .children(rows.into_iter().map(|row| list_row(row, cx)))
                         }),
@@ -441,11 +435,11 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(name(row).text_sm().font_weight(FontWeight::MEDIUM))
+                .child(name(row).tw_text_sm().font_weight(FontWeight::MEDIUM))
                 .child(
                     div()
                         .truncate()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .child(row.value.clone()),
                 ),
@@ -483,7 +477,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                     div().flex_1().min_w_0().opacity(labels).child(name(row)).child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(SUBTLE_FG))
                             .child(row.value.clone()),
                     ),
@@ -509,7 +503,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                     .child(
                         div()
                             .px(px(10.))
-                            .text_lg()
+                            .tw_text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(FOREGROUND))
                             .child("設定"),
@@ -542,7 +536,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                                         div()
                                             .px(px(10.))
                                             .py_1()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(SUBTLE_FG))
                                             .child(title),
                                     )
@@ -605,7 +599,7 @@ fn search_field(inputs: &[Entity<TextInput>]) -> Div {
 
 fn none_found() -> Div {
     div()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child("当てはまる設定はありません。")
 }
@@ -619,7 +613,7 @@ fn scope_chip(scope: &'static str) -> Div {
         .rounded_full()
         .border_1()
         .border_color(border())
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(scope)
 }
@@ -642,7 +636,7 @@ fn back(
             .pr(px(10.))
             .rounded(px(RADIUS_MD))
             .cursor_pointer()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .hover(|b| b.text_color(rgb(FOREGROUND)))
             .child(icon("chevron-left", 18., rgb(MUTED_FG)))

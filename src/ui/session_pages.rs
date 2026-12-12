@@ -661,7 +661,7 @@ fn page_view(
                 div()
                     .id("page-asked")
                     .text_size(chat_px(13., scale))
-                    .text_color(rgb(0x7dd3fc))
+                    .text_color(rgb(SKY_300))
                     .cursor_pointer()
                     .hover(|b| b.underline())
                     .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
@@ -688,7 +688,7 @@ fn page_view(
                     .text_size(chat_px(13., scale))
                     .child(
                         div()
-                            .text_color(rgb(0xf87171))
+                            .text_color(rgb(DESTRUCTIVE))
                             .child(format!("会話を読み込めませんでした：{error}")),
                     )
                     .child(
@@ -844,19 +844,19 @@ fn page_view(
                             .px(px(14.))
                             .rounded(px(RADIUS_LG))
                             .border_1()
-                            .border_color(rgb(0x0c4a6e))
-                            .bg(rgba(0x082f4999))
+                            .border_color(rgb(SKY_900))
+                            .bg(alpha(SKY_950, 0x99))
                             .text_size(chat_px(14., scale))
-                            .text_color(rgb(0xbae6fd))
+                            .text_color(rgb(SKY_200))
                             .cursor_pointer()
-                            .hover(|b| b.bg(rgb(0x082f49)))
+                            .hover(|b| b.bg(rgb(SKY_950)))
                             .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
                             .child(div().min_w_0().truncate().child(format!(
                                 "この確認への答え: 「{}」（{} 件目）",
                                 next.prompt,
                                 i + 2
                             )))
-                            .child(icon("chevron-right", 14., rgb(0xbae6fd))),
+                            .child(icon("chevron-right", 14., rgb(SKY_200))),
                     )
                 })
             }
@@ -881,7 +881,7 @@ fn page_view(
                             div()
                                 .id("page-steps")
                                 .px_1()
-                                .text_color(rgb(0x7dd3fc))
+                                .text_color(rgb(SKY_300))
                                 .cursor_pointer()
                                 .hover(|b| b.underline())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_steps(cx)))
@@ -1067,10 +1067,10 @@ fn working_view(
                 .py(px(14.))
                 .rounded(px(RADIUS_XL))
                 .border_1()
-                .border_color(rgba(0x78350f80))
+                .border_color(alpha(AMBER_900, 0x80))
                 .bg(rgb(SURFACE))
                 .child(detail::place(
-                    anim::spinner("page-working", "loader-circle", 20., rgb(0xfbbf24)),
+                    anim::spinner("page-working", "loader-circle", 20., rgb(AMBER_400)),
                     layer,
                 ))
                 .child(
@@ -1081,7 +1081,7 @@ fn working_view(
                             div()
                                 .text_size(chat_px(13., scale))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xfbbf24))
+                                .text_color(rgb(AMBER_400))
                                 .child(if parts.tools > 0 {
                                     format!("作業中 · ツール {} 回目", parts.tools)
                                 } else {
@@ -1135,13 +1135,13 @@ fn waiting_view(scale: f32) -> impl IntoElement {
         .py(px(14.))
         .rounded(px(RADIUS_XL))
         .border_1()
-        .border_color(rgba(0x0c4a6e99))
+        .border_color(alpha(SKY_900, 0x99))
         .bg(rgb(SURFACE))
         .child(
             div()
                 .text_size(chat_px(13., scale))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0x7dd3fc))
+                .text_color(rgb(SKY_300))
                 .child("確認を待っています"),
         )
         .child(
@@ -1284,18 +1284,18 @@ fn controls(
                 .border_color(rgba(0xffffff1a))
                 .bg(rgb(0x171717))
                 .shadow_lg()
-                .child(div().mb_1().text_xs().text_color(rgb(state.color())).child(label))
+                .child(div().mb_1().tw_text_xs().text_color(rgb(state.color())).child(label))
                 .child(
                     div()
                         .mb_1()
-                        .text_sm()
+                        .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .child(turns::heading_of(turn).to_owned()),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .line_clamp(2)
                         .child(format!("あなた: {}", turn.prompt)),
@@ -1348,7 +1348,7 @@ fn controls(
                         .mr_auto()
                         .flex_none()
                         .px(px(6.))
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
                         .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -1411,6 +1411,7 @@ fn controls(
                         .flex()
                         .justify_center()
                         .text_size(px(13.))
+                        .tabular_nums()
                         .text_color(rgba(0xfafafacc))
                         .child(format!("{} / {count}", cur + 1)),
                 )
@@ -1480,7 +1481,7 @@ fn turn_list(
                 .pt(px(10.))
                 .pb_2()
                 .child(div().flex_1().min_w_0().child(query))
-                .child(div().flex_none().text_xs().text_color(rgb(MUTED_FG)).child(count)),
+                .child(div().flex_none().tw_text_xs().text_color(rgb(MUTED_FG)).child(count)),
         )
         .child(
             div()
@@ -1502,7 +1503,7 @@ fn turn_list(
                                     .mx_3()
                                     .mt_2()
                                     .mb_1()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(format!("— ここで {} 空いています", turns::pause_text(gap))),
                             )
@@ -1531,7 +1532,7 @@ fn turn_list(
                                         .flex()
                                         .justify_end()
                                         .font_family(MONO)
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(MUTED_FG))
                                         .child((i + 1).to_string()),
                                 )
@@ -1551,7 +1552,7 @@ fn turn_list(
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_sm()
+                                                .tw_text_sm()
                                                 .text_color(if turn.title.is_some() {
                                                     rgb(FOREGROUND)
                                                 } else {
@@ -1562,7 +1563,7 @@ fn turn_list(
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_xs()
+                                                .tw_text_xs()
                                                 .text_color(rgb(MUTED_FG))
                                                 .child(turn.prompt.clone()),
                                         ),
@@ -1573,7 +1574,7 @@ fn turn_list(
                                             .flex_none()
                                             .px_2()
                                             .rounded_full()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(state.color()))
                                             .bg(rgba((state.color() << 8) | 0x1f))
                                             .child(state.label()),
@@ -1581,7 +1582,7 @@ fn turn_list(
                                 })
                                 .children(
                                     timestamp(turn.ts.as_deref(), clock)
-                                        .map(|at| div().flex_none().text_xs().text_color(rgb(MUTED_FG)).child(at)),
+                                        .map(|at| div().flex_none().tw_text_xs().text_color(rgb(MUTED_FG)).child(at)),
                                 ),
                         )
                 }))

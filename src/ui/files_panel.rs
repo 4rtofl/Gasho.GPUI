@@ -27,6 +27,7 @@ use gpui::{
     px, relative, rgb, rgba,
 };
 
+use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
@@ -904,10 +905,17 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                                         .items_center()
                                         .gap_2()
                                         .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                        .child(div().flex_1().min_w_0().truncate().text_base().child(title.to_owned())),
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .tw_text_base()
+                                                .child(title.to_owned()),
+                                        ),
                                 )
                                 .when_some(subtitle, |b, subtitle| {
-                                    b.child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
+                                    b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
                                 }),
                         )
                         .child(actions)
@@ -956,7 +964,7 @@ fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(border())
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(FOREGROUND))
         .when(enabled, |b| {
             b.cursor_pointer().hover(|b| b.border_color(border_hover()))
@@ -1007,7 +1015,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                 button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
                     .h(px(28.))
                     .px(px(10.))
-                    .text_xs()
+                    .tw_text_xs()
                     .when(can_save, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
                     }),
@@ -1060,7 +1068,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
         .flex_wrap()
         .items_center()
         .gap_1()
-        .text_sm()
+        .tw_text_sm()
         .children(crumbs.into_iter().map(|(name, path)| {
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
@@ -1222,7 +1230,7 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
         .border_color(border())
         .px_2()
         .py_2()
-        .text_sm()
+        .tw_text_sm()
         .when(!open, |b| b.opacity(0.65))
         .when(open, |b| {
             b.cursor_pointer()
@@ -1246,7 +1254,12 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
             b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
         })
         .when_some(metadata, |b, metadata| {
-            b.child(message(metadata, MUTED_FG).flex_none().whitespace_nowrap())
+            b.child(
+                message(metadata, MUTED_FG)
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .tabular_nums(),
+            )
         })
         .into_any_element()
 }
@@ -1291,12 +1304,14 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(message(format_bytes(file.size), MUTED_FG))
+                .child(message(format_bytes(file.size), MUTED_FG).tabular_nums())
                 .child(message(
                     format!("更新 {}", relative_time(file.mtime, now_ms())),
                     MUTED_FG,
                 ))
-                .when_some(lines, |b, lines| b.child(message(format!("{lines} 行"), MUTED_FG)))
+                .when_some(lines, |b, lines| {
+                    b.child(message(format!("{lines} 行"), MUTED_FG).tabular_nums())
+                })
                 .when(crlf, |b| b.child(message("CRLF", MUTED_FG)))
                 .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
                 .when(dirty, |b| b.child(message("未保存", AMBER)))
@@ -1342,7 +1357,7 @@ fn read_notice(files: &Files, online: bool, empty: bool) -> Vec<AnyElement> {
 }
 
 fn message(text: impl Into<SharedString>, color: u32) -> gpui::Div {
-    div().text_xs().text_color(rgb(color)).child(text.into())
+    div().tw_text_xs().text_color(rgb(color)).child(text.into())
 }
 
 fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -1481,7 +1496,7 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
         .border_color(border())
         .overflow_hidden()
         .when(!files.wrap, |b| b.overflow_x_scroll().whitespace_nowrap())
-        .text_xs()
+        .tw_text_xs()
         .font_family(MONO)
         .line_height(px(20.));
     if !numbered && files.wrap {
@@ -1789,9 +1804,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                 .gap_x_3()
                 .gap_y_2()
                 .when_some(natural, |b, natural| {
-                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG))
+                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG).tabular_nums())
                 })
-                .when_some(position, |b, position| b.child(message(position, MUTED_FG)))
+                .when_some(position, |b, position| {
+                    b.child(message(position, MUTED_FG).tabular_nums())
+                })
                 .when_some(scale, |b, scale| {
                     b.child(
                         div()
@@ -1799,7 +1816,7 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG))
+                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG).tabular_nums())
                             .child(
                                 panel_button("fit-panel-image", true)
                                     .child(icon("maximize", 14., rgb(MUTED_FG)))

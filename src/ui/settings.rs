@@ -585,13 +585,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                 .gap_4()
                 .child(
                     div()
-                        .child(
-                            div()
-                                .text_xl()
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("設定"),
-                        )
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("設定"))
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -644,6 +638,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .items_center()
                 .gap_3()
+                .tabular_nums()
                 .child(format!(
                     "{size}px{}",
                     if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
@@ -810,14 +805,7 @@ fn accordion(
                 .child(icon(glyph, 16., rgb(FOREGROUND)))
                 .child(div().flex_1().min_w_0().child(title)),
         )
-        .child(
-            div()
-                .mt_1()
-                .text_xs()
-                .line_height(px(16.))
-                .text_color(rgb(MUTED_FG))
-                .child(description),
-        );
+        .child(div().mt_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(description));
     // Always open in a category: nothing to fold.
     let title = if flat {
         heading.into_any_element()
@@ -855,7 +843,7 @@ fn accordion(
                 div()
                     .flex_none()
                     .whitespace_nowrap()
-                    .text_sm()
+                    .tw_text_sm()
                     .debug_selector(move || format!("settings-action-{index}"))
                     .child(action),
             ),
@@ -909,7 +897,7 @@ fn heading_list(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .tw_text_sm()
                 .child(heading.title.clone()),
         )
         .child(
@@ -936,21 +924,23 @@ fn heading_list(
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div().text_xs().line_height(px(16.)).text_color(rgb(MUTED_FG)).child(concat!(
-                "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
-                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
-                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
-                "どの端末でも同じです。"
-            )),
-        )
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+            "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
+            "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
+            "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
+            "どの端末でも同じです。"
+        )))
         .child(if count == 0 {
             div()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child("見出しはありません。どの worktree も「その他」に並びます。")
         } else {
-            div().flex().flex_col().gap_2().children(headings.iter().enumerate().map(row))
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(headings.iter().enumerate().map(row))
         })
         .child(
             div()
@@ -964,16 +954,15 @@ fn heading_list(
                         .debug_selector(|| "heading-new".into())
                         .child(inputs[HEADING_NEW].clone()),
                 )
-                .child(
-                    quiet_button("heading-add", "見出しを足す", ready)
-                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))),
-                ),
+                .child(quiet_button("heading-add", "見出しを足す", ready).when(ready, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))
+                })),
         )
         .children(error(settings.headings.error.as_ref()))
 }
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
-    error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
+    error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
 }
 
 fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> Div {
@@ -1019,8 +1008,8 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
                                     .flex_1()
                                     .min_w_0()
                                     .debug_selector(move || format!("notify-kind-{index}"))
-                                    .child(div().text_sm().child(*label))
-                                    .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
+                                    .child(div().tw_text_sm().child(*label))
+                                    .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(*note)),
                             )
                             .child(
                                 toggle(
@@ -1065,8 +1054,8 @@ fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
                         .flex_1()
                         .min_w_0()
                         .debug_selector(move || format!("home-kind-{index}"))
-                        .child(div().text_sm().child(*label))
-                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
+                        .child(div().tw_text_sm().child(*label))
+                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(*note)),
                 )
                 .child(choice(
                     ("home-kind", index),
@@ -1119,13 +1108,14 @@ fn text_size(size: u16, cx: &Context<Root>) -> Div {
                 div().id(("chat-text-size", usize::from(value))).flex_1().h(px(24.)).flex().items_center()
                     .justify_center().cursor_pointer().rounded(px(RADIUS_SM))
                     .bg(rgb(if value == size { PRIMARY } else { SURFACE_RAISED }))
-                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).text_xs().child(value.to_string())
+                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).tw_text_xs().child(value.to_string())
                     .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(value, cx)))
             })))
             .child(step("+", size + 1, size < CHAT_TEXT_MAX)))
         .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
-            .flex().flex_col().gap_3().text_size(px(f32::from(size)))
-            .child(div().text_xs().text_color(rgb(MUTED_FG)).child("見本"))
+            // leading-relaxed, as gasho-web's conversation and its sample
+            .flex().flex_col().gap_3().text_size(px(f32::from(size))).line_height(relative(1.625))
+            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
             .child(
                 div()
                     .w_full()
@@ -1180,7 +1170,7 @@ fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, chang
         )
         .when(has_pro, |b| {
             b.child(
-                div().text_xs().text_color(rgb(MUTED_FG)).child(
+                div().tw_text_xs().text_color(rgb(MUTED_FG)).child(
                     "Pro プランの working server では Fable の代わりに Claude Code の既定のモデルで起動します。",
                 ),
             )
@@ -1350,21 +1340,21 @@ fn agent_defaults(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().child(format!("{own}のモデル")))
+                .child(div().tw_text_sm().child(format!("{own}のモデル")))
                 .child(pick(AgentDefaultField::Model, "model", model_options, model))
                 .when(models.is_empty(), |b| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG))
                         .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
                 .when(show_efforts, |b| {
-                    b.child(div().text_sm().child(format!("{own}の Effort")))
+                    b.child(div().tw_text_sm().child(format!("{own}の Effort")))
                         .child(pick(AgentDefaultField::Effort, "effort", effort_options, effort))
                 })
                 .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
                 })
                 .when_some(unlisted_model.filter(|_| !models.is_empty()), |b, id| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
                         "既定のモデル「{id}」は、どの working server の {name} の一覧にもありません。起動時は {name} の既定のモデルを使います。"
                     )))
                 })
@@ -1381,7 +1371,7 @@ fn agent_defaults(
                             format!("既定の Effort「{id}」は、{on}選べません。起動時は {name} の既定の Effort を使います。")
                         }
                     };
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(message))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(message))
                 })
                 .children(error(change.error.as_ref()))
         },
@@ -1474,12 +1464,12 @@ fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> D
                         .bottom_0()
                         .w_full()
                         .text_center()
-                        .text_xl()
+                        .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(name),
                 ),
         )
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
         .child(choice(
             "effort-default",
             CLAUDE_DEFAULT,
@@ -1516,7 +1506,7 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
         || {
             if beta {
                 div()
-                    .text_sm()
+                    .tw_text_sm()
                     .text_color(rgb(MUTED_FG))
                     .child("Beta です。公開された最新のバージョンを、更新として受け取ります。")
             } else {
@@ -1539,7 +1529,7 @@ fn stable_versions(live: &Live) -> Div {
         .filter(|l| release_channel::latest_on_stable(Some(l)))
     else {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("Stable のバージョンを調べています…");
     };
@@ -1555,14 +1545,14 @@ fn stable_versions(live: &Live) -> Div {
             release_channel::daemon_ahead(m, Some(latest)),
         )
     }));
-    let note = |text: &String| div().text_xs().text_color(rgb(MUTED_FG)).child(text.clone());
+    let note = |text: &String| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.clone());
     div()
         .flex()
         .flex_col()
         .gap_2()
         .child(
             div()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child("Stable の今のバージョン"),
         )
@@ -1584,17 +1574,17 @@ fn stable_versions(live: &Live) -> Div {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+                                .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(name))
                                 .child(
                                     div()
                                         .font_family(MONO)
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(MUTED_FG))
                                         .child(mono_text(version.unwrap_or("まだ公開されていません").to_owned())),
                                 ),
                         )
                         .when(ahead, |b| {
-                            b.child(div().mt_0p5().text_xs().text_color(rgb(MUTED_FG)).child(AHEAD_TEXT))
+                            b.child(div().mt_0p5().tw_text_xs().text_color(rgb(MUTED_FG)).child(AHEAD_TEXT))
                         })
                 })),
         )
@@ -1667,7 +1657,7 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .items_center()
                 .gap_1()
                 .px_2()
-                .text_xs()
+                .tw_text_xs()
                 .h(px(30.))
                 .rounded(px(RADIUS_LG))
                 .border_1()
@@ -1699,11 +1689,11 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                         .items_center()
                         .gap_2()
                         .when(i != 0, |b| b.border_t_1().border_color(border()))
-                        .child(div().text_sm().child(name))
+                        .child(div().tw_text_sm().child(name))
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
                                 .child(version),
                         )

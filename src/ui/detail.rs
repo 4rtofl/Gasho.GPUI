@@ -584,7 +584,7 @@ fn render_transcript(
                     .min_w_0()
                     .truncate()
                     .text_size(chat_px(12., scale))
-                    .text_color(rgb(0xf87171))
+                    .text_color(rgb(DESTRUCTIVE))
                     .child(message),
             )
             .child(
@@ -924,6 +924,7 @@ fn render_sent_prompts(
                                         .children(item.at.map(|at| {
                                             div()
                                                 .flex_none()
+                                                .tabular_nums()
                                                 .text_color(rgb(MUTED_FG))
                                                 .child(relative_time(at, now))
                                         }))
@@ -1014,6 +1015,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                             .min_w_0()
                             .truncate()
                             .text_size(chat_px(12., scale))
+                            .tabular_nums()
                             .text_color(rgb(MUTED_FG))
                             .child(format!("({meta})")),
                     )
@@ -1408,8 +1410,8 @@ fn render_message(
             .items_center()
             .gap_2()
             .text_size(chat_px(12., scale))
-            .text_color(rgb(0xfbbf24))
-            .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
+            .text_color(rgb(AMBER_400))
+            .child(icon("triangle-alert", 14., rgb(AMBER_400)))
             .child("割り込まれました")
             .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
     });
@@ -1696,7 +1698,7 @@ fn shell_card(
             .rounded(px(16.))
             .rounded_br(px(6.))
             .border_1()
-            .border_color(rgba(0xfbbf2466))
+            .border_color(alpha(AMBER_400, 0x66))
             .bg(bubble_ground())
             .text_size(chat_px(14., scale))
             .when_some(command, |b, command| {
@@ -1713,7 +1715,7 @@ fn shell_card(
                             div()
                                 .flex_none()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xfbbf24))
+                                .text_color(rgb(AMBER_400))
                                 .child("!"),
                         )
                         .child(div().flex_1().min_w_0().child(mono_text(command))),
@@ -1737,7 +1739,7 @@ fn shell_card(
                             b.child(div().child(mono_text(output.stdout.clone())))
                         })
                         .when(!output.stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(0xfca5a5)).child(mono_text(output.stderr.clone())))
+                            b.child(div().text_color(rgb(RED_300)).child(mono_text(output.stderr.clone())))
                         })
                         .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
@@ -1951,7 +1953,12 @@ fn tools_fold(
                     14.,
                     rgb(if errors > 0 { DESTRUCTIVE } else { MUTED_FG }),
                 ))
-                .child(div().flex_none().child(format!("ツール {} 回", calls.len())))
+                .child(
+                    div()
+                        .flex_none()
+                        .tabular_nums()
+                        .child(format!("ツール {} 回", calls.len())),
+                )
                 .when_some(latest.filter(|_| !open), |b, (name, summary, _)| {
                     b.child(div().min_w_0().flex_1().child(tool_label(name, summary)))
                 })
@@ -2297,7 +2304,7 @@ fn render_visual(
                     .py_1()
                     .when(col + 1 < columns, |b| b.border_r_1().border_color(border()))
                     .when(table.numeric.get(col) == Some(&true), |b| {
-                        b.text_align(TextAlign::Right)
+                        b.text_align(TextAlign::Right).when(!head, |b| b.tabular_nums())
                     })
                     .child(cell.clone())
             }))
@@ -2807,15 +2814,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                         .min_w_0()
                         .truncate()
                         .px_1()
-                        .text_sm()
+                        .tw_text_sm()
                         .child(file_name(&path).to_owned()),
                 )
                 .when(several, |b| {
-                    b.child(div().px_1().text_xs().text_color(rgba(0xffffff99)).child(format!(
-                        "{} / {}",
-                        viewer.index + 1,
-                        viewer.paths.len()
-                    )))
+                    b.child(
+                        div()
+                            .px_1()
+                            .tw_text_xs()
+                            .tabular_nums()
+                            .text_color(rgba(0xffffff99))
+                            .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
+                    )
                 })
                 .when(!path.is_empty() && online, |b| {
                     let save_path = path.clone();

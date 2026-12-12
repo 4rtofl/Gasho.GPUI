@@ -17,8 +17,8 @@ use super::enter;
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
-    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY, SIDEBAR_BG,
-    SIDEBAR_BORDER, SUBTLE_FG, StatusDot, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
+    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_MD, RADIUS_SM, SECONDARY,
+    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, dot, kbd, shortcut, status_dot,
 };
 use super::{LaunchPlacement, Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -38,7 +38,7 @@ const DRAWER_WIDTH: f32 = 272.;
 const TOP_BAR: f32 = 48.;
 
 /// neutral-400: the text of a row that is not the open one.
-const ROW_TEXT: u32 = 0xa3a3a3;
+const ROW_TEXT: u32 = NEUTRAL_400;
 /// neutral-900: the ground of a row under the mouse.
 const ROW_HOVER: u32 = 0x171717;
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
@@ -83,7 +83,7 @@ impl Render for DragGhost {
             .border_1()
             .border_color(rgb(SIDEBAR_BORDER))
             .bg(rgb(SECONDARY))
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(FOREGROUND))
             .child(self.0.clone())
     }
@@ -192,9 +192,9 @@ fn render_list(
         .items_center()
         .gap_2()
         .px(px(18.))
-        .child(div().text_base().child("🙏"))
+        .child(div().tw_text_base().child("🙏"))
         .when(!collapsed, |b| {
-            b.child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
+            b.child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
         });
     let unread = live.machines.unread();
     let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
@@ -284,7 +284,7 @@ fn render_list(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(SUBTLE_FG))
                     .child(title),
             )
@@ -333,85 +333,84 @@ fn render_list(
     let manual = list.grouping == Grouping::Manual;
     let unread = Unread::of(&live.machines);
     let row = |row: &Row, group: Option<&str>| render_row(&list, row, group, look, several, &unread, cx);
-    let rows =
-        div()
-            .id("worktrees")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px_2()
-            .pt(px(2.))
-            .pb_2()
-            .child(motion.marks(Part::List))
-            .when(list.entries.is_empty() && !collapsed, |b| {
-                b.child(div().px(px(10.)).py_2().text_xs().text_color(rgb(SUBTLE_FG)).child(
-                    if !live.machines.received {
-                        "一覧を待っています…"
-                    } else if !state.repos.is_empty() {
-                        "絞り込んだリポジトリに worktree はありません"
-                    } else {
-                        "worktree はまだありません"
-                    },
-                ))
-            })
-            .children(list.rows.iter().map(|r| row(r, None)))
-            .when(!flat, |b| {
-                b.children(list.groups.iter().map(|group| {
-                    let id = group.id.clone();
-                    let (over, target) = (id.clone(), id.clone());
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .when(!collapsed, |b| {
-                            b.child(
-                                item_row(SharedString::from(format!("group-{id}")), Part::List, false, motion, cx)
-                                    .py_1()
-                                    .gap_2()
-                                    .text_xs()
-                                    .child(fold_chevron(group.folded))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(div().truncate().child(group.title.clone()))
-                                            .when(!group.description.is_empty(), |b| {
-                                                b.child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_color(rgb(SUBTLE_FG))
-                                                        .child(group.description.clone()),
-                                                )
-                                            }),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx)))
-                                    .when(manual, |b| {
-                                        // Dropped on a heading, a row goes first under it.
-                                        b.drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
-                                            if dragged.goes_in(&over, None) {
-                                                style.bg(rgb(SECONDARY))
-                                            } else {
-                                                style
+    let rows = div()
+        .id("worktrees")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px_2()
+        .pt(px(2.))
+        .pb_2()
+        .child(motion.marks(Part::List))
+        .when(list.entries.is_empty() && !collapsed, |b| {
+            b.child(div().px(px(10.)).py_2().tw_text_xs().text_color(rgb(SUBTLE_FG)).child(
+                if !live.machines.received {
+                    "一覧を待っています…"
+                } else if !state.repos.is_empty() {
+                    "絞り込んだリポジトリに worktree はありません"
+                } else {
+                    "worktree はまだありません"
+                },
+            ))
+        })
+        .children(list.rows.iter().map(|r| row(r, None)))
+        .when(!flat, |b| {
+            b.children(list.groups.iter().map(|group| {
+                let id = group.id.clone();
+                let (over, target) = (id.clone(), id.clone());
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .when(!collapsed, |b| {
+                        b.child(
+                            item_row(SharedString::from(format!("group-{id}")), Part::List, false, motion, cx)
+                                .py_1()
+                                .gap_2()
+                                .tw_text_xs()
+                                .child(fold_chevron(group.folded))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(div().truncate().child(group.title.clone()))
+                                        .when(!group.description.is_empty(), |b| {
+                                            b.child(
+                                                div()
+                                                    .truncate()
+                                                    .text_color(rgb(SUBTLE_FG))
+                                                    .child(group.description.clone()),
+                                            )
+                                        }),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold_group(&id, cx)))
+                                .when(manual, |b| {
+                                    // Dropped on a heading, a row goes first under it.
+                                    b.drag_over::<DraggedWorktree>(move |style, dragged, _, _| {
+                                        if dragged.goes_in(&over, None) {
+                                            style.bg(rgb(SECONDARY))
+                                        } else {
+                                            style
+                                        }
+                                    })
+                                    .on_drop::<DraggedWorktree>(cx.listener(
+                                        move |this, dragged: &DraggedWorktree, _, cx| {
+                                            if dragged.goes_in(&target, None) {
+                                                this.drop_in_heading(&dragged.key, &target, None, cx)
                                             }
-                                        })
-                                        .on_drop::<DraggedWorktree>(
-                                            cx.listener(move |this, dragged: &DraggedWorktree, _, cx| {
-                                                if dragged.goes_in(&target, None) {
-                                                    this.drop_in_heading(&dragged.key, &target, None, cx)
-                                                }
-                                            }),
-                                        )
-                                    }),
-                            )
-                        })
-                        .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
-                }))
-            });
+                                        },
+                                    ))
+                                }),
+                        )
+                    })
+                    .children(group.rows.iter().map(|r| row(r, Some(&group.id))))
+            }))
+        });
     div().flex_1().min_h_0().flex().flex_col().child(header).child(
         list_area("sidebar-list", cx)
             .flex_1()
@@ -496,7 +495,7 @@ pub fn render(
         .border_r_1()
         .border_color(rgb(SIDEBAR_BORDER))
         .bg(rgb(SIDEBAR_BG))
-        .text_sm()
+        .tw_text_sm()
         .child(content)
         .child(footer)
         .when(!collapsed && drawer.is_none(), |b| {
@@ -562,7 +561,7 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
                 div()
                     .ml_auto()
                     .flex_none()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(DESTRUCTIVE))
                     .child("再接続中…"),
             )
@@ -695,6 +694,7 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
         .rounded(px(RADIUS_SM))
         .bg(rgb(SECONDARY))
         .text_size(px(11.))
+        .tabular_nums()
         .text_color(rgb(0xd4d4d4))
         .child(label.into())
         .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
@@ -966,13 +966,13 @@ fn render_filter(
         .border_color(gpui::transparent_black())
         .flex()
         .flex_col()
-        .text_sm()
+        .tw_text_sm()
         .text_color(rgb(FOREGROUND))
         .child(
             div()
                 .px_2()
                 .py_1()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(SUBTLE_FG))
                 .child("worktree の分け方"),
         )
@@ -996,7 +996,7 @@ fn render_filter(
             div()
                 .px_2()
                 .py_1()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(SUBTLE_FG))
                 .child("リポジトリで絞り込む"),
         )
@@ -1009,7 +1009,7 @@ fn render_filter(
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(SUBTLE_FG))
                     .child("リポジトリの worktree はありません"),
             )

@@ -18,6 +18,7 @@ use gpui::{
 
 use super::super::anim::{Motion, Slots, Timing, Way, presence};
 use super::super::icons::icon;
+use super::super::theme::NEUTRAL_400;
 use super::NEUTRAL_500;
 
 /// framer-motion's `{ duration }` without an `ease`, for opacity: easeOut, by which the browser runs it.
@@ -385,7 +386,7 @@ pub(super) fn send_face(look: SendLook) -> Div {
 /// How far the ring round the send button stands out from it, each side (`-inset-[3px]`).
 pub(super) const RING_OUT: f32 = 3.;
 /// The ring's color (`text-neutral-400`).
-const RING_COLOR: u32 = 0xa3a3a3;
+const RING_COLOR: u32 = NEUTRAL_400;
 /// How long the ring takes to turn once (`{ duration: 1.1, ease: "linear" }`).
 const RING_ROUND: Duration = Duration::from_millis(1100);
 

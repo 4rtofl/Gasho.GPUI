@@ -37,7 +37,7 @@ mod bulk_remove;
 use bulk_remove::BulkRemove;
 
 /// red-600, the ground of the button that removes.
-const DANGER: u32 = 0xdc2626;
+const DANGER: u32 = RED_600;
 
 pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
     if !machine.connected {
@@ -553,12 +553,12 @@ pub fn field_label(label: impl Into<SharedString>) -> gpui::Div {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(label.into()))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(label.into()))
 }
 
 /// A box in a color at 10%, for what is said of a result.
 pub fn notice_box(color: u32) -> gpui::Div {
-    div().px_3().py_2().rounded(px(RADIUS_LG)).bg(soft(color)).text_sm()
+    div().px_3().py_2().rounded(px(RADIUS_LG)).bg(soft(color)).tw_text_sm()
 }
 
 /// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
@@ -603,7 +603,7 @@ pub fn modal(
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .text_color(rgb(FOREGROUND))
-                .text_sm()
+                .tw_text_sm()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(panel),
         ));
@@ -623,7 +623,7 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
-const FOCUS_RING: u32 = 0x38bdf8;
+const FOCUS_RING: u32 = SKY_400;
 
 /// `el`, pressed by a click and, with the focus, by Enter or Space, as a button of gasho-web is; with `focus`, Tab
 /// reaches it, and its border shows the focus. Nothing presses it while it cannot be used.
@@ -674,8 +674,8 @@ fn title(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(text))
-                .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description.into())),
+                .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(text))
+                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description.into())),
         )
         .child(pressable(
             div()
@@ -716,7 +716,7 @@ pub(super) fn secondary(
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .text_sm()
+        .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(FOREGROUND))
         .child(label.into())
@@ -748,15 +748,15 @@ pub(super) fn danger(
         .rounded(px(RADIUS_LG))
         .bg(rgb(DANGER))
         .text_color(rgb(0xffffff))
-        .text_sm()
+        .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(0xef4444))))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(RED_500))))
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
-    error.map(|e| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
+    error.map(|e| div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
 }
 
 pub fn render(
@@ -822,7 +822,7 @@ fn render_repos(
             cx,
         ))
         .when(machines.is_empty(), |b| {
-            b.child(div().text_sm().text_color(rgb(MUTED_FG)).child("working server がありません。"))
+            b.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child("working server がありません。"))
         })
         .children(machines.iter().map(|m| {
             let target = m.id == d.target;
@@ -835,15 +835,15 @@ fn render_repos(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_sm()
+                        .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .child(m.name.clone())
                         .when(!m.connected, |b| {
-                            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
+                            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
                         }),
                 );
             let section = if m.repos.is_empty() {
-                section.child(div().text_xs().text_color(rgb(MUTED_FG)).child("登録したリポジトリはありません。"))
+                section.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("登録したリポジトリはありません。"))
             } else {
                 section.child(
                     div()
@@ -872,9 +872,9 @@ fn render_repos(
                                         .flex_1()
                                         .min_w_0()
                                         .child(
-                                            div().truncate().text_sm().child(name).child(
+                                            div().truncate().tw_text_sm().child(name).child(
                                                 div()
-                                                    .text_xs()
+                                                    .tw_text_xs()
                                                     .text_color(rgb(MUTED_FG))
                                                     .child(format!(" · worktree {}", r.worktrees.len())),
                                             ),
@@ -883,12 +883,12 @@ fn render_repos(
                                             div()
                                                 .truncate()
                                                 .font_family(MONO)
-                                                .text_xs()
+                                                .tw_text_xs()
                                                 .text_color(rgb(MUTED_FG))
                                                 .child(mono_text(r.path.clone())),
                                         )
                                         .when_some(r.error.clone(), |b, e| {
-                                            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
+                                            b.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
                                         }),
                                 )
                                 .child(pressable(
@@ -921,12 +921,12 @@ fn render_repos(
             let offered = offered_repos(m);
             let candidates = match &m.folder_repos {
                 None => div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("この working server の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。")
                     .into_any_element(),
                 Some(_) if offered.is_empty() => div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。")
                     .into_any_element(),
@@ -967,12 +967,12 @@ fn render_repos(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().truncate().text_sm().child(basename(&r.path).to_owned()))
+                                    .child(div().truncate().tw_text_sm().child(basename(&r.path).to_owned()))
                                     .child(
                                         div()
                                             .truncate()
                                             .font_family(MONO)
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(MUTED_FG))
                                             .child(mono_text(r.path.clone())),
                                     ),
@@ -988,7 +988,7 @@ fn render_repos(
                                 .into_any_element()
                             } else {
                                 div()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(format!("worktree {}", r.worktree_count))
                                     .into_any_element()
@@ -998,7 +998,7 @@ fn render_repos(
             };
             let id = m.id.clone();
             section
-                .child(div().text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
+                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
                 .child(candidates)
                 .child(if target {
                     field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
@@ -1038,7 +1038,7 @@ fn render_repos(
                     pressable(
                         div()
                             .id(SharedString::from(format!("repos-target-{}", m.id)))
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .cursor_pointer()
                             .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -1054,7 +1054,7 @@ fn render_repos(
         }))
         .children(error_text(d.error.clone()))
         .when_some(d.notice.clone(), |b, notice| {
-            b.child(div().text_sm().text_color(rgb(0x34d399)).child(notice))
+            b.child(div().tw_text_sm().text_color(rgb(EMERALD_400)).child(notice))
         })
 }
 
@@ -1096,20 +1096,20 @@ fn render_clone(
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .text_color(rgb(0xfde68a))
+                    .text_color(rgb(AMBER_200))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(icon("triangle-alert", 16., rgb(0xfde68a)))
+                            .child(icon("triangle-alert", 16., rgb(AMBER_200)))
                             .child(div().flex_1().min_w_0().child(what.clone())),
                     )
                     .when(!path.is_empty(), |b| {
-                        b.child(div().font_family(MONO).text_xs().child(mono_text(path.clone())))
+                        b.child(div().font_family(MONO).tw_text_xs().child(mono_text(path.clone())))
                     })
-                    .child(div().text_xs().child(reason.clone())),
+                    .child(div().tw_text_xs().child(reason.clone())),
             )
             .child(div().flex().justify_end().child(pressable(
                 secondary("clone-close", "閉じる", true),
@@ -1153,7 +1153,7 @@ fn render_clone(
         )
     });
     let Some(machine) = machine else {
-        return panel.child(div().text_sm().text_color(rgb(MUTED_FG)).child(if candidates.is_empty() {
+        return panel.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(if candidates.is_empty() {
             "clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"
         } else {
             "clone する working server を選んでください。"
@@ -1167,7 +1167,7 @@ fn render_clone(
     let ready = clone_ready(live, d, inputs, cx);
     panel
         .when(!available && !busy, |b| {
-            b.child(div().text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
+            b.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
                 "{} では、いま clone できません（オフラインか、gasho-daemon が古いため）。つながるのを待つか、ほかの working server を選んでください。",
                 machine.name
             )))
@@ -1189,7 +1189,7 @@ fn render_clone(
                             .border_color(if on { border_hover() } else { border() })
                             .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
                             .font_family(MONO)
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
                             .when(!busy, |b| b.cursor_pointer().hover(|b| b.text_color(rgb(FOREGROUND))))
                             .child(mono_text(clip(f, 80))),
@@ -1215,12 +1215,12 @@ fn render_clone(
                     .py_2()
                     .rounded(px(RADIUS_LG))
                     .bg(rgba(0x0a0a0a66))
-                    .child(div().text_xs().text_color(rgb(MUTED_FG)).child("clone される場所"))
-                    .child(div().font_family(MONO).text_xs().child(mono_text(target))),
+                    .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("clone される場所"))
+                    .child(div().font_family(MONO).tw_text_xs().child(mono_text(target))),
             )
         })
         .when_some(d.running.as_ref().map(|(s, _)| *s), |b, step| {
-            b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(match step {
+            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(match step {
                 CloneStep::Clone => {
                     "clone しています。大きいリポジトリでは最長 10 分かかります。終わるまで、このダイアログは閉じられません。"
                 }
@@ -1275,8 +1275,8 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
     div()
         .flex()
         .flex_col()
-        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
-        .child(div().mt_2().text_sm().text_color(rgb(MUTED_FG)).child(
+        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
+        .child(div().mt_2().tw_text_sm().text_color(rgb(MUTED_FG)).child(
             "サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。",
         ))
         .child(
@@ -1284,7 +1284,7 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
                 .mt_3()
                 .truncate()
                 .font_family(MONO)
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(mono_text(format!("{} · {}", d.label, d.machine_name))),
         )
@@ -1368,21 +1368,21 @@ fn render_worktree_names(
                     .child(icon("arrow-right", 14., rgb(MUTED_FG)))
                     .child(after),
             )
-            .children(error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e)))
+            .children(error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e)))
     });
     div()
         .flex()
         .flex_col()
         .child(
             div()
-                .text_base()
+                .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("{} 件の worktree の名前を変更", d.keys.len())),
         )
         .child(
             div()
                 .mt_2()
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child("今の名前（名前が無ければブランチ名）の中の検索文字列を、すべて置換文字列に置き換えます。"),
         )
@@ -1468,7 +1468,7 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
         div()
             .flex()
             .gap_3()
-            .text_xs()
+            .tw_text_xs()
             .child(div().w(px(96.)).flex_none().text_color(rgb(MUTED_FG)).child(label))
             .child(
                 div()
@@ -1484,7 +1484,7 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
         .flex_col()
         .child(
             div()
-                .text_base()
+                .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("worktree を削除しますか？"),
         )
@@ -1494,7 +1494,7 @@ fn render_worktree_remove(d: &WorktreeRemove, layer: &Slots, cx: &Context<Root>)
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child(if n > 0 {
                     format!("中の {n} 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。")
@@ -1612,7 +1612,7 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
         .flex_col()
         .child(
             div()
-                .text_base()
+                .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("この worktree の会話を Gasho に移しますか？"),
         )
@@ -1622,7 +1622,7 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child(if working {
                     "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。"
@@ -1666,7 +1666,7 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
                                 div()
                                     .flex_none()
                                     .whitespace_nowrap()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(t),
                             )
@@ -1704,7 +1704,7 @@ fn menu_item(
     enabled: bool,
     destructive: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let color = if destructive { 0xf87171 } else { FOREGROUND };
+    let color = if destructive { DESTRUCTIVE } else { FOREGROUND };
     div()
         .id(id)
         .flex()
@@ -1718,7 +1718,7 @@ fn menu_item(
         .when(enabled, |b| {
             b.cursor_pointer().hover(move |b| {
                 b.bg(if destructive {
-                    soft(0xef4444)
+                    soft(RED_500)
                 } else {
                     rgb(SURFACE_RAISED)
                 })
@@ -1735,7 +1735,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .pt_1()
             .pb(px(6.))
             .truncate()
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
@@ -1781,7 +1781,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             .px(px(10.))
                             .pt(px(6.))
                             .pb_1()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child(problem),
                     )
@@ -1818,7 +1818,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             .px(px(10.))
                             .pt(px(6.))
                             .pb_1()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child("選んだ worktree は、どれも削除できません。"),
                     )
@@ -1861,7 +1861,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             .px(px(10.))
                             .pt(px(6.))
                             .pb_1()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child(text),
                     )
@@ -1887,7 +1887,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .p(px(6.))
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .text_sm()
+                    .tw_text_sm()
                     .text_color(rgb(FOREGROUND))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                     .child(content),
