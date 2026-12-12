@@ -15,7 +15,8 @@ use gpui::{
 };
 
 use super::accounts::account_name;
-use super::anim::Slots;
+use super::anim::{self, Slots};
+use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
 use super::icons::icon;
@@ -266,18 +267,17 @@ pub fn render_tabs(
     )
     .child(
         div().mr_2().child(
-            icon_button(
-                "tabs-header",
-                if header_open {
-                    "panel-top-close"
-                } else {
-                    "panel-top-open"
-                },
-                32.,
-                16.,
-            )
-            .rounded(px(RADIUS_LG))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
+            icon_box("tabs-header", 32.)
+                .child(anim::morphing_icon(
+                    "icon",
+                    ["panel-top-close", "panel-top-open"],
+                    !header_open,
+                    16.,
+                    rgb(MUTED_FG),
+                    cx,
+                ))
+                .rounded(px(RADIUS_LG))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
         ),
     )
 }
@@ -752,8 +752,8 @@ pub fn render_header(
         })
 }
 
-/// The state of the session: working and idle by their dot alone, waiting and the rest with their words. Its dot
-/// pings while it works, waits or comes back (gasho-web's `StatusBadge`).
+/// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
+/// not connected.
 fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
@@ -764,46 +764,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> A
             .child("オフライン")
             .into_any_element();
     }
-    let pill = |label: &'static str, color: u32, ping: Ping| {
-        div()
-            .flex_none()
-            .whitespace_nowrap()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .rounded_full()
-            .bg(soft(color))
-            .tw_text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(color))
-            .child(state_dot("header-ping", color, 6., ping, Some(over)))
-            .child(label)
-            .into_any_element()
-    };
-    if session.hibernation.as_deref() == Some("resuming") {
-        return pill("再開中", MUTED_FG, Ping::Pinging);
-    }
-    match shown_status(session) {
-        SessionStatus::Waiting => pill("確認待ち", AMBER, Ping::Pinging),
-        SessionStatus::Unknown => pill("不明", MUTED_FG, Ping::Still),
-        status => {
-            let busy = status == SessionStatus::Busy;
-            div()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .child(state_dot(
-                    "header-ping",
-                    if busy { AMBER } else { EMERALD },
-                    8.,
-                    Ping::if_working(busy),
-                    Some(over),
-                ))
-                .into_any_element()
-        }
-    }
+    badge::status_badge("header-ping", session, over)
 }
 
 /// Renaming, forking and removing a session started from Gasho.

@@ -1,12 +1,12 @@
 use std::time::Duration;
 
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult};
-use gpui::{Context, Div, FontWeight, SharedString, Task, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgb};
 
 use super::theme::TwText;
 use super::{
     Link, Live, Root, Route, Screen, failed,
-    theme::{AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_2XL, border, quiet_button},
+    theme::{AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_2XL, border, quiet_button, switch},
 };
 
 pub(super) enum Change {
@@ -153,11 +153,11 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
     } else {
         "既定値を使用中"
     };
-    let action = |key, label, on| {
+    let set = |on: Option<bool>| {
         let id = feature.id.clone();
-        quiet_button(key, label, can_edit).when(can_edit, |button| {
-            button.on_click(cx.listener(move |root, _, _, cx| root.set_beta(&id, on, cx)))
-        })
+        cx.listener(
+            move |root: &mut Root, _: &ClickEvent, _: &mut Window, cx: &mut Context<Root>| root.set_beta(&id, on, cx),
+        )
     };
     let requires = [
         ("gasho-web", feature.requires.web.as_deref()),
@@ -215,17 +215,12 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
             div()
                 .flex()
                 .flex_wrap()
+                .items_center()
                 .gap_2()
-                .child(action(
-                    "toggle",
-                    if feature.on {
-                        "オフにする"
-                    } else {
-                        "オンにする"
-                    },
-                    Some(!feature.on),
-                ))
-                .when(feature.chosen, |row| row.child(action("reset", "既定に戻す", None))),
+                .when(feature.chosen, |row| {
+                    row.child(quiet_button("reset", "既定に戻す", can_edit).when(can_edit, |b| b.on_click(set(None))))
+                })
+                .child(switch("toggle", feature.on, can_edit).when(can_edit, |b| b.on_click(set(Some(!feature.on))))),
         )
         .children(match change {
             Some(Change::Pending { .. }) => Some(detail("保存中…")),

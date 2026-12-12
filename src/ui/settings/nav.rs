@@ -921,7 +921,7 @@ mod tests {
                             let body = body(cx, section);
                             for index in 0..gasho_gpui::notify::KINDS.len() {
                                 let kind = bounds(cx, format!("{name}-{index}"));
-                                // Beside its button, and not squeezed to a letter a line.
+                                // Beside its switch, and not squeezed to a letter a line.
                                 assert!(
                                     kind.size.width > body.size.width / 2.,
                                     "{name}-{index} in {at}: {kind:?}"

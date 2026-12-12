@@ -47,7 +47,7 @@ mod presence;
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
-pub(super) use hover::{HoverColors, HoverColorsExt, Hovered};
+pub(super) use hover::{HoverColors, HoverColorsExt, Hovered, mix_oklab};
 pub(super) use layout::{fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list};
 
@@ -865,6 +865,71 @@ pub(super) fn chevron(
     })
 }
 
+/// How an icon of a [`morphing_icon`] is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Morphed {
+    opacity: f32,
+    scale: f32,
+    /// The part of a turn it is turned by, clockwise.
+    turn: f32,
+}
+
+/// The icon that goes and the icon that comes of a [`morphing_icon`], `along` of the way from the first to the second
+/// (gasho-web's `animate` of each).
+fn morphed(along: f32) -> [Morphed; 2] {
+    let away = |along: f32| (1. - along, 1. - 0.35 * along);
+    let ((going, going_scale), (coming, coming_scale)) = (away(along), away(1. - along));
+    [
+        Morphed {
+            opacity: going,
+            scale: going_scale,
+            turn: -0.25 * along,
+        },
+        Morphed {
+            opacity: coming,
+            scale: coming_scale,
+            turn: 0.25 * (1. - along),
+        },
+    ]
+}
+
+/// Lucide's `from` while not `active` and `to` while it is, `size` across, each turning into the other (gasho-web's
+/// `MorphingIcon`, `components/ui/morphing-icon.tsx`): the one that goes fades, shrinks to 65% and turns a quarter
+/// back, and the one that comes does so the other way round, over [`Tween::MORPHING_ICON`]. Where the OS asks for less
+/// motion, they swap at once.
+pub(super) fn morphing_icon(
+    id: impl Into<ElementId>,
+    [from, to]: [&'static str; 2],
+    active: bool,
+    size: f32,
+    color: impl Into<Hsla>,
+    cx: &App,
+) -> Transition<gpui::Div> {
+    let color = color.into();
+    let tween = if motion_reduced(cx) {
+        Tween::MORPHING_ICON.lasting(0)
+    } else {
+        Tween::MORPHING_ICON
+    };
+    let place = div().relative().flex_none().size(px(size));
+    place.with_transition(
+        id,
+        if active { 1. } else { 0. },
+        Timing::Tween(tween),
+        move |place, along| {
+            let drawn = |name, look: Morphed| {
+                div().absolute().inset_0().flex().items_center().justify_center().child(
+                    icon(name, size, color.opacity(look.opacity)).with_transformation(
+                        Transformation::rotate(percentage(look.turn)).with_scaling(gpui::size(look.scale, look.scale)),
+                    ),
+                )
+            };
+            let [going, coming] = morphed(along);
+            place.child(drawn(from, going)).child(drawn(to, coming))
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1010,6 +1075,35 @@ mod tests {
             (Turn::Quarter.icon(), Turn::Half.icon()),
             ("chevron-right", "chevron-down")
         );
+    }
+
+    #[test]
+    fn a_morphing_icon_turns_one_icon_into_the_other_over_300ms_or_at_once_with_less_motion() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let icons = ["panel-top-close", "panel-top-open"];
+            let part = morphing_icon("header", icons, true, 16., gpui::white(), cx);
+            assert_eq!((part.to, part.timing), ([1.], [Timing::Tween(Tween::MORPHING_ICON)]));
+            assert_eq!(morphing_icon("header", icons, false, 16., gpui::white(), cx).to, [0.]);
+
+            set_motion_reduced(cx, true);
+            let part = morphing_icon("header", icons, true, 16., gpui::white(), cx);
+            assert_eq!(part.drawn_after([0.], Duration::ZERO), [1.]);
+        });
+
+        // gasho-web's `animate`: shown, as large as its place and upright; or gone, at 65% and a quarter turned.
+        let shown = Morphed {
+            opacity: 1.,
+            scale: 1.,
+            turn: 0.,
+        };
+        let away = |turn| Morphed {
+            opacity: 0.,
+            scale: 0.65,
+            turn,
+        };
+        assert_eq!(morphed(0.), [shown, away(0.25)]);
+        assert_eq!(morphed(1.), [away(-0.25), shown]);
     }
 
     #[test]

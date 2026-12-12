@@ -4,12 +4,13 @@
 
 use std::sync::{Arc, LazyLock};
 
+use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled,
     div, prelude::*, px, relative, rems, rgb, rgba,
 };
 
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt};
 use super::fonts::mono_text;
 use super::icons::icon;
 
@@ -87,8 +88,12 @@ pub const RED_600: u32 = 0xe7000b;
 pub const ROSE_500: u32 = 0xff2056;
 pub const ROSE_600: u32 = 0xec003f;
 pub const ORANGE_700: u32 = 0xca3500;
+/// neutral-300: a neutral badge's words.
+pub const NEUTRAL_300: u32 = 0xd4d4d4;
 /// neutral-400, of the same gray as [`MUTED_FG`].
 pub const NEUTRAL_400: u32 = MUTED_FG;
+/// neutral-800, of the same gray as [`SECONDARY`]: a neutral badge's ground.
+pub const NEUTRAL_800: u32 = SECONDARY;
 /// No session (neutral-500).
 pub const NEUTRAL_DOT: u32 = 0x737373;
 /// A state not known, as while its working server is offline (neutral-700).
@@ -294,6 +299,40 @@ pub fn danger_button(
         .hover_colors(HoverColors::default().bg(alpha(DESTRUCTIVE, 0), hovered))
 }
 
+/// gasho-web's `Switch` (`components/ui/switch.tsx`): a track 36 by 20, white at 15% while off and the primary while
+/// on, with a knob 16 across that slides from 3px in at its left to 3px in at its right as it turns on. The track's
+/// color moves with the knob (`transition-colors`, `transition-transform`); the knob's own color changes at once.
+/// Disabled, it is drawn at half.
+pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    let knob = rgb(if on { PRIMARY_FG } else { FOREGROUND });
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(36.))
+        .h(px(20.))
+        .when_else(enabled, |b| b.cursor_pointer(), |b| b.cursor_not_allowed().opacity(0.5))
+        .child(div().size_full().relative().rounded_full().with_transition(
+            "track",
+            if on { 1. } else { 0. },
+            Tween::TRANSITION,
+            move |track, along| {
+                track
+                    .bg(anim::mix_oklab(input_border().into(), rgb(PRIMARY).into(), along))
+                    .child(
+                        div()
+                            .debug_selector(|| "switch-knob".into())
+                            .absolute()
+                            .top(px(2.))
+                            .left(px(3. + 14. * along))
+                            .size(px(16.))
+                            .rounded_full()
+                            .bg(knob)
+                            .shadow_sm(),
+                    )
+            },
+        ))
+}
+
 /// A small round mark of a state.
 pub fn dot(color: u32) -> impl IntoElement {
     div().flex_none().size(px(8.)).rounded_full().bg(rgb(color))
@@ -491,7 +530,9 @@ mod tests {
             ("surface-hover", SURFACE_HOVER, (0.26, 0., 0.)),
             ("secondary", SECONDARY, (0.269, 0., 0.)),
             ("muted-foreground", MUTED_FG, (0.708, 0., 0.)),
+            ("neutral-300", NEUTRAL_300, (0.87, 0., 0.)),
             ("neutral-500", SUBTLE_FG, (0.556, 0., 0.)),
+            ("neutral-800", NEUTRAL_800, (0.269, 0., 0.)),
             ("primary", PRIMARY, (0.922, 0., 0.)),
             ("destructive", DESTRUCTIVE, (0.704, 0.191, 22.216)),
             ("amber-50", AMBER_50, (0.987, 0.022, 95.277)),
@@ -602,6 +643,33 @@ mod tests {
                 .child(part("c", 20.).mt_auto())
         };
         assert_eq!(laid_out(column, ["a", "b", "c"]).map(|(_, y)| y), [0., 18., 190.]);
+    }
+
+    /// A switch, on or off, in a window.
+    struct Switched(bool);
+
+    impl gpui::Render for Switched {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .p_10()
+                .child(switch("switch", self.0, true).debug_selector(|| "switch".into()))
+        }
+    }
+
+    #[test]
+    fn a_switch_s_knob_sits_3px_in_at_its_left_while_off_and_at_its_right_while_on() {
+        for (on, left) in [(false, 3.), (true, 17.)] {
+            let mut app = gpui::TestAppContext::single();
+            let (_, cx) = app.add_window_view(|_, _| Switched(on));
+            let track = cx.debug_bounds("switch").expect("the switch is drawn");
+            let knob = cx.debug_bounds("switch-knob").expect("its knob is drawn");
+            assert_eq!(track.size, gpui::size(px(36.), px(20.)));
+            assert_eq!(
+                (knob.origin - track.origin, knob.size),
+                (gpui::point(px(left), px(2.)), gpui::size(px(16.), px(16.))),
+                "on: {on}"
+            );
+        }
     }
 
     #[test]
