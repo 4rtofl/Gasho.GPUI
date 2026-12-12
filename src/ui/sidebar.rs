@@ -688,15 +688,18 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
                 .child("Gasho"),
         )
         // gasho-web shows the connection in a session's footer, and here only while it is down, at the right (its
-        // `ml-auto`: in gpui, a margin of `auto` in a row with a gap takes the gaps away, so what fills the row does).
+        // `ml-auto`: in gpui, a margin of `auto` in a row with a gap takes the gaps away, so it goes at the end of what
+        // fills the rest of the row, as `theme::at_end` of 4rtofl/Gasho.GPUI#298 will).
         .when(!connected, |b| {
-            b.child(div().flex_1()).child(
-                div()
-                    .debug_selector(|| "top-bar-reconnecting".into())
-                    .flex_none()
-                    .tw_text_xs()
-                    .text_color(rgb(DESTRUCTIVE))
-                    .child("再接続中…"),
+            b.child(
+                div().flex_grow().flex().items_center().justify_end().child(
+                    div()
+                        .debug_selector(|| "top-bar-reconnecting".into())
+                        .flex_none()
+                        .tw_text_xs()
+                        .text_color(rgb(DESTRUCTIVE))
+                        .child("再接続中…"),
+                ),
             )
         })
 }
