@@ -407,8 +407,9 @@ fn render_list(
                 .map(|rows| block(rows, Some(SortList::Worktrees), look)),
         )
         .when(!flat, |b| {
-            b.children(shown.groups.iter().map(|(group, rows)| {
+            b.children(shown.groups.iter().enumerate().map(|(i, (group, rows))| {
                 let id = group.id.clone();
+                let first = i == 0 && shown.rows.is_empty();
                 // As gasho-web's: those of 「手で決めた状態」 as one list with the headings in it; those of another
                 // category of more than one row, unfolded, among themselves.
                 let sorted = if manual {
@@ -422,7 +423,7 @@ fn render_list(
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(heading::render(group, list.entries, live, look, cx))
+                    .child(heading::render(group, first, list.entries, live, look, cx))
                     .children(rows.iter().map(|rows| block(rows, sorted.clone(), look)));
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
@@ -1812,6 +1813,29 @@ mod tests {
             .expect("the worktrees' title, a line");
         assert_eq!((title.left(), title.right()), (line.left(), line.right()));
         assert!(cx.debug_bounds(format!("heading-{group}").leak()).is_none());
+        // Spaced as gasho-web's, whose margins fall together but at the top of the list.
+        let mut lines: Vec<_> = ["m1\u{1f}/r1", "m1\u{1f}/r2", "m2\u{1f}/r1"]
+            .map(|g| cx.debug_bounds(format!("heading-divider-{g}").leak()).expect("a line"))
+            .into();
+        lines.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        assert_eq!(lines[0].top() - title.bottom(), px(18.));
+        let rows: Vec<_> = [("m1", "/r1"), ("m1", "/r1-wt"), ("m1", "/r2"), ("m2", "/r1")]
+            .map(|(m, path)| laid(&root, cx, format!("worktree-{}", worktree::key(m, path))))
+            .into();
+        let below = |line: Bounds<Pixels>| {
+            rows.iter()
+                .filter(|r| r.top() > line.top())
+                .map(|r| r.top())
+                .fold(px(1e4), Pixels::min)
+        };
+        let above = |line: Bounds<Pixels>| {
+            rows.iter()
+                .filter(|r| r.top() < line.top())
+                .map(|r| r.bottom())
+                .fold(px(0.), Pixels::max)
+        };
+        assert_eq!(below(lines[1]) - lines[1].bottom(), px(8.), "to its first row");
+        assert_eq!(lines[1].top() - above(lines[1]), px(8.), "from the row above");
 
         root.update(cx, |root, cx| root.toggle_fold_group(&group, cx));
         let icon = laid(&root, cx, format!("group-{group}"));

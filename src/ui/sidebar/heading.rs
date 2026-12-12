@@ -41,9 +41,10 @@ impl Launching {
     }
 }
 
-/// The heading of `group`, whose worktrees are `entries`.
+/// The heading of `group`, whose worktrees are `entries`; `first` in the list, with nothing above it.
 pub(super) fn render(
     group: &Group,
+    first: bool,
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
@@ -54,10 +55,13 @@ pub(super) fn render(
     let row = SharedString::from(format!("group-{id}"));
     if look.collapsed {
         if !group.folded {
+            // gasho-web's `my-2` among the list's `space-y-0.5`, whose margins fall together into 8 but at the top of
+            // the list: the flex's 2 between them and the line's 6.
             return div()
                 .debug_selector(move || format!("heading-divider-{id}"))
                 .mx(px(10.))
-                .my_2()
+                .mt(px(if first { 8. } else { 6. }))
+                .mb(px(6.))
                 .h(px(1.))
                 .flex_none()
                 .bg(rgb(SIDEBAR_BORDER))
