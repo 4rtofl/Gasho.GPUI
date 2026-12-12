@@ -7,12 +7,15 @@ use std::rc::Rc;
 
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
+use std::time::Duration;
+
 use gpui::{
-    AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, ScrollHandle, SharedString, Stateful, canvas, div, prelude::*, px, rgb, rgba,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored, canvas, deferred, div, point, prelude::*,
+    px, rgb, rgba,
 };
 
-use gasho_gpui::motion::Tween;
+use gasho_gpui::motion::{Tween, ease};
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
 use super::icons::icon;
@@ -27,6 +30,9 @@ use motion::{BADGE, Drawn, Motion, Part};
 use sorting::SortList;
 
 mod filter;
+mod heading;
+
+pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod motion;
 pub(super) mod sorting;
 
@@ -139,15 +145,25 @@ impl<'a> Place<'a> {
 }
 
 /// A group's or a nest's chevron turning as it folds and unfolds (`transition-transform duration-200`).
+/// The group of the button that folds what is nested under a worktree, which lights its chevron up.
+const FOLD: &str = "sidebar-fold";
+
 fn fold_chevron(folded: bool) -> impl IntoElement {
-    anim::chevron(
+    anim::chevron_lit(
         "chevron",
         Turn::Quarter,
         !folded,
         12.,
         rgb(SUBTLE_FG),
+        FOLD,
         Tween::TRANSITION.lasting(200),
     )
+}
+
+/// An icon of a row of the sidebar, lit with its text under the pointer, and while its row is `active`.
+fn row_icon(name: &'static str, active: bool) -> impl IntoElement {
+    icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))
+        .group_hover(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
 }
 
 /// How the rows of the list are drawn in this frame.
@@ -203,13 +219,20 @@ fn render_list(
     let unread = live.machines.unread();
     let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
         let active = route_page(&live.route) == Some(id);
-        item_row(SharedString::from(format!("nav-{id}")), Part::Fixed, active, motion, cx)
-            .child(slot(icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))))
-            .when(labelled, |b| {
-                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
-            })
-            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
+        item_row(
+            SharedString::from(format!("nav-{id}")),
+            Part::Fixed,
+            active,
+            collapsed.then(|| label.into()),
+            motion,
+            cx,
+        )
+        .child(slot(row_icon(name, active)))
+        .when(labelled, |b| {
+            b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
+        })
+        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+        .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
     };
     let pages = div()
         .flex()
@@ -229,16 +252,19 @@ fn render_list(
     let pages = pages.when(live.has_chat(), |b| {
         let active = route_page(&live.route) == Some("chat");
         b.child(
-            item_row("nav-chat", Part::Fixed, active, motion, cx)
-                .child(slot(icon(
-                    "message-circle",
-                    18.,
-                    rgb(if active { FOREGROUND } else { ROW_TEXT }),
-                )))
-                .when(labelled, |b| {
-                    b.child(div().flex_1().min_w_0().truncate().opacity(labels).child("Chat"))
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
+            item_row(
+                "nav-chat",
+                Part::Fixed,
+                active,
+                collapsed.then(|| "Chat".into()),
+                motion,
+                cx,
+            )
+            .child(slot(row_icon("message-circle", active)))
+            .when(labelled, |b| {
+                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child("Chat"))
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
         )
     });
     let pages = pages
@@ -381,7 +407,6 @@ fn render_list(
         .when(!flat, |b| {
             b.children(shown.groups.iter().map(|(group, rows)| {
                 let id = group.id.clone();
-                let (fold, press) = (id.clone(), id.clone());
                 // As gasho-web's: those of 「手で決めた状態」 as one list with the headings in it; those of another
                 // category of more than one row, unfolded, among themselves.
                 let sorted = if manual {
@@ -395,41 +420,7 @@ fn render_list(
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .when(!collapsed, |b| {
-                        b.child(
-                            item_row(SharedString::from(format!("group-{id}")), Part::List, false, motion, cx)
-                                .py_1()
-                                .gap_2()
-                                .tw_text_xs()
-                                .child(fold_chevron(group.folded))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(div().truncate().child(group.title.clone()))
-                                        .when(!group.description.is_empty(), |b| {
-                                            b.child(
-                                                div()
-                                                    .truncate()
-                                                    .text_color(rgb(SUBTLE_FG))
-                                                    .child(group.description.clone()),
-                                            )
-                                        }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                                        this.press_sorted(SortList::Groups, &press, event.position)
-                                    }),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.sidebar.sort.swallows_click() {
-                                        this.toggle_fold_group(&fold, cx)
-                                    }
-                                })),
-                        )
-                    })
+                    .child(heading::render(group, list.entries, live, look, cx))
                     .children(rows.iter().map(|rows| block(rows, sorted.clone(), look)));
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
@@ -593,20 +584,40 @@ pub fn render(
         .p_2()
         .child(
             button_row("sidebar-accounts", accounts_open)
+                .relative()
+                .child({
+                    let at = state.tip.accounts.clone();
+                    canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0()
+                })
+                // gasho-web's `AccountsButton`: not while its menu is open.
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    let tip = &mut this.sidebar.tip;
+                    if *over && collapsed && !accounts_open {
+                        tip.show(Some("アカウント".into()), tip.accounts.get());
+                    } else {
+                        tip.go();
+                    }
+                    cx.notify();
+                }))
                 .child(slot(
                     div()
                         .relative()
-                        .child(icon("circle-user-round", 18., rgb(ROW_TEXT)))
+                        .child(row_icon("circle-user-round", accounts_open))
                         .when(super::accounts::needs_login(&live.machines.list), |b| {
                             b.child(div().absolute().top(px(-2.)).right(px(-2.)).child(dot(AMBER)))
                         }),
                 ))
                 .when(!collapsed, |b| b.child("アカウント"))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_accounts(cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sidebar.tip.go();
+                    this.toggle_accounts(cx);
+                })),
         )
         .child(
             button_row("fold", false)
-                .child(slot(icon("panel-left", 18., rgb(ROW_TEXT))))
+                .child(slot(row_icon("panel-left", false)))
                 .when(!collapsed, |b| {
                     b.child(div().flex_1().child(if drawer.is_some() { "閉じる" } else { "畳む" }))
                         .child(kbd(shortcut("B")))
@@ -627,6 +638,7 @@ pub fn render(
         .tw_text_sm()
         .child(content)
         .child(footer)
+        .children(state.tip.render())
         .when(!collapsed && drawer.is_none(), |b| {
             b.child(
                 div()
@@ -755,9 +767,13 @@ fn route_page(route: &Route) -> Option<&'static str> {
 
 /// A row of the sidebar: 36 high, its icon in a 20 square, the open one's text brighter. Folded, it keeps its
 /// padding, and the icon stays where it was, as the sidebar narrows.
+/// The group a row of the sidebar is: its icons light up with its text under the pointer.
+pub(super) const ROW: &str = "sidebar-row";
+
 fn nav_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .group(ROW)
         .min_h(px(36.))
         .flex()
         .items_center()
@@ -768,10 +784,11 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
 }
 
-/// A row of the sidebar's top or foot, the open one and the hovered one on a ground of their own.
+/// A row of the sidebar's top or foot, the open one and the hovered one on the same ground of their own (gasho-web's
+/// `AccountsButton`, `data-[state=open]:bg-neutral-900`).
 pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
     nav_row(id, active)
-        .when(active, |b| b.bg(rgb(SECONDARY)))
+        .when(active, |b| b.bg(rgb(ROW_HOVER)))
         .when(!active, |b| {
             b.hover(|b| b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND)))
         })
@@ -779,10 +796,12 @@ pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div
 
 /// A row of the sidebar's list, `id` in `part`. Its part's highlight goes under it as the mouse comes over it, and
 /// the ground glides to it once it is picked (`active`), after which it is its own.
+/// A row of the sidebar, `id`, with `tip` beside it under the pointer ([`Tip`]).
 pub(super) fn item_row(
     id: impl Into<ElementId>,
     part: Part,
     active: bool,
+    tip: Option<SharedString>,
     motion: &Motion,
     cx: &Context<Root>,
 ) -> Stateful<Div> {
@@ -794,12 +813,84 @@ pub(super) fn item_row(
         .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
         // Not while a row is dragged, as gasho-web's.
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-            if *over && !cx.has_active_drag() && !this.sidebar.sort.dragging() {
-                this.sidebar.motion.hover(Some(hovered.clone()));
+            let sidebar = &mut this.sidebar;
+            if *over && !cx.has_active_drag() && !sidebar.sort.dragging() {
+                sidebar.motion.hover(Some(hovered.clone()));
+                sidebar.tip.show(tip.clone(), sidebar.motion.laid(&hovered));
                 cx.notify();
             }
         }))
         .child(motion.lay(id, part))
+}
+
+/// gasho-web's sidebar tooltip (`tip`): 10 to the right of the row the pointer came over and level with its middle,
+/// with the row's name while the sidebar is folded to its icons, or what the row tells besides while it is open (the
+/// branch of a worktree that has a name). It stays where it showed until the pointer comes over another row, or leaves
+/// the list. It comes in from 4 to its left in 120ms, moves from row to row at once, and fades out in 120ms.
+#[derive(Default)]
+pub struct Tip {
+    /// What it says, and the row it is beside, where it was laid out.
+    shown: Option<(SharedString, Bounds<Pixels>)>,
+    /// The same, while it fades out, and how many have gone (a fade of its own each).
+    leaving: Option<(SharedString, Bounds<Pixels>, usize)>,
+    gone: usize,
+    /// Where the アカウント button was laid out, which tells its name while the sidebar is folded.
+    accounts: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// framer-motion's `{ duration: 0.12 }` of gasho-web's tooltip.
+const TIP: Duration = Duration::from_millis(120);
+
+impl Tip {
+    /// The pointer came over a row laid out at `row`, which tells `label`, or nothing.
+    pub(super) fn show(&mut self, label: Option<SharedString>, row: Option<Bounds<Pixels>>) {
+        match label.zip(row) {
+            Some(shown) => {
+                self.shown = Some(shown);
+                self.leaving = None;
+            }
+            None => self.go(),
+        }
+    }
+
+    /// It fades out: the pointer left the list, a row is dragged, or the sidebar folds or unfolds.
+    pub(super) fn go(&mut self) {
+        if let Some((label, bounds)) = self.shown.take() {
+            self.gone += 1;
+            self.leaving = Some((label, bounds, self.gone));
+        }
+    }
+
+    fn render(&self) -> Option<AnyElement> {
+        let placed = |bounds: Bounds<Pixels>, face: AnyElement| {
+            deferred(
+                anchored()
+                    .position(point(bounds.right() + px(10.), bounds.center().y))
+                    .anchor(Anchor::LeftCenter)
+                    .child(face),
+            )
+            .into_any_element()
+        };
+        if let Some((label, bounds)) = &self.shown {
+            // Of one id while it shows: from row to row, it does not come in again.
+            let face = super::tooltip::face(label.clone()).relative().with_animation(
+                "sidebar-tip",
+                Animation::new(TIP),
+                |face, t| {
+                    face.opacity(ease::FRAMER_EASE_OUT.at(t))
+                        .left(px(-4. * (1. - ease::FRAMER_EASE_IN_OUT.at(t))))
+                },
+            );
+            return Some(placed(*bounds, face.into_any_element()));
+        }
+        let (label, bounds, gone) = self.leaving.as_ref()?;
+        let face = super::tooltip::face(label.clone()).with_animation(
+            ("sidebar-tip-leaving", *gone),
+            Animation::new(TIP),
+            |face, t| face.opacity(1. - ease::FRAMER_EASE_OUT.at(t)),
+        );
+        Some(placed(*bounds, face.into_any_element()))
+    }
 }
 
 /// The sidebar's list, `id`, of the rows of [`item_row`]: the mouse leaving it fades the highlights where they are.
@@ -812,6 +903,7 @@ pub(super) fn list_area(id: &'static str, holds: bool, cx: &Context<Root>) -> St
         }
         if !*over {
             this.sidebar.motion.hover(None);
+            this.sidebar.tip.go();
             cx.notify();
         }
     }))
@@ -841,7 +933,6 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
         .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
 }
 
-/// A button at the right of the list's title.
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
 /// under the pointer, on a ground that comes in, unless `still`, as gasho-web's while its menu is open (Radix's modal
 /// menu leaves the page out of the pointer's reach).
@@ -922,7 +1013,19 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
     let key = entry.key.clone();
     let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
-    let button = item_row(id, Part::List, open, look.motion, cx)
+    // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
+    let tip = if collapsed {
+        Some(match &description {
+            Some(description) => format!("{} · {description}", entry.title()),
+            None => entry.title().to_owned(),
+        })
+    } else {
+        entry.name.as_ref().map(|_| match &entry.branch {
+            Some(branch) => format!("ブランチ {branch}"),
+            None => format!("フォルダー {}", entry.label),
+        })
+    };
+    let button = item_row(id, Part::List, open, tip.map(Into::into), look.motion, cx)
         .py_1()
         .when(selected, |b| {
             b.relative().child(
@@ -998,7 +1101,9 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .group(FOLD)
             .child(fold_chevron(row.folded))
+            .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.sidebar.sort.swallows_click() {
                     this.toggle_fold_worktree(&key, cx);
@@ -1030,7 +1135,7 @@ mod tests {
     use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
-    use gpui::{Keystroke, MouseMoveEvent, point};
+    use gpui::{Entity, Keystroke, MouseMoveEvent, Point, point};
 
     use gasho_gpui::worktree::Renamed;
 
@@ -1558,6 +1663,186 @@ mod tests {
         assert_eq!(reconnecting.right(), bar.right() - px(12.));
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A window of [`repo_machines`], the worktrees grouped as `grouping`, s1 waiting for an answer, /r2 named, and
+    /// m1 able to start sessions.
+    fn heading_window(
+        app: &mut gpui::TestAppContext,
+        grouping: Grouping,
+    ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = super::super::parts::window_for_test(app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = grouping;
+            if let Screen::Connected(live) = &mut root.screen {
+                let mut machines = repo_machines();
+                machines[0].can_launch = true;
+                machines[0].sessions[0].status = SessionStatus::Waiting;
+                machines[0].worktree_names.insert("/r2".into(), "tools-name".into());
+                live.machines.list = machines.into();
+                live.route = Route::Home;
+            }
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        (root, cx)
+    }
+
+    /// Where the row `id` was laid out in the last frame.
+    fn laid(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, id: String) -> Bounds<Pixels> {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            root.sidebar.motion.laid(&SharedString::from(id.clone()).into())
+        })
+        .unwrap_or_else(|| panic!("{id} is laid out"))
+    }
+
+    fn tip(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| {
+            root.sidebar.tip.shown.as_ref().map(|(label, _)| label.to_string())
+        })
+    }
+
+    // gasho-web's sidebar tooltip (`tip`).
+    #[test]
+    fn the_tip_tells_a_folded_row_s_name_or_an_open_named_worktree_s_branch_and_stays_until_the_list_is_left() {
+        use gpui::{Modifiers, VisualTestContext};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list[0]
+                    .worktree_names
+                    .insert("/r1".into(), "r1-name".into());
+            }
+        });
+        let over = |cx: &mut VisualTestContext, at: Point<Pixels>| cx.simulate_mouse_move(at, None, Modifiers::none());
+        let row = |machine: &str, path: &str| format!("worktree-{}", worktree::key(machine, path));
+        let named = laid(&root, cx, row("m1", "/r2"));
+        let unnamed = laid(&root, cx, row("m2", "/r1"));
+        over(cx, unnamed.center());
+        assert_eq!(tip(&root, cx), None, "open, a row tells nothing besides");
+        over(cx, named.center());
+        assert_eq!(tip(&root, cx).as_deref(), Some("ブランチ s3"));
+        cx.run_until_parked();
+        let face = cx.debug_bounds("tooltip").expect("it is drawn");
+        assert!(
+            face.left() >= named.right() + px(6.) && face.left() <= named.right() + px(10.),
+            "{face:?}"
+        );
+        assert_eq!(face.center().y, named.center().y);
+
+        // Between the rows, it stays; out of the list, it goes.
+        over(cx, named.bottom_left() + point(px(20.), px(1.)));
+        assert_eq!(tip(&root, cx).as_deref(), Some("ブランチ s3"));
+        over(cx, point(px(900.), px(450.)));
+        assert_eq!(tip(&root, cx), None);
+        assert!(
+            root.read_with(cx, |root, _| root.sidebar.tip.leaving.is_some()),
+            "it fades out"
+        );
+
+        // Folding, it goes, though the pointer stays on its row; folded, each row tells its name and its line.
+        let first = laid(&root, cx, row("m1", "/r1"));
+        let pointer = first.origin + point(px(20.), px(10.));
+        over(cx, pointer);
+        assert_eq!(tip(&root, cx).as_deref(), Some("ブランチ s1"));
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        assert!(laid(&root, cx, row("m1", "/r1")).contains(&pointer), "still on its row");
+        assert_eq!(tip(&root, cx), None);
+        over(cx, point(px(900.), px(450.)));
+        let folded = laid(&root, cx, row("m1", "/r2"));
+        over(cx, folded.center());
+        assert_eq!(tip(&root, cx).as_deref(), Some("tools-name · Tools · box"));
+    }
+
+    // gasho-web's heading of a category (`renderGroup`, open).
+    #[test]
+    fn a_heading_tells_its_description_on_its_line_its_hint_and_its_count_while_folded() {
+        use gpui::Modifiers;
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        let group = "m1\u{1f}/r1".to_owned();
+        let at =
+            |cx: &mut gpui::VisualTestContext, part: &str| cx.debug_bounds(format!("heading-{part}{group}").leak());
+        let heading = at(cx, "").expect("the heading");
+        assert_eq!(heading.size.height, px(28.));
+        let (title, description) = (at(cx, "title-").unwrap(), at(cx, "description-").unwrap());
+        assert_eq!(title.top(), description.top(), "on one line");
+        assert!(description.left() > title.right());
+        assert!(at(cx, "badge-").is_none());
+        let plus =
+            |cx: &mut gpui::VisualTestContext, group: &str| cx.debug_bounds(format!("group-launch-{group}").leak());
+        assert!(plus(cx, &group).is_some(), "m1 starts sessions");
+        assert!(plus(cx, "m2\u{1f}/r1").is_none(), "m2 does not");
+
+        cx.simulate_mouse_move(heading.center(), None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("tooltip").is_some(),
+            "its hint, once the pointer rests on it"
+        );
+
+        root.update(cx, |root, cx| root.toggle_fold_group(&group, cx));
+        cx.run_until_parked();
+        assert!(at(cx, "badge-").is_some(), "s1 waits for an answer");
+    }
+
+    // gasho-web's headings of the sidebar folded to its icons.
+    #[test]
+    fn folded_to_icons_a_folded_category_is_an_icon_that_opens_it_and_an_open_one_a_line() {
+        use gpui::{Modifiers, MouseButton};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        let group = "m1\u{1f}/r1".to_owned();
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(format!("heading-divider-{group}").leak()).is_some());
+        assert!(cx.debug_bounds(format!("heading-{group}").leak()).is_none());
+
+        root.update(cx, |root, cx| root.toggle_fold_group(&group, cx));
+        let icon = laid(&root, cx, format!("group-{group}"));
+        cx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+        assert_eq!(tip(&root, cx).as_deref(), Some("gasho · box · 確認 1"));
+        cx.simulate_mouse_down(icon.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(icon.center(), MouseButton::Left, Modifiers::none());
+        root.read_with(cx, |root, _| {
+            assert!(!root.sidebar.collapsed, "the sidebar opens");
+            let folded = root.sidebar.folded_groups.get(&Grouping::Repo);
+            assert!(folded.is_none_or(|f| !f.contains(&group)), "with the category unfolded");
+        });
+    }
+
+    // Radix's modal menus, which gasho-web's context menus are.
+    #[test]
+    fn while_a_menu_is_open_no_row_is_hovered_and_a_press_outside_only_closes_it() {
+        use gpui::{Modifiers, MouseButton};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        let row = laid(&root, cx, format!("worktree-{}", worktree::key("m1", "/r2")));
+        root.update(cx, |root, cx| {
+            root.open_worktree_menu(&worktree::key("m1", "/r1"), point(px(300.), px(300.)), cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("menu-backdrop").is_some());
+        cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        assert_eq!(tip(&root, cx), None, "the row is out of the pointer's reach");
+        cx.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(row.center(), MouseButton::Left, Modifiers::none());
+        root.read_with(cx, |root, _| {
+            assert!(root.menu.is_none(), "the menu closes");
+            assert!(
+                matches!(&root.screen, Screen::Connected(live) if live.route == Route::Home),
+                "nothing opens"
+            );
+        });
     }
 
     // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.

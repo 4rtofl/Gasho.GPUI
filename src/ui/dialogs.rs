@@ -36,7 +36,9 @@ use super::{
 };
 
 mod bulk_remove;
+mod repo_unregister;
 use bulk_remove::BulkRemove;
+pub use repo_unregister::RepoUnregister;
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -67,6 +69,7 @@ pub enum Dialog {
     EndOutside(EndOutside),
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
+    RepoUnregister(RepoUnregister),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -284,6 +287,7 @@ impl Dialog {
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::RepoUnregister(d) => d.busy.is_some(),
         }
     }
 
@@ -336,6 +340,7 @@ impl Dialog {
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
+            Self::RepoUnregister(d) => d.connection_lost(),
         }
     }
 }
@@ -520,6 +525,14 @@ pub enum Menu {
     Worktrees(Vec<String>),
     /// A session's tab.
     Session { machine: String, session_id: String },
+    /// The 「＋」 of a category of the worktrees, which starts a session in the worktree of this key.
+    Launch(String),
+    /// The heading of a category that stands for the repository at `path` on `machine`.
+    Repo {
+        machine: String,
+        path: String,
+        title: String,
+    },
 }
 
 pub struct OpenMenu {
@@ -545,6 +558,8 @@ impl Menu {
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+            Self::Launch(key) => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
+            Self::Repo { machine, .. } => live.machines.list.iter().any(|m| m.id == *machine),
         }
     }
 }
@@ -835,6 +850,7 @@ pub fn render(
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, layer, cx), None, cx),
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, cx), None, cx),
+        Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, cx), None, cx),
     }
 }
 
@@ -1734,6 +1750,39 @@ fn render_end_outside(d: &EndOutside, layer: &Slots, cx: &Context<Root>) -> impl
         )
 }
 
+/// What lies under the menus while one is open, over the rest of the window: as Radix's modal menus leave the page out
+/// of the pointer's reach, nothing else is hovered or scrolled, and a press outside the menu only closes it. The menus
+/// are deferred after it, of its priority or above.
+pub(super) fn menu_backdrop(cx: &Context<Root>) -> impl IntoElement {
+    deferred(
+        div()
+            .id("menu-backdrop")
+            .debug_selector(|| "menu-backdrop".into())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.sidebar.filter_open = false;
+                this.close_menu(cx);
+            })),
+    )
+    .with_priority(1)
+}
+
+/// An item of a menu that says what it does without an icon (gasho-web's `MENU_ITEM` with text alone).
+fn text_item(id: impl Into<gpui::ElementId>, label: SharedString, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .child(div().min_w_0().truncate().child(label))
+        .when(!enabled, |b| b.opacity(0.4))
+        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))))
+}
+
 fn menu_item(
     id: &'static str,
     name: &'static str,
@@ -1858,6 +1907,95 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child("選んだ worktree は、どれも削除できません。"),
+                    )
+                })
+        }
+        Menu::Launch(key) => {
+            let entries = live.machines.list.worktrees();
+            let Some(machine) = entries
+                .iter()
+                .find(|e| e.key == *key)
+                .and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id))
+            else {
+                return div().into_any_element();
+            };
+            let (label, items, problems) = super::sidebar::launch_menu_items(machine, key);
+            div()
+                .child(header(label.to_owned()))
+                .children(items.into_iter().enumerate().map(|(i, item)| {
+                    let enabled = item.enabled;
+                    let (key, agent, account) = (item.key, item.agent, item.account);
+                    text_item(("menu-launch", i), item.label, enabled).when(enabled, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.launch_in(&key, Some(agent), account.clone(), cx);
+                        }))
+                    })
+                }))
+                .children(problems.into_iter().map(|problem| {
+                    div()
+                        .max_w(px(240.))
+                        .px(px(10.))
+                        .pt(px(6.))
+                        .pb_1()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(problem)
+                }))
+        }
+        Menu::Repo { machine, path, title } => {
+            let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
+                return div().into_any_element();
+            };
+            let problem = worktree::unregister_problem(m, path);
+            let place = format!("{} · {path}", m.name);
+            let (machine, path, title) = (machine.clone(), path.clone(), title.clone());
+            div()
+                .child(
+                    div()
+                        .max_w(px(288.))
+                        .px(px(10.))
+                        .pt_1()
+                        .pb(px(6.))
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(div().truncate().child(title.clone()))
+                        .child(
+                            div()
+                                .id("menu-repo-place")
+                                .truncate()
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .child(mono_text(place))
+                                .tooltip(super::tooltip::text(path.clone())),
+                        ),
+                )
+                .child(separator())
+                .child(
+                    menu_item(
+                        "menu-repo-unregister",
+                        "circle-minus",
+                        "登録を外す…",
+                        problem.is_none(),
+                        true,
+                    )
+                    .when(problem.is_none(), |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.open_repo_unregister(&machine, &path, &title, cx);
+                        }))
+                    }),
+                )
+                .when_some(problem, |b, problem| {
+                    b.child(
+                        div()
+                            .max_w(px(240.))
+                            .px(px(10.))
+                            .pt(px(6.))
+                            .pb_1()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(problem),
                     )
                 })
         }
@@ -2998,6 +3136,11 @@ impl Root {
             }
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
         }
         cx.notify();
     }

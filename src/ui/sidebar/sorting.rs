@@ -326,8 +326,9 @@ impl Root {
         let dragging = self.sidebar.sort.dragging();
         if self.sidebar.sort.pointer(at) {
             if !dragging {
-                // No row is under the mouse while one is dragged, as gasho-web's.
+                // No row is under the mouse while one is dragged, nor a tooltip, as gasho-web's.
                 self.sidebar.motion.hover(None);
+                self.sidebar.tip.go();
             }
             cx.notify();
         }
