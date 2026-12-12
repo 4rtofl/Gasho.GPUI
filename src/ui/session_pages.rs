@@ -725,7 +725,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
-                detail::render_item(item, number, entries, first, clock, detail, files, scale, cx)
+                detail::render_item(item, number, entries, first, clock, detail, files, layer, scale, cx)
             })
             .collect()
     };

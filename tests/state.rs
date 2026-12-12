@@ -832,6 +832,50 @@ fn transcript_get_leaves_before_out_unless_given() {
 }
 
 #[test]
+fn an_entry_of_another_shape_is_kept_in_its_place_marked_and_the_others_are_read() {
+    let message = read(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":5,
+        "entries":[
+          {"uuid":"u1","role":"user","blocks":[{"type":"text","text":"直して"}]},
+          {"uuid":"x1","ts":"2026-12-11T09:00:00Z","role":"assistant","blocks":[{"type":"text","text":3}]},
+          {"uuid":"x2","role":"assistant"},
+          "not an entry",
+          {"uuid":"a1","role":"assistant","blocks":[{"type":"text","text":"直しました"}]}]}"#,
+    );
+    let HubToClient::TranscriptPage { entries, .. } = message else {
+        panic!("{message:?}");
+    };
+    let kept: Vec<_> = entries
+        .iter()
+        .map(|e| (e.uuid.as_str(), e.ts.as_deref(), e.unreadable, e.blocks.len()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("u1", None, false, 1),
+            ("x1", Some("2026-12-11T09:00:00Z"), true, 0),
+            ("x2", None, true, 0),
+            ("", None, true, 0),
+            ("a1", None, false, 1),
+        ]
+    );
+    assert!(entries[1..4].iter().all(|e| e.role == TranscriptRole::System));
+    // Appended ones too; entries that are not a list are none.
+    let HubToClient::TranscriptAppend { entries, .. } =
+        read(r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[{"uuid":"y","blocks":null}]}"#)
+    else {
+        panic!();
+    };
+    assert!(entries[0].unreadable);
+    let HubToClient::TranscriptAppend { entries, .. } =
+        read(r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":{"uuid":"z"}}"#)
+    else {
+        panic!();
+    };
+    assert!(entries.is_empty());
+}
+
+#[test]
 fn reads_the_turns_of_a_page_and_those_told_on_their_own() {
     let message = read(
         r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":3,
@@ -1012,6 +1056,7 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         compaction: None,
         queued: false,
         stop_blocked: false,
+        unreadable: false,
     }
 }
 
@@ -1105,8 +1150,8 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
     };
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
     assert_eq!(entries[0].blocks, vec![TranscriptBlock::Text { text: "x".into() }]);
-    assert_eq!(entries[1].role, TranscriptRole::Unknown);
-    assert!(entries[1].blocks.is_empty());
+    // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
+    assert!(entries[1].unreadable && entries[1].blocks.is_empty());
 }
 
 #[test]

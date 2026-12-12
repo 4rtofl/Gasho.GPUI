@@ -6664,6 +6664,48 @@ mod tests {
         });
     }
 
+    // gasho-web's `readableEntries`: an entry of another shape no longer loses the whole page, which stayed loading.
+    #[test]
+    fn a_page_with_an_entry_of_another_shape_is_shown_with_it_marked_in_its_place() {
+        use gasho_gpui::transcript_group::{Item, Part};
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        let page: HubToClient = serde_json::from_str(
+            r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":3,"entries":[
+              {"uuid":"u1","role":"user","blocks":[{"type":"text","text":"直して"}]},
+              {"uuid":"x1","role":"assistant","blocks":[{"text":"no type"}]},
+              {"uuid":"a1","role":"assistant","blocks":[{"type":"text","text":"直しました"}]}]}"#,
+        )
+        .unwrap();
+        root.update(&mut app, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+            live.message_for_detail(page);
+            let detail = live.detail.as_ref().unwrap();
+            assert!(detail.loading.is_none());
+            assert!(detail.transcript.entries[1].unreadable);
+            assert_eq!(
+                transcript_group::group(&detail.transcript.entries),
+                [
+                    Item::Entry {
+                        entry: 0,
+                        parts: vec![Part::Said(0)]
+                    },
+                    Item::Entry {
+                        entry: 1,
+                        parts: vec![]
+                    },
+                    Item::Entry {
+                        entry: 2,
+                        parts: vec![Part::Said(0)]
+                    },
+                ]
+            );
+        });
+    }
+
     // gasho-web's `useCopy`: a code block's button says it copied for 1.8 seconds from the last copy.
     #[test]
     fn a_copied_code_block_says_so_until_its_time_is_up() {

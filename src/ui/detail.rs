@@ -8,10 +8,10 @@ use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole,
+    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole,
 };
-use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
+use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
 use gasho_gpui::working::Working;
 use gpui::{
@@ -20,6 +20,7 @@ use gpui::{
     Rgba, ScrollHandle, SharedString, TextAlign, TextRun, Window, div, img, point, prelude::*, px, relative, rgb, rgba,
     size,
 };
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -46,18 +47,22 @@ use super::{
 pub const COLUMN: f32 = 768.;
 
 /// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
-/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails).
+/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails). And whether the
+/// session is at its work there, so that a tool call still without its result runs.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Files {
     pub(super) online: bool,
     pub(super) thumbnails: bool,
+    pub(super) at_work: bool,
 }
 
 impl Files {
     pub(super) fn of(live: &Live) -> Self {
+        let session = live.open_session().filter(|(m, _)| m.connected);
         Self {
-            online: live.open_session().is_some_and(|(m, _)| m.connected),
+            online: session.is_some(),
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+            at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
         }
     }
 }
@@ -506,22 +511,10 @@ fn anchor_after_prepend(
     previous.iter().enumerate().skip(first).find_map(|(index, old)| {
         let top = top_of(index)?;
         let new_index = items.iter().position(|item| {
-            item.entry() == old.entry() + added
-                && std::mem::discriminant(item) == std::mem::discriminant(old)
-                && first_block(item) == first_block(old)
+            item.entry() == old.entry() + added && std::mem::discriminant(item) == std::mem::discriminant(old)
         })?;
         Some((new_index, top))
     })
-}
-
-fn first_block(item: &Item) -> Option<usize> {
-    match item {
-        Item::Message { blocks, .. } => blocks.first().copied(),
-        Item::SingleTool(call) => Some(call.at.block),
-        Item::ToolRun { calls, .. } => calls.first().map(|call| call.at.block),
-        Item::SentFiles(at) | Item::OrphanResult(at) => Some(at.block),
-        Item::Shell { .. } | Item::Compaction { .. } => None,
-    }
 }
 
 fn render_transcript(
@@ -624,34 +617,19 @@ fn render_transcript(
         // under the permission requests.
         .child(column(div().pt_4().child(top)))
         .children(items.iter().enumerate().map(|(index, item)| {
-            let entry = &entries[item.entry()];
             let number = transcript.start + item.entry() as u64;
-            let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            let row = column(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .when(sidechain, |b| {
-                        b.child(
-                            div()
-                                .text_size(chat_px(10., scale))
-                                .text_color(rgb(MUTED_FG))
-                                .child("サブエージェント"),
-                        )
-                    })
-                    .child(render_item(
-                        item,
-                        number,
-                        entries,
-                        transcript.start,
-                        clock,
-                        detail,
-                        files,
-                        scale,
-                        cx,
-                    )),
-            );
+            let row = column(render_item(
+                item,
+                number,
+                entries,
+                transcript.start,
+                clock,
+                detail,
+                files,
+                view.layer,
+                scale,
+                cx,
+            ));
             if let Some((anchor_index, _, layout)) = &anchor
                 && index == *anchor_index
             {
@@ -715,16 +693,17 @@ fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> 
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let Item::Message { entry, blocks } = item else {
+            let Item::Entry { entry, .. } = item else {
                 return None;
             };
             let entry = &entries[*entry];
-            if entry.role != TranscriptRole::User || entry.is_sidechain || entry.interrupted {
+            if entry.unreadable || entry.interrupted || !sent_by_person(entry) {
                 return None;
             }
-            let label = blocks
+            let label = entry
+                .blocks
                 .iter()
-                .flat_map(|&index| match &entry.blocks[index] {
+                .flat_map(|block| match block {
                     TranscriptBlock::Text { text } => text.lines(),
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
@@ -1278,55 +1257,44 @@ pub(super) fn render_item(
     clock: &Clock,
     detail: &Detail,
     files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
     match item {
-        Item::Message { entry, blocks } => {
-            render_message(&entries[*entry], blocks, number, clock, detail, files, scale, cx)
-        }
-        Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
-        Item::ToolRun { calls, error_count, .. } => {
-            tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
-        }
-        Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, files.online, scale, cx).into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
-        Item::OrphanResult(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::ToolResult { content, is_error, .. } => {
-                let key = fold_key(number, at.block);
-                let open = *is_error != detail.toggled.contains(&key);
-                fold_box(
-                    &key,
-                    open,
-                    false,
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(icon("wrench", 14., rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG })))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
-                                .child(if *is_error { "エラー" } else { "ツールの結果" }),
-                        ),
-                    vec![(if *is_error { "エラー" } else { "結果" }, content.as_str(), *is_error)],
-                    scale,
-                    cx,
-                )
-                .into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
+        Item::Entry { entry, parts } => render_entry(
+            &entries[*entry],
+            parts,
+            number,
+            entries,
+            clock,
+            detail,
+            files,
+            scale,
+            cx,
+        ),
+        Item::ToolRun {
+            calls,
+            error_count,
+            is_sidechain,
+        } => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_size(chat_px(14., scale))
+            .when(*is_sidechain, |b| b.child(sidechain_label(scale)))
+            .child(tools_fold(
+                calls,
+                *error_count,
+                entries,
+                start,
+                detail,
+                files,
+                layer,
+                scale,
+                cx,
+            ))
+            .into_any_element(),
         Item::Shell { entry, command, output } => shell_card(
             format!("shell-output-{number}").into(),
             command.as_deref(),
@@ -1339,132 +1307,167 @@ pub(super) fn render_item(
     }
 }
 
+/// What Claude told a subagent, and what the subagent did, are marked so.
+fn sidechain_label(scale: f32) -> impl IntoElement {
+    div()
+        .text_size(chat_px(10., scale))
+        .text_color(rgb(MUTED_FG))
+        .child("サブエージェント")
+}
+
+/// Whether an entry is what the person sent, shown in a bubble of their own: not the results of Claude's tool calls,
+/// nor what Claude told a subagent (a user's entry of its sidechain).
+fn sent_by_person(entry: &TranscriptEntry) -> bool {
+    entry.role == TranscriptRole::User
+        && !entry.is_sidechain
+        && !entry
+            .blocks
+            .iter()
+            .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
+}
+
 /// How long ago an entry was recorded.
 pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
     entry.ts.as_deref().and_then(parse_iso).map(|at| clock.relative(at))
 }
 
+/// An entry, as gasho-web's `EntryView` draws it: what the person sent in a bubble on the right, Claude Code's notes
+/// small and slanted, the rest on the left. One that cannot be read, or that marks an interruption, says so.
 #[allow(clippy::too_many_arguments)]
-fn render_message(
+fn render_entry(
     entry: &TranscriptEntry,
-    blocks: &[usize],
+    parts: &[Part],
     number: u64,
+    entries: &[TranscriptEntry],
     clock: &Clock,
     detail: &Detail,
     files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let shown = blocks.iter().map(|&b| (b, &entry.blocks[b]));
-    let body = |key: String| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(shown.clone().filter_map(move |(b, block)| {
-                match block {
-                    // The files sent from Gasho are in the user's text, which no one else's has.
-                    TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
-                        let markdown = entry.role != TranscriptRole::System;
-                        Some(user_text(
-                            &format!("{key}-{b}"),
-                            text,
-                            markdown,
-                            detail,
-                            files,
-                            scale,
-                            cx,
-                        ))
-                    }
-                    TranscriptBlock::Text { text } => Some(
-                        reply_body(
-                            &format!("{key}-{b}"),
-                            &detail.transcript_cache.markdown(text),
-                            detail,
-                            scale,
-                            cx,
-                        )
-                        .into_any_element(),
-                    ),
-                    TranscriptBlock::Image => Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_size(chat_px(12., scale))
-                            .text_color(rgb(MUTED_FG))
-                            .child(icon("image", 14., rgb(MUTED_FG)))
-                            .child("画像")
-                            .into_any_element(),
-                    ),
-                    _ => None,
-                }
-            }))
-    };
-    let interrupted = entry.interrupted.then(|| {
+    let line = |color: u32, name: &'static str| {
         div()
             .flex()
             .items_center()
             .gap_2()
             .text_size(chat_px(12., scale))
-            .text_color(rgb(AMBER_400))
-            .child(icon("triangle-alert", 14., rgb(AMBER_400)))
+            .text_color(rgb(color))
+            .child(icon(name, 14., rgb(color)))
+    };
+    if entry.unreadable {
+        return line(DESTRUCTIVE, "circle-alert")
+            .child("この行を表示できません")
+            .into_any_element();
+    }
+    if entry.interrupted {
+        return line(AMBER_400, "triangle-alert")
             .child("割り込まれました")
             .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
-    });
+            .into_any_element();
+    }
     let key = format!("md-{number}");
-    match entry.role {
-        TranscriptRole::User if !blocks.is_empty() => div()
+    let system = entry.role == TranscriptRole::System;
+    let shown = parts.iter().map(|part| match *part {
+        Part::Said(b) => match &entry.blocks[b] {
+            TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
+                &format!("{key}-{b}"),
+                &detail.transcript_cache.markdown(text),
+                detail,
+                scale,
+                cx,
+            ),
+            // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
+            // written.
+            TranscriptBlock::Text { text } => user_text(&format!("{key}-{b}"), text, !system, detail, files, scale, cx),
+            _ => div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(chat_px(12., scale))
+                .text_color(rgb(MUTED_FG))
+                .child(icon("image", 14., rgb(MUTED_FG)))
+                .child("画像")
+                .into_any_element(),
+        },
+        Part::Call(call) => {
+            tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
+        }
+        Part::Sent { block, error } => match &entry.blocks[block] {
+            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
+                let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
+                    TranscriptBlock::ToolResult { content, .. } if content.is_empty() => {
+                        Some("（理由は記録されていません）")
+                    }
+                    TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
+                    _ => None,
+                });
+                render_sent(&fold_key(number, block), sent, error, detail, files.online, scale, cx).into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+        Part::Result(b) => match &entry.blocks[b] {
+            TranscriptBlock::ToolResult { content, is_error, .. } => {
+                orphan_result(&fold_key(number, b), content, *is_error, detail, scale, cx).into_any_element()
+            }
+            _ => div().into_any_element(),
+        },
+    });
+    if sent_by_person(entry) {
+        return div()
+            // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
+            // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
+            .w_full()
+            .pl(relative(0.15))
             .flex()
             .flex_col()
-            .gap_2()
+            .items_end()
             .child(
-                // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
-                // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
-                div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
-                    div()
-                        .max_w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(16.))
-                        .rounded_br(px(6.))
-                        .bg(bubble_ground())
-                        .text_size(chat_px(14., scale))
-                        .child(body(key))
-                        .children(time_of(entry, clock).map(|t| {
-                            div()
-                                .flex()
-                                .justify_end()
-                                .text_size(chat_px(10., scale))
-                                .text_color(rgb(MUTED_FG))
-                                .child(div().whitespace_nowrap().child(t))
-                        })),
-                ),
+                div()
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(16.))
+                    .rounded_br(px(6.))
+                    .bg(bubble_ground())
+                    .text_size(chat_px(14., scale))
+                    .children(shown)
+                    .children(time_of(entry, clock).map(|t| {
+                        div()
+                            .flex()
+                            .justify_end()
+                            .text_size(chat_px(10., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(div().whitespace_nowrap().child(t))
+                    })),
             )
-            .children(interrupted)
-            .into_any_element(),
-        TranscriptRole::System | TranscriptRole::Unknown => div()
+            .into_any_element();
+    }
+    if system {
+        return div()
             .flex()
             .flex_col()
-            .gap_2()
             .text_size(chat_px(12., scale))
             .italic()
             .text_color(rgb(MUTED_FG))
-            .child(body(key))
-            .children(interrupted)
-            .into_any_element(),
-        _ => div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_size(chat_px(14., scale))
-            .child(body(key))
-            .children(interrupted)
-            .into_any_element(),
+            .children(shown)
+            .into_any_element();
     }
+    let only_results = entry
+        .blocks
+        .iter()
+        .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .text_size(chat_px(14., scale))
+        .when(only_results, |b| b.pl_5())
+        .when(entry.is_sidechain, |b| b.child(sidechain_label(scale)))
+        .children(shown)
+        .into_any_element()
 }
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
@@ -1835,100 +1838,218 @@ fn render_compaction(
         .into_any_element()
 }
 
-/// The name and the summary of a tool call, in monospace.
-fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
-    div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap_2()
-        .font_family(MONO)
-        .child(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgba(0xfafafae6))
-                .child(name.to_owned()),
-        )
-        .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
-            b.child(div().flex_1().min_w_0().truncate().child(mono_text(summary)))
-        })
-}
-
-fn call_parts<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<(&'a str, Option<&'a str>, &'a str)> {
-    match &entries[call.at.entry].blocks[call.at.block] {
-        TranscriptBlock::ToolUse {
-            name, input, summary, ..
-        } => Some((name, summary.as_deref(), input)),
-        _ => None,
+/// What a call worked on, when the working server did not say: the first of these in its input that is there, when it
+/// is text, or else the input as it is (gasho-web's `toolSummary`).
+fn tool_summary(input: &str) -> Cow<'_, str> {
+    const KEYS: [&str; 8] = [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "description",
+        "prompt",
+    ];
+    // An input longer than gasho-daemon's limit is cut and no longer reads.
+    let Ok(serde_json::Value::Object(mut read)) = serde_json::from_str::<serde_json::Value>(input) else {
+        return input.into();
+    };
+    match KEYS.iter().find_map(|key| read.remove(*key).filter(|v| !v.is_null())) {
+        Some(serde_json::Value::String(picked)) => picked.into(),
+        _ => input.into(),
     }
 }
 
-fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str> {
-    let at = call.result?;
-    match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::ToolResult { content, .. } => Some(content),
-        _ => None,
+/// A call's input as JSON laid out two spaces deep, or as it is when it does not read (`JSON.stringify(…, null, 2)`).
+fn pretty(input: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(input)
+        .ok()
+        .and_then(|read| serde_json::to_string_pretty(&read).ok())
+        .unwrap_or_else(|| input.to_owned())
+}
+
+/// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
+fn result_label(content: &str, is_error: bool) -> String {
+    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
+    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+}
+
+/// A labelled part of a fold: a call's input, or its result.
+struct FoldPart<'a> {
+    label: String,
+    text: Cow<'a, str>,
+    error: bool,
+}
+
+impl<'a> FoldPart<'a> {
+    fn result(content: &'a str, is_error: bool) -> Self {
+        Self {
+            label: result_label(content, is_error),
+            text: if content.is_empty() {
+                "（出力なし）".into()
+            } else {
+                content.into()
+            },
+            error: is_error,
+        }
     }
 }
 
-/// The labelled parts a tool call opens on: its input and its result.
-fn call_body<'a>(call: &Call, input: &'a str, entries: &'a [TranscriptEntry]) -> Vec<(&'static str, &'a str, bool)> {
-    let mut parts = vec![("入力", input, false)];
-    if let Some(content) = result_of(call, entries) {
-        parts.push((if call.is_error { "エラー" } else { "結果" }, content, call.is_error));
-    }
-    parts
+/// A call's tool and what it worked on, on one line of a fold. A long name (an MCP tool's) is cut with "…" too: what it
+/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left.
+fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
+    [
+        div()
+            .min_w_0()
+            .truncate()
+            .font_family(MONO)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(alpha(FOREGROUND, 0xe6))
+            .child(name.to_owned()),
+        // A very long input would take long to lay out; the start of it fills the line.
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .font_family(MONO)
+            .child(mono_text(clip(summary, 200))),
+    ]
 }
 
-/// A tool call alone, in one line that a click opens on its input and its result.
+/// The call at `call`, and its result once it has come.
+struct CallShown<'a> {
+    name: &'a str,
+    summary: Cow<'a, str>,
+    input: &'a str,
+    result: Option<(&'a str, bool)>,
+}
+
+impl<'a> CallShown<'a> {
+    fn of(call: &Call, entries: &'a [TranscriptEntry]) -> Self {
+        let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
+            _ => None,
+        });
+        match &entries[call.at.entry].blocks[call.at.block] {
+            TranscriptBlock::ToolUse {
+                name, input, summary, ..
+            } => Self {
+                name,
+                summary: summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                input,
+                result,
+            },
+            _ => Self {
+                name: "",
+                summary: "".into(),
+                input: "",
+                result,
+            },
+        }
+    }
+
+    /// What its fold shows: its input, and its result once it has come.
+    fn parts(&self) -> [FoldPart<'a>; 2] {
+        [
+            FoldPart {
+                label: "入力".into(),
+                text: pretty(self.input).into(),
+                error: false,
+            },
+            match self.result {
+                Some((content, is_error)) => FoldPart::result(content, is_error),
+                None => FoldPart {
+                    label: "結果".into(),
+                    text: "（まだありません）".into(),
+                    error: false,
+                },
+            },
+        ]
+    }
+
+    fn is_error(&self) -> bool {
+        self.result.is_some_and(|(_, is_error)| is_error)
+    }
+}
+
+/// A tool call and, once it has come, its result, in one fold.
 fn tool_fold(
     call: &Call,
     key: &str,
     entries: &[TranscriptEntry],
-    nested: bool,
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let (name, summary, input) = call_parts(call, entries).unwrap_or(("", None, ""));
-    let open = detail.toggled.contains(key);
+    let shown = CallShown::of(call, entries);
+    let error = shown.is_error();
     let title = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
         .gap_2()
-        .when(!nested, |b| {
-            b.child(icon(
-                "wrench",
-                14.,
-                rgb(if call.is_error { DESTRUCTIVE } else { MUTED_FG }),
-            ))
-        })
-        .child(tool_label(name, summary))
-        .when(call.is_error, |b| {
+        .child(icon("wrench", 14., rgb(if error { DESTRUCTIVE } else { MUTED_FG })))
+        .children(tool_label(shown.name, &shown.summary))
+        .when(error, |b| {
             b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
         });
-    fold_box(key, open, nested, title, call_body(call, input, entries), scale, cx)
+    fold_box(
+        key,
+        detail.toggled.contains(key),
+        title,
+        shown.parts().into(),
+        scale,
+        cx,
+    )
 }
 
-/// Tool calls in a row: how many, with the latest while it is closed, opening on each of them.
+/// A result whose call is not loaded (on an older page), or that names none, in the same kind of fold as a call.
+fn orphan_result(
+    key: &str,
+    content: &str,
+    is_error: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let part = FoldPart::result(content, is_error);
+    let color = rgb(if is_error { DESTRUCTIVE } else { MUTED_FG });
+    let title = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .child(icon("wrench", 14., color))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(is_error, |b| b.text_color(color))
+                .child(part.label.clone()),
+        );
+    fold_box(key, detail.toggled.contains(key), title, vec![part], scale, cx)
+}
+
+/// Tool calls in a row: how many, with the latest while it is closed, opening on a timeline of them.
+#[allow(clippy::too_many_arguments)]
 fn tools_fold(
     calls: &[Call],
     errors: usize,
     entries: &[TranscriptEntry],
     start: u64,
     detail: &Detail,
+    files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
     let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
-    let latest = calls.last().and_then(|c| call_parts(c, entries));
+    let latest = calls.last().map(|c| CallShown::of(c, entries));
     let toggle = key.clone();
     div()
         .flex()
@@ -1962,8 +2083,16 @@ fn tools_fold(
                         .tabular_nums()
                         .child(format!("ツール {} 回", calls.len())),
                 )
-                .when_some(latest.filter(|_| !open), |b, (name, summary, _)| {
-                    b.child(div().min_w_0().flex_1().child(tool_label(name, summary)))
+                .when_some(latest.filter(|_| !open), |b, latest| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .children(tool_label(latest.name, &latest.summary)),
+                    )
                 })
                 .when(errors > 0, |b| {
                     b.child(
@@ -1976,11 +2105,183 @@ fn tools_fold(
                 }),
         )
         .when(open, |b| {
-            b.children(calls.iter().map(|call| {
-                let key = fold_key(start + call.at.entry as u64, call.at.block);
-                tool_fold(call, &key, entries, true, detail, scale, cx)
-            }))
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(fold_border())
+                    .children(calls.iter().enumerate().map(|(i, call)| {
+                        let place = (i > 0, i + 1 < calls.len());
+                        let key = fold_key(start + call.at.entry as u64, call.at.block);
+                        let state = call.state(files.at_work);
+                        timeline_step(call, &key, place, state, entries, detail, layer, scale, cx)
+                    })),
+            )
         })
+}
+
+/// The line that joins the steps of a timeline, through the middle of their icons (10px in, then half of 18).
+fn timeline_line() -> gpui::Div {
+    div().absolute().left(px(18.5)).w(px(1.)).bg(border())
+}
+
+/// A call's state as an icon on its line of a timeline (gasho-web's `StatusIcon` of `AgentActivity`): opaque, it hides
+/// the line behind it.
+fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoElement + use<> {
+    let mark = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .size(px(18.))
+        .items_center()
+        .justify_center()
+        .rounded_full();
+    let mark = match state {
+        CallState::Running => mark
+            .border_1()
+            .border_color(border())
+            // `ring-2`: a line outside it, that takes no room.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-3.))
+                    .left(px(-3.))
+                    .right(px(-3.))
+                    .bottom(px(-3.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(alpha(EMERALD, 0x33)),
+            )
+            .child(place(
+                anim::spinner(
+                    SharedString::from(format!("step-running-{key}")),
+                    "rotate-cw",
+                    12.,
+                    rgb(FOREGROUND),
+                ),
+                layer,
+            )),
+        CallState::Success => mark
+            .bg(alpha(EMERALD, 0x26))
+            .child(icon("check-thick", 12., rgb(EMERALD_400))),
+        CallState::Error => mark
+            .bg(alpha(RED_500, 0x33))
+            .child(icon("circle-alert", 14., rgb(DESTRUCTIVE))),
+        CallState::Stopped => {
+            mark.border_1()
+                .border_color(alpha(0xffffff, 0x14))
+                .child(icon("pause", 12., rgb(MUTED_FG)))
+        }
+    };
+    div().flex_none().rounded_full().bg(rgb(SURFACE)).child(mark)
+}
+
+/// A call on a timeline: its state and what it worked on, on a line that opens on its input and its result. `place`:
+/// whether steps come before it and after it, which the line joins it to.
+#[allow(clippy::too_many_arguments)]
+fn timeline_step(
+    call: &Call,
+    key: &str,
+    (after, before): (bool, bool),
+    state: CallState,
+    entries: &[TranscriptEntry],
+    detail: &Detail,
+    layer: Option<&Slots>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let shown = CallShown::of(call, entries);
+    let open = detail.toggled.contains(key);
+    let toggle = key.to_owned();
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id(SharedString::from(format!("step-{key}")))
+                .relative()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .when(after, |b| b.child(timeline_line().top_0().bottom(relative(0.5))))
+                .when(before, |b| b.child(timeline_line().top(relative(0.5)).bottom_0()))
+                .child(status_icon(state, key, layer))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .when(state == CallState::Running, |b| b.text_color(rgb(FOREGROUND)))
+                        .children(tool_label(shown.name, &shown.summary)),
+                )
+                .child(anim::chevron(
+                    "step-chevron",
+                    Turn::Half,
+                    open,
+                    14.,
+                    alpha(MUTED_FG, 0x99),
+                    Tween::TRANSITION,
+                )),
+        )
+        .when(open, |b| {
+            b.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pr(px(10.))
+                    .pb_2()
+                    .pl_9()
+                    .when(before, |b| b.child(timeline_line().top_0().bottom_0()))
+                    .children(shown.parts().into_iter().enumerate().map(|(i, part)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(chat_px(10.5, scale))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                                    .child(part.label),
+                            )
+                            .child(
+                                fold_text(format!("step-body-{key}-{i}"), &part.text, scale)
+                                    .p(px(10.))
+                                    .rounded(px(RADIUS_MD))
+                                    .border_1()
+                                    .border_color(alpha(0xffffff, 0x0a))
+                                    .bg(alpha(SURFACE_RAISED, 0x80)),
+                            )
+                    })),
+            )
+        })
+}
+
+/// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
+/// break-all font-mono leading-relaxed text-foreground/80`).
+fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .font_family(MONO)
+        .text_size(chat_px(11., scale))
+        .line_height(relative(1.625))
+        .text_color(alpha(FOREGROUND, 0xcc))
+        // A very long output would take long to lay out; the start of it says what it was.
+        .child(mono_text(clip(text, 20_000)))
 }
 
 /// The chevron on a fold's line, turning a quarter as it opens (`transition-transform group-open:rotate-90`). It is
@@ -1996,13 +2297,12 @@ fn fold_chevron(open: bool) -> impl IntoElement {
     )
 }
 
-/// A fold: its line, and when open, its labelled parts, each scrolled on its own.
+/// A fold, closed until it is opened: its line, and when open, its labelled parts, each scrolled on its own.
 fn fold_box(
     key: &str,
     open: bool,
-    nested: bool,
     title: gpui::Div,
-    parts: Vec<(&'static str, &str, bool)>,
+    parts: Vec<FoldPart<'_>>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -2012,13 +2312,10 @@ fn fold_box(
         .flex()
         .flex_col()
         .text_size(chat_px(12., scale))
-        .when(nested, |b| b.border_t_1().border_color(fold_border()))
-        .when(!nested, |b| {
-            b.rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .bg(fold_ground())
-        })
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(fold_border())
+        .bg(fold_ground())
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
@@ -2027,7 +2324,6 @@ fn fold_box(
                 .gap_2()
                 .px(px(10.))
                 .py(px(6.))
-                .when(nested, |b| b.pl(px(32.)))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
                 .hover(|b| b.text_color(rgb(FOREGROUND)))
@@ -2036,32 +2332,23 @@ fn fold_box(
                 .child(title),
         )
         .when(open, |b| {
-            b.children(parts.into_iter().enumerate().map(|(i, (label, text, error))| {
+            b.children(parts.into_iter().enumerate().map(|(i, part)| {
                 div()
                     .border_t_1()
                     .border_color(fold_border())
-                    .when(nested, |b| b.ml(px(32.)))
                     .child(
                         div()
                             .px_3()
                             .pt_2()
                             .text_size(chat_px(10.5, scale))
-                            .text_color(rgb(if error { DESTRUCTIVE } else { MUTED_FG }))
-                            .child(label),
+                            .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                            .child(part.label),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("fold-body-{key}-{i}")))
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
+                        fold_text(format!("fold-body-{key}-{i}"), &part.text, scale)
                             .px_3()
                             .pt_1()
-                            .pb_2()
-                            .font_family(MONO)
-                            .text_size(chat_px(11., scale))
-                            .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
-                            // A very long output would take long to lay out; the start of it says what it was.
-                            .child(mono_text(clip(text, 20_000))),
+                            .pb_2(),
                     )
             }))
         })
@@ -2250,6 +2537,7 @@ pub(super) fn render_visual(
 fn render_sent(
     key: &str,
     sent: &SentFiles,
+    error: Option<&str>,
     detail: &Detail,
     online: bool,
     scale: f32,
@@ -2370,6 +2658,15 @@ fn render_sent(
                     .line_height(chat_px(22., scale))
                     .text_color(rgba(0xfafafacc))
                     .child(caption),
+            )
+        })
+        // Why the call failed, as its result says.
+        .when_some(error, |b, error| {
+            b.child(
+                div()
+                    .text_size(chat_px(12., scale))
+                    .text_color(rgb(DESTRUCTIVE))
+                    .child(format!("送れませんでした：{error}")),
             )
         })
 }
@@ -2669,6 +2966,7 @@ mod history_tests {
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 
@@ -2939,7 +3237,9 @@ mod tests {
             ]},
             {"uuid": "answer", "role": "assistant", "blocks": [{"type": "text", "text": "回答"}]},
             {"uuid": "side", "role": "user", "isSidechain": true, "blocks": [{"type": "text", "text": "別の会話"}]},
-            {"uuid": "interrupted", "role": "user", "interrupted": true},
+            {"uuid": "interrupted", "role": "user", "interrupted": true, "blocks": [
+                {"type": "text", "text": "[Request interrupted by user]"}
+            ]},
             {"uuid": "result", "role": "user", "blocks": [{"type": "tool_result", "content": "結果"}]},
             {"uuid": "shell", "role": "user", "blocks": [
                 {"type": "text", "text": "<bash-input>pwd</bash-input>"}
@@ -2982,35 +3282,72 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_call_s_parts_are_the_text_of_its_entries_not_copies() {
+    fn a_tool_call_s_fold_shows_its_input_laid_out_and_its_result_counted_as_javascript_does() {
         let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
             {"uuid": "a1", "role": "assistant", "blocks": [
-                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\"}"}
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\",\"a\":[1,2]}"},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": "{\"command\":\"ls\"}"},
+                {"type": "tool_use", "id": "t3", "name": "Bash", "input": "{\"command\":\"true\"}", "summary": "true"},
+                {"type": "tool_use", "id": "t4", "name": "Bash", "input": "{\"command\":\"cut"}
             ]},
-            {"uuid": "u1", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "# README"}]}
+            {"uuid": "u1", "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": "t1", "content": "# README😀"},
+                {"type": "tool_result", "toolUseId": "t2", "content": "x".repeat(1234)},
+                {"type": "tool_result", "toolUseId": "t3", "content": "", "isError": true}
+            ]}
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let [Item::SingleTool(call)] = items.as_slice() else {
-            panic!("expected one tool call: {items:?}");
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
         };
-        let (_, _, input) = call_parts(call, &entries).unwrap();
-        let parts = call_body(call, input, &entries);
+        let parts = |i: usize| {
+            CallShown::of(&calls[i], &entries)
+                .parts()
+                .map(|p| (p.label, p.text.into_owned(), p.error))
+        };
 
+        // Its keys in their order, two spaces deep (`JSON.stringify(…, null, 2)`); a result's length in UTF-16 units.
         assert_eq!(
-            parts,
+            parts(0),
             [
-                ("入力", "{\"path\":\"/repo/README.md\"}", false),
-                ("結果", "# README", false)
+                (
+                    "入力".into(),
+                    "{\n  \"path\": \"/repo/README.md\",\n  \"a\": [\n    1,\n    2\n  ]\n}".into(),
+                    false
+                ),
+                ("結果（10 文字）".into(), "# README😀".into(), false),
             ]
         );
-        let (TranscriptBlock::ToolUse { input, .. }, TranscriptBlock::ToolResult { content, .. }) =
-            (&entries[0].blocks[0], &entries[1].blocks[0])
-        else {
+        assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
+        // An input cut short is shown as it is, and a call without its result says so.
+        assert_eq!(
+            parts(3),
+            [
+                ("入力".into(), "{\"command\":\"cut".into(), false),
+                ("結果".into(), "（まだありません）".into(), false),
+            ]
+        );
+        // The result is shown from its entry, not copied.
+        let shown = CallShown::of(&calls[0], &entries);
+        let TranscriptBlock::ToolResult { content, .. } = &entries[1].blocks[0] else {
             unreachable!();
         };
-        assert!(std::ptr::eq(parts[0].1, input.as_str()));
-        assert!(std::ptr::eq(parts[1].1, content.as_str()));
+        assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    #[test]
+    fn a_call_says_what_it_worked_on_from_its_input_when_the_working_server_did_not() {
+        assert_eq!(tool_summary(r#"{"description":"d","command":"ls"}"#), "ls");
+        assert_eq!(tool_summary(r#"{"command":null,"file_path":"/a"}"#), "/a");
+        assert_eq!(tool_summary(r#"{"prompt":"p","query":"q","url":"u"}"#), "u");
+        assert_eq!(tool_summary(r#"{"command":"a\"b"}"#), "a\"b");
+        // Not text, nothing of these, or not JSON: the input as it is.
+        assert_eq!(tool_summary(r#"{"command":3}"#), r#"{"command":3}"#);
+        assert_eq!(tool_summary(r#"{"other":"x"}"#), r#"{"other":"x"}"#);
+        assert_eq!(tool_summary(r#"{"command":"cut"#), r#"{"command":"cut"#);
+        assert_eq!(tool_summary("[1]"), "[1]");
     }
 }
 
@@ -3029,6 +3366,7 @@ mod cache_tests {
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 
@@ -3283,6 +3621,7 @@ mod attachment_tests {
             let on = Files {
                 online: true,
                 thumbnails: true,
+                at_work: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -3399,6 +3738,7 @@ mod attachment_tests {
                 let files = Files {
                     online: true,
                     thumbnails: true,
+                    at_work: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
