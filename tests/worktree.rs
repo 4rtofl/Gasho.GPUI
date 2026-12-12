@@ -117,8 +117,54 @@ fn repo_groups_use_the_server_and_repo_folder_and_only_resolve_unambiguous_names
         ]
     );
     assert_eq!(groups[0].description, "フォルダー不明 · a-name");
-    assert_eq!(groups[2].description, "/r/app · a-name");
+    assert_eq!(groups[2].description, "/r · a-name");
+    assert_eq!(groups[3].description, "/other · a-name");
     assert_eq!(groups[4].title, "リポジトリの外");
+    // gasho-web's `hint`, `launch` and `repo` of `grouping-repo.ts`.
+    let of = |g: &worktree::grouping::Group| (g.hint.clone(), g.launch.clone(), g.repo.clone());
+    assert_eq!(
+        of(&groups[0]),
+        ("a-name · app".into(), Some(key("a", "/name-only")), None)
+    );
+    assert_eq!(
+        of(&groups[2]),
+        (
+            "a-name · /r/app".into(),
+            Some(key("a", "/main")),
+            Some(("a".into(), "/r/app".into()))
+        ),
+        "without its main worktree, the one used last"
+    );
+    assert_eq!(
+        of(&groups[4]),
+        ("a-name · リポジトリの外のフォルダー".into(), None, None)
+    );
+}
+
+#[test]
+fn a_repository_s_plus_starts_in_its_main_worktree_though_another_was_used_last() {
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/app-wt", Some(2.)), "/app-wt", "/app", None),
+            in_worktree(session("s2", "/app", Some(1.)), "/app", "/app", None),
+        ],
+    )]);
+    let by_repo = groups(Grouping::Repo, &entries, false, &[], &HashSet::new(), None, no_manual());
+    assert_eq!(by_repo[0].launch, Some(key("a", "/app")));
+    assert_eq!(by_repo[0].description, "", "one working server, no name shared");
+
+    let by_status = groups(
+        Grouping::Status,
+        &entries,
+        false,
+        &[],
+        &HashSet::new(),
+        None,
+        no_manual(),
+    );
+    let busy = by_status.iter().find(|g| g.id == "busy").expect("作業中");
+    assert_eq!(busy.hint, "Claude が作業しているセッションのある worktree");
 }
 
 #[test]

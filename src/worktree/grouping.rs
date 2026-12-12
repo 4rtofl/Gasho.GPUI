@@ -27,6 +27,12 @@ pub struct Group {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// What its heading tells under the pointer (gasho-web's `hint`); empty for none.
+    pub hint: String,
+    /// The key of the worktree its 「＋」 starts a session in (gasho-web's `launch`).
+    pub launch: Option<String>,
+    /// The working server's id and the folder of the repository it stands for, which its heading's menu takes off.
+    pub repo: Option<(String, String)>,
     pub folded: bool,
     pub rows: Vec<Row>,
 }
@@ -37,9 +43,17 @@ impl Group {
             id: id.into(),
             title: title.into(),
             description: String::new(),
+            hint: String::new(),
+            launch: None,
+            repo: None,
             folded: false,
             rows: Vec::new(),
         }
+    }
+
+    fn hinted(mut self, hint: &str) -> Self {
+        self.hint = hint.to_owned();
+        self
     }
 }
 
@@ -176,14 +190,27 @@ fn manual_groups(entries: &[WorktreeEntry], headings: &[WorktreeHeading]) -> (Ve
 }
 
 fn status_groups(entries: &[WorktreeEntry]) -> (Vec<Group>, Vec<usize>) {
+    // gasho-web's `grouping-status.ts`.
     let groups = [
-        ("waiting", "確認待ち"),
-        ("busy", "作業中"),
-        ("idle", "待機中"),
-        ("offline", "オフライン"),
-        ("none", "セッションなし"),
+        (
+            "waiting",
+            "確認待ち",
+            "権限の確認、質問への回答、計画の承認を待っているセッションのある worktree",
+        ),
+        ("busy", "作業中", "Claude が作業しているセッションのある worktree"),
+        ("idle", "待機中", "Claude が次の指示を待っている worktree"),
+        (
+            "offline",
+            "オフライン",
+            "working server がつながっていない、セッションのある worktree",
+        ),
+        (
+            "none",
+            "セッションなし",
+            "セッションの無い worktree（セッションが終わったものと、登録したリポジトリのもの。working server がつながっていないものも入る）",
+        ),
     ]
-    .map(|(id, title)| Group::new(id, title));
+    .map(|(id, title, hint)| Group::new(id, title).hinted(hint));
     let category = entries
         .iter()
         .map(|entry| {
@@ -247,22 +274,148 @@ fn repo_groups(entries: &[WorktreeEntry], several: bool) -> (Vec<Group>, Vec<usi
         });
         category.push(group);
     }
-    let mut names = HashMap::new();
-    for &(entry, _, title) in &details {
+    // Headings of the same name on a working server (a fork and its upstream in two clones) tell the folder they are in.
+    let mut same_name: HashMap<_, Vec<usize>> = HashMap::new();
+    for (i, &(entry, _, title)) in details.iter().enumerate() {
         if let Some(title) = title {
-            *names.entry((&entry.machine_id, title)).or_insert(0) += 1;
+            same_name.entry((&entry.machine_id, title)).or_default().push(i);
         }
     }
-    for (group, (entry, folder, title)) in groups.iter_mut().zip(details) {
-        let same_name = title.is_some_and(|title| names[&(&entry.machine_id, title)] > 1);
-        group.description = [
-            same_name.then(|| folder.unwrap_or("フォルダー不明")),
-            several.then_some(entry.machine_name.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let mut wheres: HashMap<usize, String> = HashMap::new();
+    for of_name in same_name.values().filter(|of_name| of_name.len() > 1) {
+        let with_folder: Vec<usize> = of_name.iter().copied().filter(|&i| details[i].1.is_some()).collect();
+        let labels = folder_labels(&with_folder.iter().map(|&i| details[i].1.unwrap()).collect::<Vec<_>>());
+        wheres.extend(with_folder.into_iter().zip(labels));
+        for &i in of_name {
+            wheres.entry(i).or_insert_with(|| "フォルダー不明".into());
+        }
+    }
+    for (i, (group, &(entry, folder, title))) in groups.iter_mut().zip(&details).enumerate() {
+        // The folder goes before the server's name: on a phone, only the start of the description shows.
+        group.description = [wheres.remove(&i), several.then(|| entry.machine_name.clone())]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        group.hint = match (folder, title) {
+            (Some(folder), _) => format!("{} · {folder}", entry.machine_name),
+            (None, Some(title)) => format!("{} · {title}", entry.machine_name),
+            (None, None) => format!("{} · リポジトリの外のフォルダー", entry.machine_name),
+        };
+        if title.is_some() || folder.is_some() {
+            // 「＋」 starts in the repository's main worktree; without it here, in the one used last.
+            let mut of_group = category.iter().zip(entries).filter(|&(&c, _)| c == i).map(|(_, e)| e);
+            let first = of_group.clone().next();
+            group.launch = of_group
+                .find(|e| Some(e.path.as_str()) == folder)
+                .or(first)
+                .map(|e| e.key.clone());
+        }
+        group.repo = folder.map(|folder| (entry.machine_id.clone(), folder.to_owned()));
     }
     (groups, category)
+}
+
+/// For folders of the same name, where each is: the end of the path of the folder it is in, as far up as it takes to
+/// tell them apart; when two are in one folder, the end of its own path (gasho-web's `folderLabels`).
+fn folder_labels(folders: &[&str]) -> Vec<String> {
+    let paths: Vec<Vec<&str>> = folders
+        .iter()
+        .map(|f| f.split('/').filter(|p| !p.is_empty()).collect())
+        .collect();
+    let parents: Vec<&[&str]> = paths.iter().map(|p| &p[..p.len().saturating_sub(1)]).collect();
+    let distinct = parents.iter().map(|p| p.join("/")).collect::<HashSet<_>>().len() == parents.len();
+    let by: Vec<&[&str]> = if distinct {
+        parents
+    } else {
+        paths.iter().map(Vec::as_slice).collect()
+    };
+    let whole: Vec<String> = by.iter().map(|p| format!("/{}", p.join("/"))).collect();
+    shorten(&path_ends(&by), &whole)
+}
+
+/// The ends of the paths, as far up as it takes to tell them apart; at the top, the whole path.
+fn path_ends(paths: &[&[&str]]) -> Vec<String> {
+    for n in 1.. {
+        let labels: Vec<String> = paths
+            .iter()
+            .map(|p| {
+                if n >= p.len() {
+                    format!("/{}", p.join("/"))
+                } else {
+                    format!("…/{}", p[p.len() - n..].join("/"))
+                }
+            })
+            .collect();
+        if labels.iter().collect::<HashSet<_>>().len() == labels.len() || paths.iter().all(|p| n >= p.len()) {
+            return labels;
+        }
+    }
+    unreachable!()
+}
+
+/// Whether a word starts at `k` of `s`: at a mark, where small letters turn to a capital, or letters to digits and back.
+fn word_start(s: &[char], k: usize) -> bool {
+    let c = s[k];
+    if !c.is_alphanumeric() {
+        return true;
+    }
+    let Some(&b) = k.checked_sub(1).and_then(|k| s.get(k)) else {
+        return false;
+    };
+    if !b.is_alphanumeric() {
+        return false;
+    }
+    (c.is_uppercase() && b.is_lowercase()) || c.is_numeric() != b.is_numeric()
+}
+
+/// The labels without the start they share with another, from the word where they differ (gasho-web's `shorten`).
+fn shorten(labels: &[String], paths: &[String]) -> Vec<String> {
+    let chars: Vec<Vec<char>> = labels.iter().map(|l| l.chars().collect()).collect();
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let same = chars
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, m)| l.iter().zip(m).take_while(|(a, b)| a == b).count())
+                .max()
+                .unwrap_or(0);
+            if same >= l.len() {
+                return labels[i].clone();
+            }
+            let mut k = same;
+            while k > 1 && !word_start(l, k) {
+                k -= 1;
+            }
+            let rest: String = l[k..].iter().collect();
+            if k > 1 && !paths.iter().enumerate().any(|(j, p)| j != i && p.ends_with(&rest)) {
+                format!("…{rest}")
+            } else {
+                labels[i].clone()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder_labels;
+
+    // gasho-web's `folderLabels`, with the examples it is written with.
+    #[test]
+    fn folders_of_the_same_name_are_told_by_as_little_of_their_path_as_it_takes() {
+        assert_eq!(
+            folder_labels(&["/u/Project/GashoPlugins", "/u/Project/GashoPlugins/GashoPlugins"]),
+            ["…/Project", "…/GashoPlugins"]
+        );
+        // Side by side in one folder: by the end of their own path, from the word where they differ.
+        assert_eq!(
+            folder_labels(&["/u/repos/Gasho", "/u/repos/Gasho-fork"]),
+            ["…/Gasho", "…-fork"]
+        );
+        assert_eq!(folder_labels(&["/r/app", "/other/app"]), ["/r", "/other"]);
+    }
 }
