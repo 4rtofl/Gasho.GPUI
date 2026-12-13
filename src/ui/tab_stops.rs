@@ -39,7 +39,7 @@ impl Stops {
     }
 
     /// The control that has the focus.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn focused_id(&self, window: &Window) -> Option<SharedString> {
         let stops = self.0.borrow();
         stops

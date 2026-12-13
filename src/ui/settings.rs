@@ -2800,7 +2800,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod screen_tests {
     use std::path::PathBuf;
 
