@@ -15,8 +15,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, Window, deferred, div, prelude::*, px, rgb,
+    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
+    ScrollHandle, SharedString, Stateful, Window, deferred, div, point, prelude::*, px, rgb,
 };
 
 use super::accounts::account_name;
@@ -642,10 +642,58 @@ fn tab_bar(
         .items_center()
         .border_b_1()
         .border_color(border())
-        .child(match scroll {
-            Some(scroll) => tabs.track_scroll(scroll),
-            None => tabs,
-        })
+        .child(
+            // The tabs' place, where the wheel is heard: gasho-web's listens on their `nav`.
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .child(match scroll {
+                    Some(scroll) => tabs.track_scroll(scroll),
+                    None => tabs,
+                })
+                .when_some(scroll.cloned(), |b, scroll| b.child(wheel_across(scroll, cx))),
+        )
+}
+
+/// A line of a wheel's turn, in px, as browsers take it (gasho-web's `LINE` in lib/wheel-scroll).
+const WHEEL_LINE: f32 = 16.;
+
+/// Over the tabs, a mouse's wheel turned scrolls them across, as gasho-web's (`useWheelScroll`). Drawn after them, it
+/// hears the wheel before their own scrolling, which takes what [`wheel_scroll_by`] leaves, as a browser does.
+fn wheel_across(scroll: ScrollHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .absolute()
+        .inset_0()
+        .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+            let offset = scroll.offset();
+            let by = wheel_scroll_by(event, offset.x, scroll.max_offset().x);
+            if by != Pixels::ZERO {
+                // Drawn again, it comes back to the end it went past.
+                scroll.set_offset(point(offset.x + by, offset.y));
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+}
+
+/// gasho-web's `wheelScrollBy`: how far `event` moves the tabs' offset across, at `offset` of `max` (as gpui counts
+/// them: below 0 when scrolled right, which a wheel turned down, below 0, does). 0 when it is left to the row's own
+/// scrolling: a move mostly across or with Shift, a row that does not overflow, or one at the end the wheel goes to.
+fn wheel_scroll_by(event: &ScrollEvent, offset: Pixels, max: Pixels) -> Pixels {
+    let delta = event.delta.pixel_delta(px(WHEEL_LINE));
+    if event.modifiers.shift || delta.x.abs() >= delta.y.abs() {
+        return Pixels::ZERO;
+    }
+    // Scrolled to a pixel or less short of the end, the row is at it; one that does not overflow by a pixel (gasho-web's
+    // `max < 1`) is at both, as its offset is never further than `max` from 0.
+    let at_end = if delta.y < Pixels::ZERO {
+        offset <= px(1.) - max
+    } else {
+        offset >= px(-1.)
+    };
+    if at_end { Pixels::ZERO } else { delta.y }
 }
 
 /// A button of the tabs' row with only an icon (`size-9 rounded-md text-muted-foreground transition-colors
@@ -1461,7 +1509,7 @@ mod dragging {
     use std::path::{Path, PathBuf};
 
     use gasho_gpui::config::{self, Config};
-    use gpui::{Bounds, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use gpui::{Bounds, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
     use serde_json::json;
 
     use super::super::parts::window_for_test;
@@ -1777,5 +1825,121 @@ mod dragging {
         assert_eq!(scrolled.y, px(0.));
         cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The tabs' offset across, after a turn of the wheel by `delta` over their row with `modifiers`.
+    fn wheel(root: &Entity<Root>, cx: &mut VisualTestContext, delta: ScrollDelta, modifiers: Modifiers) -> Pixels {
+        let row = cx.debug_bounds("tabs").expect("the tabs' row");
+        cx.simulate_event(ScrollEvent {
+            position: row.center(),
+            delta,
+            modifiers,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x)
+    }
+
+    // gasho-web's `useWheelScroll` on the tabs: a mouse's wheel turned down over them scrolls them right and up left, a
+    // line as 16px, and a move mostly down by the move down alone; a move mostly across and one with Shift are the
+    // row's own, as a browser's; at an end, the wheel turned on to it moves them no further.
+    #[test]
+    fn a_wheel_turned_over_the_tabs_scrolls_them_across_as_on_gasho_web() {
+        let path = config_file(BTreeMap::new());
+        let sessions: Vec<String> = (1..=30).map(|i| format!("s{i}")).collect();
+        let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
+        let mut app = TestAppContext::single();
+        // Wide, with the button that hides the header beside the tabs.
+        let (root, cx) = window(&mut app, &path, &sessions, 1400.);
+        let none = Modifiers::none();
+        let lines = |y: f32| ScrollDelta::Lines(point(0., y));
+        let pixels = |x: f32, y: f32| ScrollDelta::Pixels(point(px(x), px(y)));
+        assert_eq!(wheel(&root, cx, lines(-3.), none), px(-48.), "3 lines down: 48px right");
+        assert_eq!(wheel(&root, cx, lines(1.), none), px(-32.), "a line up: 16px left");
+        assert_eq!(
+            wheel(&root, cx, pixels(-2., -30.), none),
+            px(-62.),
+            "by the move down alone"
+        );
+        assert_eq!(
+            wheel(&root, cx, pixels(-20., -5.), none),
+            px(-82.),
+            "by the move across"
+        );
+        let shifted = wheel(&root, cx, lines(-1.), Modifiers::shift());
+        assert!(
+            shifted < px(-82.) && shifted != px(-98.),
+            "as the row scrolls of itself: {shifted:?}"
+        );
+        let header = cx.debug_bounds("tabs-header").expect("the header's button");
+        let row = cx.debug_bounds("tabs").expect("the tabs' row");
+        assert!(header.left() >= row.right(), "{header:?} beside {row:?}");
+        cx.simulate_event(ScrollEvent {
+            position: header.center(),
+            delta: lines(-3.),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let offset = root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x);
+        assert_eq!(offset, shifted, "not over the header's button");
+
+        root.update(cx, |root, cx| {
+            root.tab_sort.scroll.set_offset(Point::default());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(wheel(&root, cx, lines(3.), none), px(0.), "at the left end");
+        let max = root.read_with(cx, |root, _| root.tab_sort.scroll.max_offset().x);
+        assert!(max > px(48.), "{max:?}");
+        assert_eq!(wheel(&root, cx, lines(-1000.), none), -max, "to the right end");
+        assert_eq!(wheel(&root, cx, lines(-1.), none), -max, "at it");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // What hears the wheel lies over the tabs and lets the pointer through to them: a click opens a tab, and a
+    // right-click gives its menu. (Their lighting under the pointer and their dragging are tried above, under it too.)
+    #[test]
+    fn what_hears_the_wheel_over_the_tabs_lets_their_clicks_through() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &["s1", "s2", "s3"], 1400.);
+        let none = Modifiers::none();
+        let s2 = tab(cx, "s2");
+        cx.simulate_click(point(s2.left() + px(16.), s2.center().y), none);
+        let opened = root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2")
+        });
+        assert!(opened, "the tab clicked opens");
+        let s3 = tab(cx, "s3");
+        cx.simulate_mouse_down(s3.center(), MouseButton::Right, none);
+        cx.simulate_mouse_up(s3.center(), MouseButton::Right, none);
+        let menu = root.read_with(cx, |root, _| {
+            matches!(&root.menu, Some(open) if matches!(&open.menu, Menu::Session { session_id, .. } if session_id == "s3"))
+        });
+        assert!(menu, "the tab's menu opens");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `wheelScrollBy`: what it leaves to the row, a move as much across as down, and a row that does not
+    // overflow by a pixel or is a pixel or less short of the end the wheel goes to.
+    #[test]
+    fn a_wheel_is_left_to_the_row_as_much_across_or_a_pixel_or_less_from_where_it_goes() {
+        let by = |x: f32, y: f32, offset: f32, max: f32| {
+            let event = ScrollEvent {
+                delta: ScrollDelta::Pixels(point(px(x), px(y))),
+                ..Default::default()
+            };
+            wheel_scroll_by(&event, px(offset), px(max))
+        };
+        assert_eq!(by(0., -10., -50., 100.), px(-10.));
+        assert_eq!(by(10., -10., -50., 100.), px(0.), "as much across");
+        assert_eq!(by(0., -10., 0., 0.9), px(0.), "over by less than a pixel");
+        assert_eq!(by(0., -10., -99., 100.), px(0.), "a pixel short of the right end");
+        assert_eq!(by(0., -10., -98.5, 100.), px(-10.));
+        assert_eq!(by(0., 10., -1., 100.), px(0.), "a pixel short of the left end");
+        assert_eq!(by(0., 10., -1.5, 100.), px(10.));
     }
 }
