@@ -424,13 +424,25 @@ const PEEK_GROUP: &str = "activity-peek";
 /// A step's state, in its circle (`getActivityIcon` in the state indicator), opaque over the line behind it where
 /// gasho-web's is.
 fn indicator(status: Status, key: &str, layer: Option<&Slots>) -> Div {
+    div()
+        .mt(px(2.))
+        .flex_none()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(state_circle(status, key, layer))
+}
+
+/// A step's state in its circle of 18 (`getActivityIcon`): the one running turns its icon, with a ring outside.
+pub(super) fn state_circle(status: Status, key: &str, layer: Option<&Slots>) -> Div {
     let circle = div()
         .size(px(18.))
         .flex()
         .items_center()
         .justify_center()
         .rounded_full();
-    let circle = match status {
+    match status {
         Status::Running => circle
             .relative()
             .border_1()
@@ -470,15 +482,7 @@ fn indicator(status: Status, key: &str, layer: Option<&Slots>) -> Div {
             .border_color(rgba(0xffffff14))
             .bg(rgb(SURFACE))
             .child(icon("pause", 12., rgb(MUTED_FG))),
-    };
-    div()
-        .mt(px(2.))
-        .flex_none()
-        .size(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(circle)
+    }
 }
 
 /// What a step's state is called (`STATUS_LABELS`), as its circle's `title` says.

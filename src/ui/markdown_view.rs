@@ -11,9 +11,9 @@ use std::time::Duration;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gpui::{
-    AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, RenderImage, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
-    Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
+    AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle, TextAlign,
+    UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -458,6 +458,7 @@ impl Md<'_> {
             .child(
                 div()
                     .id(SharedString::from(format!("{key}-code")))
+                    .debug_selector(|| "code-scroll".into())
                     .flex()
                     .overflow_x_scroll()
                     .map(sideways_only)
@@ -543,10 +544,32 @@ impl Md<'_> {
     }
 }
 
-/// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in.
+/// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
+/// takes the trackpad's swipes ([`takes_swipes`]).
 fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
     scroll.style().restrict_scroll_to_axis = Some(true);
-    scroll
+    takes_swipes(scroll)
+}
+
+/// Where the pointer was over a box that scrolls sideways as the trackpad last scrolled it.
+#[derive(Default)]
+struct SwipeTaken(Option<Point<Pixels>>);
+
+impl Global for SwipeTaken {}
+
+/// A box that scrolls sideways takes the trackpad's swipes over it: the pages do not flip under it
+/// ([`swipe_taken`]). It hears the scroll before what it is in does.
+pub(super) fn takes_swipes(scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    scroll.on_scroll(|event, _, cx| cx.set_global(SwipeTaken(Some(event.position))))
+}
+
+/// Whether a box that scrolls sideways took `event` ([`takes_swipes`]), which is heard after it.
+pub(super) fn swipe_taken(event: &ScrollEvent, cx: &mut App) -> bool {
+    let taken = cx.try_global::<SwipeTaken>().and_then(|taken| taken.0) == Some(event.position);
+    if taken {
+        cx.set_global(SwipeTaken(None));
+    }
+    taken
 }
 
 /// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
