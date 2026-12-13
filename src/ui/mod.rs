@@ -1837,6 +1837,9 @@ pub struct Root {
     panel: SidePanel,
     terminal: Option<terminal::Panel>,
     terminal_focus: FocusHandle,
+    /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
+    /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
+    panel_focus: FocusHandle,
     /// The width the panel beside the conversation was given; none, 40% of the window.
     panel_width: Option<f32>,
     /// The panel's left edge, dragged to change its width.
@@ -1964,6 +1967,7 @@ impl Root {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
             panel_width,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
@@ -4224,6 +4228,7 @@ impl Render for Root {
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
             && !self.edge_focus.has(window)
+            && !self.in_docked_panel(window, cx)
             // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
             && !(matches!(self.popover, Some(Popover::SentPrompts | Popover::EffortSlider))
                 && self.focus.is_focused(window))
@@ -5364,10 +5369,6 @@ impl Root {
             self.interrupt(cx);
         } else if self.sidebar.drawer {
             self.close_drawer(cx);
-        } else if self.panel != SidePanel::None && !in_prompt {
-            if !self.cancel_panel_creation(cx) {
-                self.close_panel(cx);
-            }
         } else {
             return false;
         }
@@ -5501,6 +5502,12 @@ impl Root {
             }
             // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
             "escape" if self.paging_escape(window, cx) => {}
+            // gasho-web's `SidePanel` takes the Esc pressed in it, before the card's keys and the window's (`docked`).
+            "escape" if self.in_docked_panel(window, cx) => {
+                if !self.cancel_panel_creation(cx) {
+                    self.close_panel(cx);
+                }
+            }
             // The card that takes the place of the pages' message box answers with keys.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
@@ -7602,6 +7609,7 @@ mod tests {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
             panel_width: None,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
@@ -9556,7 +9564,7 @@ mod tests {
     }
 
     #[test]
-    fn esc_closes_the_panel_in_the_conversation_s_place_rather_than_stopping_the_work_behind_it() {
+    fn esc_in_the_conversation_s_place_neither_closes_the_panel_nor_stops_the_work_behind_it() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
@@ -9581,15 +9589,17 @@ mod tests {
                 assert!(matches!(root.panel, SidePanel::Folder { .. }));
                 root.detail_mut().unwrap().error = None;
 
-                // In the conversation's place: Esc closes the panel, though the hidden message box keeps the focus.
+                // In the conversation's place, as gasho-web's on a phone: the hidden message box keeps the focus, but Esc
+                // stops nothing, and the panel stays (its button back closes it).
                 root.sidebar.narrow = true;
                 assert!(root.panel_alone());
-                assert!(root.escape_last(root.in_prompt(true), cx));
+                assert!(!root.escape_last(root.in_prompt(true), cx));
                 assert!(!stop_asked(root));
-                assert!(root.panel == SidePanel::None);
+                assert!(matches!(root.panel, SidePanel::Folder { .. }));
                 assert_eq!(route_of(root), session);
 
                 // Back in the conversation, which is narrow too: Esc in its message box stops the work again.
+                root.close_panel(cx);
                 assert!(root.escape_last(root.in_prompt(true), cx));
                 assert!(stop_asked(root));
             });

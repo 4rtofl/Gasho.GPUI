@@ -21,7 +21,7 @@ use super::{
     builtin_plugins::Plugin,
     dock_panel::Heading,
     fonts::cjk_in_sans,
-    theme::{FOREGROUND, MONO, MUTED_FG, border, quiet_button},
+    theme::{MONO, MUTED_FG, border, quiet_button},
 };
 
 const BG: u32 = 0x16171b;
@@ -288,7 +288,10 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
     Heading {
         title: TITLE.into(),
         subtitle: None,
-        actions: end_button(open, cx).map(IntoElement::into_any_element),
+        actions: end_button(open, cx)
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -363,23 +366,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .min_h_0()
         .h_full()
         .relative()
-        .when(!alone, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .p_2()
-                    .border_b_1()
-                    .border_color(border())
-                    .child(div().flex_1().tw_text_sm().text_color(rgb(FOREGROUND)).child(TITLE))
-                    .children(end_button(open, cx))
-                    .child(
-                        quiet_button("terminal-close", "閉じる", true)
-                            .on_click(cx.listener(|root, _, _, cx| root.close_panel(cx))),
-                    ),
-            )
-        })
+        .when(!alone, |b| b.child(heading(root, cx).beside(cx)))
         .child(
             div()
                 .id("terminal-surface")

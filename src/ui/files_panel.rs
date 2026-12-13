@@ -872,7 +872,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
     Some(Heading {
         title,
         subtitle,
-        actions: Some(actions),
+        actions,
     })
 }
 
@@ -895,68 +895,17 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
         .min_w_0()
         .flex()
         .flex_col()
-        .children(heading.map(
-            |Heading {
-                 title,
-                 subtitle,
-                 actions,
-             }| {
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .border_b_1()
-                    .border_color(border())
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                            .child(div().flex_1().min_w_0().truncate().tw_text_base().child(title)),
-                                    )
-                                    .when_some(subtitle, |b, subtitle| {
-                                        b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
-                                    }),
-                            )
-                            .children(actions)
-                            .child(
-                                div()
-                                    .id("close-files-panel")
-                                    .size(px(28.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(RADIUS_MD))
-                                    .cursor_pointer()
-                                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
-                                    .child(icon("x", 16., rgb(MUTED_FG))),
-                            ),
-                    )
-            },
-        ))
+        .children(heading.map(|heading| heading.beside(cx)))
         .child(
             div()
                 .id("files-panel-content")
+                .debug_selector(|| "panel-content".into())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&root.files.scroll)
-                .p_3()
+                .px_4()
+                .py_4()
                 .child(contents),
         )
         .into_any_element()
@@ -983,26 +932,21 @@ fn panel_button(id: &'static str, enabled: bool) -> Hovered<gpui::Stateful<gpui:
         .when(!enabled, |b| b.opacity(0.5))
 }
 
-fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
     let can_create = online && root.files.create.is_none();
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            panel_button("new-panel-file", can_create)
-                .child(icon("plus", 14., rgb(MUTED_FG)))
-                .child("新しいファイル")
-                .when(can_create, |b| {
-                    b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
-                }),
-        )
-        .child(reload_button(online, root.files.loading, layer, cx))
-        .into_any_element()
+    vec![
+        panel_button("new-panel-file", can_create)
+            .child(icon("plus", 14., rgb(MUTED_FG)))
+            .child("新しいファイル")
+            .when(can_create, |b| {
+                b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
+            })
+            .into_any_element(),
+        reload_button(online, root.files.loading, layer, cx).into_any_element(),
+    ]
 }
 
-fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
     let writable = files
         .file
         .as_ref()
@@ -1010,47 +954,36 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
     if let Some(draft) = files.draft() {
         let saving = files.key(false).is_some_and(|key| files.saving(key));
         let can_save = online && writable && draft.dirty(cx) && !draft.input.read(cx).is_composing() && !saving;
-        return div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                panel_button("cancel-panel-edit", !saving)
-                    .child("キャンセル")
-                    .when(!saving, |b| {
-                        b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
-                    }),
-            )
-            .child(
-                button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
-                    .h(px(28.))
-                    .px(px(10.))
-                    .tw_text_xs()
-                    .when(can_save, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
-                    }),
-            )
-            .into_any_element();
+        return vec![
+            panel_button("cancel-panel-edit", !saving)
+                .child("キャンセル")
+                .when(!saving, |b| {
+                    b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
+                })
+                .into_any_element(),
+            button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
+                .h(px(28.))
+                .px(px(10.))
+                .tw_text_xs()
+                .when(can_save, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
+                })
+                .into_any_element(),
+        ];
     }
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .when(files.file.as_ref().is_some_and(|file| file.text.is_some()), |b| {
-            let can_edit = online && writable;
-            b.child(
-                panel_button("edit-panel-file", can_edit)
-                    .child(icon("file-pen", 14., rgb(MUTED_FG)))
-                    .child("編集")
-                    .when(can_edit, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
-                    }),
-            )
-        })
-        .child(reload_button(online, files.loading, layer, cx))
-        .into_any_element()
+    let edit = files.file.as_ref().is_some_and(|file| file.text.is_some()).then(|| {
+        let can_edit = online && writable;
+        panel_button("edit-panel-file", can_edit)
+            .child(icon("file-pen", 14., rgb(MUTED_FG)))
+            .child("編集")
+            .when(can_edit, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
+            })
+            .into_any_element()
+    });
+    edit.into_iter()
+        .chain([reload_button(online, files.loading, layer, cx).into_any_element()])
+        .collect()
 }
 
 /// Reads the folder or the file again: its arrows turn while it is read (`animate-spin`).

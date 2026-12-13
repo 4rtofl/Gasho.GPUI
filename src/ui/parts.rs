@@ -2855,4 +2855,96 @@ mod tests {
         cx.simulate_keystrokes(FORWARD);
         assert_eq!(place(&root, cx), (s1, file));
     }
+
+    /// The panel beside the conversation, and the terminal in it, as drawn now: their parts told to be drawn again.
+    fn dock_drawn(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.dock.update(cx, |_, cx| cx.notify());
+            root.parts.terminal.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+    }
+
+    fn drawn(name: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
+    }
+
+    // gasho-web's `SidePanel` heads every panel beside the conversation alike (`border-b px-4 py-3`): the title on
+    // text-base's lines, with no icon before it, then the buttons, and × (`-mr-1 size-7`).
+    #[test]
+    fn every_panel_beside_the_conversation_is_headed_as_gasho_web_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let panels = [
+            SidePanel::Folder { path: "/repo".into() },
+            SidePanel::File {
+                path: "/repo/a.txt".into(),
+            },
+            SidePanel::Graph { repo: None },
+            SidePanel::Terminal,
+        ];
+        for panel in panels {
+            root.update_in(cx, |root, window, cx| match panel.clone() {
+                SidePanel::Terminal => root.open_terminal(super::super::builtin_plugins::TERMINAL_TEST, window, cx),
+                panel => root.open_panel(panel, cx),
+            });
+            dock_drawn(&root, cx);
+            let (dock, heading) = (drawn("dock-body", cx), drawn("panel-heading", cx));
+            let (title, close) = (drawn("panel-title", cx), drawn("panel-close", cx));
+            assert_eq!(heading.origin, dock.origin, "{panel:?}");
+            assert_eq!(heading.size.width, dock.size.width, "{panel:?}");
+            assert_eq!(title.origin - heading.origin, point(px(16.), px(12.)), "{panel:?}");
+            assert_eq!(title.size.height, px(24.), "{panel:?}");
+            assert_eq!(close.size, size(px(28.), px(28.)), "{panel:?}");
+            assert_eq!(heading.right() - close.right(), px(12.), "{panel:?}");
+            assert_eq!(close.top() - heading.top(), px(12.), "{panel:?}");
+        }
+        // What the files hold starts under the heading.
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx)
+        });
+        dock_drawn(&root, cx);
+        let (heading, content) = (drawn("panel-heading", cx), drawn("panel-content", cx));
+        assert_eq!(content.top(), heading.bottom());
+    }
+
+    // gasho-web's `SidePanel` closes on the Esc pressed in it while it sits beside the conversation (`docked`): not on
+    // one pressed in the message box or elsewhere in the window, nor once it takes the conversation's place.
+    #[test]
+    fn esc_closes_the_panel_beside_the_conversation_only_when_pressed_in_it() {
+        use super::super::resize_edge::Pane;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let folder = SidePanel::Folder { path: "/repo".into() };
+        let panel = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.panel.clone());
+        root.update(cx, |root, cx| root.open_panel(folder.clone(), cx));
+        dock_drawn(&root, cx);
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(panel(&root, cx), folder, "in the message box");
+        // The edges are beside the panel, as gasho-web's `ResizeHandle` is beside its `SidePanel`.
+        for pane in [Pane::Sidebar, Pane::Panel] {
+            root.update_in(cx, |root, window, cx| window.focus(root.edge_focus.of(pane), cx));
+            cx.simulate_keystrokes("escape");
+            assert_eq!(panel(&root, cx), folder, "on the edge of {pane:?}");
+        }
+
+        let heading = drawn("panel-heading", cx);
+        cx.simulate_click(heading.center(), gpui::Modifiers::none());
+        cx.simulate_resize(size(px(700.), px(900.)));
+        cx.run_until_parked();
+        let kept = cx.update(|window, cx| root.read(cx).panel_focus.is_focused(window));
+        assert!(!kept, "the keys leave the panel no longer beside the conversation");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(panel(&root, cx), folder, "in the conversation's place");
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        dock_drawn(&root, cx);
+
+        let heading = drawn("panel-heading", cx);
+        cx.simulate_click(heading.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(panel(&root, cx), SidePanel::None);
+    }
 }
