@@ -364,22 +364,18 @@ impl Render for Shell {
             .key_context("Gasho")
             .track_focus(&root.focus)
             .on_key_down(window.listener_for(&self.root, Root::key_down))
-            .on_mouse_move(
-                window.listener_for(&self.root, |this, event: &MouseMoveEvent, window, cx| {
-                    this.resize_to(event, cx);
-                    this.resize_panel(event, window, cx);
-                    this.drag_panel_image(event, cx);
-                    this.drag_attached_image(event, cx);
-                    this.drag_notification(event, cx);
-                    this.drag_sorted(event.position, cx);
-                    this.drag_tab(event.position, cx);
-                }),
-            )
+            .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
+                this.drag_edges(event, cx);
+                this.drag_panel_image(event, cx);
+                this.drag_attached_image(event, cx);
+                this.drag_notification(event, cx);
+                this.drag_sorted(event.position, cx);
+                this.drag_tab(event.position, cx);
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 window.listener_for(&self.root, |this, _: &MouseUpEvent, _, cx| {
-                    this.stop_resize(cx);
-                    this.panel_drag = None;
+                    this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
                     this.release_notification(cx);
@@ -649,9 +645,9 @@ fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyE
     }
 }
 
-fn draw_dock(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+fn draw_dock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.dock_motion.clear();
-    root.docked_panel(root.parts.dock_room.get(), cx)
+    root.docked_panel(root.parts.dock_room.get(), window, cx)
         .unwrap_or_else(|| Empty.into_any_element())
 }
 
@@ -2499,5 +2495,219 @@ mod tests {
 
         root.update(cx, |root, cx| root.go(Route::Home, cx));
         assert_eq!(told(cx), None);
+    }
+
+    /// A `gpui.json` with gasho-hub's URL alone, for a test to read what is written into it.
+    fn config_path() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gasho-gpui-parts-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gpui.json");
+        std::fs::write(&path, r#"{"server":"http://127.0.0.1:7742"}"#).unwrap();
+        path
+    }
+
+    fn kept(path: &std::path::Path) -> gasho_gpui::config::Config {
+        gasho_gpui::config::load(path).unwrap().expect("written")
+    }
+
+    /// The panel as it is drawn now, opened if it is not.
+    fn dock_now(root: &Entity<Root>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        root.update(cx, |root, cx| {
+            if root.panel == SidePanel::None {
+                root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.debug_bounds("dock").expect("the panel is drawn")
+    }
+
+    // gasho-web's `DockedPanel`: 40% of the window within 380 and 620 (`defaultPanelWidth`), until its edge is let go at
+    // another width, which every panel opens at after (`gasho.panelWidth`); pressed twice, the edge forgets it.
+    #[test]
+    fn the_panel_opens_at_40_percent_of_the_window_within_380_and_620_or_at_the_width_its_edge_was_let_go_at() {
+        let path = config_path();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| {
+            serving(root, idle());
+            root.path = Ok(path.clone());
+        });
+        let none = gpui::Modifiers::none();
+        assert_eq!(dock_now(&root, cx).size.width, px(620.), "not 640");
+        cx.simulate_resize(size(px(1100.), px(900.)));
+        assert_eq!(dock_now(&root, cx).size.width, px(440.));
+
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        assert_eq!(dock_now(&root, cx).size.width, px(470.));
+        assert_eq!(kept(&path).panel_width, None, "not while dragged");
+        cx.simulate_mouse_up(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        assert_eq!(kept(&path).panel_width, Some(470));
+
+        root.update(cx, |root, cx| root.close_panel(cx));
+        cx.simulate_resize(size(px(1600.), px(900.)));
+        assert_eq!(dock_now(&root, cx).size.width, px(470.), "opened again");
+
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: edge,
+            button: MouseButton::Left,
+            modifiers: none,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(edge, MouseButton::Left, none);
+        assert_eq!(dock_now(&root, cx).size.width, px(620.), "pressed twice");
+        assert_eq!(kept(&path).panel_width, None);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `ResizeHandle`: ←/→ move a focused edge by 8, out of its pane or into it, and keep the width; at
+    // the end of the pane's widths, nothing is kept.
+    #[test]
+    fn an_edge_with_the_focus_moves_8_with_the_arrows() {
+        let path = config_path();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| {
+            serving(root, idle());
+            root.path = Ok(path.clone());
+        });
+        dock_now(&root, cx);
+        let none = gpui::Modifiers::none();
+        let sidebar = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.width);
+
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        cx.simulate_click(edge, none);
+        cx.simulate_keystrokes("right");
+        assert_eq!(sidebar(cx), 256.);
+        assert_eq!(kept(&path).sidebar.width, Some(256));
+        cx.simulate_keystrokes("left left");
+        assert_eq!(sidebar(cx), 240.);
+        assert_eq!(kept(&path).sidebar.width, Some(240));
+
+        // The panel's edge is at its left: ← widens it, here past its widest.
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_click(edge, none);
+        cx.simulate_keystrokes("left");
+        assert_eq!(dock_now(&root, cx).size.width, px(620.));
+        assert_eq!(kept(&path).panel_width, None);
+        cx.simulate_keystrokes("right");
+        assert_eq!(dock_now(&root, cx).size.width, px(612.));
+        assert_eq!(kept(&path).panel_width, Some(612));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `ResizeHandle`: a 2px line along the edge, neutral-700 under the pointer, as it stays while dragged,
+    // and neutral-600 with the focus the keyboard brought, each over `transition-colors`.
+    #[test]
+    fn an_edge_s_line_lights_under_the_pointer_and_stays_lit_while_dragged() {
+        use super::super::resize_edge::{Pane, tests::LINES};
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| serving(root, idle()));
+        let none = gpui::Modifiers::none();
+        let line = |cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            LINES.with_borrow(|lines| lines[&Pane::Sidebar])
+        };
+        let after = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            line(cx)
+        };
+        line(cx);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn");
+        let drawn = cx.debug_bounds("sidebar-resize-line").expect("drawn");
+        assert_eq!((drawn.right(), drawn.size.width), (edge.right(), px(2.)));
+        assert_eq!(line(cx).a, 0., "at rest");
+
+        cx.simulate_mouse_move(edge.center(), None, none);
+        let halfway = after(75, cx).a;
+        assert!(0. < halfway && halfway < 1., "{halfway}");
+        assert_eq!(after(75, cx), rgb(0x404040).into(), "under the pointer");
+
+        // Dragged past the sidebar's widest, off the edge.
+        cx.simulate_mouse_down(edge.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(edge.center() + point(px(300.), px(0.)), MouseButton::Left, none);
+        assert_eq!(after(150, cx), rgb(0x404040).into(), "dragged");
+        cx.simulate_mouse_up(edge.center() + point(px(300.), px(0.)), MouseButton::Left, none);
+        assert_eq!(after(150, cx).a, 0., "let go off it");
+
+        cx.simulate_keystrokes("left");
+        assert_eq!(after(150, cx), rgb(0x525252).into(), "the keyboard's");
+    }
+
+    // gasho-web's top bar on a phone: the session's name (`text-sm font-semibold`) and its state beside the button that
+    // opens the sidebar, and the header's toggle at the right (`-mr-1 ml-auto`), which the tabs and the header leave
+    // out then; a session started outside Gasho, the logo.
+    #[test]
+    fn a_narrow_window_s_top_bar_has_the_session_s_name_and_state_and_the_header_s_toggle() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 700., |root| serving(root, idle()));
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector);
+        let bar = at(cx, "top-bar").expect("narrow, the top bar");
+        let open = at(cx, "sidebar-open").expect("drawn");
+        let name = at(cx, "top-bar-name").expect("the session's name");
+        let state = at(cx, "top-bar-state").expect("its state");
+        let toggle = at(cx, "top-bar-header").expect("the header's toggle");
+        assert_eq!(name.left(), open.right() + px(8.));
+        assert_eq!(state.left(), name.right() + px(8.));
+        assert_eq!(state.size.height, px(24.), "idle: its dot in `h-6`");
+        assert_eq!(
+            (toggle.right(), toggle.size.width),
+            (bar.right() - px(12. - 4.), px(32.))
+        );
+        assert!(at(cx, "top-bar-logo").is_none());
+        assert!(at(cx, "tabs-header").is_none(), "not in the tabs");
+
+        cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+        assert!(!root.read_with(cx, |root, _| root.header_open));
+
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        cx.run_until_parked();
+        assert!(at(cx, "top-bar").is_none());
+        assert!(at(cx, "tabs-header").is_some(), "wide, in the tabs");
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, 700., |root| {
+            serving(root, json!({"sessionId": "s1", "cwd": "/repo", "status": "idle"}));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("top-bar-logo").is_some(), "started outside Gasho");
+        assert!(cx.debug_bounds("top-bar-name").is_none());
+    }
+
+    // gasho-web's `SidePanel` on a phone: its heading goes into the top bar (`PanelBarContext`), the button back
+    // (`-ml-1 size-8`) first, then the title at least 4rem wide, and the panel keeps none of its own.
+    #[test]
+    fn a_panel_in_the_conversation_s_place_has_its_heading_in_the_top_bar() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 700., |root| serving(root, idle()));
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx)
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector);
+        let open = at(cx, "sidebar-open").expect("drawn");
+        let back = at(cx, "top-bar-back").expect("the button back");
+        let title = at(cx, "top-bar-title").expect("the title");
+        assert_eq!((back.left(), back.size.width), (open.right() + px(8. - 4.), px(32.)));
+        assert_eq!(title.left(), back.right() + px(8.));
+        assert!(title.size.width >= px(64.));
+        assert!(at(cx, "top-bar-name").is_none(), "not the session's name");
+        assert!(at(cx, "top-bar-header").is_none());
+
+        cx.simulate_click(back.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
+        assert!(at(cx, "top-bar-name").is_some(), "back at the session");
     }
 }

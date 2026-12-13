@@ -399,6 +399,9 @@ impl Rows {
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
+    /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
+    /// header's toggle (gasho-web's `md:hidden` top bar).
+    pub narrow: bool,
     pub popover: Option<Popover>,
     /// The skills the "/" list shows, while it shows.
     pub slash: Option<Vec<SkillInfo>>,
@@ -497,7 +500,7 @@ pub fn render(
             live,
             detail,
             view.tabs,
-            view.header_open,
+            (!view.narrow).then_some(view.header_open),
             view.popover,
             view.layers,
             cx,
@@ -508,6 +511,7 @@ pub fn render(
                 detail,
                 inputs[RENAME].clone(),
                 view.layers.root,
+                view.narrow,
                 cx,
             ))
         })

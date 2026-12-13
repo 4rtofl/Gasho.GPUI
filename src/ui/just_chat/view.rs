@@ -698,6 +698,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::View {
         header_open: false,
+        narrow: root.sidebar.narrow,
         popover: root.popover,
         slash: root.slash_matches(cx),
         emoji: root

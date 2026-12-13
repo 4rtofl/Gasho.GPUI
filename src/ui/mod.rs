@@ -40,6 +40,7 @@ mod parts;
 mod pickers;
 mod plugins;
 mod reply_card;
+mod resize_edge;
 mod rich_text;
 mod scrollbar;
 mod search_bar;
@@ -97,8 +98,8 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
-    ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
+    Task, Window, div, prelude::*, px,
 };
 
 use composer::{PermissionCard, permission_card};
@@ -173,9 +174,12 @@ impl Route {
 pub struct SidebarState {
     /// Folded to its icons.
     collapsed: bool,
+    /// Its width as kept, which the window may leave too little room for ([`Self::shown_width`]).
     width: f32,
-    /// Its right edge is being dragged.
-    resizing: bool,
+    /// Its right edge, dragged to change its width.
+    edge: resize_edge::Edge,
+    /// The window's width, as drawn last.
+    window_width: f32,
     /// The repositories to narrow the list to are being picked.
     filter_open: bool,
     /// The press under way began on the filter's button: it is not one outside its menu.
@@ -254,7 +258,8 @@ impl SidebarState {
         Self {
             collapsed: false,
             width,
-            resizing: false,
+            edge: resize_edge::Edge::default(),
+            window_width: 0.,
             filter_open: false,
             filter_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
@@ -304,19 +309,29 @@ impl SidebarState {
     /// Follows the window's width: widened past [`sidebar::NARROW`], the sidebar is beside the page again, and the
     /// drawer is closed.
     fn fit(&mut self, window_width: f32) {
+        self.window_width = window_width;
         self.narrow = sidebar::is_narrow(window_width);
         if !self.narrow {
             self.drawer = false;
         }
     }
 
+    /// Its width unfolded beside the page: the one dragged to, or kept, within what the window has room for.
+    fn shown_width(&self) -> f32 {
+        sidebar::clamp_width(self.edge.dragged().unwrap_or(self.width), self.window_width)
+    }
+
     /// Starts the frame drawn at `now`, in a window `window_width` wide: what changed since the last one sets off to
     /// how it is now drawn.
     fn follow(&mut self, window_width: f32, now: Instant) {
         let rest = sidebar::motion::Rest {
-            width: if self.collapsed { sidebar::COLLAPSED } else { self.width },
+            width: if self.collapsed {
+                sidebar::COLLAPSED
+            } else {
+                self.shown_width()
+            },
             folded: self.collapsed,
-            dragged: self.resizing,
+            dragged: self.edge.dragged().is_some(),
             drawer: self.narrow.then(|| (sidebar::drawer_width(window_width), self.drawer)),
         };
         self.motion.follow(rest, now);
@@ -1783,8 +1798,11 @@ pub struct Root {
     panel: SidePanel,
     terminal: Option<terminal::Panel>,
     terminal_focus: FocusHandle,
-    panel_width: f32,
-    panel_drag: Option<(f32, f32)>,
+    /// The width the panel beside the conversation was given; none, 40% of the window.
+    panel_width: Option<f32>,
+    /// The panel's left edge, dragged to change its width.
+    panel_edge: resize_edge::Edge,
+    edge_focus: resize_edge::EdgeFocus,
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
     home_tiles: home::TileOrder,
@@ -1814,6 +1832,10 @@ impl Root {
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
+        let panel_width = saved
+            .as_ref()
+            .and_then(|c| c.panel_width)
+            .map(|w| dock_panel::clamp_panel_width(f32::from(w), f32::INFINITY));
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -1901,8 +1923,9 @@ impl Root {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
-            panel_width: dock_panel::DEFAULT_WIDTH,
-            panel_drag: None,
+            panel_width,
+            panel_edge: resize_edge::Edge::default(),
+            edge_focus: resize_edge::EdgeFocus::new(cx),
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles,
@@ -4127,6 +4150,7 @@ impl Render for Root {
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
+            && !self.edge_focus.has(window)
             // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
             && !(matches!(self.popover, Some(Popover::SentPrompts | Popover::EffortSlider))
                 && self.focus.is_focused(window))
@@ -4179,7 +4203,7 @@ impl Render for Root {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
         let lists = self.lists(live);
-        let main_width = self.main_width(window);
+        let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
         let main = match (&live.route, &live.detail, alone) {
@@ -4194,6 +4218,7 @@ impl Render for Root {
                 });
                 let view = detail::View {
                     header_open: self.header_open,
+                    narrow: self.sidebar.narrow,
                     popover: self.popover,
                     slash: self.slash_matches(cx),
                     emoji: self
@@ -4255,7 +4280,11 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .when(self.sidebar.narrow, |b| {
-                b.child(sidebar::render_top_bar(matches!(live.link, Link::Online), cx))
+                b.child(sidebar::render_top_bar(
+                    matches!(live.link, Link::Online),
+                    self.top_bar(live, cx),
+                    cx,
+                ))
             })
             .child(
                 div()
@@ -4309,17 +4338,22 @@ impl Render for Root {
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
-            page.child(sidebar::render(
-                live,
-                &self.sidebar,
-                self.shown_list(live, &lists),
-                sidebar::Place::Beside {
-                    over: &self.parts.root_motion,
-                },
-                self.accounts.open,
-                settings,
-                cx,
-            ))
+            page.child(
+                sidebar::render(
+                    live,
+                    &self.sidebar,
+                    self.shown_list(live, &lists),
+                    sidebar::Place::Beside {
+                        over: &self.parts.root_motion,
+                    },
+                    self.accounts.open,
+                    settings,
+                    cx,
+                )
+                .when(!self.sidebar.collapsed, |b| {
+                    b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
+                }),
+            )
             .child(main)
         } else {
             page.child(main)
@@ -5048,6 +5082,7 @@ impl Root {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
             self.sidebar.collapsed = !self.sidebar.collapsed;
+            self.sidebar.edge.cancel();
             self.sidebar.tip.go();
         }
         cx.notify();
@@ -5155,51 +5190,34 @@ impl Root {
         cx.notify();
     }
 
-    /// The sidebar's edge was pressed: dragged to change its width, or, pressed twice, back to its own width.
-    fn start_resize(&mut self, clicks: usize, cx: &mut Context<Self>) {
-        if clicks >= 2 {
-            self.sidebar.width = sidebar::WIDTH;
-            self.sidebar.resizing = false;
-            self.keep_sidebar();
-        } else {
-            self.sidebar.resizing = true;
+    /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
+    /// the session on the page, if Gasho started it; or the logo.
+    fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
+        if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return sidebar::TopBar::Panel(heading);
         }
-        cx.notify();
-    }
-
-    fn resize_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.sidebar.resizing {
-            return;
-        }
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.sidebar.resizing = false;
-            return;
-        }
-        // The sidebar starts at the window's left edge.
-        let width = f32::from(event.position.x).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH);
-        if width != self.sidebar.width {
-            self.sidebar.width = width;
-            cx.notify();
+        match live.open_session() {
+            Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
+                sidebar::TopBar::Session {
+                    name: gasho_gpui::state::display_name(session).into(),
+                    state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
+                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open, cx).into_any_element(),
+                }
+            }
+            _ => sidebar::TopBar::Logo,
         }
     }
 
-    fn stop_resize(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.sidebar.resizing) {
-            self.keep_sidebar();
-            cx.notify();
-        }
-    }
-
-    fn main_width(&self, window: &Window) -> f32 {
-        let window_width = f32::from(window.viewport_size().width);
-        let sidebar_width = if sidebar::is_narrow(window_width) {
+    /// What the sidebar leaves the page, as the window was drawn last.
+    fn room(&self) -> f32 {
+        let sidebar_width = if self.sidebar.narrow {
             0.
         } else if self.sidebar.collapsed {
             sidebar::COLLAPSED
         } else {
-            self.sidebar.width
+            self.sidebar.shown_width()
         };
-        window_width - sidebar_width
+        self.sidebar.window_width - sidebar_width
     }
 
     /// Opens the launch form with the first machine that can start a session selected.
@@ -7208,6 +7226,7 @@ mod tests {
                             sidebar: config::Sidebar::default(),
                             home_tile_order: Vec::new(),
                             tab_order: Default::default(),
+                            panel_width: None,
                         },
                     )
                     .unwrap();
@@ -7485,8 +7504,9 @@ mod tests {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
-            panel_width: dock_panel::DEFAULT_WIDTH,
-            panel_drag: None,
+            panel_width: None,
+            panel_edge: resize_edge::Edge::default(),
+            edge_focus: resize_edge::EdgeFocus::new(cx),
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles: home::TileOrder::new(&[], cx),
@@ -9363,14 +9383,14 @@ mod tests {
                     assert!(root.panel == panel());
                     assert!(!root.panel_alone());
                     assert!(root.alone_panel(400., cx).is_none());
-                    assert!(root.docked_panel(1200., cx).is_some());
+                    assert!(root.dock_layout(1200.).is_some());
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Narrowed while open: in the conversation's place, which is hidden.
                     root.sidebar.narrow = true;
                     assert!(root.panel_alone());
                     assert!(root.alone_panel(400., cx).is_some());
-                    assert!(root.docked_panel(1200., cx).is_none());
+                    assert!(root.dock_layout(1200.).is_none());
                     assert!(root.visible_fields(cx).is_empty());
 
                     // Closed: the same conversation again.
@@ -9388,7 +9408,7 @@ mod tests {
                     assert!(root.alone_panel(400., cx).is_some());
                     root.sidebar.narrow = false;
                     assert!(root.alone_panel(400., cx).is_none());
-                    assert!(root.docked_panel(1200., cx).is_some());
+                    assert!(root.dock_layout(1200.).is_some());
                     root.close_panel(cx);
                 }
             });

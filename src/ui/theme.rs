@@ -439,34 +439,11 @@ pub(super) fn spinning(
         .into_any_element()
 }
 
-/// A key of a shortcut, as a keycap.
-pub fn kbd(label: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .px(px(4.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(rgb(SIDEBAR_BORDER))
-        .text_size(px(10.))
-        .text_color(rgb(SUBTLE_FG))
-        .child(label.into())
-}
-
 /// `text` cut to at most `max` characters, marked where it was cut.
 pub fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text.to_owned(),
-    }
-}
-
-/// The modifier the shortcuts are pressed with, as a keycap shows it.
-pub fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("⌘{key}")
-    } else {
-        format!("Ctrl+{key}")
     }
 }
 

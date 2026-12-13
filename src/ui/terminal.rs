@@ -19,7 +19,7 @@ use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
-    dock_panel,
+    dock_panel::Heading,
     fonts::cjk_in_sans,
     theme::{FOREGROUND, MONO, MUTED_FG, border, quiet_button},
 };
@@ -263,7 +263,36 @@ impl Root {
     }
 }
 
-/// `alone`: it takes the conversation's place (a narrow window), and a link back to it closes it.
+const TITLE: &str = "ターミナル";
+
+/// The button that ends the shell, while one is open.
+fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
+    open.then(|| {
+        quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(|root, _, _, _| {
+            if let Some(terminal) = root.terminal.as_ref().and_then(|p| p.terminal.id()) {
+                root.send_terminal(&ClientToHub::TerminalEnd {
+                    terminal: terminal.into(),
+                })
+                .ok();
+            }
+        }))
+    })
+}
+
+/// The panel's title, and the button that ends the shell.
+pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
+    let open = root
+        .terminal
+        .as_ref()
+        .is_some_and(|panel| panel.terminal.id().is_some());
+    Heading {
+        title: TITLE.into(),
+        subtitle: None,
+        actions: end_button(open, cx).map(IntoElement::into_any_element),
+    }
+}
+
+/// `alone`: it takes the conversation's place (a narrow window), whose top bar has its heading.
 pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement {
     let Some(panel) = &root.terminal else {
         return div().into_any_element();
@@ -334,41 +363,23 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .min_h_0()
         .h_full()
         .relative()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .border_b_1()
-                .border_color(border())
-                .when(alone, |b| b.child(dock_panel::back_to_session("terminal-back", cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .tw_text_sm()
-                        .text_color(rgb(FOREGROUND))
-                        .child("ターミナル"),
-                )
-                .when(open, |b| {
-                    b.child(quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(
-                        |root, _, _, _| {
-                            if let Some(terminal) = root.terminal.as_ref().and_then(|p| p.terminal.id()) {
-                                root.send_terminal(&ClientToHub::TerminalEnd {
-                                    terminal: terminal.into(),
-                                })
-                                .ok();
-                            }
-                        },
-                    )))
-                })
-                .when(!alone, |b| {
-                    b.child(
+        .when(!alone, |b| {
+            b.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(border())
+                    .child(div().flex_1().tw_text_sm().text_color(rgb(FOREGROUND)).child(TITLE))
+                    .children(end_button(open, cx))
+                    .child(
                         quiet_button("terminal-close", "閉じる", true)
                             .on_click(cx.listener(|root, _, _, cx| root.close_panel(cx))),
-                    )
-                }),
-        )
+                    ),
+            )
+        })
         .child(
             div()
                 .id("terminal-surface")
