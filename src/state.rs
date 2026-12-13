@@ -502,8 +502,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
 /// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], the images of the replies as pictures with
 /// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
-/// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], and the buttons of the model and the
-/// effort level in a chat's message box with [`JUST_CHAT_PICKERS`].
+/// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
+/// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
+/// [`JUST_CHAT_PICKERS`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -515,6 +516,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REPLY_IMAGES,
     AI_RESPONSE_CARDS,
     ACTIVITY_WHILE_WORKING,
+    WORK_STEPS,
     JUST_CHAT_PICKERS,
 ];
 
@@ -548,6 +550,10 @@ pub const AI_RESPONSE_CARDS: &str = "ai-response-cards";
 /// ([`SessionInfo::awaiting`]), only what it does shows, in the conversation itself; once the turn is done, only the card
 /// of its answer, with the work that runs on (4rtofl/Gasho.Epic#548).
 pub const ACTIVITY_WHILE_WORKING: &str = "activity-while-working";
+
+/// With [`ACTIVITY_WHILE_WORKING`]: while the agent works on a turn in which it wrote its steps with Gasho's tool
+/// set_steps, what it does is those steps on easyui's Stepper (4rtofl/Gasho.Epic#702): [`crate::work_steps`].
+pub const WORK_STEPS: &str = "work-steps";
 
 /// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
 /// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).

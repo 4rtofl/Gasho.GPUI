@@ -7,6 +7,7 @@
 //! `components/skill-tags.tsx` shows them.
 
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
+use gasho_gpui::reply_turns;
 use gasho_gpui::state::{
     CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus,
     SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
@@ -1572,7 +1573,7 @@ fn page_card(
     let live = state.live();
     let latest = i + 1 == turns.len();
     let answered: Vec<usize> = parts.stops.iter().flatten().copied().collect();
-    let card = reply_card::Turn {
+    let mut card = reply_card::Turn {
         key: format!("page-{}", turn.index),
         of: reply_card::Of::Page { answers: &answered },
         entries,
@@ -1584,8 +1585,24 @@ fn page_card(
         label: Some(state.label()).filter(|label| !label.is_empty()),
         timestamp: end_time(turn, shown.clock),
         title: turn.title.as_ref(),
+        carried: None,
     };
     let working = card.shows_working(cards);
+    // The latest page goes on with the steps of the pages before (the Beta feature work-steps, `pagesBefore`): their
+    // entries, as far as they are loaded.
+    if cards.steps && latest && working {
+        let transcript = &detail.transcript;
+        let before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
+            .rev()
+            .map_while(|k| {
+                turns::turn_range(turns, k, transcript.start, transcript.entries.len()).map(|r| &transcript.entries[r])
+            })
+            .collect();
+        card.carried = reply_card::carried(
+            (before.into_iter().rev()).map(|entries| (reply_turns::page_steps(entries, &[], true), entries)),
+            live,
+        );
+    }
     // What Claude answered is in the card (`InCard`); what it waits on is in the card or under what it does.
     let files = if working {
         shown.files
@@ -3754,6 +3771,78 @@ mod card_tests {
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.debug_bounds(selector).is_some()
+    }
+
+    // gasho-web's `pagesBefore` (the Beta feature work-steps): the latest page goes on with the steps of the page before,
+    // which waited with steps not done. Its calls show how they went (gasho-web's page, which reads only its own
+    // results, says they stopped).
+    #[test]
+    fn the_latest_page_goes_on_with_the_steps_of_the_page_before_as_they_went() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            "busy",
+            false,
+            &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING, gasho_gpui::state::WORK_STEPS],
+        );
+        root.update(cx, |root, cx| {
+            let steps = json!({"steps": [
+                {"title": "PR を出す", "status": "completed"},
+                {"title": "CI を待つ", "status": "in_progress"},
+                {"title": "報告する", "status": "pending"}
+            ]});
+            let call = |uuid: &str, id: &str, name: &str, input: String| {
+                json!({"uuid": uuid, "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": id, "name": name, "input": input}
+                ]})
+            };
+            let result = |uuid: &str, id: &str, error: bool| {
+                json!({"uuid": uuid, "role": "user", "blocks": [
+                    {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
+                ]})
+            };
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries = serde_json::from_value(json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
+                call("e1", "s1", "mcp__gasho__set_steps", steps.to_string()),
+                result("e2", "s1", false),
+                call("e3", "c1", "Bash", json!({"command": "gh run watch"}).to_string()),
+                result("e4", "c1", true),
+                call("e5", "w1", "Bash", json!({"command": "gasho-daemon session wait --for CI --then 報告"}).to_string()),
+                result("e6", "w1", false),
+                {"uuid": "e7", "role": "user", "blocks": [{"type": "text", "text": "CI が終わりました"}]},
+                call("e8", "c2", "Bash", json!({"command": "gh run view"}).to_string())
+            ]))
+            .unwrap();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "e0", "prompt": "出して", "ts": "2026-12-13T03:00:00Z"},
+                {"index": 7, "uuid": "e7", "prompt": "CI が終わりました", "ts": "2026-12-13T03:10:00Z"}
+            ]))
+            .unwrap();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "work-steps"));
+        assert!(drawn(cx, "step-1-current"));
+        assert!(drawn(cx, "work-steps-errors"), "the call of the page before failed");
+
+        // Back from an older page, the steps done have their checks whole, as gasho-web's Stepper is drawn anew.
+        let whole = cx.debug_bounds("step-check-0").expect("its check").size.width;
+        let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "work-steps"), "on the page before");
+        root.update(cx, |root, cx| root.go_page(1, cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("step-check-0").expect("its check").size.width, whole);
     }
 
     // gasho-web's `TurnPage` with ai-response-cards: the answer in a `PageReplyCard`, under its heading in bold, with
