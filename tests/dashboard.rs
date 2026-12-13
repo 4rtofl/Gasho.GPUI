@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use gasho_gpui::dashboard::{
-    MemoryLevel, compact, heatmap, home_sessions, memory_meter, operation_text, recent_operations, sent_trend, share,
-    status_summary, token_day_of, token_trend, waiting_text,
+    MemoryLevel, compact, heatmap, heatmap_note, home_sessions, memory_meter, operation_text, recent_operations,
+    sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend, tokens_period, waiting_text,
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
@@ -384,6 +384,61 @@ fn lists_the_latest_operations_in_words() {
     assert_eq!(
         operation_text(&operation("Gasho:permission.answer", 0., "[allow] Bash npm test")),
         "許可：Bash npm test"
+    );
+}
+
+// A plugin's terminal opened, closed and ended (gasho-web's `operationText`): listed, by the plugin's name.
+#[test]
+fn a_plugins_terminal_is_among_the_operations() {
+    let operations = [
+        operation("Gasho:terminal.open", 1., "Shell：/home/a/web (by desk)"),
+        operation("Gasho:terminal.close", 2., "Shell：/home/a/web"),
+        operation("Gasho:terminal.end", 3., ""),
+    ];
+    let texts: Vec<String> = recent_operations(&operations, 6)
+        .into_iter()
+        .map(operation_text)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "ターミナルを終了",
+            "ターミナルを閉じた：Shell",
+            "ターミナルを開いた：Shell"
+        ]
+    );
+}
+
+// Where Codex can be started, the tokens may be Codex's too, which counts none of its subagents'.
+#[test]
+fn the_tokens_say_whose_they_may_be() {
+    let claude_only = vec![machine("m1", true, vec![])];
+    assert_eq!(tokens_period(&claude_only), "過去24時間（サブエージェントを含む）");
+    assert_eq!(
+        heatmap_note(&claude_only),
+        "日本時間で1日を区切っています（サブエージェントを含む）。"
+    );
+    let mut with_codex = claude_only.clone();
+    with_codex[0].agents = serde_json::from_value(serde_json::json!({
+        "codex": { "status": "available", "canLaunch": true }
+    }))
+    .unwrap();
+    assert_eq!(tokens_period(&with_codex), "過去24時間（Claude Code と Codex）");
+    assert_eq!(
+        heatmap_note(&with_codex),
+        "日本時間で1日を区切っています。Claude Code はサブエージェントを含み、Codex はサブエージェントを除きます。"
+    );
+    let codex = SessionInfo {
+        agent: Some("codex".into()),
+        ..session("c", SessionStatus::Idle, 0.)
+    };
+    assert_eq!(
+        session_tokens_title(&codex),
+        "このセッションでこれまでに使ったトークン（サブエージェントを除く）"
+    );
+    assert_eq!(
+        session_tokens_title(&session("s", SessionStatus::Idle, 0.)),
+        "このセッションでこれまでに使ったトークン（サブエージェントを含む）"
     );
 }
 

@@ -1783,10 +1783,10 @@ mod dialog_tests {
                     last_seen_at: Some(now - 30_000.),
                     ..device("dev2", "build", "machine", false)
                 }]);
-                // 「たった今」 until a minute has passed since.
-                assert_eq!(drawn(root, cx), now + 30_000.);
-                assert!(!root.devices_tick(now + 29_000.));
-                assert!(root.devices_tick(now + 30_000.));
+                // 「たった今」 until 45 seconds have passed since (gasho-web's `relativeTime`).
+                assert_eq!(drawn(root, cx), now + 15_000.);
+                assert!(!root.devices_tick(now + 14_000.));
+                assert!(root.devices_tick(now + 15_000.));
 
                 // A code's seconds left: drawn again as the next is to be shown.
                 root.devices.code = Some(PairingCode {
@@ -1798,7 +1798,7 @@ mod dialog_tests {
                     code: "abcd".into(),
                     expires_at: now - 1.,
                 });
-                assert_eq!(drawn(root, cx), now + 30_000., "nothing more once it has expired");
+                assert_eq!(drawn(root, cx), now + 15_000., "nothing more once it has expired");
 
                 // An update not started in time is given up, and said to be.
                 root.devices.pending.insert(
@@ -1810,11 +1810,12 @@ mod dialog_tests {
                             version: "1.0.0".into(),
                             back: false,
                         },
-                        now,
+                        // Asked 10 seconds ago, so that it is given up before the time shown reads otherwise.
+                        now - 10_000.,
                     ),
                 );
-                assert!(!root.devices_tick(now + 19_000.));
-                assert!(root.devices_tick(now + 20_000.));
+                assert!(!root.devices_tick(now + 9_000.));
+                assert!(root.devices_tick(now + 10_000.));
                 assert!(root.devices.pending.is_empty());
                 assert!(root.devices.error.is_some());
 
