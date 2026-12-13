@@ -18,7 +18,7 @@ use gasho_gpui::worktree::{WorktreeEntry, unregister_plan, unregister_problem};
 use super::super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Turn};
 use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
-use super::super::theme::{FOREGROUND, RADIUS_SM, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
+use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
 use super::super::{LaunchPlacement, Live, Root, Screen, tooltip};
 use super::sorting::SortList;
 use super::{Look, Part, ROW, ROW_TEXT, item_row, slot};
@@ -99,7 +99,7 @@ pub(super) fn render(
         .min_h(px(28.))
         .gap_1()
         .px(px(6.))
-        .rounded(px(RADIUS_SM))
+        .rounded(px(RADIUS_MD))
         .tw_text_xs()
         .child(anim::chevron_lit(
             "chevron",
@@ -136,7 +136,7 @@ pub(super) fn render(
                     .ml_auto()
                     .flex_none()
                     .px(px(6.))
-                    .rounded(px(RADIUS_SM))
+                    .rounded(px(RADIUS_MD))
                     .bg(rgb(SECONDARY))
                     .text_size(px(11.))
                     .tabular_nums()
@@ -236,7 +236,7 @@ fn launch_button(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS_SM))
+            .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .child(mark)
             .tooltip(tooltip::text(title))

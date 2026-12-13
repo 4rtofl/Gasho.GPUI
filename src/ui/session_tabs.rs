@@ -14,7 +14,7 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
+    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
     SharedString, Stateful, Window, deferred, div, prelude::*, px, rgb,
 };
 
@@ -367,7 +367,8 @@ pub fn render_tabs(
     live: &Live,
     detail: &Detail,
     sort: &TabSort,
-    header_open: bool,
+    // The header's toggle, with whether the header is open; none while the window is narrow, whose top bar has it.
+    toggle: Option<bool>,
     popover: Option<Popover>,
     layers: RootLayers,
     cx: &Context<Root>,
@@ -445,13 +446,13 @@ pub fn render_tabs(
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
-    .child(div().mr_2().child(header_toggle(header_open, cx)))
+    .children(toggle.map(|open| div().mr_2().child(header_toggle("tabs-header", open, cx))))
 }
 
 /// The button that hides or shows the header (gasho-web's `SessionHeaderToggle`: `size-8 rounded-lg
 /// text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground`). Its icon turns as the header
 /// goes; under the pointer, the bright one shows over the muted one as the ground comes.
-fn header_toggle(header_open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     let label = if header_open {
         "ヘッダーを隠す"
     } else {
@@ -469,7 +470,8 @@ fn header_toggle(header_open: bool, cx: &Context<Root>) -> impl IntoElement + us
     };
     let (rest, lit) = (icon("icon", MUTED_FG), icon("icon-lit", FOREGROUND));
     div()
-        .id("tabs-header")
+        .id(id)
+        .debug_selector(move || id.into())
         .relative()
         .flex_none()
         .size(px(32.))
@@ -1010,6 +1012,8 @@ pub fn render_header(
     detail: &Detail,
     rename: Entity<TextInput>,
     over: &Slots,
+    // The window is narrow: the top bar has the session's name and state.
+    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -1060,13 +1064,15 @@ pub fn render_header(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .tw_text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(name),
-                        )
+                        .when(!narrow, |b| {
+                            b.child(
+                                div()
+                                    .truncate()
+                                    .tw_text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name),
+                            )
+                        })
                         .child(
                             div()
                                 .min_w_0()
@@ -1102,7 +1108,9 @@ pub fn render_header(
                                     cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
                                 ))
                             })
-                            .child(status_badge(machine, session, over)),
+                            .when(!narrow, |b| {
+                                b.child(status_badge("header-ping", machine, session, over))
+                            }),
                     )
                 }),
         )
@@ -1114,7 +1122,7 @@ pub fn render_header(
 
 /// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
 /// not connected.
-fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
+pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -1124,7 +1132,7 @@ fn status_badge(machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> A
             .child("オフライン")
             .into_any_element();
     }
-    badge::status_badge("header-ping", session, over)
+    badge::status_badge(id, session, over)
 }
 
 /// Renaming, forking and removing a session started from Gasho.
@@ -1456,6 +1464,7 @@ mod dragging {
             sidebar: Default::default(),
             home_tile_order: Vec::new(),
             tab_order,
+            panel_width: None,
         };
         config::save(&path, &config).unwrap();
         path

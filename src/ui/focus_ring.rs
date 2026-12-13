@@ -41,7 +41,7 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 }
 
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
-fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 

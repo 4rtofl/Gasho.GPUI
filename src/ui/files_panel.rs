@@ -33,7 +33,7 @@ use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
     detail::markdown_body,
-    dock_panel::back_to_session,
+    dock_panel::Heading,
     fonts::{cjk_in_sans, mono_text},
     icons::icon,
     input::{InputEvent, TextInput},
@@ -853,80 +853,86 @@ impl Root {
     }
 }
 
-pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+/// The panel's title, what is said under it (the session's machine and folder), and its buttons.
+pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Heading> {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let (name, subtitle) = session.map_or(("セッション", None), |(machine, session)| {
-        (
-            basename(&session.cwd),
-            Some(format!("{} · {}", machine.name, session.cwd)),
-        )
-    });
+    let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
     let online = root.files_online();
-    let (title, actions, contents) = match &root.panel {
-        SidePanel::Folder { path } => (
-            "ファイル",
-            folder_actions(root, online, layer, cx),
-            render_folder(&root.files, path, name, online, cx),
-        ),
+    let (title, actions) = match &root.panel {
+        SidePanel::Folder { .. } => ("ファイル".into(), folder_actions(root, online, layer, cx)),
         SidePanel::File { path } => (
-            base_name(path),
+            base_name(path).to_owned().into(),
             file_actions(&root.files, online, layer, cx),
-            render_file(&root.files, detail, path, name, online, cx),
         ),
+        _ => return None,
+    };
+    Some(Heading {
+        title,
+        subtitle,
+        actions: Some(actions),
+    })
+}
+
+/// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
+pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+    let name = match &root.screen {
+        Screen::Connected(live) => live.open_session(),
+        _ => None,
+    }
+    .map_or("セッション", |(_, session)| basename(&session.cwd));
+    let online = root.files_online();
+    let contents = match &root.panel {
+        SidePanel::Folder { path } => render_folder(&root.files, path, name, online, cx),
+        SidePanel::File { path } => render_file(&root.files, detail, path, name, online, cx),
         _ => return div().into_any_element(),
     };
+    let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
     div()
         .size_full()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .border_b_1()
-                .border_color(border())
-                .when(alone, |b| {
-                    b.child(div().flex().child(back_to_session("files-panel-back", cx)))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .tw_text_base()
-                                                .child(title.to_owned()),
-                                        ),
-                                )
-                                .when_some(subtitle, |b, subtitle| {
-                                    b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
-                                }),
-                        )
-                        .child(actions)
-                        .when(!alone, |b| {
-                            b.child(
+        .children(heading.map(
+            |Heading {
+                 title,
+                 subtitle,
+                 actions,
+             }| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(border())
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(icon("file-text", 16., rgb(MUTED_FG)))
+                                            .child(div().flex_1().min_w_0().truncate().tw_text_base().child(title)),
+                                    )
+                                    .when_some(subtitle, |b, subtitle| {
+                                        b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
+                                    }),
+                            )
+                            .children(actions)
+                            .child(
                                 div()
                                     .id("close-files-panel")
                                     .size(px(28.))
@@ -939,10 +945,10 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                                     .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
                                     .child(icon("x", 16., rgb(MUTED_FG))),
-                            )
-                        }),
-                ),
-        )
+                            ),
+                    )
+            },
+        ))
         .child(
             div()
                 .id("files-panel-content")

@@ -3,19 +3,36 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, AnyView, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div,
-    prelude::*, px, rgb, rgba,
+    AnyElement, AnyView, BoxShadow, Context, FontWeight, Hsla, SharedString, Window, div, point, prelude::*, px, rgb,
 };
 
-use super::anim::{HoverColorsExt, Hovered};
+use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, TwText, border};
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE_RAISED, border};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
-pub(super) const DEFAULT_WIDTH: f32 = 420.;
-const MIN_WIDTH: f32 = 380.;
+pub(super) const MIN_WIDTH: f32 = 380.;
 const MAX_WIDTH: f32 = 620.;
+/// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
+/// What the panel leaves of the conversation at the left as it lies over it.
+pub(super) const CONVERSATION_MIN: f32 = 140.;
+/// The panel's width when none was given, of the window's.
+const DEFAULT_SHARE: f32 = 0.4;
+/// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
+const OVERLAY_SHADOW: BoxShadow = BoxShadow {
+    color: Hsla {
+        h: 0.,
+        s: 0.,
+        l: 0.,
+        a: 0.5,
+    },
+    offset: point(px(0.), px(25.)),
+    // gpui blurs by `blur_radius` as the Gaussian's σ, which CSS takes as half the blur (4rtofl/Gasho.GPUI#351).
+    blur_radius: px(50. / 2.),
+    spread_radius: px(-12.),
+    inset: false,
+};
 
 /// How the panel beside the conversation is laid out.
 #[derive(Clone, Copy, Debug)]
@@ -29,14 +46,21 @@ fn panel_is_overlay(room: f32) -> bool {
     room < CONVERSATION_WIDTH + MIN_WIDTH
 }
 
-fn clamp_panel_width(width: f32, room: f32) -> f32 {
+/// `width` as the panel takes it in `room` (the window but the sidebar), as gasho-web's `clampPanelWidth`: a whole
+/// number of px, narrower where the room leaves the conversation too little.
+pub(super) fn clamp_panel_width(width: f32, room: f32) -> f32 {
     let max = if panel_is_overlay(room) {
-        (room - 140.).max(MIN_WIDTH)
+        (room - CONVERSATION_MIN).max(MIN_WIDTH)
     } else {
         room - CONVERSATION_WIDTH
     };
     let max = max.min(MAX_WIDTH).min(room.max(0.));
-    width.clamp(MIN_WIDTH.min(max), max)
+    width.round().clamp(MIN_WIDTH.min(max), max)
+}
+
+/// The panel's width when none was given, as gasho-web's `defaultPanelWidth`: 40% of the window.
+fn default_width(window_width: f32) -> f32 {
+    clamp_panel_width(window_width * DEFAULT_SHARE, f32::INFINITY)
 }
 
 impl Root {
@@ -86,7 +110,7 @@ impl Root {
         if self.panel != SidePanel::None {
             self.detach_terminal();
             self.panel = SidePanel::None;
-            self.panel_drag = None;
+            self.panel_edge.cancel();
             self.graph = graph_panel::GraphPanel::default();
             self.panel_file_changed(cx);
             cx.notify();
@@ -267,7 +291,7 @@ impl Root {
         )
     }
 
-    /// The files or the Git graph; `alone`, a link back to the conversation closes it, rather than its ×.
+    /// The files or the Git graph; `alone`, the top bar has its heading, with the button back to the conversation.
     fn panel_body(&self, alone: bool, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
@@ -301,15 +325,14 @@ impl Root {
                         .p_3()
                         .text_color(rgb(MUTED_FG))
                         .child("セッションを読み込めませんでした")
-                        .child(if alone {
-                            back_to_session("back-from-unavailable-graph", cx).into_any_element()
-                        } else {
-                            div()
-                                .id("close-unavailable-graph")
-                                .cursor_pointer()
-                                .child("閉じる ×")
-                                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
-                                .into_any_element()
+                        .when(!alone, |b| {
+                            b.child(
+                                div()
+                                    .id("close-unavailable-graph")
+                                    .cursor_pointer()
+                                    .child("閉じる ×")
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                            )
                         })
                         .into_any_element()
                 }
@@ -319,23 +342,41 @@ impl Root {
         Some(body)
     }
 
+    /// The panel's width in `room`: the one its edge is dragged to, or was given, or 40% of the window.
+    pub(super) fn panel_width_in(&self, room: f32) -> f32 {
+        let width = self
+            .panel_edge
+            .dragged()
+            .or(self.panel_width)
+            .unwrap_or_else(|| default_width(self.sidebar.window_width));
+        clamp_panel_width(width, room)
+    }
+
+    /// Writes the width the panel was given into `gpui.json`; none, as it was not given one.
+    pub(super) fn keep_panel_width(&mut self) {
+        let width = self.panel_width.map(|w| w as u16);
+        if let Err(e) = self.save_config(|saved| saved.panel_width = width) {
+            self.notice = Some(format!("パネルの幅を保存できませんでした。{e}").into());
+        }
+    }
+
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
         (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
-            width: clamp_panel_width(self.panel_width, room),
+            width: self.panel_width_in(room),
             overlay: panel_is_overlay(room),
         })
     }
 
     /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
-    pub(super) fn docked_panel(&self, room: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn docked_panel(&self, room: f32, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let Dock { width, overlay } = self.dock_layout(room)?;
         let body = self.panel_body(false, width, cx)?;
         Some(
             div()
                 .debug_selector(|| "dock".into())
                 .relative()
-                .when(overlay, |b| b.shadow_lg().occlude())
+                .when(overlay, |b| b.shadow(vec![OVERLAY_SHADOW]).occlude())
                 .flex()
                 .flex_col()
                 .size_full()
@@ -343,65 +384,121 @@ impl Root {
                 .border_color(border())
                 .bg(rgb(BACKGROUND))
                 .child(body)
-                .child(
-                    div()
-                        .id("dock-resize")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .h_full()
-                        .w(px(6.))
-                        .cursor(CursorStyle::ResizeLeftRight)
-                        .hover_now(|b| b.bg(rgba(0xffffff14)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                if event.click_count >= 2 {
-                                    this.panel_width = DEFAULT_WIDTH;
-                                    this.panel_drag = None;
-                                } else {
-                                    this.panel_drag = Some((f32::from(event.position.x), width));
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        ),
-                )
+                .child(resize_edge::render(resize_edge::Pane::Panel, self, window, cx))
                 .into_any_element(),
         )
     }
+}
 
-    pub(super) fn resize_panel(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        let Some((x, width)) = self.panel_drag else {
-            return;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.panel_drag = None;
-            return;
-        }
-        let width = clamp_panel_width(width + x - f32::from(event.position.x), self.main_width(window));
-        if width != self.panel_width {
-            self.panel_width = width;
-            cx.notify();
-        }
+/// What heads a panel (gasho-web's `SidePanel`'s `title`, `subtitle` and `actions`): beside the conversation, atop the
+/// panel; in its place, in the top bar ([`Heading::in_top_bar`]).
+pub(super) struct Heading {
+    pub(super) title: SharedString,
+    pub(super) subtitle: Option<SharedString>,
+    pub(super) actions: Option<AnyElement>,
+}
+
+impl Heading {
+    /// The heading in the top bar of a narrow window, as gasho-web's `SidePanel` puts it there (`PanelBarContext`):
+    /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
+    /// sideways when they do not fit beside a few characters of the title.
+    fn in_top_bar(self, cx: &Context<Root>) -> AnyElement {
+        const BACK: &str = "セッションに戻る";
+        div()
+            .debug_selector(|| "top-bar-panel".into())
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("top-bar-back")
+                    .debug_selector(|| "top-bar-back".into())
+                    .flex_none()
+                    .ml(px(-4.))
+                    .size(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS_LG))
+                    .cursor_pointer()
+                    .tooltip(tooltip::text(BACK))
+                    .hover_group("top-bar-back")
+                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                    .child(
+                        icon("arrow-left", 16., rgb(MUTED_FG))
+                            .group_hover_now("top-bar-back", |icon| icon.text_color(rgb(FOREGROUND))),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "top-bar-title".into())
+                    .flex_1()
+                    .min_w(px(64.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.))
+                            .line_height(px(14. * 1.25))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title),
+                    )
+                    .children(self.subtitle.map(|subtitle| {
+                        div()
+                            .truncate()
+                            .text_size(px(11.))
+                            .line_height(px(11. * 1.25))
+                            .text_color(rgb(MUTED_FG))
+                            .child(subtitle)
+                    })),
+            )
+            .children(self.actions.map(|actions| {
+                div()
+                    .id("top-bar-actions")
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .overflow_x_scroll()
+                    .whitespace_nowrap()
+                    .child(actions)
+            }))
+            .into_any_element()
     }
 }
 
-/// The link back to the conversation atop a panel that takes its place, as gasho-web's.
-pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
-        .cursor_pointer()
-        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-        .child(icon("arrow-left", 14., rgb(MUTED_FG)))
-        .child("セッションに戻る")
-        .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+impl Root {
+    /// The heading of the panel that takes the conversation's place, for the top bar.
+    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (machine, session_id) = self.panel_session()?;
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let layer = &self.parts.root_motion;
+        let heading = match &self.panel {
+            SidePanel::None => return None,
+            SidePanel::Terminal => terminal::heading(self, cx),
+            SidePanel::Graph { repo } => match live.machines.session(machine, session_id) {
+                Some((machine, session)) => graph_panel::heading(
+                    session,
+                    machine.connected && matches!(live.link, Link::Online),
+                    repo.as_deref(),
+                    &self.graph,
+                    layer,
+                    cx,
+                ),
+                None => Heading {
+                    title: "Git グラフ".into(),
+                    subtitle: None,
+                    actions: None,
+                },
+            },
+            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::heading(self, layer, cx)?,
+        };
+        Some(heading.in_top_bar(cx))
+    }
 }
 
 #[cfg(test)]

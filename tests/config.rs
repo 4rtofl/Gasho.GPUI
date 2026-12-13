@@ -15,6 +15,7 @@ fn paired() -> Config {
         sidebar: Default::default(),
         home_tile_order: vec![],
         tab_order: Default::default(),
+        panel_width: None,
         notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {

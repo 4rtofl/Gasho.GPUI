@@ -942,7 +942,9 @@ pub(super) fn morphing_icon(
             let drawn = |name, look: Morphed| {
                 div().absolute().inset_0().flex().items_center().justify_center().child(
                     icon(name, size, color.opacity(look.opacity)).with_transformation(
-                        Transformation::rotate(percentage(look.turn)).with_scaling(gpui::size(look.scale, look.scale)),
+                        // A quarter back is below `percentage`'s 0, which gpui asserts against.
+                        Transformation::rotate(radians(look.turn * std::f32::consts::TAU))
+                            .with_scaling(gpui::size(look.scale, look.scale)),
                     ),
                 )
             };

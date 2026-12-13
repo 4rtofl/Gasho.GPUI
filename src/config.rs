@@ -40,6 +40,10 @@ pub struct Config {
     /// were dragged into. Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tab_order: BTreeMap<String, Vec<String>>,
+    /// The width of the panel beside a session once its edge was moved, the same for every panel (gasho-web's
+    /// `gasho.panelWidth`); absent, 40% of the window. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_width: Option<u16>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

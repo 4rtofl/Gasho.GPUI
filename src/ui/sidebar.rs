@@ -11,20 +11,19 @@ use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, BoxShadow, Context, Div, ElementId, FontWeight,
     HoverListenerMode, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored, canvas,
     deferred, div, point, prelude::*, px, rgb, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
 
-use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
+use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt, Turn};
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
-    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RADIUS_SM,
-    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, alpha, dot, kbd, shortcut,
-    status_dot,
+    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, SECONDARY,
+    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -40,6 +39,8 @@ pub(super) mod sorting;
 pub const WIDTH: f32 = 248.;
 pub const MIN_WIDTH: f32 = 200.;
 pub const MAX_WIDTH: f32 = 360.;
+/// What the sidebar leaves the window at its widest: the narrowest panel and a strip of the conversation beside it.
+const LEAVES: f32 = super::dock_panel::MIN_WIDTH + super::dock_panel::CONVERSATION_MIN;
 pub const COLLAPSED: f32 = 56.;
 /// A window narrower than this has no sidebar beside the page, as gasho-web below `md`: the top bar opens it over the
 /// page. The right panel lies over the conversation below 740 of room, so this leaves it as it is.
@@ -48,6 +49,12 @@ pub const NARROW: f32 = 768.;
 const DRAWER_WIDTH: f32 = 272.;
 /// The top bar's height, gasho-web's `h-12`.
 const TOP_BAR: f32 = 48.;
+/// How far down the list is scrolled for the part of the sidebar that stays to cast its shadow on it.
+const SCROLLED: f32 = 2.;
+/// How far below the part that stays its shadow reaches: 8 down, 12 in and 3σ of 8 out.
+const SCROLLED_REACH: f32 = 24.;
+/// The height of the box casting that shadow, whose top edge is too far up to cast any of it.
+const SCROLLED_CASTER: f32 = 64.;
 
 /// neutral-400: the text of a row that is not the open one.
 const ROW_TEXT: u32 = NEUTRAL_400;
@@ -113,6 +120,12 @@ impl List<'_> {
 
 pub fn is_narrow(window_width: f32) -> bool {
     window_width < NARROW
+}
+
+/// `width` as the sidebar takes it in a window `window_width` wide, as gasho-web's `clampSidebarWidth`: a whole number
+/// of px within [`MIN_WIDTH`] and [`MAX_WIDTH`], narrower where the window has too little room beside it.
+pub fn clamp_width(width: f32, window_width: f32) -> f32 {
+    width.round().min(MAX_WIDTH).min(window_width - LEAVES).max(MIN_WIDTH)
 }
 
 pub fn drawer_width(window_width: f32) -> f32 {
@@ -213,7 +226,22 @@ fn render_list(
         .items_center()
         .gap_2()
         .px(px(18.))
-        .child(div().tw_text_base().child("🙏"))
+        .child(
+            div()
+                .debug_selector(|| "sidebar-logo".into())
+                .flex_none()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .debug_selector(|| "sidebar-logo-glyph".into())
+                        .text_size(px(18.))
+                        .line_height(px(18.))
+                        .child("🙏"),
+                ),
+        )
         .when(!collapsed, |b| {
             b.child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
         });
@@ -309,11 +337,14 @@ fn render_list(
             below: state.narrow,
             window_height: state.window_height,
         });
+        // The fixed part's `space-y-1` below the pages.
         div()
+            .debug_selector(|| "list-title".into())
             .relative()
             .flex()
             .items_center()
             .gap_1()
+            .mt_1()
             .pt_4()
             .pb_1()
             .pl(px(18.))
@@ -356,6 +387,7 @@ fn render_list(
         .filter(|_| !collapsed && !flat)
         .map(|(text, _)| {
             div()
+                .mt(px(2.))
                 .px(px(18.))
                 .pb_1()
                 .text_size(px(11.))
@@ -430,6 +462,7 @@ fn render_list(
             }))
         })
         .child(state.reveal.open_in_view(list.open, &state.list_scroll));
+    let scrolled = -f32::from(state.list_scroll.offset().y) > SCROLLED;
     div().flex_1().min_h_0().flex().flex_col().child(header).child(
         list_area("sidebar-list", true, cx)
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
@@ -440,8 +473,80 @@ fn render_list(
             .child(pages)
             .child(heading)
             .children(notice)
-            .child(rows),
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(rows)
+                    .child(scrolled_edge(scrolled)),
+            ),
     )
+}
+
+/// The line and the shadow gasho-web's part of the sidebar that stays casts on the list while some of it is scrolled
+/// under it (`dark:shadow-[0_1px_0_rgba(255,255,255,0.07),0_8px_16px_-12px_rgba(0,0,0,0.25)]`, over
+/// `transition-shadow`): drawn over the list's top, which that part ends at, as a box-shadow lies over what follows.
+fn scrolled_edge(scrolled: bool) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(SCROLLED_REACH))
+        .overflow_hidden()
+        .with_transition(
+            "scrolled",
+            f32::from(u8::from(scrolled)),
+            Tween::TRANSITION,
+            |edge, shown| {
+                let shadows = scrolled_shadows(shown);
+                #[cfg(all(test, target_os = "linux"))]
+                tests::SCROLLED_SHADOWS.set(shadows.clone());
+                // A box above the list, tall enough for its bottom edge alone to cast a shadow into it.
+                edge.when(shown > 0., |edge| {
+                    edge.child(
+                        div()
+                            .debug_selector(|| "sidebar-scrolled".into())
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(-SCROLLED_CASTER))
+                            .h(px(SCROLLED_CASTER))
+                            .shadow(shadows),
+                    )
+                })
+            },
+        )
+}
+
+/// [`scrolled_edge`]'s shadows, `shown` of the way in.
+fn scrolled_shadows(shown: f32) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: alpha(0xffffff, 0x12).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: alpha(0x000000, 0x40).into(),
+            offset: point(px(0.), px(8.)),
+            // gpui blurs by `blur_radius` as the Gaussian's σ, which CSS takes as half the blur (4rtofl/Gasho.GPUI#351).
+            blur_radius: px(16. / 2.),
+            spread_radius: px(-12.),
+            inset: false,
+        },
+    ]
+    .into_iter()
+    .map(|shadow| BoxShadow {
+        color: shadow.color.opacity(shown),
+        ..shadow
+    })
+    .collect()
 }
 
 /// What brings the row of the worktree opened into the list's view, as gasho-web's sidebar does once its `activeId`
@@ -558,7 +663,7 @@ pub fn render(
     accounts_open: bool,
     settings: Option<AnyElement>,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Div {
     let drawer = place.drawer();
     let collapsed = state.collapsed && drawer.is_none();
     let (width, labels) = match drawer {
@@ -580,7 +685,7 @@ pub fn render(
             render_list(live, state, list, look, cx).into_any_element()
         }
     };
-    // In the drawer, it closes the drawer.
+    // gasho-web's foot holds the アカウント button alone: the sidebar folds with ⌘B and ⌘K's palette.
     let footer = div()
         .flex_none()
         .border_t_1()
@@ -588,6 +693,7 @@ pub fn render(
         .p_2()
         .child(
             button_row("sidebar-accounts", accounts_open)
+                .debug_selector(|| "sidebar-accounts".into())
                 .relative()
                 .child({
                     let at = state.tip.accounts.clone();
@@ -606,29 +712,38 @@ pub fn render(
                     }
                     cx.notify();
                 }))
-                .child(slot(
+                .child(
                     div()
                         .relative()
+                        .flex_none()
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .child(row_icon("circle-user-round", accounts_open))
                         .when(super::accounts::needs_login(&live.machines.list), |b| {
-                            b.child(div().absolute().top(px(-2.)).right(px(-2.)).child(dot(AMBER)))
+                            // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
+                            // (`ring-2`).
+                            b.child(
+                                div()
+                                    .debug_selector(|| "accounts-dot".into())
+                                    .absolute()
+                                    .top(px(-2. - 2.))
+                                    .right(px(-2. - 2.))
+                                    .p(px(2.))
+                                    .rounded_full()
+                                    .bg(rgb(SIDEBAR_BG))
+                                    .child(dot(AMBER)),
+                            )
                         }),
-                ))
+                )
                 .when(!collapsed, |b| b.child("アカウント"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sidebar.tip.go();
                     this.toggle_accounts(cx);
                 })),
-        )
-        .child(
-            button_row("fold", false)
-                .child(slot(row_icon("panel-left", false)))
-                .when(!collapsed, |b| {
-                    b.child(div().flex_1().child(if drawer.is_some() { "閉じる" } else { "畳む" }))
-                        .child(kbd(shortcut("B")))
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
         );
+
     div()
         .relative()
         .w(px(width))
@@ -644,32 +759,25 @@ pub fn render(
         .child(content)
         .child(footer)
         .children(state.tip.render())
-        .when(!collapsed && drawer.is_none(), |b| {
-            b.child(
-                div()
-                    .id("sidebar-resize")
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .h_full()
-                    .w(px(6.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .hover_now(|b| b.bg(rgba(0xffffff14)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.start_resize(event.click_count, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
-        })
 }
 
-/// The bar over the page while the window is narrow, as gasho-web's on a phone: the button that opens the sidebar
-/// over the page, the logo, and 「再接続中…」 while the connection is down (`connected`: up).
-pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div()
+/// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
+pub enum TopBar {
+    Logo,
+    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    Session {
+        name: SharedString,
+        state: AnyElement,
+        toggle: AnyElement,
+    },
+    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
+    Panel(AnyElement),
+}
+
+/// The bar over the page while the window is narrow, as gasho-web's on a phone (`md:hidden`): the button that opens the
+/// sidebar over the page, what `shows`, and 「再接続中…」 while the connection is down (`connected`: up).
+pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let bar = div()
         .debug_selector(|| "top-bar".into())
         .h(px(TOP_BAR))
         .flex_none()
@@ -688,34 +796,71 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(rgb(SECONDARY)))
-                .child(icon("panel-left", 18., rgb(ROW_TEXT)))
-                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx))),
-        )
-        .child(
-            div()
-                .debug_selector(|| "top-bar-logo".into())
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("🙏")
-                .child("Gasho"),
-        )
-        // gasho-web shows the connection in a session's footer, and here only while it is down.
-        .when(!connected, |b| {
-            b.child(
+                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx)))
+                // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
+                .hover_along(|b, along| {
+                    b.bg(anim::mix_oklab(
+                        alpha(SECONDARY, 0).into(),
+                        rgb(SECONDARY).into(),
+                        along,
+                    ))
+                    .child(icon(
+                        "panel-left",
+                        18.,
+                        anim::mix_oklab(rgb(ROW_TEXT).into(), rgb(0xffffff).into(), along),
+                    ))
+                }),
+        );
+    let (bar, toggle) = match shows {
+        TopBar::Logo => (
+            bar.child(
                 div()
-                    .debug_selector(|| "top-bar-reconnecting".into())
-                    .ml_auto()
-                    .flex_none()
-                    .tw_text_xs()
-                    .text_color(rgb(DESTRUCTIVE))
-                    .child("再接続中…"),
+                    .debug_selector(|| "top-bar-logo".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("🙏")
+                    .child("Gasho"),
+            ),
+            None,
+        ),
+        TopBar::Session { name, state, toggle } => (
+            bar.child(
+                div()
+                    .debug_selector(|| "top-bar-name".into())
+                    .min_w_0()
+                    .truncate()
+                    .tw_text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
             )
-        })
+            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            Some(toggle),
+        ),
+        TopBar::Panel(heading) => (bar.child(heading), None),
+    };
+    // gasho-web shows the connection in a session's footer, and here only while it is down.
+    bar.when(!connected, |b| {
+        b.child(
+            div()
+                .debug_selector(|| "top-bar-reconnecting".into())
+                .ml_auto()
+                .flex_none()
+                .tw_text_xs()
+                .text_color(rgb(DESTRUCTIVE))
+                .child("再接続中…"),
+        )
+    })
+    .children(toggle.map(|toggle| {
+        div()
+            .flex_none()
+            .mr(px(-4.))
+            .when(connected, |b| b.ml_auto())
+            .child(toggle)
+    }))
 }
 
 /// The sidebar (`sidebar`, drawn by [`render`] with the drawer's width, `width`) over the page, on a ground that
@@ -785,7 +930,7 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
         .items_center()
         .gap_3()
         .px(px(10.))
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .cursor_pointer()
         .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
 }
@@ -938,7 +1083,7 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex_none()
         .px(px(6.))
-        .rounded(px(RADIUS_SM))
+        .rounded(px(RADIUS_MD))
         .bg(rgb(SECONDARY))
         .text_size(px(11.))
         .tabular_nums()
@@ -958,7 +1103,7 @@ fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(RADIUS_SM))
+        .rounded(px(RADIUS_MD))
         .cursor_pointer()
         .child(
             icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG }))
@@ -1016,8 +1161,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
     if style.open {
         return row_body(entry, row, look, style, cx);
     }
-    let described = look.labelled()
-        && list.grouping != Grouping::Repo
+    let described = list.grouping != Grouping::Repo
         && (entry.repo.as_ref().is_some_and(|r| !r.is_empty())
             || several && (entry.repo.is_some() || !entry.machine_name.is_empty()));
     let entries = list.entries.clone();
@@ -1103,6 +1247,8 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     };
     let button = item_row(id, Part::List, open, tip.map(Into::into), look.motion, cx)
         .py_1()
+        // Folded too, as gasho-web's description fades out where it stays (`min-h-9 py-1`).
+        .when(description.is_some(), |b| b.min_h(px(44.)))
         .when(selected, |b| {
             b.relative().child(
                 div()
@@ -1110,7 +1256,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .top_0()
                     .left_0()
                     .size_full()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_LG))
                     .bg(rgba(SELECTED_BG))
                     .border_1()
                     .border_color(rgba(SELECTED_RING)),
@@ -1202,7 +1348,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
@@ -1219,6 +1365,12 @@ mod tests {
     use super::super::tests::root_for_test;
     use super::super::{NAMES_SEARCH, Screen, SidePanel, sort_key, worktree_key};
     use super::*;
+    use crate::ui::resize_edge::Pane;
+
+    thread_local! {
+        /// The shadows the part of the sidebar that stays cast on the list, as drawn last.
+        pub(in crate::ui) static SCROLLED_SHADOWS: RefCell<Vec<BoxShadow>> = RefCell::default();
+    }
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
     fn shown_groups(root: &Root) -> Vec<(String, Vec<String>)> {
@@ -1716,7 +1868,8 @@ mod tests {
         });
     }
 
-    // gasho-web's top bar on a phone: its parts 8 apart (`gap-2`), and 「再接続中…」 at its right (`ml-auto`).
+    // gasho-web's top bar on a phone: its parts 8 apart (`gap-2`), 「再接続中…」 pushed to its right (`ml-auto`) and the
+    // header's toggle after it (`-mr-1`).
     #[test]
     fn the_top_bar_keeps_its_gaps_with_reconnecting_at_its_right() {
         use gpui::size;
@@ -1732,11 +1885,13 @@ mod tests {
         cx.simulate_resize(size(px(700.), px(600.)));
         let bar = cx.debug_bounds("top-bar").expect("narrow, the top bar");
         let open = cx.debug_bounds("sidebar-open").unwrap();
-        let logo = cx.debug_bounds("top-bar-logo").unwrap();
+        let name = cx.debug_bounds("top-bar-name").expect("sb, started from Gasho");
         let reconnecting = cx.debug_bounds("top-bar-reconnecting").expect("offline");
+        let toggle = cx.debug_bounds("top-bar-header").unwrap();
         assert_eq!(open.left(), bar.left() + px(12.));
-        assert_eq!(logo.left(), open.right() + px(8.));
-        assert_eq!(reconnecting.right(), bar.right() - px(12.));
+        assert_eq!(name.left(), open.right() + px(8.));
+        assert_eq!(reconnecting.right(), toggle.left() - px(8.));
+        assert_eq!(toggle.right(), bar.right() - px(12. - 4.));
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -1762,6 +1917,56 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1400.), px(900.)));
         (root, cx)
+    }
+
+    // gasho-web's sidebar: the logo's glyph in a `size-5` box (`text-lg leading-none`); the list's title
+    // `space-y-1` below the pages, with a notice `space-y-0.5` under it; a row with a description `min-h-9 py-1`, folded
+    // too, where the description fades out in place; the アカウント dot at its slot's corner (`-top-0.5 -right-0.5`).
+    #[test]
+    fn the_sidebar_s_parts_lie_as_on_gasho_web() {
+        use gpui::{Task, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Status);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let mut machines = live.machines.list.to_vec();
+            machines[1].agents =
+                serde_json::from_value(serde_json::json!({"claude": {"status": "loginRequired"}})).unwrap();
+            live.machines.list = machines.into();
+            root.sidebar.move_error = Some(("移せませんでした".into(), Task::ready(())));
+        });
+        let row = format!("worktree-{}", worktree::key("m1", "/r2"));
+        let pages = laid(&root, cx, "nav-settings".into());
+        let logo = cx.debug_bounds("sidebar-logo").expect("drawn");
+        assert_eq!((logo.left(), logo.size), (px(18.), size(px(20.), px(20.))));
+        let glyph = cx.debug_bounds("sidebar-logo-glyph").unwrap();
+        assert_eq!(glyph.size.height, px(18.), "`text-lg leading-none`");
+        let title = cx.debug_bounds("list-title").expect("unfolded");
+        assert_eq!(title.top(), pages.bottom() + px(4.));
+        let notice = cx.debug_bounds("move-error").expect("told");
+        assert_eq!(notice.top(), title.bottom() + px(2.));
+        assert_eq!(
+            laid(&root, cx, row.clone()).size.height,
+            px(44.),
+            "「r2 · box」 under it"
+        );
+        let (dot, slot) = (
+            cx.debug_bounds("accounts-dot").expect("alpha's Claude needs a login"),
+            cx.debug_bounds("sidebar-accounts").unwrap(),
+        );
+        assert_eq!(dot.size, size(px(8. + 2. * 2.), px(8. + 2. * 2.)), "in its ring");
+        assert_eq!(dot.top(), slot.top() + px((36. - 20.) / 2. - 2. - 2.));
+        assert_eq!(dot.right(), slot.left() + px(10. + 20. + 2. + 2.));
+
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        cx.executor().advance_clock(Duration::from_millis(800));
+        // The marks read come from the frame before the one drawn.
+        laid(&root, cx, row.clone());
+        let folded = laid(&root, cx, row);
+        assert_eq!(folded.size, size(px(56. - 2. * 8.), px(44.)), "folded");
     }
 
     /// Where the row `id` was laid out in the last frame.
@@ -2223,6 +2428,51 @@ mod tests {
         });
     }
 
+    // gasho-web's `scrolled`: once the list is scrolled more than 2px under the part of the sidebar that stays, that part
+    // casts a 1px line of white at 7% and a shadow `0 8px 16px -12px` of black at 25% on it, over `transition-shadow`.
+    #[test]
+    fn the_part_that_stays_casts_a_line_and_a_shadow_on_the_list_scrolled_under_it() {
+        use gpui::{VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
+        cx.simulate_resize(size(px(1400.), px(420.)));
+        cx.run_until_parked();
+        let overflows = root.read_with(cx, |root, _| root.sidebar.list_scroll.max_offset().y);
+        assert!(overflows > px(3.), "{overflows:?}");
+        let scrolled = |y: f32, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.sidebar.list_scroll.set_offset(point(px(0.), px(-y)));
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(150));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.debug_bounds("sidebar-scrolled")
+        };
+        assert_eq!(scrolled(0., cx), None);
+        assert_eq!(scrolled(2., cx), None, "2px down");
+        let caster = scrolled(3., cx).expect("3px down");
+        assert_eq!(caster.bottom(), cx.debug_bounds("worktrees").expect("drawn").top());
+        let shadow = |color, y, blur, spread| BoxShadow {
+            color,
+            offset: point(px(0.), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
+            inset: false,
+        };
+        assert_eq!(
+            SCROLLED_SHADOWS.with_borrow(Clone::clone),
+            [
+                shadow(alpha(0xffffff, 0x12).into(), 1., 0., 0.),
+                // gpui's blur is CSS's σ: half its 16.
+                shadow(alpha(0x000000, 0x40).into(), 8., 8., -12.),
+            ]
+        );
+        assert_eq!(scrolled(0., cx), None, "back at the top");
+    }
+
     #[test]
     fn its_width_is_written_once_dragged() {
         gpui_platform::headless().run(|cx| {
@@ -2234,26 +2484,49 @@ mod tests {
                     pressed_button: Some(MouseButton::Left),
                     modifiers: Default::default(),
                 };
-                root.start_resize(1, cx);
-                root.resize_to(&drag(300.4), cx);
+                root.sidebar.fit(1600.);
+                root.press_edge(Pane::Sidebar, WIDTH, 1, cx);
+                root.drag_edges(&drag(300.4), cx);
                 // Written when the button is let go, not while it is dragged.
                 assert_eq!(saved(&path).width, None);
-                root.stop_resize(cx);
+                root.release_edges(cx);
                 assert_eq!(saved(&path).width, Some(300));
 
                 // Dragged past its bounds, it stops at them.
-                root.start_resize(1, cx);
-                root.resize_to(&drag(9999.), cx);
-                root.stop_resize(cx);
+                root.press_edge(Pane::Sidebar, 300., 1, cx);
+                root.drag_edges(&drag(9999.), cx);
+                root.release_edges(cx);
                 assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
 
                 // Pressed twice, its edge takes it back to its own width, which is not written.
-                root.start_resize(2, cx);
+                root.press_edge(Pane::Sidebar, MAX_WIDTH, 2, cx);
                 assert_eq!(root.sidebar.width, WIDTH);
                 assert_eq!(saved(&path).width, None);
+
+                // In a window of 800, it leaves the narrowest panel and a strip of the conversation: 280 at the widest.
+                root.sidebar.fit(800.);
+                root.press_edge(Pane::Sidebar, WIDTH, 1, cx);
+                root.drag_edges(&drag(9999.), cx);
+                root.release_edges(cx);
+                assert_eq!(saved(&path).width, Some(280));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // gasho-web's `clampSidebarWidth`.
+    #[test]
+    fn its_width_is_whole_within_200_and_360_and_leaves_the_window_520() {
+        for (width, window, shown) in [
+            (300.4, 1600., 300.),
+            (400., 1600., MAX_WIDTH),
+            (100., 1600., MIN_WIDTH),
+            (300., 800., 280.),
+            (300., 768., 248.),
+            (300., 700., MIN_WIDTH),
+        ] {
+            assert_eq!(clamp_width(width, window), shown, "{width} in {window}");
+        }
     }
 
     #[test]
@@ -2287,16 +2560,16 @@ mod tests {
                     pressed_button: Some(MouseButton::Left),
                     modifiers: Default::default(),
                 };
-                root.start_resize(1, cx);
-                root.resize_to(&drag(300.), cx);
+                root.press_edge(Pane::Sidebar, WIDTH, 1, cx);
+                root.drag_edges(&drag(300.), cx);
                 frame(root, ms(2000));
                 assert_eq!(root.sidebar.motion.width(), 300.);
                 assert!(!root.sidebar.motion.moving());
-                root.stop_resize(cx);
+                root.release_edges(cx);
                 frame(root, ms(2016));
                 assert!(!root.sidebar.motion.moving());
                 // Pressed twice, it springs back to its own width.
-                root.start_resize(2, cx);
+                root.press_edge(Pane::Sidebar, 300., 2, cx);
                 frame(root, ms(2032));
                 frame(root, ms(2132));
                 let width = root.sidebar.motion.width();

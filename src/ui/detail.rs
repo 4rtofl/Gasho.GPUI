@@ -399,6 +399,9 @@ impl Rows {
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
+    /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
+    /// header's toggle (gasho-web's `md:hidden` top bar).
+    pub narrow: bool,
     pub popover: Option<Popover>,
     /// The skills the "/" list shows, while it shows.
     pub slash: Option<Vec<SkillInfo>>,
@@ -410,8 +413,6 @@ pub struct View<'a> {
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
     pub page_query: Option<Entity<TextInput>>,
-    /// As [`TranscriptView::narrow`].
-    pub narrow: bool,
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
     pub(super) tabs: &'a session_tabs::TabSort,
@@ -499,7 +500,7 @@ pub fn render(
             live,
             detail,
             view.tabs,
-            view.header_open,
+            (!view.narrow).then_some(view.header_open),
             view.popover,
             view.layers,
             cx,
@@ -510,6 +511,7 @@ pub fn render(
                 detail,
                 inputs[RENAME].clone(),
                 view.layers.root,
+                view.narrow,
                 cx,
             ))
         })

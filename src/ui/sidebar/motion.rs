@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::motion::{Spring, SpringMove, Tween, ease};
 use gpui::{Bounds, ElementId, IntoElement, Pixels, Point, Styled, canvas, fill, point, px, rgb, size};
 
-use super::super::theme::{RADIUS_MD, SECONDARY};
+use super::super::theme::{RADIUS_LG, SECONDARY};
 use super::ROW_HOVER;
 
 /// The sidebar's spring (`spring`, `sidebar.tsx`): its width, its drawer, and its marks.
@@ -508,11 +508,11 @@ impl Motion {
                         point(bounds.left() + px(HIGHLIGHT_INSET), bounds.top() + px(y)),
                         size(bounds.size.width - px(2. * HIGHLIGHT_INSET), px(height)),
                     );
-                    window.paint_quad(fill(at, color).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(at, color).corner_radii(px(RADIUS_LG)));
                 }
                 if let Some(ground) = marks.ground_in(part, now) {
                     let at = Bounds::new(bounds.origin + ground.origin, ground.size);
-                    window.paint_quad(fill(at, rgb(SECONDARY)).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(at, rgb(SECONDARY)).corner_radii(px(RADIUS_LG)));
                 }
             },
         )
