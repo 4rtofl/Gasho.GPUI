@@ -518,6 +518,7 @@ pub const BETA_FEATURES: &[&str] = &[
     ACTIVITY_WHILE_WORKING,
     WORK_STEPS,
     JUST_CHAT_PICKERS,
+    BETA_SCREEN_COLUMNS,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -558,6 +559,10 @@ pub const WORK_STEPS: &str = "work-steps";
 /// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
 /// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).
 pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
+
+/// The 「Beta 機能」 screen as a list of the features, a row each with its switch, beside the detail of the one picked
+/// (4rtofl/Gasho.Epic#659): [`crate::ui`]'s `beta`.
+pub const BETA_SCREEN_COLUMNS: &str = "beta-screen-columns";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {

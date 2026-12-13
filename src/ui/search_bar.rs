@@ -30,10 +30,6 @@ impl BarShape {
         pad: 12.,
     };
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
-    )]
     /// The 「Beta 機能」 screen's on a wide window: `rounded-lg px-2.5 h-[30px]`.
     pub(super) const LIST: Self = Self {
         height: 30.,
@@ -41,10 +37,6 @@ impl BarShape {
         pad: 10.,
     };
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
-    )]
     /// …and on a narrow one: `rounded-lg px-2.5 h-9`.
     pub(super) const LIST_NARROW: Self = Self {
         height: 36.,

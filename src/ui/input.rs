@@ -509,6 +509,13 @@ impl TextInput {
         self
     }
 
+    /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
+    /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus = self.focus.clone().tab_stop(true);
+        self
+    }
+
     /// The field of a code to type exactly: larger, in monospace.
     pub fn code(mut self) -> Self {
         self.code = true;
