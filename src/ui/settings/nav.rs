@@ -979,8 +979,6 @@ mod tests {
         }
     }
 
-    // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
-    #[cfg(target_os = "linux")]
     // gasho-web's category keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press
     // until the pointer moved.
     #[cfg(target_os = "linux")]
@@ -1027,6 +1025,8 @@ mod tests {
         assert!(lit(&root, cx).0, "a key leaves it lit");
     }
 
+    // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
+    #[cfg(target_os = "linux")]
     #[test]
     fn esc_in_the_search_box_clears_what_was_typed_then_leaves_the_box() {
         use gpui::TestAppContext;
