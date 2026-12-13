@@ -40,13 +40,10 @@ mod md_input;
 mod pages;
 mod palette;
 mod parts;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 mod peek_card;
 mod pickers;
 mod plugins;
+mod plugins_grid;
 mod range;
 mod reply_card;
 mod resize_edge;
@@ -57,10 +54,6 @@ mod select;
 mod session_pages;
 mod session_tabs;
 mod settings;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 mod sheet;
 mod sidebar;
 #[cfg_attr(
@@ -72,15 +65,7 @@ mod sidebar;
 )]
 mod skeleton;
 mod sortable;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 mod split_button;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 mod spotlight_card;
 mod stat_card;
 mod stepper;
@@ -95,10 +80,6 @@ mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod trail;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 mod undo_toast;
 
 pub use parts::Shell;
@@ -3192,7 +3173,7 @@ impl Root {
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
-            InputEvent::PastePaths(_) => {}
+            InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
@@ -3330,7 +3311,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         if !same {
             self.devices.leave();
-            self.plugins.leave();
+            self.plugins_leave(cx);
             self.keep_draft(cx);
             self.close_panel(cx);
         }
@@ -4930,7 +4911,7 @@ impl Render for Root {
                 devices::render(live, &self.devices, idle, main_width, &self.parts.root_motion, cx).into_any_element()
             }
             (Route::Plugins, _, _) => {
-                plugins::render(live, &self.plugins, &self.parts.root_motion, cx).into_any_element()
+                plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
             }
             (Route::Beta, _, _) => beta::render(
                 live,
@@ -5003,6 +4984,13 @@ impl Render for Root {
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
+            (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
+                live,
+                &self.plugins,
+                id,
+                window.viewport_size().width >= px(plugins_grid::DESKTOP),
+                cx,
+            )),
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -5660,7 +5648,7 @@ impl Root {
             self.devices.leave();
         }
         if route != Route::Plugins {
-            self.plugins.leave();
+            self.plugins_leave(cx);
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;

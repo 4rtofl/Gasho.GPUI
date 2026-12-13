@@ -1,0 +1,1232 @@
+//! The plugins screen as a grid of cards, while the Beta feature plugins-card-grid is enabled, as gasho-web's
+//! `views/plugins-grid.tsx` (4rtofl/Gasho.Epic#331): every plugin, installed or in the catalog of GashoPlugins, as a
+//! card, narrowed down by the tabs (入れているもの・探す・更新), a genre and the search box. A card adds or updates its
+//! plugin where it is; pressed, it opens the plugin's detail (a dialog, or a sheet from the bottom on a narrow window):
+//! what it asks Gasho to do, where it runs, how it stands on each working server, and one button to update, disable or
+//! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gasho_gpui::motion::Spring;
+use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, Tone};
+use gasho_gpui::state::{ClientToHub, MachineInfo};
+use gpui::Focusable;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Task, Window, div,
+    prelude::*, px, rgb,
+};
+
+use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
+use super::devices::row;
+use super::dialogs::{Dialog, PluginAsk, modal};
+use super::gauge::Pick;
+use super::icons::icon;
+use super::peek_card::peek_card;
+use super::plugins::{
+    Op, Plugins, catalog_status, empty_box, state_look, update_all_button, update_all_label, web_unused,
+};
+use super::scrollbar::ScrollbarsExt;
+use super::search_bar::{BarShape, shaped_search_bar};
+use super::sheet::sheet;
+use super::split_button::{SplitButton, SplitLook, SplitOption};
+use super::spotlight_card::spotlight_card;
+use super::tabs::{ListTab, animated_tab_list};
+use super::theme::{
+    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400,
+    SURFACE_RAISED, TwText, alpha, border, border_hover,
+};
+use super::undo_toast::UndoToast;
+use super::{Link, Live, Root, Screen};
+
+/// What an action of the detail does to the screen.
+type RootAct = Rc<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
+/// How long 「入れました」「更新しました」 stay on a card's button.
+const DONE: Duration = Duration::from_secs(2);
+/// How long 「元に戻す」 is offered before the plugin is removed.
+pub(super) const UNDO: Duration = Duration::from_secs(5);
+/// How long the toast says the plugin was kept, after 「元に戻す」.
+const RESTORED: Duration = Duration::from_millis(1400);
+/// The narrowest a card of the grid is (`minmax(240px,1fr)`), and the room between them (`gap-3`).
+const CARD_MIN: f32 = 240.;
+const GAP: f32 = 12.;
+/// The window is a desktop's from this wide (`DESKTOP`, `(min-width: 768px)`): the detail is a dialog, the cards a grid.
+pub(super) const DESKTOP: f32 = 768.;
+
+/// What the grid keeps besides what the list keeps.
+#[derive(Default)]
+pub(super) struct Grid {
+    pub(super) tab: PluginTab,
+    /// None: every genre.
+    pub(super) genre: Option<String>,
+    /// 「入れました」 (`true`) or 「更新しました」, by plugin id, until its time is up.
+    pub(super) done: HashMap<String, (bool, Task<()>)>,
+    pub(super) removal: Removal,
+    /// Whether the detail's ▾ menu is open.
+    pub(super) menu_open: bool,
+    /// The focus of the tab picked.
+    pub(super) tab_focus: Option<FocusHandle>,
+}
+
+/// Removing with 「元に戻す」: the plugin is hidden and 「元に戻す」 offered; once that is no longer offered (its time is
+/// up, × is pressed, another plugin is removed, or the screen is left) the removal is sent.
+#[derive(Default)]
+pub(super) struct Removal {
+    pub(super) toast: Option<Entity<UndoToast>>,
+    /// The plugin (id, name) whose removal waits while 「元に戻す」 is offered.
+    pub(super) waiting: Option<(String, String)>,
+    /// The plugins whose removal was sent: shown as not installed until they are gone.
+    pub(super) sent: HashSet<String>,
+}
+
+impl Removal {
+    /// The plugins shown as not installed.
+    pub(super) fn hidden(&self) -> HashSet<String> {
+        let mut hidden = self.sent.clone();
+        hidden.extend(self.waiting.as_ref().map(|(id, _)| id.clone()));
+        hidden
+    }
+}
+
+impl Root {
+    fn grid_pick_tab(&mut self, tab: PluginTab, cx: &mut Context<Self>) {
+        self.plugins.grid.tab = tab;
+        cx.notify();
+    }
+
+    fn grid_pick_genre(&mut self, genre: Option<String>, cx: &mut Context<Self>) {
+        self.plugins.grid.genre = genre;
+        cx.notify();
+    }
+
+    /// 「入れる」: a plugin being removed (「元に戻す」 still offered) is kept; one that asks Gasho to do something is added
+    /// after the dialog says what (`asked`: it has, or the detail shows it already).
+    pub(super) fn grid_install(&mut self, id: &str, asked: bool, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if self.plugins.grid.removal.waiting.as_ref().is_some_and(|(w, _)| w == id) {
+            if let Some(window) = window {
+                self.grid_undo(window, cx);
+            }
+            return;
+        }
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(plugin) = live
+            .machines
+            .catalog
+            .as_ref()
+            .and_then(|c| c.plugins.iter().find(|p| p.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        if !asked && !plugin.permissions.is_empty() {
+            self.open_dialog(
+                Dialog::Plugin(super::dialogs::PluginConfirm::new(PluginAsk::InstallFromGrid(
+                    Box::new(plugin),
+                ))),
+                cx,
+            );
+            return;
+        }
+        let plugin_id = plugin.id.clone();
+        self.plugin_command(
+            &plugin.id,
+            Op::Put,
+            |request_id| ClientToHub::PluginInstall {
+                request_id,
+                plugin: plugin_id,
+            },
+            cx,
+        );
+    }
+
+    /// A card's 「入れました」「更新しました」, for 2 seconds.
+    pub(super) fn grid_done(&mut self, plugin: &str, installed: bool, cx: &mut Context<Self>) {
+        let id = plugin.to_owned();
+        let timer = cx.background_executor().timer(DONE);
+        let clear = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.plugins.grid.done.remove(&id);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.plugins.grid.done.insert(plugin.to_owned(), (installed, clear));
+    }
+
+    fn grid_toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(enabled) = live.machines.plugins.iter().find(|i| i.id == id).map(|i| i.enabled) else {
+            return;
+        };
+        self.set_plugin_enabled(id, !enabled, cx);
+    }
+
+    /// 「外す」 of the detail: it closes, the plugin is hidden, and 「元に戻す」 offered for 5 seconds; another plugin
+    /// waiting to be removed is removed now.
+    fn grid_remove(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(live) = self.live_mut() {
+            live.dialog = None;
+        }
+        self.plugins.grid.menu_open = false;
+        self.plugins.errors.remove(id);
+        if let Some((waiting, _)) = self.plugins.grid.removal.waiting.take() {
+            self.grid_send_removal(&waiting, cx);
+        }
+        self.plugins.grid.removal.waiting = Some((id.to_owned(), name.to_owned()));
+        let (undo, expire) = (cx.weak_entity(), cx.weak_entity());
+        let toast = cx.new(|cx| {
+            UndoToast::new(
+                format!("{name} を外しました"),
+                format!("{name} を元に戻しました"),
+                UNDO,
+                Rc::new(move |window, cx| {
+                    undo.update(cx, |this, cx| this.grid_undo(window, cx)).ok();
+                }),
+                Rc::new(move |_, cx| {
+                    expire.update(cx, |this, cx| this.grid_expire(cx)).ok();
+                }),
+                window,
+                cx,
+            )
+        });
+        self.plugins.grid.removal.toast = Some(toast);
+        cx.notify();
+    }
+
+    /// 「元に戻す」: the plugin stays, and the toast says so for a while.
+    fn grid_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.plugins.grid.removal.waiting.take().is_none() {
+            return;
+        }
+        let Some(toast) = self.plugins.grid.removal.toast.clone() else {
+            return;
+        };
+        toast.update(cx, |toast, cx| toast.restore(window, cx));
+        let shown = toast.downgrade();
+        let timer = cx.background_executor().timer(RESTORED);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this
+                    .plugins
+                    .grid
+                    .removal
+                    .toast
+                    .as_ref()
+                    .is_some_and(|t| t.downgrade() == shown)
+                {
+                    this.plugins.grid.removal.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The toast's time is up, or × was pressed: the removal is sent.
+    fn grid_expire(&mut self, cx: &mut Context<Self>) {
+        let waiting = self.plugins.grid.removal.waiting.take();
+        self.plugins.grid.removal.toast = None;
+        if let Some((id, _)) = waiting {
+            self.grid_send_removal(&id, cx);
+        }
+        cx.notify();
+    }
+
+    fn grid_send_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.plugins.grid.removal.sent.insert(id.to_owned());
+        let plugin = id.to_owned();
+        self.plugin_command(
+            id,
+            Op::Remove,
+            |request_id| ClientToHub::PluginRemove { request_id, plugin },
+            cx,
+        );
+        // Not sent: it shows again, with why on its card.
+        if !self.plugins.pending.contains_key(id) {
+            self.plugins.grid.removal.sent.remove(id);
+        }
+    }
+
+    /// Leaving the screen: what waits to be removed is removed now (「元に戻す」 can no longer be pressed).
+    pub(super) fn grid_leave(&mut self, cx: &mut Context<Self>) {
+        self.plugins.grid.removal.toast = None;
+        self.plugins.grid.menu_open = false;
+        if let Some((id, _)) = self.plugins.grid.removal.waiting.take() {
+            self.grid_send_removal(&id, cx);
+        }
+    }
+
+    fn open_plugin_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.plugins.grid.menu_open = false;
+        self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
+    }
+}
+
+/// A plugin's card button and detail: what it is doing, what it did, why it did not, and what is to know of it.
+struct CardState {
+    busy: Option<Op>,
+    done: Option<bool>,
+    error: Option<SharedString>,
+    status: Vec<(String, Tone)>,
+    updating_all: bool,
+}
+
+fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
+    let machines: Vec<&str> = live.machines.list.iter().map(|m| m.id.as_str()).collect();
+    let missing = plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).contains(&e.id);
+    let note = e
+        .info
+        .and_then(|info| plugin::plugin_note(&live.machines.plugins, info));
+    let all_failure = plugins
+        .all
+        .as_ref()
+        .and_then(|all| all.failures.get(&e.id))
+        .filter(|_| e.info.is_some() && e.can_update())
+        .map(|f| SharedString::from(f.clone()));
+    CardState {
+        busy: plugins.pending.get(&e.id).map(|p| p.op),
+        done: plugins.grid.done.get(&e.id).map(|(installed, _)| *installed),
+        error: plugins.errors.get(&e.id).cloned().or(all_failure),
+        status: plugin::status_of(e, &machines, missing, note.as_deref(), e.info.is_some_and(web_unused)),
+        updating_all: plugins.updating_all(),
+    }
+}
+
+fn tone(tone: Tone) -> u32 {
+    match tone {
+        Tone::Error => RED_400,
+        Tone::Warning => AMBER_400,
+        Tone::Muted => MUTED_FG,
+    }
+}
+
+/// How many cards a row of the grid holds, `width` wide (`repeat(auto-fill,minmax(240px,1fr))`), and one on a narrow
+/// window (`grid-cols-1`).
+pub(super) fn columns(width: f32, desktop: bool) -> usize {
+    if !desktop {
+        return 1;
+    }
+    (((width + GAP) / (CARD_MIN + GAP)).floor() as usize).max(1)
+}
+
+pub(super) fn render(
+    live: &Live,
+    plugins: &Plugins,
+    width: f32,
+    layer: &Slots,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> impl IntoElement + use<> {
+    let cards: Vec<AnyElement> = {
+        let catalog = live.machines.catalog.as_ref();
+        let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &plugins.grid.removal.hidden());
+        let query = plugins.search.read(cx).text().to_owned();
+        let online = matches!(live.link, Link::Online);
+        plugin::filter_entries(
+            &entries,
+            plugins.grid.tab,
+            plugins.grid.genre.as_deref(),
+            &query,
+            catalog,
+        )
+        .into_iter()
+        .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), online, layer, window, cx))
+        .collect()
+    };
+    let cx: &Context<Root> = cx;
+    let grid = &plugins.grid;
+    let online = matches!(live.link, Link::Online);
+    let catalog = live.machines.catalog.as_ref();
+    let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &grid.removal.hidden());
+    let counts = plugin::tab_counts(&entries);
+    let targets = plugin::update_targets(&live.machines.plugins, catalog);
+    let (all_label, running) = update_all_label(plugins, targets.len());
+    let all_enabled = online && !running;
+    let desktop = window.viewport_size().width >= px(DESKTOP);
+    // `max-w-[1080px] md:px-7`.
+    let inner = width.min(1080.) - if desktop { 56. } else { 32. };
+    let columns = columns(inner, desktop);
+    let tab_at = PluginTab::ALL.iter().position(|t| *t == grid.tab).unwrap_or(1);
+    let pick: Pick = {
+        let listener = cx.listener(|this, &i: &usize, _, cx| this.grid_pick_tab(PluginTab::ALL[i], cx));
+        Rc::new(move |i, window: &mut Window, cx: &mut App| listener(i, window, cx))
+    };
+    let tabs = PluginTab::ALL
+        .iter()
+        .zip(counts)
+        .map(|(tab, count)| ListTab {
+            label: tab.label().into(),
+            count: Some(count),
+            accent: *tab == PluginTab::Updates,
+        })
+        .collect();
+    let genres = catalog.and_then(|c| c.genres.clone()).unwrap_or_default();
+    let empty_text = empty_text(grid.tab, counts[tab_at], live.machines.received, catalog);
+    div()
+        .id("plugins")
+        .relative()
+        .size_full()
+        .flex_1()
+        .min_w_0()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(1080.))
+                .mx_auto()
+                .map(|b| if desktop { b.px(px(28.)).py_8() } else { b.p_4() })
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
+                                .children(catalog_status(catalog)),
+                        )
+                        .child(
+                            row()
+                                .flex_none()
+                                .gap_2()
+                                .when(running || !targets.is_empty(), |b| {
+                                    b.child(update_all_button(all_label, running, all_enabled, layer).when(
+                                        all_enabled,
+                                        |b| {
+                                            b.on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_dialog(
+                                                    Dialog::Plugin(super::dialogs::PluginConfirm::new(
+                                                        PluginAsk::UpdateAll(targets.clone()),
+                                                    )),
+                                                    cx,
+                                                )
+                                            }))
+                                        },
+                                    ))
+                                })
+                                .when_some(catalog, |b, catalog| b.child(reload_button(catalog, online, layer, cx))),
+                        )
+                        .child(div().map(|b| if desktop { b.w(px(300.)) } else { b.w_full() }).child(
+                            shaped_search_bar(
+                                "plugins-search",
+                                &plugins.search,
+                                BarShape::PLUGINS,
+                                {
+                                    let search = plugins.search.clone();
+                                    move |_, window, cx| {
+                                        search.update(cx, |input, cx| input.set_text("", cx));
+                                        window.focus(&search.read(cx).focus_handle(cx), cx);
+                                    }
+                                },
+                                cx,
+                            ),
+                        )),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(animated_tab_list(
+                            "plugins-tabs",
+                            tabs,
+                            tab_at,
+                            pick,
+                            grid.tab_focus.as_ref(),
+                        ))
+                        .when(!genres.is_empty(), |b| {
+                            let all = std::iter::once((None, "すべて".to_owned()))
+                                .chain(genres.iter().map(|g| (Some(g.id.clone()), g.name.clone())));
+                            b.child(
+                                row().flex_wrap().gap(px(6.)).children(
+                                    all.enumerate()
+                                        .map(|(i, (id, name))| genre_button(i, name, grid.genre == id, id, cx)),
+                                ),
+                            )
+                        }),
+                )
+                .child(if cards.is_empty() {
+                    empty_box(empty_text).p_8().text_center().into_any_element()
+                } else {
+                    grid_rows(cards, columns).into_any_element()
+                }),
+        )
+        .children(grid.removal.toast.clone())
+        .scrollbars()
+}
+
+/// The cards, `columns` to a row, each as wide as the others and as tall as the tallest of its row.
+fn grid_rows(cards: Vec<AnyElement>, columns: usize) -> Div {
+    let mut rows = Vec::new();
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let row_cards: Vec<AnyElement> = cards.by_ref().take(columns).collect();
+        let fill = columns - row_cards.len();
+        rows.push(
+            div()
+                .flex()
+                .gap(px(GAP))
+                .children(
+                    row_cards
+                        .into_iter()
+                        .map(|c| div().flex().flex_1().flex_basis(px(0.)).min_w_0().child(c)),
+                )
+                .children((0..fill).map(|_| div().flex_1().flex_basis(px(0.)).min_w_0())),
+        );
+    }
+    div().flex().flex_col().gap(px(GAP)).children(rows)
+}
+
+fn empty_text(tab: PluginTab, in_tab: usize, received: bool, catalog: Option<&PluginCatalog>) -> &'static str {
+    if in_tab > 0 {
+        return "当てはまるプラグインはありません。";
+    }
+    match tab {
+        PluginTab::Updates => "更新できるプラグインはありません。",
+        // Before the Gasho server's first snapshot, what is installed is not known yet.
+        PluginTab::Installed if received => "まだプラグインは入っていません。",
+        PluginTab::Installed => "読み込み中…",
+        PluginTab::Find => match catalog {
+            None => "GashoPlugins の一覧はありません。",
+            Some(c) if c.loading => "一覧を読んでいます…",
+            Some(c) if c.checked_at.is_some() => "GashoPlugins にプラグインはありません。",
+            Some(_) => "一覧をまだ読めていません。",
+        },
+    }
+}
+
+/// 「再読み込み」 of the grid: `inline-flex h-10 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs`.
+fn reload_button(catalog: &PluginCatalog, online: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+    let enabled = online && !catalog.loading;
+    let mark = if catalog.loading {
+        anim::spinner("plugins-reload-spin", "refresh-cw", 14., rgb(FOREGROUND))
+            .over(layer)
+            .into_any_element()
+    } else {
+        icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+    };
+    row()
+        .id("plugins-reload")
+        .h_10()
+        .gap(px(6.))
+        .px(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(border())
+        .tw_text_xs()
+        .whitespace_nowrap()
+        .child(mark)
+        .child("再読み込み")
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
+        })
+        .when(!enabled, |b| b.opacity(0.5))
+        .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
+}
+
+/// A genre of the radio group: `h-[30px] rounded-full border px-3 text-xs`, its border muted while picked.
+fn genre_button(
+    i: usize,
+    name: String,
+    picked: bool,
+    id: Option<String>,
+    cx: &Context<Root>,
+) -> Hovered<Stateful<Div>> {
+    div()
+        .id(("plugins-genre", i))
+        .flex()
+        .items_center()
+        .h(px(30.))
+        .px_3()
+        .rounded_full()
+        .border_1()
+        .tw_text_xs()
+        .cursor_pointer()
+        .map(|b| {
+            if picked {
+                b.border_color(rgb(MUTED_FG)).text_color(rgb(FOREGROUND))
+            } else {
+                b.border_color(border()).text_color(rgb(MUTED_FG))
+            }
+        })
+        .child(name)
+        .on_click(cx.listener(move |this, _, _, cx| this.grid_pick_genre(id.clone(), cx)))
+        .hover_now(move |b| {
+            if picked {
+                b
+            } else {
+                b.border_color(border_hover()).text_color(rgb(FOREGROUND))
+            }
+        })
+}
+
+/// The letters in place of an icon: 38 across (`rounded-[10px] text-[13px]`), or 56 in the detail (`rounded-[14px]
+/// text-lg`).
+fn tile(name: &str, large: bool) -> Div {
+    let (size, radius, text) = if large { (56., 14., 18.) } else { (38., 10., 13.) };
+    div()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .border_1()
+        .border_color(alpha_hsla(border_hover(), 0.6))
+        .bg(rgb(SURFACE_RAISED))
+        .text_size(px(text))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(FOREGROUND))
+        .child(plugin::monogram(name))
+}
+
+/// `color` at `part` of its own alpha (`border-border-hover/60`).
+fn alpha_hsla(color: gpui::Rgba, part: f32) -> Hsla {
+    let color: Hsla = color.into();
+    color.opacity(part)
+}
+
+fn permission_names(permissions: &[String]) -> Vec<String> {
+    permissions
+        .iter()
+        .map(|p| plugin::permission_name(p).to_owned())
+        .collect()
+}
+
+fn plugin_card(
+    e: &PluginEntry,
+    catalog: Option<&PluginCatalog>,
+    state: CardState,
+    online: bool,
+    layer: &Slots,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> AnyElement {
+    let genre = plugin::genre_name(catalog, e.genre.as_deref()).map(str::to_owned);
+    let first = match &state.error {
+        Some(error) => Some((error.to_string(), Tone::Error)),
+        None => state.status.first().cloned(),
+    };
+    let id = e.id.clone();
+    let open = cx.listener({
+        let id = id.clone();
+        move |this, _, _, cx| this.open_plugin_detail(&id, cx)
+    });
+    let top = div()
+        .id(SharedString::from(format!("plugin-card-open-{}", e.id)))
+        .flex()
+        .flex_1()
+        .flex_col()
+        .gap(px(10.))
+        .px_4()
+        .pt_4()
+        .pb_2()
+        .cursor_pointer()
+        .on_click(open)
+        .child(
+            row().min_w_0().gap_3().child(tile(&e.name, false)).child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(16.))
+                            .line_height(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(e.name.clone()),
+                    )
+                    .when_some(genre, |b, g| {
+                        b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(g))
+                    }),
+            ),
+        )
+        .child(
+            div()
+                .min_h(px(39.))
+                .text_size(px(13.))
+                .line_height(px(19.5))
+                .line_clamp(2)
+                .text_color(rgb(MUTED_FG))
+                .child(e.description.clone().unwrap_or_default()),
+        )
+        .when_some(first, |b, (text, t)| {
+            b.child(div().truncate().tw_text_xs().text_color(rgb(tone(t))).child(text))
+        });
+    let permissions = permission_names(&e.permissions);
+    let count = permissions.len();
+    let peek = (count > 0).then(|| {
+        let chip = row()
+            .id(SharedString::from(format!("plugin-card-peek-{}", e.id)))
+            .h_6()
+            .gap_1()
+            .px_2()
+            .rounded_full()
+            .border_1()
+            .border_color(border())
+            .text_size(px(11.))
+            .whitespace_nowrap()
+            .text_color(rgb(MUTED_FG))
+            .cursor_pointer()
+            .child(icon("lock", 12., rgb(MUTED_FG)))
+            .child(format!("操作 {count}"));
+        peek_card(
+            SharedString::from(format!("plugin-peek-{}", e.id)),
+            chip,
+            move || {
+                div()
+                    .child(
+                        div()
+                            .mb_1()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child("Gasho に頼む操作"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .text_size(px(13.))
+                            .children(permissions.iter().map(|p| div().child(p.clone()))),
+                    )
+                    .into_any_element()
+            },
+            window,
+            cx,
+        )
+    });
+    let bottom = row()
+        .flex_wrap()
+        .gap_2()
+        .px_4()
+        .pt_1()
+        .pb(px(14.))
+        .when_some(e.version.clone(), |b, v| {
+            b.child(
+                div()
+                    .tw_text_xs()
+                    .whitespace_nowrap()
+                    .tabular_nums()
+                    .text_color(rgb(MUTED_FG))
+                    .child(format!("v{v}")),
+            )
+        })
+        .children(peek)
+        .child(card_button(e, &state, online, layer, cx));
+    spotlight_card(
+        SharedString::from(format!("plugin-card-{id}")),
+        div().flex().flex_1().flex_col().child(top).child(bottom),
+    )
+    .flex_1()
+    .into_any_element()
+}
+
+/// The look of a card's button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// `border-border text-muted-foreground hover:border-border-hover`.
+    Plain,
+    /// `border-emerald-400/45 bg-emerald-400/10 text-emerald-400 hover:bg-emerald-400/15`.
+    Accent,
+    /// `border-foreground bg-foreground text-background hover:opacity-90`.
+    Primary,
+}
+
+/// What a card's button does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Open,
+    Install,
+    Update,
+}
+
+/// 「入れる」 or 「更新」, and what they are doing and did (as EasyUI's Morphing Button changes its label in place);
+/// 「入れている」 opens the detail. 「入れる」 and its states show only an icon, their name in the tooltip.
+fn card_button(
+    e: &PluginEntry,
+    state: &CardState,
+    online: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> Hovered<Stateful<Div>> {
+    let installable = e.catalog.is_some_and(|c| plugin::api_supported(&c.api));
+    // (key, label, look, press, enabled)
+    let (key, label, look, press, enabled): (usize, &'static str, Look, Press, bool) = match state.busy {
+        Some(Op::Put) => (0, "入れています", Look::Plain, Press::Install, false),
+        Some(Op::Update) => (1, "更新しています", Look::Plain, Press::Update, false),
+        _ if state.done == Some(true) => (2, "入れました", Look::Plain, Press::Open, true),
+        _ if state.done == Some(false) => (3, "更新しました", Look::Plain, Press::Open, true),
+        busy if e.info.is_some() && e.can_update() => (
+            4,
+            "更新",
+            Look::Accent,
+            Press::Update,
+            busy != Some(Op::Enable) && !state.updating_all,
+        ),
+        _ if e.info.is_some() => (5, "入れている", Look::Plain, Press::Open, true),
+        _ => (6, "入れる", Look::Primary, Press::Install, installable),
+    };
+    let enabled = enabled && (press == Press::Open || online);
+    // 「入れる」 and its states: an icon alone.
+    let icon_only = matches!(key, 0 | 2 | 6);
+    let (edge, ground, text): (Hsla, Hsla, u32) = match look {
+        Look::Plain => (border().into(), gpui::transparent_black(), MUTED_FG),
+        Look::Accent => (
+            alpha(EMERALD_400, 115).into(),
+            alpha(EMERALD_400, 0x1a).into(),
+            EMERALD_400,
+        ),
+        Look::Primary => (rgb(FOREGROUND).into(), rgb(FOREGROUND).into(), BACKGROUND),
+    };
+    let spin_id = SharedString::from(format!("plugin-card-spin-{}", e.id));
+    let layer = layer.clone();
+    let snappy = Timing::Spring(Spring::SNAPPY);
+    // `initial={{ opacity: 0, y: -6 }}`, `exit={{ opacity: 0, y: 6 }}`, springSnappy.
+    let content = swap(
+        SharedString::from(format!("plugin-card-label-{}", e.id)),
+        key,
+        (key, label),
+        [
+            Way {
+                from: -6.,
+                to: 0.,
+                gone: 6.,
+                enter: snappy,
+                exit: snappy,
+            },
+            Way {
+                from: 0.,
+                to: 1.,
+                gone: 0.,
+                enter: snappy,
+                exit: snappy,
+            },
+        ],
+        move |&(key, label), [y, opacity]| {
+            let mark = match key {
+                0 | 1 => Some(
+                    anim::spinner(
+                        spin_id.clone(),
+                        "loader-circle",
+                        if key == 0 { 16. } else { 14. },
+                        rgb(MUTED_FG),
+                    )
+                    .over(&layer)
+                    .into_any_element(),
+                ),
+                2 | 5 => Some(icon("check", 16., rgb(MUTED_FG)).into_any_element()),
+                3 => Some(icon("check", 14., rgb(MUTED_FG)).into_any_element()),
+                6 => Some(icon("plus", 16., rgb(BACKGROUND)).into_any_element()),
+                _ => None,
+            };
+            row()
+                .relative()
+                .top(px(y))
+                .opacity(opacity)
+                .gap(px(6.))
+                .children(mark)
+                .when(!matches!(key, 0 | 2 | 6), |b| b.child(label))
+                .into_any_element()
+        },
+    );
+    let id = e.id.clone();
+    row()
+        .id(SharedString::from(format!("plugin-card-button-{}", e.id)))
+        .ml_auto()
+        .flex_none()
+        .h(px(30.))
+        .justify_center()
+        .overflow_hidden()
+        .rounded_full()
+        .border_1()
+        .border_color(edge)
+        .bg(ground)
+        .tw_text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .text_color(rgb(text))
+        .map(|b| if icon_only { b.w(px(30.)) } else { b.px_3() })
+        .when(icon_only, |b| b.tooltip(super::tooltip::text(label)))
+        .child(content)
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| match press {
+                    Press::Open => this.open_plugin_detail(&id, cx),
+                    Press::Install => this.grid_install(&id, false, Some(window), cx),
+                    Press::Update => this.update_plugin(&id, cx),
+                }))
+        })
+        .when(!enabled, |b| b.cursor_not_allowed().opacity(0.6))
+        .hover_now(move |b| match (enabled, look) {
+            (false, _) => b,
+            (true, Look::Plain) => b.border_color(border_hover()),
+            (true, Look::Accent) => b.bg(alpha(EMERALD_400, 0x26)),
+            (true, Look::Primary) => b.opacity(0.9),
+        })
+}
+
+/// The detail of `id`, opened from its card: a dialog, or on a narrow window a sheet from the bottom.
+pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx: &Context<Root>) -> AnyElement {
+    let catalog = live.machines.catalog.as_ref();
+    let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &plugins.grid.removal.hidden());
+    let Some(e) = entries.iter().find(|e| e.id == id) else {
+        return div().into_any_element();
+    };
+    let state = card_state(e, live, plugins);
+    let online = matches!(live.link, Link::Online);
+    let body = detail_body(
+        e,
+        catalog,
+        &live.machines.list,
+        &state,
+        online,
+        plugins.grid.menu_open,
+        cx,
+    );
+    if desktop {
+        modal("plugin-detail", 560., body, None, cx)
+    } else {
+        let close = cx.weak_entity();
+        sheet(
+            "plugin-detail",
+            div().p_5().child(body),
+            Rc::new(move |_, cx| {
+                close.update(cx, |this, cx| this.close_modal(cx)).ok();
+            }),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detail_body(
+    e: &PluginEntry,
+    catalog: Option<&PluginCatalog>,
+    machines: &[MachineInfo],
+    state: &CardState,
+    online: bool,
+    menu_open: bool,
+    cx: &Context<Root>,
+) -> Div {
+    let info = e.info;
+    let genre = plugin::genre_name(catalog, e.genre.as_deref());
+    let subtitle = [genre.map(str::to_owned), e.version.as_ref().map(|v| format!("v{v}"))]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("・");
+    let has_settings = info.is_some_and(|i| !i.manifest.settings.is_empty() && i.enabled);
+    let permissions = permission_names(&e.permissions);
+    let id = e.id.clone();
+    let mut lines: Vec<(String, u32)> = Vec::new();
+    if let Some(error) = &state.error {
+        lines.push((error.to_string(), RED_400));
+    }
+    lines.extend(state.status.iter().map(|(t, s)| (t.clone(), tone(*s))));
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            row()
+                .gap(px(14.))
+                .child(tile(&e.name, true))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .tw_text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(e.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .tw_text_xs()
+                                .tabular_nums()
+                                .text_color(rgb(MUTED_FG))
+                                .child(subtitle),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("plugin-detail-close")
+                        .flex_none()
+                        .size_10()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(RADIUS_LG))
+                        .cursor_pointer()
+                        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                        .child(icon("x", 18., rgb(MUTED_FG)))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                ),
+        )
+        .when_some(e.description.clone(), |b, d| {
+            b.child(
+                div()
+                    .tw_text_sm()
+                    .text_color(alpha_hsla(rgb(FOREGROUND), 0.85))
+                    .child(d),
+            )
+        })
+        .when(!lines.is_empty(), |b| {
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .tw_text_xs()
+                    .children(lines.into_iter().map(|(t, c)| div().text_color(rgb(c)).child(t))),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .text_size(px(13.))
+                .child(
+                    div()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .child(
+                            div()
+                                .mb_1()
+                                .tw_text_xs()
+                                .text_color(rgb(MUTED_FG))
+                                .child("Gasho に頼む操作"),
+                        )
+                        .map(|b| {
+                            if permissions.is_empty() {
+                                b.child(
+                                    div()
+                                        .text_color(rgb(MUTED_FG))
+                                        .child("セッションや worktree を操作しません"),
+                                )
+                            } else {
+                                b.children(permissions.into_iter().map(|p| div().child(p)))
+                            }
+                        }),
+                )
+                .child(
+                    div()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .border_t_1()
+                        .border_color(border())
+                        .child(div().mb_0p5().tw_text_xs().text_color(rgb(MUTED_FG)).child("動く場所"))
+                        .child(if e.daemon {
+                            "画面と、すべての working server"
+                        } else {
+                            "画面の中だけ"
+                        }),
+                )
+                .when_some(info.filter(|_| e.daemon), |b, info| {
+                    b.child(machine_states(info, machines))
+                }),
+        )
+        .when(has_settings, |b| {
+            let id = id.clone();
+            b.child(
+                row()
+                    .id("plugin-detail-settings")
+                    .self_start()
+                    .gap(px(6.))
+                    .tw_text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .cursor_pointer()
+                    .hover_now(|b| b.text_color(rgb(FOREGROUND)).underline())
+                    .child(icon("settings-2", 14., rgb(MUTED_FG)))
+                    .child("このプラグインの設定を開く")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(live) = this.live_mut() {
+                            live.dialog = None;
+                        }
+                        this.open_plugin_settings(&id, cx)
+                    })),
+            )
+        })
+        .child(row().flex_wrap().justify_end().gap_2().map(|b| match info {
+            None => {
+                let installing = state.busy == Some(Op::Put);
+                let enabled = online && !installing && e.catalog.is_some_and(|c| plugin::api_supported(&c.api));
+                b.child(
+                    div()
+                        .mr_auto()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child("入れると、すぐに有効になります。"),
+                )
+                .child(
+                    row()
+                        .id("plugin-detail-install")
+                        .h_9()
+                        .px_5()
+                        .rounded_full()
+                        .bg(rgb(PRIMARY))
+                        .tw_text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(PRIMARY_FG))
+                        .child(if installing {
+                            "入れています…"
+                        } else {
+                            "入れる"
+                        })
+                        .when(enabled, |b| {
+                            let id = id.clone();
+                            b.cursor_pointer().on_click(
+                                cx.listener(move |this, _, window, cx| this.grid_install(&id, true, Some(window), cx)),
+                            )
+                        })
+                        .when(!enabled, |b| b.opacity(0.5))
+                        .hover_now(move |b| if enabled { b.opacity(0.9) } else { b }),
+                )
+            }
+            Some(info) => b.child(detail_actions(e, info, state, online, menu_open, cx)),
+        }))
+}
+
+/// The detail's one button: 「v… に更新」 when there is a newer version, else 「無効にする」「有効にする」; ▾ offers the other
+/// one and 「外す」.
+fn detail_actions(
+    e: &PluginEntry,
+    info: &PluginInfo,
+    state: &CardState,
+    online: bool,
+    open: bool,
+    cx: &Context<Root>,
+) -> Div {
+    let update = e.update.filter(|_| e.can_update());
+    let toggle_label = if info.enabled {
+        "無効にする"
+    } else {
+        "有効にする"
+    };
+    let label = match state.busy {
+        Some(Op::Update) => "更新しています…".to_owned(),
+        Some(Op::Enable) => "変えています…".to_owned(),
+        _ => match update {
+            Some(u) => format!("v{} に更新", u.version),
+            None => toggle_label.to_owned(),
+        },
+    };
+    let entity = cx.entity();
+    let act = |f: RootAct| -> super::split_button::Act {
+        let entity = entity.clone();
+        Rc::new(move |window, cx| entity.update(cx, |this, cx| f(this, window, cx)))
+    };
+    let id = e.id.clone();
+    let name = e.name.clone();
+    let toggle = {
+        let id = id.clone();
+        act(Rc::new(move |this, _, cx| this.grid_toggle(&id, cx)))
+    };
+    let main = if update.is_some() {
+        let id = id.clone();
+        act(Rc::new(move |this, _, cx| this.update_plugin(&id, cx)))
+    } else {
+        toggle.clone()
+    };
+    let remove = act(Rc::new(move |this, window, cx| {
+        this.grid_remove(&id, &name, window, cx)
+    }));
+    let mut options = Vec::new();
+    if update.is_some() {
+        options.push(SplitOption {
+            label: toggle_label.into(),
+            on_select: toggle,
+            danger: false,
+        });
+    }
+    options.push(SplitOption {
+        label: if info.dev {
+            "外す（リンクを消す）"
+        } else {
+            "外す"
+        }
+        .into(),
+        on_select: remove,
+        danger: true,
+    });
+    let on_open = {
+        let entity = entity.clone();
+        Rc::new(move |open: bool, _: &mut Window, cx: &mut App| {
+            entity.update(cx, |this, cx| {
+                this.plugins.grid.menu_open = open;
+                cx.notify();
+            })
+        })
+    };
+    SplitButton {
+        label: label.into(),
+        on_click: main,
+        options,
+        look: if update.is_some() {
+            SplitLook::Accent
+        } else {
+            SplitLook::Plain
+        },
+        enabled: online && state.busy.is_none() && !(update.is_some() && state.updating_all),
+        open,
+        on_open,
+    }
+    .render("plugin-detail-actions")
+}
+
+/// How the part on the working servers stands on each of them: it runs on every one while the plugin is enabled.
+fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
+    let line = || div().px(px(14.)).py(px(10.)).border_t_1().border_color(border());
+    if !info.enabled {
+        return line()
+            .text_color(rgb(MUTED_FG))
+            .child("無効にしているので、どの working server でも動かしていません。");
+    }
+    if machines.is_empty() {
+        return line()
+            .text_color(rgb(MUTED_FG))
+            .child("working server はまだ登録されていません。");
+    }
+    div().flex().flex_col().children(machines.iter().map(|m| {
+        let d = info.daemon.get(&m.id);
+        let (label, color, dot) = state_look(d.map(|d| d.state));
+        line()
+            .child(
+                row()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().min_w_0().truncate().child(m.name.clone()))
+                    .children(label.map(|l| {
+                        row()
+                            .flex_none()
+                            .gap(px(6.))
+                            .tw_text_xs()
+                            .whitespace_nowrap()
+                            .text_color(rgb(color))
+                            .child(div().size(px(6.)).rounded_full().bg(dot))
+                            .child(l)
+                    })),
+            )
+            .when_some(d.and_then(|d| d.error.clone()), |b, error| {
+                b.child(div().mt_0p5().tw_text_xs().text_color(rgb(RED_400)).child(error))
+            })
+    }))
+}
