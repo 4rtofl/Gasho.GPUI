@@ -42,13 +42,13 @@ fn chevron(name: &'static str, turn: f32, open: bool, along: f32, reduced: bool)
 }
 
 /// The title of a section that unfolds, the button that opens and folds it (`AccordionSection`'s): a chevron turned 90°
-/// by springSnappy while it is open, and lit as the pointer comes over the button; `glyph` and the title, `text-sm
-/// font-medium`; and the description under them. It reaches 6px beyond where it is laid out on each side
+/// by springSnappy while it is open, and lit as the pointer comes over the button; `glyph` (if any) and the title,
+/// `text-sm font-medium`; and the description under them. It reaches 6px beyond where it is laid out on each side
 /// (`-m-1.5 p-1.5`), and is given its `on_click`.
 pub(super) fn unfold_title(
     id: impl Into<ElementId>,
     open: bool,
-    glyph: &'static str,
+    glyph: Option<&'static str>,
     title: SharedString,
     description: SharedString,
     cx: &App,
@@ -83,7 +83,7 @@ pub(super) fn unfold_title(
                                 .gap_2()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(icon(glyph, 16., rgb(FOREGROUND)))
+                                .children(glyph.map(|glyph| icon(glyph, 16., rgb(FOREGROUND))))
                                 .child(title),
                         )
                         .child(
@@ -257,7 +257,7 @@ mod tests {
     impl Render for Section {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let content = div().h(px(200.)).debug_selector(|| "content".into()).into_any_element();
-            let title = unfold_title("title", self.open, "gauge", "題".into(), "説明".into(), cx)
+            let title = unfold_title("title", self.open, Some("gauge"), "題".into(), "説明".into(), cx)
                 .debug_selector(|| "button".into())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open = !this.open;

@@ -3241,6 +3241,7 @@ mod tile_sort_tests {
             home_tile_order: Vec::new(),
             tab_order: Default::default(),
             panel_width: None,
+            settings_open: Vec::new(),
         };
         config::save(&path, &config).unwrap();
         path

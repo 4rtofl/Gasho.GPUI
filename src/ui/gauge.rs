@@ -1,7 +1,9 @@
 //! gasho-web's half-ring gauge (`SemiGauge`, `components/ui/semi-gauge.tsx`): a picker of one of a few steps, lowest on
 //! the left. Each step is an arc with round ends, filled up to the one picked, which is drawn thicker, with its name
 //! outside the ring. The centre names the one picked, and what it does is said under the ring, each giving way to the
-//! next over [`Tween::GAUGE_FADE`].
+//! next over [`Tween::GAUGE_FADE`]. It is drawn at most [`W`] wide, and smaller in less room, its names as they are. The
+//! names take the keys as Torque Dial's: ←/↓ one step lower, →/↑ one higher, Home and End the ends, the keys going
+//! with the step.
 
 use std::cell::Cell;
 use std::f32::consts::PI;
@@ -9,13 +11,14 @@ use std::rc::Rc;
 
 use gasho_gpui::motion::Tween;
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, SharedString, Stateful, StrokeOptions, Style, Window, div,
-    point, prelude::*, px, rgb, size,
+    App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, KeyDownEvent, LayoutId, LineCap, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Position, SharedString, Stateful,
+    StrokeOptions, Style, Window, div, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::anim::{Course, HoverColors, HoverColorsExt, Hovered, Timing, Way, mix_oklab, motion_reduced, swap};
+use super::focus_ring::FocusRingExt;
 use super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, TwText, border, border_hover};
 
 // The drawing's own units (`W`, `H`, `R`, `THICKNESS`, `CENTRE`, `LABEL_R`, `PAD` of semi-gauge.tsx).
@@ -84,6 +87,8 @@ struct ArcsState {
 /// The arcs as a frame draws them: each one's width, how filled and how lit it is.
 struct Drawn {
     hitbox: Hitbox,
+    /// How large the drawing is drawn, of its own size.
+    scale: f32,
     arcs: Vec<[f32; 3]>,
     hovered: Rc<Cell<Option<usize>>>,
     pressed: Rc<Cell<Option<usize>>>,
@@ -128,10 +133,14 @@ impl Element for Arcs {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let style = Style {
-            size: size(px(W).into(), px(H).into()),
+        // `absolute inset-0 size-full` in a box `W` wide at most, of the drawing's proportions.
+        let mut style = Style {
+            position: Position::Absolute,
+            size: size(relative(1.).into(), relative(1.).into()),
             ..Style::default()
         };
+        style.inset.top = px(0.).into();
+        style.inset.left = px(0.).into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -174,6 +183,7 @@ impl Element for Arcs {
         }
         Drawn {
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            scale: f32::from(bounds.size.width) / W,
             arcs,
             hovered,
             pressed,
@@ -191,19 +201,26 @@ impl Element for Arcs {
         cx: &mut App,
     ) {
         let origin = bounds.origin;
+        let scale = drawn.scale;
         for (i, &[width, filled, lit]) in drawn.arcs.iter().enumerate() {
             let (start, end) = span(i, self.count);
             let stroke = StrokeOptions {
-                line_width: width,
+                line_width: width * scale,
                 line_cap: LineCap::Round,
                 ..StrokeOptions::default()
             };
-            let mut path = PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(stroke));
-            path.move_to(origin + pt(R, start));
-            path.arc_to(point(px(R), px(R)), px(0.), false, true, origin + pt(R, end));
+            let mut path = PathBuilder::stroke(px(width * scale)).with_style(PathStyle::Stroke(stroke));
+            path.move_to(origin + pt(R, start) * scale);
+            path.arc_to(
+                point(px(R * scale), px(R * scale)),
+                px(0.),
+                false,
+                true,
+                origin + pt(R, end) * scale,
+            );
             let color = arc_color(filled, lit);
             #[cfg(test)]
-            tests::PAINTED.with_borrow_mut(|painted| painted.push((width, color, stroke.line_cap)));
+            tests::PAINTED.with_borrow_mut(|painted| painted.push((width * scale, color, stroke.line_cap)));
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
             }
@@ -215,7 +232,7 @@ impl Element for Arcs {
             move |window: &Window| {
                 hitbox
                     .is_hovered(window)
-                    .then(|| step_at(window.mouse_position() - origin, &widths))
+                    .then(|| step_at((window.mouse_position() - origin) / scale, &widths))
                     .flatten()
             }
         };
@@ -229,7 +246,7 @@ impl Element for Arcs {
                 let at = window.mouse_position();
                 let over = hitbox
                     .is_hovered_at(at, window)
-                    .then(|| step_at(at - origin, &widths))
+                    .then(|| step_at((at - origin) / scale, &widths))
                     .flatten();
                 if over != hovered.get() {
                     hovered.set(over);
@@ -287,15 +304,19 @@ impl Element for Arcs {
 }
 
 /// A half-ring gauge of `steps`, `at` the one picked (none picked, its centre says `empty`'s), `pick` picking another
-/// (none while it cannot be changed). Under it, what is given to its children: the other radios of its group.
+/// (none while it cannot be changed), the keys coming to the name of each step by its `focus`. Under it, what is given
+/// to its children: the other radios of its group.
 pub(super) fn semi_gauge(
     id: &'static str,
     steps: Vec<GaugeStep>,
     at: Option<usize>,
     empty: GaugeStep,
     pick: Option<Pick>,
+    focus: Vec<FocusHandle>,
     cx: &App,
 ) -> Div {
+    assert_eq!(focus.len(), steps.len(), "a focus for each step's name");
+    let focus: std::rc::Rc<[FocusHandle]> = focus.into();
     let count = steps.len();
     let still = motion_reduced(cx);
     let shown = at.and_then(|at| steps.get(at)).unwrap_or(&empty);
@@ -353,8 +374,44 @@ pub(super) fn semi_gauge(
     let labels = steps.iter().enumerate().map(|(i, step)| {
         let at_label = pt(LABEL_R, -PI / 2. + (i as f32 + 0.5) * PI / count as f32);
         let active = at == Some(i);
+        let keys = {
+            let (pick, focus) = (pick.clone(), focus.clone());
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let last = count - 1;
+                let to = match event.keystroke.key.as_str() {
+                    "left" | "down" => i.saturating_sub(1),
+                    "right" | "up" => (i + 1).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    // A `button`'s.
+                    "enter" | "space" => {
+                        if !event.is_held
+                            && at != Some(i)
+                            && let Some(pick) = &pick
+                        {
+                            pick(&i, window, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if at != Some(to)
+                    && let Some(pick) = &pick
+                {
+                    pick(&to, window, cx);
+                }
+                window.focus(&focus[to], cx);
+            }
+        };
         let label = div()
             .id((id, 2 + i))
+            .track_focus(&focus[i])
+            .on_key_down(keys)
             .px(px(6.))
             .py(px(2.))
             .rounded(px(RADIUS_MD))
@@ -367,18 +424,25 @@ pub(super) fn semi_gauge(
             .when_some(pick.clone().filter(|_| !active), |b, pick| {
                 b.on_click(move |_, window, cx| pick(&i, window, cx))
             })
-            .child(step.name.clone());
-        // Centred on its place (`-translate-x-1/2 -translate-y-1/2`).
+            .child(step.name.clone())
+            .focus_ring(Some(&focus[i]));
+        // Centred on its place (`-translate-x-1/2 -translate-y-1/2`), which is a part of the way across and down.
         div()
             .absolute()
-            .left(at_label.x - px(60.))
-            .top(at_label.y - px(10.))
-            .w(px(120.))
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(label)
+            .left(relative(f32::from(at_label.x) / W))
+            .top(relative(f32::from(at_label.y) / H))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-60.))
+                    .top(px(-10.))
+                    .w(px(120.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(label),
+            )
     });
     div()
         .flex()
@@ -386,16 +450,23 @@ pub(super) fn semi_gauge(
         .items_center()
         .gap_3()
         .child(
-            div().relative().w(px(W)).h(px(H)).child(arcs).children(labels).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .flex()
-                    .justify_center()
-                    .child(name),
-            ),
+            div()
+                .relative()
+                .w_full()
+                .max_w(px(W))
+                .aspect_ratio(W / H)
+                .child(arcs)
+                .children(labels)
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .flex()
+                        .justify_center()
+                        .child(name),
+                ),
         )
         .child(
             div()
@@ -489,6 +560,9 @@ mod tests {
     struct Gauge {
         at: Option<usize>,
         picked: Vec<usize>,
+        focus: Vec<FocusHandle>,
+        /// How wide the room for it is.
+        width: f32,
     }
 
     impl Render for Gauge {
@@ -506,16 +580,29 @@ mod tests {
                 name: "既定".into(),
                 description: "そのまま".into(),
             };
-            let gauge = semi_gauge("gauge", (0..5).map(step).collect(), self.at, empty, Some(pick), cx);
+            let gauge = semi_gauge(
+                "gauge",
+                (0..5).map(step).collect(),
+                self.at,
+                empty,
+                Some(pick),
+                self.focus.clone(),
+                cx,
+            );
             div()
                 .size_full()
                 .p_10()
-                .child(div().w(px(W)).debug_selector(|| "gauge".into()).child(gauge))
+                .child(div().w(px(self.width)).debug_selector(|| "gauge".into()).child(gauge))
         }
     }
 
     fn gauge(app: &mut TestAppContext, at: Option<usize>, reduced: bool) -> (Entity<Gauge>, &mut VisualTestContext) {
-        let (gauge, cx) = app.add_window_view(|_, _| Gauge { at, picked: Vec::new() });
+        let (gauge, cx) = app.add_window_view(|_, cx| Gauge {
+            at,
+            picked: Vec::new(),
+            focus: (0..5).map(|_| cx.focus_handle().tab_stop(true)).collect(),
+            width: W,
+        });
         cx.update(|_, cx| set_motion_reduced(cx, reduced));
         redraw(&gauge, cx);
         (gauge, cx)
@@ -631,6 +718,77 @@ mod tests {
             redraw(&gauge, cx);
         }
         assert_eq!(gauge.read_with(cx, |gauge, _| gauge.picked.clone()), [3, 4, 0]);
+    }
+
+    // Torque Dial's keys (`semi-gauge.tsx`): ←/↓ one step lower, →/↑ one higher, Home and End the ends, the keys going
+    // with the step; Enter and Space press a name, as a `button`'s.
+    #[gpui::test]
+    fn the_arrows_home_and_end_pick_a_step_and_take_the_keys_to_it(app: &mut TestAppContext) {
+        let (gauge, cx) = gauge(app, Some(2), true);
+        let focus = gauge.read_with(cx, |gauge, _| gauge.focus.clone());
+        cx.update(|window, cx| window.focus(&focus[2], cx));
+        for (key, at) in [
+            ("left", 1),
+            ("down", 0),
+            ("down", 0),
+            ("right", 1),
+            ("up", 2),
+            ("end", 4),
+            ("right", 4),
+            ("home", 0),
+        ] {
+            cx.simulate_keystrokes(key);
+            redraw(&gauge, cx);
+            assert_eq!(gauge.read_with(cx, |gauge, _| gauge.at), Some(at), "{key}");
+            assert!(
+                cx.update(|window, _| focus[at].is_focused(window)),
+                "{key} takes the keys to {at}"
+            );
+        }
+        for key in ["enter", "space"] {
+            cx.update(|window, cx| window.focus(&focus[3], cx));
+            cx.simulate_keystrokes(key);
+            redraw(&gauge, cx);
+            cx.update(|window, cx| window.focus(&focus[1], cx));
+            cx.simulate_keystrokes(key);
+            redraw(&gauge, cx);
+        }
+        assert_eq!(
+            gauge.read_with(cx, |gauge, _| gauge.picked.clone()),
+            [1, 0, 1, 2, 4, 0, 3, 1, 3, 1]
+        );
+    }
+
+    // `relative w-full` up to `maxWidth: W`, `aspectRatio: W / H`: in less room, the drawing is drawn smaller, its names
+    // where they are on it, as they are.
+    #[gpui::test]
+    fn in_less_room_it_is_drawn_smaller_with_its_names_in_their_places(app: &mut TestAppContext) {
+        let (gauge, cx) = gauge(app, Some(4), true);
+        gauge.update(cx, |gauge, _| gauge.width = 240.);
+        redraw(&gauge, cx);
+        let scale = 240. / W;
+        assert_eq!(
+            painted().iter().map(|&(width, _)| width).collect::<Vec<_>>(),
+            [10.5, 10.5, 10.5, 10.5, 13.5]
+        );
+        let origin = cx.debug_bounds("gauge").expect("drawn").origin;
+        for i in 0..5 {
+            let label = cx
+                .debug_bounds(Box::leak(format!("gauge-label-{i}").into_boxed_str()))
+                .expect("drawn");
+            let want = origin + pt(LABEL_R, middle(i)) * scale;
+            let centre = label.center();
+            assert!(
+                (centre.x - want.x).abs() < px(0.5) && (centre.y - want.y).abs() < px(0.5),
+                "{i}: {centre:?} for {want:?}"
+            );
+            assert_eq!(label.size.height, px(20.), "the names are not made smaller");
+        }
+        let name = cx.debug_bounds("gauge-name").expect("drawn");
+        assert_eq!(name.bottom(), origin.y + px(H * scale));
+        cx.simulate_click(origin + pt(R, middle(1)) * scale, Modifiers::none());
+        redraw(&gauge, cx);
+        assert_eq!(gauge.read_with(cx, |gauge, _| gauge.picked.clone()), [1]);
     }
 
     // `left: p.x, top: p.y` 128px out, `-translate-x-1/2 -translate-y-1/2`; the centre's name `text-2xl leading-none`

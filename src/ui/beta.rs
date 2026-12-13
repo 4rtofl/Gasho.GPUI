@@ -7,25 +7,21 @@
 //! Where this app names a feature, the screen says whether this app uses it ([`Machines::beta_enabled`]), and leaves
 //! out the gasho-web that gasho-hub always lists as missing for this app.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
 use gasho_gpui::state::{BETA_FEATURES, BETA_SCREEN_COLUMNS, BetaFeature, BetaMissing, CommandResult, Machines};
 use gpui::{
     AnyElement, App, Bounds, Context, Display, Div, Element, ElementId, Entity, FlexDirection, FocusHandle, FontWeight,
-    GlobalElementId, InspectorElementId, InteractiveElement, KeyDownEvent, Keystroke, LayoutId, Pixels, Point,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Style, Task, Window, div, point, prelude::*, px, relative,
-    rgb,
+    GlobalElementId, InspectorElementId, InteractiveElement, LayoutId, Pixels, Point, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Style, Task, Window, div, point, prelude::*, px, relative, rgb,
 };
 
 use super::anim::HoverColorsExt;
-use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::input::TextInput;
 use super::layout_mark::Mark;
+use super::press::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::stretch_switch::{SwitchSize, stretch_switch};
@@ -58,7 +54,7 @@ const LIST_MIN: f32 = 240.;
 #[cfg(test)]
 thread_local! {
     /// The colors drawn last, by what they are of.
-    static DRAWN: RefCell<HashMap<String, gpui::Hsla>> = RefCell::default();
+    static DRAWN: std::cell::RefCell<std::collections::HashMap<String, gpui::Hsla>> = std::cell::RefCell::default();
 }
 
 #[cfg(test)]
@@ -111,8 +107,8 @@ pub(super) struct Page {
     /// The feature asked for (gasho-web's `#/beta/<id>`); with none, a computer shows the first.
     asked: Option<String>,
     scroll: ScrollHandle,
-    /// The focus of each control the keys come to, by its id, made as it is first drawn.
-    stops: RefCell<HashMap<SharedString, FocusHandle>>,
+    /// The focus of each control the keys come to.
+    stops: Stops,
 }
 
 impl Page {
@@ -120,7 +116,7 @@ impl Page {
         Self {
             asked: None,
             scroll: ScrollHandle::new(),
-            stops: RefCell::default(),
+            stops: Stops::default(),
         }
     }
 
@@ -143,15 +139,11 @@ impl Page {
 
     /// Whether one of its controls has the focus.
     pub(super) fn focused(&self, window: &Window) -> bool {
-        self.stops.borrow().values().any(|focus| focus.is_focused(window))
+        self.stops.focused(window)
     }
 
     fn stop(&self, id: &SharedString, cx: &App) -> FocusHandle {
-        self.stops
-            .borrow_mut()
-            .entry(id.clone())
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone()
+        self.stops.get(id.clone(), cx)
     }
 }
 
@@ -226,29 +218,6 @@ impl Root {
         }
         self.set_beta(id, Some(on), cx);
     }
-
-    /// Tab and Shift+Tab on the screen, as a browser's: to the next or the last of its controls, round its ends.
-    pub(super) fn tab_beta(&self, key: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-        let m = key.modifiers;
-        if m.control
-            || m.alt
-            || m.platform
-            || m.function
-            || !matches!(&self.screen, Screen::Connected(live) if live.route == Route::Beta)
-            || self.palette.is_some()
-            || self.menu.is_some()
-            || self.modal_open()
-            || self.sidebar.drawer
-        {
-            return false;
-        }
-        if m.shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        true
-    }
 }
 
 /// What the screen says of a feature: for one this app names, whether this app uses it, and what it lacks but
@@ -291,50 +260,6 @@ fn controls(live: &Live, id: &str) -> Controls {
             _ => None,
         },
     }
-}
-
-/// `f` on the screen, as what a press or a key does.
-fn act(
-    cx: &Context<Root>,
-    f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let listener = cx.listener(move |root, _: &(), window, cx| f(root, window, cx));
-    move |window, cx| listener(&(), window, cx)
-}
-
-/// Enter and Space, as a `button` takes them.
-const BUTTON_KEYS: &[&str] = &["enter", "space"];
-/// Enter, as a link takes it.
-const LINK_KEYS: &[&str] = &["enter"];
-
-/// `control`, which the keys come to by `focus`, ringed while they brought it there, doing `act` (none while it is
-/// disabled) when pressed or when one of `keys` is.
-fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-) -> AnyElement {
-    let control = control.track_focus(focus);
-    let control = match act {
-        Some(act) => {
-            let act = Rc::new(act);
-            let by_key = act.clone();
-            control.on_click(move |_, window, cx| act(window, cx)).on_key_down(
-                move |event: &KeyDownEvent, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && keys.contains(&event.keystroke.key.as_str())
-                    {
-                        by_key(window, cx);
-                        cx.stop_propagation();
-                    }
-                },
-            )
-        }
-        None => control,
-    };
-    control.focus_ring(Some(focus)).into_any_element()
 }
 
 pub(super) fn render(

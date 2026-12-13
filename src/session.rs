@@ -64,6 +64,7 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
         home_tile_order: saved.as_ref().map(|c| c.home_tile_order.clone()).unwrap_or_default(),
         tab_order: saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default(),
         panel_width: saved.as_ref().and_then(|c| c.panel_width),
+        settings_open: saved.as_ref().map(|c| c.settings_open.clone()).unwrap_or_default(),
         sidebar: saved.map(|c| c.sidebar).unwrap_or_default(),
     };
     config::save(path, &config).map_err(file_error)?;

@@ -46,11 +46,14 @@ mod parts;
 mod peek_card;
 mod pickers;
 mod plugins;
+mod press;
+mod range;
 mod reply_card;
 mod resize_edge;
 mod rich_text;
 mod scrollbar;
 mod search_bar;
+mod select;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -1987,6 +1990,7 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2012,13 +2016,13 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
-            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
+            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
         ];
         for (index, input) in inputs.iter().enumerate() {
@@ -2096,7 +2100,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
-            settings: settings::Settings::default(),
+            settings,
             accounts: accounts::Accounts::default(),
             chat_text_size,
             notify,
@@ -2306,7 +2310,7 @@ impl Root {
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
         self.plugins_reset(cx);
-        self.settings = settings::Settings::default();
+        self.settings.reset();
         self.accounts = accounts::Accounts::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
@@ -2963,8 +2967,8 @@ impl Root {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
                 }
-                // Among the controls of the 「Beta 機能」 screen, as a browser's.
-                if index == BETA_QUERY {
+                // Among the controls of the 「Beta 機能」 and settings screens, as a browser's.
+                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE) {
                     if *back {
                         window.focus_prev(cx);
                     } else {
@@ -3156,7 +3160,13 @@ impl Root {
 
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
+        // On the settings, the folds are the sample conversation's.
+        let sample = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+        if let Some(detail) = if sample {
+            self.settings.sample_mut()
+        } else {
+            self.detail_mut()
+        } {
             let toggled = detail.toggled.make_mut();
             if !toggled.remove(key) {
                 toggled.insert(key.to_owned());
@@ -4414,6 +4424,7 @@ impl Render for Root {
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
             && !self.beta_page.focused(window)
+            && !self.settings.focused(window)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
@@ -5682,7 +5693,7 @@ impl Root {
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_beta(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"
                 if {
                     let typing = self
@@ -7613,6 +7624,7 @@ mod tests {
                             home_tile_order: Vec::new(),
                             tab_order: Default::default(),
                             panel_width: None,
+                            settings_open: Vec::new(),
                         },
                     )
                     .unwrap();
@@ -7797,13 +7809,13 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
         ];
         let connected = Connected {
