@@ -161,6 +161,20 @@ fn is_error(block: &TranscriptBlock) -> bool {
     matches!(block, TranscriptBlock::ToolResult { is_error: true, .. })
 }
 
+/// Every tool call among `entries`, in order, with its result.
+pub fn calls(entries: &[TranscriptEntry]) -> Vec<Call> {
+    let calls = Calls::of(entries);
+    let mut all = Vec::new();
+    for (e, entry) in entries.iter().enumerate() {
+        for (b, block) in entry.blocks.iter().enumerate() {
+            if let TranscriptBlock::ToolUse { id, .. } = block {
+                all.push(calls.call(At { entry: e, block: b }, id.as_deref(), entries));
+            }
+        }
+    }
+    all
+}
+
 /// The items to show for `entries`, in order.
 pub fn group(entries: &[TranscriptEntry]) -> Vec<Item> {
     let calls = Calls::of(entries);
