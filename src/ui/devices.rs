@@ -1345,7 +1345,7 @@ fn badge(label: &'static str, with_dot: bool, success: bool) -> Div {
     let (ground, text, dot) = if success {
         (soft(EMERALD), rgb(EMERALD_400), rgb(EMERALD))
     } else {
-        (rgb(NEUTRAL_800).into(), rgb(NEUTRAL_300), rgb(NEUTRAL_400))
+        (rgb(NEUTRAL_800), rgb(NEUTRAL_300), rgb(NEUTRAL_400))
     };
     row()
         .flex_none()
