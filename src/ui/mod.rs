@@ -4200,6 +4200,7 @@ impl Render for Root {
         self.sidebar.window_height = f32::from(window.viewport_size().height);
         self.sidebar.fit(window_width);
         self.sidebar.follow(window_width, cx.background_executor().now());
+        self.sync_turn_sheet(cx.background_executor().now());
         if let Screen::Connected(live) = &self.screen
             && let Some(detail) = &live.detail
         {
@@ -4392,6 +4393,7 @@ impl Render for Root {
                 cx,
             )
         });
+        let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialog), _) => Some(dialogs::render(
                 live,
@@ -4441,7 +4443,10 @@ impl Render for Root {
         if self.sidebar.motion.moving() {
             window.request_animation_frame();
         }
-        page.children(modal).children(menu).children(palette)
+        page.children(turn_sheet)
+            .children(modal)
+            .children(menu)
+            .children(palette)
     }
 }
 

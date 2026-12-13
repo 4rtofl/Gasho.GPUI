@@ -489,16 +489,6 @@ pub fn pill_label(turns: &[TranscriptTurn], state: TurnState, away: Option<&(Str
     }
 }
 
-/// A pause, in words: 「2 時間」, 「1 日」.
-pub fn pause_text(ms: f64) -> String {
-    let hours = (ms / GAP_MS).floor() as u64;
-    if hours >= 24 {
-        format!("{} 日", hours / 24)
-    } else {
-        format!("{hours} 時間")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,7 +779,6 @@ mod tests {
         assert_eq!(gap_before(&turns, 1), Some(GAP_MS));
         assert_eq!(gap_before(&turns, 2), None);
         assert_eq!(minutes_of(&turns[0]), Some(10));
-        assert_eq!(pause_text(GAP_MS * 25.), "1 日");
     }
 
     #[test]
