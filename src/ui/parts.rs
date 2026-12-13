@@ -31,6 +31,7 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
+use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
@@ -504,6 +505,9 @@ struct ConversationKey {
     /// The turns are shown a page at a time: drawn from much of the session's state, the page is drawn again each time
     /// [`Root`] is.
     pages: bool,
+    /// What the cards of Claude's replies say of the session, and what they keep of their own.
+    cards: Option<reply_card::CardsOf>,
+    reply_cards: u64,
 }
 
 impl Root {
@@ -552,6 +556,8 @@ impl Root {
                 .shown_working()
                 .map(|work| (work.started_at.is_some() || work.tokens.is_some(), work.tool.is_some())),
             pages: live.shown_turns().is_some(),
+            cards: reply_card::cards_of(live),
+            reply_cards: detail.reply_cards.version(),
         })
     }
 
@@ -585,7 +591,7 @@ impl Parts {
     }
 }
 
-fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.conversation_motion.clear();
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
@@ -608,6 +614,8 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
         narrow: root.sidebar.narrow,
         window_height: gpui::px(root.sidebar.window_height),
         layer: Some(&root.parts.conversation_motion),
+        cards: reply_card::cards_of(live),
+        wide: window.viewport_size().width >= gpui::px(reply_card::WIDE),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);

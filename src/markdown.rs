@@ -529,7 +529,7 @@ fn is_relative(url: &url::Url) -> bool {
 }
 
 /// What JavaScript's `String.prototype.trim` takes off, and its `\s` matches.
-pub(crate) fn js_space(c: char) -> bool {
+pub fn js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'

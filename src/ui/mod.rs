@@ -3,6 +3,7 @@
 
 mod accordion;
 mod accounts;
+mod agent_activity;
 mod anim;
 mod attached_image;
 mod auth;
@@ -36,6 +37,7 @@ mod pages;
 mod palette;
 mod parts;
 mod plugins;
+mod reply_card;
 mod rich_text;
 mod scrollbar;
 mod search_bar;
@@ -796,6 +798,22 @@ pub struct OutsideBanner {
     pub notice: Option<SharedString>,
 }
 
+impl Pending {
+    /// Typed into the session, or kept by gasho-hub until the session is idle (`queued`) (`settlePending`). A shell
+    /// command, and any other message typed while the session works, stays shown while it works.
+    fn settle(&mut self, queued: bool, shell: bool, session_busy: bool, now: Instant) {
+        if queued {
+            self.state = PendingState::Queued;
+            self.while_working = false;
+            self.sent_at = None;
+        } else {
+            self.state = PendingState::Sent;
+            self.while_working = !shell && session_busy;
+            self.sent_at = (!(shell || self.while_working) || !session_busy).then_some(now);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingState {
     Sending,
@@ -918,6 +936,8 @@ struct Detail {
     /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
     cancelling: Option<(String, String)>,
     transcript_cache: detail::TranscriptCache,
+    /// What the reply cards of the conversation keep of their own (the Beta feature ai-response-cards).
+    reply_cards: reply_card::Cards,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -999,6 +1019,7 @@ impl Detail {
             paging: session_pages::Paging::default(),
             cancelling: None,
             transcript_cache: detail::TranscriptCache::default(),
+            reply_cards: reply_card::Cards::default(),
         }
     }
 
@@ -1437,6 +1458,7 @@ impl Live {
     }
 
     fn message_for_open_detail(&mut self, message: HubToClient) -> bool {
+        let layout = detail::Layout::of(self);
         let Some(detail) = self.detail.as_mut() else {
             return false;
         };
@@ -1455,7 +1477,7 @@ impl Live {
                     return false;
                 };
                 let older = loading == Loading::Older;
-                let previous = (older && error.is_none()).then(|| transcript_group::group(&detail.transcript.entries));
+                let previous = (older && error.is_none()).then(|| detail::row_ids(&detail.transcript.entries, layout));
                 let previous_len = detail.transcript.entries.len();
                 if !detail
                     .transcript
@@ -1480,10 +1502,10 @@ impl Live {
                     }
                 } else if let Some(previous) = previous {
                     let added = detail.transcript.entries.len() - previous_len;
-                    let items = transcript_group::group(&detail.transcript.entries);
+                    let rows = detail::row_ids(&detail.transcript.entries, layout);
                     detail
                         .prepend_anchor
-                        .set(detail::prepend_anchor(&detail.scroll, &previous, &items, added));
+                        .set(detail::prepend_anchor(&detail.scroll, &previous, &rows, added));
                 } else {
                     detail.scroll_to_bottom();
                     return true;
@@ -1739,6 +1761,9 @@ pub struct Root {
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
+    /// The messages a reply card sent again, unanswered, by their `requestId`: their sessions and cards, surviving tab
+    /// switches ([`reply_card`]).
+    resends: HashMap<String, ((String, String), String)>,
     /// Sent prompt history per session (machine, session), recalled with ↑/↓.
     prompt_histories: HashMap<(String, String), PromptHistory>,
     /// Outside-started sessions dismissed from the banner per worktree key.
@@ -1860,6 +1885,7 @@ impl Root {
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            resends: HashMap::new(),
             prompt_histories: HashMap::new(),
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
@@ -2260,6 +2286,7 @@ impl Root {
                 live.watching.forget();
                 live.sync_watch();
                 self.clear_inflight_inputs();
+                self.resends_lost(cx);
                 self.read_failed_media_again(cx);
             }
             ws::Event::Reconnecting { .. } => {
@@ -2268,6 +2295,7 @@ impl Root {
                 let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
                 live.connection_lost(had_send);
                 self.clear_inflight_inputs();
+                self.resends_lost(cx);
                 self.panel_connection_lost(cx);
                 self.devices.connection_lost();
                 self.plugins.connection_lost();
@@ -2478,6 +2506,7 @@ impl Root {
                 }
                 if let Some((request_id, result)) = answered {
                     self.handle_input_result(&request_id, &result, cx);
+                    self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
@@ -3398,16 +3427,7 @@ impl Root {
             if let Some(list) = self.pending_inputs.get_mut(&key)
                 && let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id)
             {
-                if result.queued {
-                    pending.state = PendingState::Queued;
-                    pending.while_working = false;
-                    pending.sent_at = None;
-                } else {
-                    pending.state = PendingState::Sent;
-                    let while_working = !shell && session_busy;
-                    pending.while_working = while_working;
-                    pending.sent_at = (!(shell || while_working) || !session_busy).then(Instant::now);
-                }
+                pending.settle(result.queued, shell, session_busy, Instant::now());
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
@@ -7359,6 +7379,7 @@ mod tests {
             drafts: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
+            resends: HashMap::new(),
             prompt_histories: HashMap::new(),
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
@@ -8659,6 +8680,33 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    #[test]
+    fn a_message_typed_in_is_shown_until_recorded_kept_waiting_or_while_the_session_works() {
+        let now = Instant::now();
+        let settled = |queued: bool, shell: bool, busy: bool| {
+            let mut pending = Pending {
+                text: "それと".into(),
+                files: vec![],
+                state: PendingState::Sending,
+                request_id: "r1".into(),
+                after: 3,
+                while_working: true,
+                sent_at: Some(now),
+            };
+            pending.settle(queued, shell, busy, now);
+            (pending.state, pending.while_working, pending.sent_at.is_some())
+        };
+        // Kept by gasho-hub until the session is idle: no time runs on it, whatever it is.
+        assert_eq!(settled(true, false, true), (PendingState::Queued, false, false));
+        assert_eq!(settled(true, true, false), (PendingState::Queued, false, false));
+        // Typed in while the session is idle: it goes a while after, should the conversation not show it.
+        assert_eq!(settled(false, false, false), (PendingState::Sent, false, true));
+        assert_eq!(settled(false, true, false), (PendingState::Sent, false, true));
+        // Typed in while it works: a message waits in Claude Code, and a shell command runs, as long as it works.
+        assert_eq!(settled(false, false, true), (PendingState::Sent, true, false));
+        assert_eq!(settled(false, true, true), (PendingState::Sent, false, false));
     }
 
     #[test]

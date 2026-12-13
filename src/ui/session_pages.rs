@@ -27,6 +27,7 @@ use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::markdown_view::Look;
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Root, Route, Screen};
 
@@ -932,6 +933,7 @@ fn answers(
         div().text_size(chat_px(14., scale)).child(detail::reply_body(
             &format!("page-answer-{}", first + at as u64),
             &detail.transcript_cache.markdown(text),
+            Look::Text,
             detail,
             files,
             layer,

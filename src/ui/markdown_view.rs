@@ -1,6 +1,7 @@
 //! Markdown drawn as gasho-web's `MarkdownText` and `UserMarkdown` draw it (`components/markdown.tsx`), with its code
 //! blocks as `CodeBlock` (`components/ui/ai-response.tsx`): the blocks one under another with CSS's margins between
-//! them, the larger of two that meet.
+//! them, the larger of two that meet. In a card of a reply (the Beta feature ai-response-cards), as the card's own
+//! `MarkdownBlocks` draws them ([`Look::Card`]).
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -32,10 +33,23 @@ const LEADING: f32 = 1.625;
 /// The room on each side of a table's cell (`px-2.5`).
 const CELL_X: f32 = 10.;
 
+/// How Markdown looks where it is drawn: as gasho-web's `MarkdownText` draws it, or in a card of a reply, as the card's
+/// `MarkdownBlocks` does (`components/ui/ai-response.tsx`), which a card's parser reads ([`gasho_gpui::markdown::card`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Look {
+    #[default]
+    Text,
+    /// A list in a task's item has the margins of one in any item (`[&>ol]:my-1 [&>ul]:my-1`); bold text is in the
+    /// text's full color (`text-foreground`, over the card's `text-foreground/90`); links and the images that are links
+    /// are underlined in the muted color (`decoration-muted-foreground`), in the text's color under the pointer.
+    Card,
+}
+
 /// Where a text's Markdown is drawn.
 pub(super) struct Md<'a> {
     pub(super) detail: &'a Detail,
     pub(super) scale: f32,
+    pub(super) look: Look,
     /// An agent's reply, whose `gasho-ui` blocks are figures while the Beta feature reply-visuals is on.
     pub(super) reply: bool,
     /// Claude's reply in the conversation while the Beta feature reply-images is on: its images are pictures.
@@ -150,9 +164,10 @@ impl Place {
         }
     }
 
-    fn list_margin(self) -> f32 {
+    fn list_margin(self, look: Look) -> f32 {
         match self {
             Self::Item { task: false, .. } => 4.,
+            Self::Item { task: true, .. } if look == Look::Card => 4.,
             _ => 8.,
         }
     }
@@ -269,9 +284,9 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return rich_text(id(0), Rc::new(inlines(spans))).into_any_element();
+            return rich_text(id(0), Rc::new(inlines_in(spans, self.look))).into_any_element();
         };
-        let mut cuts = cut_at_pictures(spans, &|url| self.picture(url, pictures.online).is_some());
+        let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
@@ -498,13 +513,14 @@ impl Md<'_> {
             Flowed::new(row, top, if i + 1 < count { bottom.max(4.) } else { bottom })
         });
         let (column, top, bottom) = stack(items);
-        let margin = place.list_margin();
+        let margin = place.list_margin(self.look);
         let indent = if list.has_tasks() && !list.ordered { 4. } else { 20. };
         Flowed::new(column.pl(px(indent)), top.max(margin), bottom.max(margin))
     }
 
     fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
-        let cells = |row: &[Vec<Inline>]| row.iter().map(|cell| Rc::new(inlines(cell))).collect();
+        let look = self.look;
+        let cells = |row: &[Vec<Inline>]| row.iter().map(|cell| Rc::new(inlines_in(cell, look))).collect();
         div()
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
@@ -771,8 +787,17 @@ fn expand_tabs(code: &str) -> String {
 }
 
 /// The text of `spans`, and how its parts are drawn.
-pub(super) fn inlines(spans: &[Inline]) -> Inlines {
-    let mut built = Built::default();
+#[cfg(test)]
+fn inlines(spans: &[Inline]) -> Inlines {
+    inlines_in(spans, Look::Text)
+}
+
+/// The text of `spans` as it looks where it is drawn.
+fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
+    let mut built = Built {
+        look,
+        ..Built::default()
+    };
     built.add(spans, HighlightStyle::default());
     built.take()
 }
@@ -789,8 +814,9 @@ pub(super) enum Cut {
 
 /// `spans` cut where an image is a picture, as `picture` says by its address: the texts around them, without the line
 /// breaks before a picture nor the spaces between two pictures. An image in a link stays its link.
-pub(super) fn cut_at_pictures(spans: &[Inline], picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
+pub(super) fn cut_at_pictures(spans: &[Inline], look: Look, picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
     let mut built = Built {
+        look,
         picture: Some(picture),
         ..Built::default()
     };
@@ -812,6 +838,7 @@ struct Built<'p> {
     in_link: bool,
     /// The text ends with a line break, and nothing after it: a picture next takes a line of its own without it.
     broken: bool,
+    look: Look,
 }
 
 impl Built<'_> {
@@ -822,6 +849,7 @@ impl Built<'_> {
             grounds: std::mem::take(&mut self.grounds),
             links: std::mem::take(&mut self.links),
             dotted: std::mem::take(&mut self.dotted),
+            muted_decoration: self.look == Look::Card,
         }
     }
 
@@ -877,6 +905,10 @@ impl Built<'_> {
                     children,
                     HighlightStyle {
                         font_weight: Some(FontWeight::SEMIBOLD),
+                        color: match self.look {
+                            Look::Text => style.color,
+                            Look::Card => Some(rgb(FOREGROUND).into()),
+                        },
                         ..style
                     },
                 ),
@@ -902,7 +934,7 @@ impl Built<'_> {
                     let in_link = std::mem::replace(&mut self.in_link, true);
                     match markdown::safe_href(url) {
                         Some(href) => {
-                            self.add(label, underlined(style, Some(rgb(SUBTLE_FG).into())));
+                            self.add(label, underlined(style, Some(self.decoration())));
                             self.link(start, &href, true);
                         }
                         None => {
@@ -920,19 +952,36 @@ impl Built<'_> {
                     self.cut();
                     self.cuts.push(Cut::Picture(url.clone()));
                 }
-                // `ImageLink`: underlined in the text's color.
+                // `ImageLink`: underlined in the text's color; in a card, a link as any other (`Link`).
                 Inline::Image { alt, url } => {
                     let label = markdown::image_label(alt, url);
                     match markdown::safe_href(url) {
                         Some(href) => {
-                            self.push(&label, underlined(style, None), false);
-                            self.link(start, &href, false);
+                            let card = self.look == Look::Card;
+                            let decoration = card.then(|| self.decoration());
+                            self.push(&label, underlined(style, decoration), false);
+                            self.link(start, &href, card);
+                        }
+                        None if self.look == Look::Card => {
+                            self.push(&label, style, false);
+                            if self.text.len() > start {
+                                self.dotted.push(start..self.text.len());
+                            }
                         }
                         None => self.push(&label, style, false),
                     }
                 }
             }
         }
+    }
+
+    /// The color links are underlined in (`decoration-neutral-500`, in a card `decoration-muted-foreground`).
+    fn decoration(&self) -> gpui::Hsla {
+        rgb(match self.look {
+            Look::Text => SUBTLE_FG,
+            Look::Card => MUTED_FG,
+        })
+        .into()
     }
 
     fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
@@ -1006,9 +1055,13 @@ mod tests {
         assert_eq!(item(false, true).paragraph_margin(), 4.);
         assert_eq!(item(false, false).paragraph_margin(), 0.);
         assert_eq!(item(true, true).paragraph_margin(), 0.);
-        assert_eq!(Place::Flow.list_margin(), 8.);
-        assert_eq!(item(false, false).list_margin(), 4.);
-        assert_eq!(item(true, false).list_margin(), 8.);
+        assert_eq!(Place::Flow.list_margin(Look::Text), 8.);
+        assert_eq!(item(false, false).list_margin(Look::Text), 4.);
+        assert_eq!(item(true, false).list_margin(Look::Text), 8.);
+        // A card's items give their lists `my-1`, a task's too.
+        assert_eq!(Place::Flow.list_margin(Look::Card), 8.);
+        assert_eq!(item(false, false).list_margin(Look::Card), 4.);
+        assert_eq!(item(true, false).list_margin(Look::Card), 4.);
     }
 
     #[test]
@@ -1133,7 +1186,7 @@ mod tests {
 
     /// What `text` is cut into where each image is a picture: the texts as written, and the pictures' addresses.
     fn cut(text: &str) -> Vec<String> {
-        cut_at_pictures(&spans_of(text), &|url| !url.ends_with(".md"))
+        cut_at_pictures(&spans_of(text), Look::Text, &|url| !url.ends_with(".md"))
             .into_iter()
             .map(|cut| match cut {
                 Cut::Text(text) => text.text.to_string(),
@@ -1164,7 +1217,7 @@ mod tests {
 
     #[test]
     fn the_text_after_a_picture_keeps_how_it_is_drawn_from_its_own_start() {
-        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), &|_| true);
+        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, &|_| true);
         let [Cut::Text(before), Cut::Picture(_), Cut::Text(after)] = cuts.as_slice() else {
             panic!("{cuts:?}");
         };

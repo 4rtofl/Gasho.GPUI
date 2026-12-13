@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::fonts::cjk_in_sans;
-use super::theme::{MONO, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED};
+use super::theme::{MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED};
 
 /// The room on each side of inline code (`px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size
 /// cannot change inside a text in GPUI, so its padding is spaces in the text.
@@ -33,6 +33,8 @@ pub struct Inlines {
     pub links: Vec<Link>,
     /// Links that do not open, underlined in dots (`decoration-dotted`).
     pub dotted: Vec<Range<usize>>,
+    /// The dots are in the muted color (`decoration-muted-foreground`, in a card of a reply), not neutral-500.
+    pub muted_decoration: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -186,7 +188,12 @@ impl Element for RichText {
                 let y = line.baseline + line.descent * 0.618;
                 let mut x = line.left;
                 while x < line.right {
-                    window.paint_quad(fill(Bounds::new(point(x, y), size(px(1.), px(1.))), rgb(SUBTLE_FG)));
+                    let color = if self.inlines.muted_decoration {
+                        MUTED_FG
+                    } else {
+                        SUBTLE_FG
+                    };
+                    window.paint_quad(fill(Bounds::new(point(x, y), size(px(1.), px(1.))), rgb(color)));
                     x += px(2.);
                 }
             }

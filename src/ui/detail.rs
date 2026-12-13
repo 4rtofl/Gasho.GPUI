@@ -6,6 +6,7 @@ use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
+use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
     ATTACHMENT_THUMBNAILS, REPLY_IMAGES, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript,
@@ -38,13 +39,13 @@ use super::enter;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, Md, Pictures};
+use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
 use super::theme::*;
 use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
-    composer, footer, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -66,6 +67,9 @@ pub(super) struct Files {
     /// The window's height, of which a picture of Claude's is at most 70 % high. Set where the conversation is drawn,
     /// as `narrow`.
     pub(super) window_height: Pixels,
+    /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
+    /// texts are read by the card's parser.
+    pub(super) in_card: bool,
 }
 
 impl Files {
@@ -78,6 +82,7 @@ impl Files {
             narrow: false,
             pictures: live.machines.beta_enabled(REPLY_IMAGES),
             window_height: Pixels::ZERO,
+            in_card: false,
         }
     }
 }
@@ -87,8 +92,11 @@ impl Files {
 #[derive(Default)]
 pub(super) struct TranscriptCache {
     markdown: RefCell<MarkdownCache>,
-    /// The items of the whole transcript, with the instructions sent among them.
-    rows: RefCell<Option<(Version, Rc<Rows>)>>,
+    /// The items of the whole transcript, the rows they are drawn in and the instructions sent among them, as they were
+    /// laid out.
+    rows: RefCell<Option<(Version, Layout, Rc<Rows>)>>,
+    /// How the rows were last laid out, as they were drawn.
+    laid_out: Cell<Layout>,
     /// The items of the entries of the page shown, while the conversation shows a turn at a time.
     page: RefCell<Option<PageItems>>,
 }
@@ -118,10 +126,105 @@ struct PageItems {
     items: Rc<[Item]>,
 }
 
-/// The items of the transcript, and the instructions the person sent among them.
+/// The items of the transcript, the rows they are drawn in, and the instructions the person sent among them.
 struct Rows {
     items: Vec<Item>,
+    rows: Vec<Row>,
     sent: Rc<[SentPrompt]>,
+}
+
+/// How the conversation's rows are laid out: whether Claude's replies are in cards (the Beta feature
+/// ai-response-cards), and whether the session is at its work, which a turn with nothing in it yet shows as a card only
+/// while it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Layout {
+    pub(super) cards: bool,
+    pub(super) at_work: bool,
+}
+
+impl Layout {
+    pub(super) fn of(live: &Live) -> Self {
+        Self {
+            cards: reply_card::cards_of(live).is_some(),
+            at_work: Files::of(live).at_work,
+        }
+    }
+}
+
+/// A row of the conversation's scroll box, after its first: an item on a row of its own, or a turn in its card
+/// (`TurnRows`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Row {
+    Item(usize),
+    Card {
+        /// The entry of the message the turn answers, if it is loaded.
+        prompt: Option<usize>,
+        /// Its items.
+        items: Range<usize>,
+        /// It is the conversation's latest turn.
+        latest: bool,
+    },
+}
+
+/// The rows the items are drawn in: one each, or with Claude's replies in their turns' cards. A turn with nothing in it
+/// yet has its card only while the session works on it.
+fn rows_of(items: &[Item], entries: &[TranscriptEntry], layout: Layout) -> Vec<Row> {
+    if !layout.cards {
+        return (0..items.len()).map(Row::Item).collect();
+    }
+    let segments = reply_turns::segments(items, entries);
+    let last = segments.len().saturating_sub(1);
+    segments
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, segment)| match segment {
+            Segment::Row(item) => Some(Row::Item(item)),
+            Segment::Turn { prompt, items } => {
+                (!items.is_empty() || (i == last && layout.at_work)).then_some(Row::Card {
+                    prompt,
+                    items,
+                    latest: i == last,
+                })
+            }
+        })
+        .collect()
+}
+
+/// What a row is known by from one page to the next, by an entry among those it was drawn from: an item by the entry it
+/// starts at, and what it is; a card by its last item's entry, which an older page does not change (its first item's
+/// can join a tool call that comes with it), or by its message's while it has no item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowId {
+    Item(usize, std::mem::Discriminant<Item>),
+    Card(usize),
+}
+
+impl RowId {
+    fn after(self, added: usize) -> Self {
+        match self {
+            Self::Item(entry, kind) => Self::Item(entry + added, kind),
+            Self::Card(entry) => Self::Card(entry + added),
+        }
+    }
+}
+
+/// What the rows of `entries`, as they are laid out, are known by.
+pub(super) fn row_ids(entries: &[TranscriptEntry], layout: Layout) -> Vec<RowId> {
+    let items = transcript_group::group(entries);
+    rows_of(&items, entries, layout)
+        .iter()
+        .map(|row| match row {
+            Row::Item(i) => RowId::Item(items[*i].entry(), std::mem::discriminant(&items[*i])),
+            Row::Card {
+                prompt, items: range, ..
+            } => RowId::Card(
+                range
+                    .clone()
+                    .last()
+                    .map_or(prompt.unwrap_or(0), |last| items[last].entry()),
+            ),
+        })
+        .collect()
 }
 
 /// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
@@ -129,8 +232,8 @@ struct Rows {
 #[derive(Default)]
 struct MarkdownCache {
     hasher: RandomState,
-    /// By what becomes of its HTML, the text's length and its hash.
-    parsed: HashMap<(Html, usize, u64), Parsed>,
+    /// By how it was read, the text's length and its hash.
+    parsed: HashMap<(Reading, usize, u64), Parsed>,
     /// The frames swept, counted.
     frame: u64,
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
@@ -140,6 +243,13 @@ struct MarkdownCache {
     visuals: HashMap<(usize, u64), ReadVisual>,
     /// Whether the replies' `gasho-ui` blocks are tables (the Beta feature reply-visuals).
     reply_visuals: bool,
+}
+
+/// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Reading {
+    Markdown(Html),
+    Card,
 }
 
 /// A `gasho-ui` block read (none when it does not read), and the frame it was last drawn in.
@@ -154,20 +264,29 @@ struct Parsed {
 impl TranscriptCache {
     /// `text` as Claude's Markdown, a plan's or a file's (`MarkdownText`).
     pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, Html::Skip)
+        self.parsed(text, Reading::Markdown(Html::Skip))
     }
 
     /// `text` as what the user typed (`UserMarkdown`).
     pub(super) fn user_markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, Html::Text)
+        self.parsed(text, Reading::Markdown(Html::Text))
     }
 
-    fn parsed(&self, text: &str, html: Html) -> Rc<[Block]> {
+    /// `text` as Claude's in a card of its reply (`MarkdownBlocks`), read by the card's parser.
+    pub(super) fn card_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, Reading::Card)
+    }
+
+    fn parsed(&self, text: &str, reading: Reading) -> Rc<[Block]> {
         let mut cache = self.markdown.borrow_mut();
-        let key = (html, text.len(), cache.hasher.hash_one(text));
+        let key = (reading, text.len(), cache.hasher.hash_one(text));
         let frame = cache.frame;
         let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
-            blocks: markdown::parse(text, html).into(),
+            blocks: match reading {
+                Reading::Markdown(html) => markdown::parse(text, html),
+                Reading::Card => markdown::card::parse(text),
+            }
+            .into(),
             drawn: frame,
         });
         parsed.drawn = frame;
@@ -219,19 +338,24 @@ impl TranscriptCache {
         cache.held = cache.frame;
     }
 
-    fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
+    /// The rows as they were last drawn.
+    fn drawn_rows(&self, transcript: &Transcript) -> Rc<Rows> {
+        self.rows(transcript, self.laid_out.get())
+    }
+
+    fn rows(&self, transcript: &Transcript, layout: Layout) -> Rc<Rows> {
+        self.laid_out.set(layout);
         let version = Version::of(transcript);
         let mut rows = self.rows.borrow_mut();
-        match &*rows {
-            Some((of, kept)) if *of == version => kept.clone(),
-            _ => {
-                let items = transcript_group::group(&transcript.entries);
-                let sent = sent_prompts(&items, &transcript.entries).into();
-                let kept = Rc::new(Rows { items, sent });
-                *rows = Some((version, kept.clone()));
-                kept
-            }
-        }
+        let items = match &*rows {
+            Some((of, laid_out, kept)) if *of == version && *laid_out == layout => return kept.clone(),
+            // Laid out anew: grouped as they were.
+            Some((of, _, kept)) if *of == version => kept.items.clone(),
+            _ => transcript_group::group(&transcript.entries),
+        };
+        let kept = Rc::new(Rows::of(items, &transcript.entries, layout));
+        *rows = Some((version, layout, kept.clone()));
+        kept
     }
 
     /// The items of the entries in `range` (a page's), by their index among those.
@@ -250,6 +374,14 @@ impl TranscriptCache {
                 items
             }
         }
+    }
+}
+
+impl Rows {
+    fn of(items: Vec<Item>, entries: &[TranscriptEntry], layout: Layout) -> Self {
+        let rows = rows_of(&items, entries, layout);
+        let sent = sent_prompts(&items, &rows, entries).into();
+        Self { items, rows, sent }
     }
 }
 
@@ -291,6 +423,11 @@ pub struct TranscriptView<'a> {
     /// The layer that draws the parts of the transcript that go on moving, where the transcript is drawn in a cached
     /// view: without one, they move where they are.
     pub(super) layer: Option<&'a Slots>,
+    /// What the cards of Claude's replies say of the session, while they are shown (the Beta feature
+    /// ai-response-cards).
+    pub(super) cards: Option<reply_card::CardsOf>,
+    /// The window is at least 640px wide (Tailwind's `sm:`).
+    pub(super) wide: bool,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -617,33 +754,31 @@ fn failed_message(detail: &Detail) -> Option<String> {
 
 pub(super) fn prepend_anchor(
     scroll: &ScrollHandle,
-    previous: &[Item],
-    items: &[Item],
+    previous: &[RowId],
+    rows: &[RowId],
     added: usize,
 ) -> Option<(usize, Pixels)> {
     // The rows are the scroll view's children after its first one, the row above them.
     let first = scroll.top_item().saturating_sub(1);
-    anchor_after_prepend(first, previous, items, added, |index| {
+    anchor_after_prepend(first, previous, rows, added, |index| {
         let bounds = scroll.bounds_for_item(index + 1)?;
         Some(bounds.top() + scroll.offset().y - scroll.bounds().top())
     })
 }
 
-/// The first row from `first` on that is still there once `added` older entries came, at its index among `items`,
+/// The first row from `first` on that is still there once `added` older entries came, at its index among `rows`,
 /// with how far below the top of the view it was (`top_of`).
 fn anchor_after_prepend(
     first: usize,
-    previous: &[Item],
-    items: &[Item],
+    previous: &[RowId],
+    rows: &[RowId],
     added: usize,
     top_of: impl Fn(usize) -> Option<Pixels>,
 ) -> Option<(usize, Pixels)> {
     // A row at the page boundary can disappear when its tool call or shell command arrives with the older page.
     previous.iter().enumerate().skip(first).find_map(|(index, old)| {
         let top = top_of(index)?;
-        let new_index = items.iter().position(|item| {
-            item.entry() == old.entry() + added && std::mem::discriminant(item) == std::mem::discriminant(old)
-        })?;
+        let new_index = rows.iter().position(|row| *row == old.after(added))?;
         Some((new_index, top))
     })
 }
@@ -721,8 +856,26 @@ fn render_transcript(
         }
     };
     let entries = &transcript.entries;
-    let grouped = detail.transcript_cache.rows(transcript);
+    let layout = Layout {
+        cards: view.cards.is_some(),
+        at_work: files.at_work,
+    };
+    let grouped = detail.transcript_cache.rows(transcript, layout);
     let items = &grouped.items;
+    let item_row = |item: &Item, files: Files| {
+        render_item(
+            item,
+            transcript.start + item.entry() as u64,
+            entries,
+            transcript.start,
+            clock,
+            detail,
+            files,
+            view.layer,
+            scale,
+            cx,
+        )
+    };
     let rows = div()
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
             let root = cx.entity().downgrade();
@@ -748,20 +901,46 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt_4().child(top)))
-        .children(items.iter().enumerate().map(|(index, item)| {
-            let number = transcript.start + item.entry() as u64;
-            let row = column(render_item(
-                item,
-                number,
-                entries,
-                transcript.start,
-                clock,
-                detail,
-                files,
-                view.layer,
-                scale,
-                cx,
-            ));
+        .children(grouped.rows.iter().enumerate().map(|(index, row)| {
+            let row = column(match (row, &view.cards) {
+                (
+                    Row::Card {
+                        prompt,
+                        items: range,
+                        latest,
+                    },
+                    Some(cards),
+                ) => {
+                    let turn_items = &items[range.clone()];
+                    let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
+                    let turn = reply_card::Turn {
+                        key: (transcript.start + first as u64).to_string(),
+                        items: turn_items,
+                        entries,
+                        start: transcript.start,
+                        prompt: prompt.map(|p| &entries[p]),
+                        latest: *latest,
+                        at_work: files.at_work,
+                    };
+                    let in_card = Files { in_card: true, ..files };
+                    let body = reply_turns::activity_body(turn_items, entries)
+                        .into_iter()
+                        .map(|i| item_row(&turn_items[i], in_card))
+                        .collect();
+                    let drawn = reply_card::Drawn {
+                        cards,
+                        state: &detail.reply_cards,
+                        copied: detail.copied.as_deref(),
+                        wide: view.wide,
+                        layer: view.layer,
+                        scale,
+                    };
+                    reply_card::render(&turn, body, &drawn, cx)
+                }
+                (Row::Item(i), _) => item_row(&items[*i], files),
+                // Not laid out in cards without them.
+                (Row::Card { .. }, None) => div().into_any_element(),
+            });
             if let Some((anchor_index, _, layout)) = &anchor
                 && index == *anchor_index
             {
@@ -831,12 +1010,14 @@ struct SentPrompt {
     at: Option<f64>,
 }
 
-fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
-    items
-        .iter()
+fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
+    rows.iter()
         .enumerate()
-        .filter_map(|(index, item)| {
-            let Item::Entry { entry, .. } = item else {
+        .filter_map(|(index, row)| {
+            let Row::Item(item) = row else {
+                return None;
+            };
+            let Item::Entry { entry, .. } = &items[*item] else {
                 return None;
             };
             let entry = &entries[*entry];
@@ -1185,7 +1366,7 @@ fn sent_step(from: Option<usize>, key: &str, len: usize) -> Option<usize> {
 /// Moves the highlight of the open list of the messages sent as `key` moves it, and scrolls the list to it: whether
 /// the key moves it.
 pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
-    let len = detail.transcript_cache.rows(&detail.transcript).sent.len();
+    let len = detail.transcript_cache.drawn_rows(&detail.transcript).sent.len();
     let Some(to) = sent_step(detail.sent_highlight, key, len) else {
         return false;
     };
@@ -1202,7 +1383,7 @@ pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
 
 /// The row of the transcript of the message sent highlighted in the list of them.
 pub(super) fn highlighted_sent_row(detail: &Detail) -> Option<usize> {
-    let rows = detail.transcript_cache.rows(&detail.transcript);
+    let rows = detail.transcript_cache.drawn_rows(&detail.transcript);
     let at = rows.sent.len().checked_sub(detail.sent_highlight? + 1)?;
     Some(rows.sent[at].row)
 }
@@ -1671,55 +1852,73 @@ fn render_entry(
     }
     let key = format!("md-{number}");
     let system = entry.role == TranscriptRole::System;
-    let shown = parts.iter().map(|part| match *part {
-        Part::Said(b) => match &entry.blocks[b] {
-            TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
-                &format!("{key}-{b}"),
-                &detail.transcript_cache.markdown(text),
-                detail,
-                files,
-                layer,
-                scale,
-                cx,
-            ),
-            // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
-            // written.
-            TranscriptBlock::Text { text } => {
-                user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
+    // In a card, Claude's own tool calls are in its activity.
+    let own_calls_shown = !files.in_card || entry.is_sidechain;
+    let shown = parts
+        .iter()
+        .filter(|part| own_calls_shown || !matches!(part, Part::Call(_)))
+        .map(|part| match *part {
+            Part::Said(b) => match &entry.blocks[b] {
+                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant && files.in_card => {
+                    reply_body(
+                        &format!("{key}-{b}"),
+                        &detail.transcript_cache.card_markdown(text),
+                        Look::Card,
+                        detail,
+                        files,
+                        layer,
+                        scale,
+                        cx,
+                    )
+                }
+                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
+                    &format!("{key}-{b}"),
+                    &detail.transcript_cache.markdown(text),
+                    Look::Text,
+                    detail,
+                    files,
+                    layer,
+                    scale,
+                    cx,
+                ),
+                // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
+                // written.
+                TranscriptBlock::Text { text } => {
+                    user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
+                }
+                _ => div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .tw_text_xs_by(scale)
+                    .text_color(rgb(MUTED_FG))
+                    .child(icon("image", 14., rgb(MUTED_FG)))
+                    .child("画像")
+                    .into_any_element(),
+            },
+            Part::Call(call) => {
+                tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
             }
-            _ => div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .tw_text_xs_by(scale)
-                .text_color(rgb(MUTED_FG))
-                .child(icon("image", 14., rgb(MUTED_FG)))
-                .child("画像")
-                .into_any_element(),
-        },
-        Part::Call(call) => {
-            tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
-        }
-        Part::Sent { block, error } => match &entry.blocks[block] {
-            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
-                    TranscriptBlock::ToolResult { content, .. } if content.is_empty() => {
-                        Some("（理由は記録されていません）")
-                    }
-                    TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
-                    _ => None,
-                });
-                render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
-        Part::Result(b) => match &entry.blocks[b] {
-            TranscriptBlock::ToolResult { content, is_error, .. } => {
-                orphan_result(&fold_key(number, b), content, *is_error, detail, scale, cx).into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
-    });
+            Part::Sent { block, error } => match &entry.blocks[block] {
+                TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
+                    let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
+                        TranscriptBlock::ToolResult { content, .. } if content.is_empty() => {
+                            Some("（理由は記録されていません）")
+                        }
+                        TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
+                        _ => None,
+                    });
+                    render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+            Part::Result(b) => match &entry.blocks[b] {
+                TranscriptBlock::ToolResult { content, is_error, .. } => {
+                    orphan_result(&fold_key(number, b), content, *is_error, detail, scale, cx).into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+        });
     if sent_by_person(entry) {
         return div()
             // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
@@ -2204,7 +2403,7 @@ fn render_compaction(
 
 /// What a call worked on, when the working server did not say: the first of these in its input that is there, when it
 /// is text, or else the input as it is (gasho-web's `toolSummary`).
-fn tool_summary(input: &str) -> Cow<'_, str> {
+pub(super) fn tool_summary(input: &str) -> Cow<'_, str> {
     const KEYS: [&str; 8] = [
         "command",
         "file_path",
@@ -2226,7 +2425,7 @@ fn tool_summary(input: &str) -> Cow<'_, str> {
 }
 
 /// A call's input as JSON laid out two spaces deep, or as it is when it does not read (`JSON.stringify(…, null, 2)`).
-fn pretty(input: &str) -> String {
+pub(super) fn pretty(input: &str) -> String {
     serde_json::from_str::<serde_json::Value>(input)
         .ok()
         .and_then(|read| serde_json::to_string_pretty(&read).ok())
@@ -2234,7 +2433,7 @@ fn pretty(input: &str) -> String {
 }
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
-fn result_label(content: &str, is_error: bool) -> String {
+pub(super) fn result_label(content: &str, is_error: bool) -> String {
     let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
     format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
 }
@@ -2262,7 +2461,7 @@ impl<'a> FoldPart<'a> {
 
 /// A call's tool and what it worked on, on one line of a fold. A long name (an MCP tool's) is cut with "…" too: what it
 /// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left.
-fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
+pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
     [
         div()
             .min_w_0()
@@ -2642,7 +2841,7 @@ fn timeline_step(
 
 /// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
 /// break-all font-mono leading-relaxed text-foreground/80`).
-fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
+pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id))
         .max_h(px(320.))
@@ -2759,6 +2958,7 @@ pub(super) fn markdown_body(
         &Md {
             detail,
             scale,
+            look: Look::Text,
             reply: false,
             pictures: None,
             cx,
@@ -2768,9 +2968,11 @@ pub(super) fn markdown_body(
 
 /// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
 /// Its images are pictures while the Beta feature reply-images is on (`files.pictures`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reply_body(
     key: &str,
     blocks: &[Block],
+    look: Look,
     detail: &Detail,
     files: Files,
     layer: Option<&Slots>,
@@ -2783,6 +2985,7 @@ pub(super) fn reply_body(
         &Md {
             detail,
             scale,
+            look,
             reply: true,
             pictures: files.pictures.then_some(Pictures {
                 online: files.online,
@@ -3607,22 +3810,37 @@ mod history_tests {
                 }],
             ),
         ];
-        let previous = transcript_group::group(&tail);
+        let previous = row_ids(&tail, Layout::default());
         let all: Vec<TranscriptEntry> = older.iter().chain(&tail).cloned().collect();
-        let items = transcript_group::group(&all);
+        let rows = row_ids(&all, Layout::default());
         let top_of = |index: usize| Some(px(index as f32 * 100. - 30.));
 
         // "done", 70 px below the top of the view, is the third row once the older page came.
         assert_eq!(
-            anchor_after_prepend(1, &previous, &items, older.len(), top_of),
+            anchor_after_prepend(1, &previous, &rows, older.len(), top_of),
             Some((2, px(70.)))
         );
         // The result at the top joined its call above: the row after it keeps its place.
         assert_eq!(
-            anchor_after_prepend(0, &previous, &items, older.len(), top_of),
+            anchor_after_prepend(0, &previous, &rows, older.len(), top_of),
             Some((2, px(70.)))
         );
-        assert_eq!(anchor_after_prepend(0, &previous, &items, older.len(), |_| None), None);
+        assert_eq!(anchor_after_prepend(0, &previous, &rows, older.len(), |_| None), None);
+
+        // In cards, the turn of "done" is a card, which keeps its place once its message came with the older page.
+        let cards = Layout {
+            cards: true,
+            at_work: false,
+        };
+        let previous = row_ids(&tail, cards);
+        let rows = row_ids(&all, cards);
+        // The message after "done" has nothing after it yet: no card while the session does not work.
+        assert_eq!(previous.len(), 2);
+        assert_eq!(previous[0], RowId::Card(1));
+        assert_eq!(
+            anchor_after_prepend(0, &previous, &rows, older.len(), top_of),
+            Some((1, px(-30.)))
+        );
     }
 
     #[test]
@@ -4596,7 +4814,7 @@ mod tests {
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let sent = sent_prompts(&items, &entries);
+        let sent = sent_prompts(&items, &rows_of(&items, &entries, Layout::default()), &entries);
         assert_eq!(
             sent.iter()
                 .rev()
@@ -4604,6 +4822,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(7, "最後の指示"), (1, "最初の指示 二行目 notes.txt 画像")]
         );
+    }
+
+    // gasho-web's `replySegments` and `TurnRows`: a message on its row, what came after it in its turn's card; a shell
+    // command and a compaction on rows of their own. A message with nothing after it has a card only while the session
+    // works on it. The messages sent are found by their rows among the cards.
+    #[test]
+    fn in_cards_a_turn_is_a_row_after_its_message_and_the_messages_sent_keep_their_rows() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": "前のページの答え"}]},
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "質問"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "答え"}]},
+            {"uuid": "s1", "role": "user", "blocks": [{"type": "text", "text": "<bash-input>pwd</bash-input>"}]},
+            {"uuid": "u2", "role": "user", "blocks": [{"type": "text", "text": "次"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        assert_eq!(items.len(), 5);
+        let layout = |at_work| Layout { cards: true, at_work };
+        let card = |prompt, items, latest| Row::Card { prompt, items, latest };
+        let done = rows_of(&items, &entries, layout(false));
+        assert_eq!(
+            done,
+            [
+                card(None, 0..1, false),
+                Row::Item(1),
+                card(Some(1), 2..3, false),
+                Row::Item(3),
+                Row::Item(4),
+            ]
+        );
+        let working = rows_of(&items, &entries, layout(true));
+        assert_eq!(working.last(), Some(&card(Some(4), 5..5, true)));
+        assert_eq!(
+            rows_of(&items, &entries, Layout::default()),
+            (0..5).map(Row::Item).collect::<Vec<_>>()
+        );
+        let sent: Vec<_> = sent_prompts(&items, &done, &entries)
+            .iter()
+            .map(|sent| (sent.row, sent.label.to_string()))
+            .collect();
+        // The loading row is the first child of the scroll box.
+        assert_eq!(sent, [(2, "質問".to_owned()), (5, "次".to_owned())]);
     }
 
     #[test]
@@ -4859,17 +5119,17 @@ mod cache_tests {
             None,
             false,
         );
-        let rows = cache.rows(&t);
+        let rows = cache.rows(&t, Layout::default());
         assert_eq!(rows.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&rows), [(1, "最初")]);
-        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t, Layout::default())));
 
         // Entries seen already add nothing: the rows stay.
         t.apply_append("m1", "s1", vec![said("a1", TranscriptRole::Assistant, "答え")]);
-        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t, Layout::default())));
 
         t.apply_append("m1", "s1", vec![said("u2", TranscriptRole::User, "次")]);
-        let added = cache.rows(&t);
+        let added = cache.rows(&t, Layout::default());
         assert!(!Rc::ptr_eq(&rows, &added));
         assert_eq!(added.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
@@ -4884,7 +5144,7 @@ mod cache_tests {
             None,
             true,
         );
-        let older = cache.rows(&t);
+        let older = cache.rows(&t, Layout::default());
         assert_eq!(older.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
 
@@ -4903,7 +5163,10 @@ mod cache_tests {
             false,
         );
         assert_eq!(t.entries.len(), 4);
-        assert_eq!(sent(&cache.rows(&t)), [(1, "前"), (2, "最初"), (4, "次の指示")]);
+        assert_eq!(
+            sent(&cache.rows(&t, Layout::default())),
+            [(1, "前"), (2, "最初"), (4, "次の指示")]
+        );
     }
 
     #[test]
@@ -4973,6 +5236,7 @@ mod attachment_tests {
                 narrow: false,
                 pictures: false,
                 window_height: Pixels::ZERO,
+                in_card: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -5093,6 +5357,7 @@ mod attachment_tests {
                     narrow: false,
                     pictures: false,
                     window_height: Pixels::ZERO,
+                    in_card: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
