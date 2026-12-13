@@ -730,6 +730,7 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
 
 /// Revoking another device's registration, as gasho-web's `RevokeDialog`.
 pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
+    let current = d.current;
     div()
         .flex()
         .flex_col()
@@ -780,7 +781,14 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                     focus.get(&Control::Confirm),
                     !d.busy,
                     cx,
-                    |this, _, cx| this.revoke_device(cx),
+                    move |this, window, cx| {
+                        // This one's own: gasho-web reloads the page then, which asks first while a file is not saved.
+                        if current {
+                            this.leave_unsaved(window, cx, |this, _, cx| this.revoke_device(cx));
+                        } else {
+                            this.revoke_device(cx);
+                        }
+                    },
                 )),
         )
 }
