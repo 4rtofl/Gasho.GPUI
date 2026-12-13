@@ -1,19 +1,22 @@
 //! A text of Markdown wrapped as one, as gasho-web draws the inline parts of `components/markdown.tsx` in its lines:
 //! inline code in the monospaced font on a rounded ground, and links that open, underlined until the pointer is over
-//! them, or underlined in dots when they must not open.
+//! them, or underlined in dots when they must not open. Parts with a `title` say it once the pointer rests on them.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, StyledText, TextAlign, TextLayout, TextRun, TextStyle, Window, fill, font, point, px, rgb, size,
+    AnyTooltip, AnyView, App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, HighlightStyle,
+    Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollEvent, SharedString, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window,
+    fill, font, point, px, rgb, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::theme::{MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED};
+use super::tooltip;
 
 /// The room on each side of inline code (`px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size
 /// cannot change inside a text in GPUI, so its padding is spaces in the text.
@@ -35,6 +38,15 @@ pub struct Inlines {
     pub dotted: Vec<Range<usize>>,
     /// The dots are in the muted color (`decoration-muted-foreground`, in a card of a reply), not neutral-500.
     pub muted_decoration: bool,
+    /// The parts with a `title`, in order and apart.
+    pub titles: Vec<Title>,
+}
+
+/// A part of the text and its `title`, which the browser shows once the pointer rests on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Title {
+    pub range: Range<usize>,
+    pub text: SharedString,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,11 +80,38 @@ pub struct RichText {
     styled: StyledText,
 }
 
-/// The link the pointer is over, and the one a button was pressed on.
+/// The link the pointer is over, the one a button was pressed on, and the `title` it rests on.
 #[derive(Default, Clone)]
 struct Pointer {
     over: Rc<Cell<Option<usize>>>,
     pressed: Rc<Cell<Option<usize>>>,
+    title: Rc<RefCell<Resting>>,
+}
+
+/// How long the pointer rests on a part before its `title` shows: as long as gpui's `tooltip` waits, which the other
+/// `title`s are ([`tooltip::text`]).
+const TITLE_DELAY: Duration = Duration::from_millis(500);
+
+/// The `title` the pointer rests on: waiting to be shown, or shown where the pointer was then.
+#[derive(Default)]
+enum Resting {
+    #[default]
+    Off,
+    /// Until the pointer has rested on the `title`: dropped, it no longer waits.
+    Waiting {
+        title: usize,
+        _wait: Task<()>,
+    },
+    Shown(usize, AnyView, Point<Pixels>),
+}
+
+impl Resting {
+    fn title(&self) -> Option<usize> {
+        match self {
+            Self::Off => None,
+            Self::Waiting { title: at, .. } | Self::Shown(at, ..) => Some(*at),
+        }
+    }
 }
 
 /// The runs `inlines` is laid out in, in `base` but for its pieces: the link the pointer is `over` underlined in the text's
@@ -138,7 +177,7 @@ impl Element for RichText {
 
     fn prepaint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         state: &mut (),
@@ -146,7 +185,25 @@ impl Element for RichText {
         cx: &mut App,
     ) -> Option<Hitbox> {
         self.styled.prepaint(None, inspector_id, bounds, state, window, cx);
-        (!self.inlines.links.is_empty()).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        if self.inlines.links.is_empty() && self.inlines.titles.is_empty() {
+            return None;
+        }
+        let shown = window.with_element_state::<Pointer, _>(id.expect("an id"), |pointer, _| {
+            let pointer = pointer.unwrap_or_default();
+            let shown = match &*pointer.title.borrow() {
+                Resting::Shown(_, view, at) => Some((view.clone(), *at)),
+                _ => None,
+            };
+            (shown, pointer)
+        });
+        if let Some((view, mouse_position)) = shown {
+            window.set_tooltip(AnyTooltip {
+                view,
+                mouse_position,
+                check_visible_and_update: Rc::new(|_, _, _| true),
+            });
+        }
+        Some(window.insert_hitbox(bounds, HitboxBehavior::Normal))
     }
 
     fn paint(
@@ -207,9 +264,17 @@ impl Element for RichText {
             (pointer.clone(), pointer)
         });
         let inlines = self.inlines.clone();
-        let link_at = move |position| {
-            let index = layout.index_for_position(position).ok()?;
-            inlines.links.iter().position(|link| link.range.contains(&index))
+        let index_at = move |position| layout.index_for_position(position).ok();
+        let link_at = {
+            let (inlines, index_at) = (inlines.clone(), index_at.clone());
+            move |position| {
+                let index = index_at(position)?;
+                inlines.links.iter().position(|link| link.range.contains(&index))
+            }
+        };
+        let title_at = move |position| {
+            let index = index_at(position)?;
+            inlines.titles.iter().position(|title| title.range.contains(&index))
         };
         let opens = |i: Option<usize>| i.is_some_and(|i| self.inlines.links[i].href.is_some());
         if hitbox.is_hovered(window) && opens(link_at(window.mouse_position())) {
@@ -232,6 +297,59 @@ impl Element for RichText {
                 }
             }
         });
+        if !self.inlines.titles.is_empty() {
+            let resting = pointer.title.clone();
+            let titles = self.inlines.clone();
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let now = if hitbox.is_hovered(window) {
+                    title_at(event.position)
+                } else {
+                    None
+                };
+                if resting.borrow().title() == now {
+                    return;
+                }
+                let was = std::mem::take(&mut *resting.borrow_mut());
+                if matches!(was, Resting::Shown(..)) {
+                    cx.notify(view);
+                }
+                let Some(at) = now else {
+                    return;
+                };
+                let text = titles.titles[at].text.clone();
+                let shown = Rc::downgrade(&resting);
+                let wait = window.spawn(cx, async move |cx| {
+                    cx.background_executor().timer(TITLE_DELAY).await;
+                    cx.update(|window, cx| {
+                        if let Some(resting) = shown.upgrade() {
+                            let tip = tooltip::text(text)(window, cx);
+                            *resting.borrow_mut() = Resting::Shown(at, tip, window.mouse_position());
+                            cx.notify(view);
+                        }
+                    })
+                    .ok();
+                });
+                *resting.borrow_mut() = Resting::Waiting { title: at, _wait: wait };
+            });
+            // As gpui's `tooltip`: a press or a scroll puts it away.
+            let put_away = {
+                let resting = pointer.title.clone();
+                move |cx: &mut App| {
+                    if matches!(std::mem::take(&mut *resting.borrow_mut()), Resting::Shown(..)) {
+                        cx.notify(view);
+                    }
+                }
+            };
+            window.on_mouse_event({
+                let put_away = put_away.clone();
+                move |_: &MouseDownEvent, _, _, cx| put_away(cx)
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, _, _, cx| put_away(cx));
+        }
         window.on_mouse_event({
             let (hitbox, link_at, pressed) = (hitbox.clone(), link_at.clone(), pointer.pressed.clone());
             move |event: &MouseDownEvent, phase, window, _| {
