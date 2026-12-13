@@ -3100,7 +3100,8 @@ impl Root {
                 path: worktree_path.to_owned(),
             },
         };
-        self.go(route, cx);
+        // As gasho-web's `leave`: the page of the session that ended is replaced.
+        self.replacing(cx, |this, cx| this.go(route, cx));
     }
 
     pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
@@ -3338,7 +3339,8 @@ impl Root {
                     }
                     self.forget_worktree(&worktree::key(&machine, &path));
                     if shows {
-                        self.go(Route::Home, cx);
+                        // As gasho-web's worktree menu: the page of the worktree removed is replaced.
+                        self.replacing(cx, |this, cx| this.go(Route::Home, cx));
                     }
                 } else {
                     d.sessions.retain(|(id, ..)| !result.ended.contains(id));

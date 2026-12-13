@@ -688,6 +688,8 @@ impl TextInput {
         let version_before = self.buffer.version();
         let mut keep_visual_line = false;
         match keystroke.key.as_str() {
+            // The window's back and forward: a browser's field leaves them to it.
+            _ if super::trail::Way::of_key(keystroke).is_some() => return,
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if self.buffer.is_composing() => {}
             // Holding the key that confirmed a conversion must not submit the answer.

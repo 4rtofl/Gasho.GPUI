@@ -1,0 +1,153 @@
+//! The places the screen went through, which back and forward go over again, as the browser's history of gasho-web's
+//! hash (`lib/route.ts`'s `go`): a move to another place adds the one left to the trail, and lets go of those gone back
+//! from; a move that replaces the place, as gasho-web's `go(…, { replace: true })`, adds nothing.
+
+use gpui::{Context, Keystroke};
+
+use super::{Root, Route, Screen, SidePanel};
+
+/// Where the screen is, as gasho-web's hash holds it: the page, and the panel beside a session's conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Place {
+    route: Route,
+    panel: SidePanel,
+}
+
+/// The places left, and those gone back from.
+#[derive(Debug, Default)]
+pub(super) struct Trail {
+    back: Vec<Place>,
+    forward: Vec<Place>,
+}
+
+impl Trail {
+    fn towards(&mut self, way: Way) -> &mut Vec<Place> {
+        match way {
+            Way::Back => &mut self.back,
+            Way::Forward => &mut self.forward,
+        }
+    }
+}
+
+/// Which way over the trail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    Back,
+    Forward,
+}
+
+impl Way {
+    fn other(self) -> Self {
+        match self {
+            Self::Back => Self::Forward,
+            Self::Forward => Self::Back,
+        }
+    }
+
+    /// A browser's keys for it: Alt+←/→, or ⌘[ / ⌘] on macOS, whose Option+←/→ move by words in a field.
+    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
+        let m = keystroke.modifiers;
+        let (held, back, forward) = if cfg!(target_os = "macos") {
+            (m.platform, "[", "]")
+        } else {
+            (m.alt, "left", "right")
+        };
+        if !held || m.number_of_modifiers() != 1 {
+            return None;
+        }
+        match keystroke.key.as_str() {
+            key if key == back => Some(Self::Back),
+            key if key == forward => Some(Self::Forward),
+            _ => None,
+        }
+    }
+}
+
+impl Root {
+    pub(super) fn place(&self) -> Option<Place> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        Some(Place {
+            route: live.route.clone(),
+            panel: self.panel.clone(),
+        })
+    }
+
+    /// After a move from `from`: the place left goes on the trail, unless the move replaced it.
+    pub(super) fn passed(&mut self, from: Option<Place>) {
+        if self.replace_moves {
+            return;
+        }
+        let now = self.place();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Some(from) = from.filter(|from| now.as_ref() != Some(from)) {
+            live.trail.back.push(from);
+            live.trail.forward.clear();
+        }
+    }
+
+    /// Makes the moves of `step` replace the place, as gasho-web's `go(…, { replace: true })`.
+    pub(super) fn replacing(&mut self, cx: &mut Context<Self>, step: impl FnOnce(&mut Self, &mut Context<Self>)) {
+        let was = std::mem::replace(&mut self.replace_moves, true);
+        step(self, cx);
+        self.replace_moves = was;
+    }
+
+    /// Back or forward by a key or a button of the mouse, as a browser's, unless what is open over the screen, or the
+    /// viewer of the files sent, holds the keys.
+    pub(super) fn travel_shortcut(&mut self, way: Way, cx: &mut Context<Self>) {
+        if !self.keys_owned() && !self.detail_ref().is_some_and(|d| d.viewing()) {
+            self.travel(way, cx);
+        }
+    }
+
+    /// Back to the place left last, or forward to the one gone back from last.
+    pub(super) fn travel(&mut self, way: Way, cx: &mut Context<Self>) {
+        // A launch from the home holds the screen where it is.
+        if self.home_launch_busy() {
+            return;
+        }
+        let Some(from) = self.place() else {
+            return;
+        };
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(to) = live.trail.towards(way).pop() else {
+            return;
+        };
+        live.trail.towards(way.other()).push(from);
+        self.replacing(cx, |this, cx| {
+            this.go(to.route, cx);
+            match to.panel {
+                SidePanel::None => this.close_panel(cx),
+                panel => this.open_panel(panel, cx),
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_s_keys_go_back_and_forward() {
+        let key = |key: &'static str| Way::of_key(&Keystroke::parse(key).unwrap());
+        if cfg!(target_os = "macos") {
+            assert_eq!(key("cmd-["), Some(Way::Back));
+            assert_eq!(key("cmd-]"), Some(Way::Forward));
+            assert_eq!(key("alt-left"), None, "a word back in a field");
+        } else {
+            assert_eq!(key("alt-left"), Some(Way::Back));
+            assert_eq!(key("alt-right"), Some(Way::Forward));
+            assert_eq!(key("ctrl-["), None);
+        }
+        for other in ["left", "ctrl-alt-left", "alt-shift-left", "alt-up", "ctrl-left"] {
+            assert_eq!(key(other), None, "{other}");
+        }
+    }
+}

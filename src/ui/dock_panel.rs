@@ -95,6 +95,7 @@ impl Root {
         if self.panel_session().is_none() {
             return;
         }
+        let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
                 self.detach_terminal();
@@ -103,6 +104,7 @@ impl Root {
             self.graph = graph_panel::GraphPanel::default();
             self.panel_file_changed(cx);
         }
+        self.passed(from);
         self.reload_panel(cx);
     }
 

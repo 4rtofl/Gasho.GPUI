@@ -57,6 +57,7 @@ mod terminal;
 mod test_hub;
 mod theme;
 mod tooltip;
+mod trail;
 
 pub use parts::Shell;
 
@@ -424,6 +425,8 @@ struct Live {
     /// The session open on the right; none, and the right asks to pick one.
     detail: Option<Detail>,
     worktree_history: History,
+    /// The places back and forward go to.
+    trail: trail::Trail,
     /// The active launch form shares the same input entities in both placements.
     launcher: Option<Launcher>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
@@ -1730,7 +1733,7 @@ const PAGE_QUERY: usize = 18;
 /// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
 const SETTINGS_QUERY: usize = 19;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
     None,
     Graph { repo: Option<String> },
@@ -1830,6 +1833,8 @@ pub struct Root {
     /// The panel's left edge, dragged to change its width.
     panel_edge: resize_edge::Edge,
     edge_focus: resize_edge::EdgeFocus,
+    /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
+    replace_moves: bool,
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
     home_tiles: home::TileOrder,
@@ -1953,6 +1958,7 @@ impl Root {
             panel_width,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles,
@@ -2185,6 +2191,7 @@ impl Root {
             ws: None,
             detail: None,
             worktree_history: History::default(),
+            trail: trail::Trail::default(),
             launcher: None,
             removing: Vec::new(),
             tab_launch: None,
@@ -2277,7 +2284,7 @@ impl Root {
                 .iter()
                 .any(|e| e.key == key && !e.sessions.is_empty())
             {
-                self.open_worktree(&key, cx);
+                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
             }
         }
         self.leave_closed_session(cx);
@@ -2504,7 +2511,7 @@ impl Root {
                 live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
-                    self.go(route, cx);
+                    self.replacing(cx, |this, cx| this.go(route, cx));
                 }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
@@ -2872,6 +2879,7 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let from = self.place();
         self.show_session(
             machine,
             session_id,
@@ -2881,6 +2889,7 @@ impl Root {
             },
             cx,
         );
+        self.passed(from);
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
@@ -4944,6 +4953,12 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        let from = self.place();
+        self.show_route(route, cx);
+        self.passed(from);
+    }
+
+    fn show_route(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.home_launch_busy() {
             return;
         }
@@ -4954,7 +4969,7 @@ impl Root {
         }
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
-            self.open_session(&machine, &session_id, cx);
+            self.show_session(&machine, &session_id, route, cx);
             return;
         }
         self.keep_draft(cx);
@@ -5039,7 +5054,8 @@ impl Root {
         let Some(key) = worktree::to_restore(entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
             return;
         };
-        self.open_worktree(&key, cx);
+        // The place the app starts at, as gasho-web's page loaded: none before it.
+        self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -5377,6 +5393,10 @@ impl Root {
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
+        if let Some(way) = trail::Way::of_key(keystroke) {
+            self.travel_shortcut(way, cx);
+            return;
+        }
         match keystroke.key.as_str() {
             // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
             "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) => {}
@@ -7501,6 +7521,7 @@ mod tests {
             ws: None,
             detail: Some(Detail::new(open_machine, open_session, false)),
             worktree_history: History::default(),
+            trail: trail::Trail::default(),
             launcher: None,
             removing: Vec::new(),
             tab_launch: None,
@@ -7563,6 +7584,7 @@ mod tests {
             panel_width: None,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles: home::TileOrder::new(&[], cx),
@@ -9593,6 +9615,9 @@ mod tests {
                 assert_eq!(route_of(root), s1);
                 assert_eq!(root.selected.as_deref(), Some(key.as_str()));
                 assert!(!root.restoring);
+                // The place the app starts at, as gasho-web's page loaded: there is none before it.
+                root.travel(trail::Way::Back, cx);
+                assert_eq!(route_of(root), s1);
 
                 // The home taken since is what is opened again next; a snapshot of a later connection opens nothing.
                 root.go(Route::Home, cx);

@@ -23,8 +23,9 @@ use std::time::Duration;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
-    InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString, Size, Style,
-    StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, prelude::*, rems, rgb,
+    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+    Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
+    prelude::*, rems, rgb,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -33,6 +34,7 @@ use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
+use super::trail::Way;
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
     sidebar, terminal,
@@ -372,6 +374,18 @@ impl Render for Shell {
                 this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                window.listener_for(&self.root, |this, _: &MouseDownEvent, _, cx| {
+                    this.travel_shortcut(Way::Back, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                window.listener_for(&self.root, |this, _: &MouseDownEvent, _, cx| {
+                    this.travel_shortcut(Way::Forward, cx)
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 window.listener_for(&self.root, |this, _: &MouseUpEvent, _, cx| {
@@ -2709,5 +2723,132 @@ mod tests {
         cx.run_until_parked();
         assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
         assert!(at(cx, "top-bar-name").is_some(), "back at the session");
+    }
+
+    /// A browser's keys for its history, as gasho-web leaves them to it: Alt+←/→, or ⌘[ / ⌘] on macOS.
+    const BACK: &str = if cfg!(target_os = "macos") { "cmd-[" } else { "alt-left" };
+    const FORWARD: &str = if cfg!(target_os = "macos") {
+        "cmd-]"
+    } else {
+        "alt-right"
+    };
+
+    /// Where the screen is: its route, and the panel beside the conversation.
+    fn place(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Route, SidePanel) {
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            (live.route.clone(), root.panel.clone())
+        })
+    }
+
+    // gasho-web's moves go on the history of its hash, which a browser's keys and the mouse's buttons go back and
+    // forth over: the message box leaves Alt+←/→ to them (its CodeMirror's `standardKeymap` takes none), a move made
+    // after going back lets go of the places gone back from, and one that replaces the place adds none. What is open
+    // over the screen keeps the keys, as for gasho-web's other shortcuts.
+    #[test]
+    fn back_and_forward_go_over_the_places_left_by_the_keys_and_the_mouse_s_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let s1 = Route::Session {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        };
+        let none = SidePanel::None;
+        cx.run_until_parked();
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (s1.clone(), none.clone()));
+        let typing = cx.update(|window, cx| root.read(cx).focus(INPUT, cx).is_focused(window));
+        assert!(typing, "the message box has the keys");
+        cx.simulate_keystrokes(FORWARD);
+        assert_eq!(place(&root, cx), (Route::Home, none.clone()));
+
+        cx.simulate_mouse_down(
+            point(px(900.), px(450.)),
+            MouseButton::Navigate(NavigationDirection::Back),
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(place(&root, cx), (s1.clone(), none.clone()));
+        cx.simulate_mouse_down(
+            point(px(900.), px(450.)),
+            MouseButton::Navigate(NavigationDirection::Forward),
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(place(&root, cx), (Route::Home, none.clone()));
+
+        cx.simulate_keystrokes(BACK);
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        cx.simulate_keystrokes(FORWARD);
+        assert_eq!(
+            place(&root, cx),
+            (Route::Devices, none.clone()),
+            "the home gone back from is let go"
+        );
+        root.update(cx, |root, cx| {
+            root.replacing(cx, |root, cx| root.go(Route::Plugins, cx))
+        });
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(
+            place(&root, cx),
+            (s1.clone(), none.clone()),
+            "the devices were replaced"
+        );
+
+        root.update(cx, |root, cx| {
+            root.go(Route::Home, cx);
+            root.open_session("m1", "s1", cx);
+        });
+        root.update_in(cx, |root, window, cx| root.toggle_palette(window, cx));
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (s1.clone(), none.clone()), "the palette has the keys");
+        root.update(cx, |root, cx| root.close_palette(cx));
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (Route::Home, none.clone()));
+
+        root.update(cx, |root, cx| {
+            root.go(Route::Devices, cx);
+            root.go(s1, cx);
+        });
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (Route::Devices, none.clone()));
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (Route::Home, none), "a session gone to is one place");
+    }
+
+    // gasho-web's panels are places of their own (…/files, …/file/<path>): back from a file goes to its folder. Closing
+    // one replaces its place (`go(…, { replace: true })`), so back after it does not open it again.
+    #[test]
+    fn back_goes_to_a_panel_left_but_not_to_one_closed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let s1 = Route::Session {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        };
+        let folder = SidePanel::Folder { path: "/repo".into() };
+        let file = SidePanel::File {
+            path: "/repo/a.txt".into(),
+        };
+        root.update(cx, |root, cx| {
+            root.open_panel(folder.clone(), cx);
+            root.open_panel(file.clone(), cx);
+        });
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (s1.clone(), folder));
+
+        root.update(cx, |root, cx| root.close_panel(cx));
+        cx.simulate_keystrokes(BACK);
+        assert_eq!(place(&root, cx), (s1.clone(), SidePanel::None), "not the folder closed");
+        cx.simulate_keystrokes(FORWARD);
+        assert_eq!(
+            place(&root, cx),
+            (s1.clone(), SidePanel::None),
+            "where the folder was closed"
+        );
+        cx.simulate_keystrokes(FORWARD);
+        assert_eq!(place(&root, cx), (s1, file));
     }
 }
