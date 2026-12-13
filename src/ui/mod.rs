@@ -645,9 +645,20 @@ impl PermissionForm {
 
 struct QuestionControls {
     options: Vec<Vec<ScrollFocus>>,
+    /// Each question's tile of the answer written (gasho-web's radio button or checkbox of その他).
+    others: Vec<ScrollFocus>,
     text: Vec<ScrollFocus>,
+    /// 答えずに止める.
+    stop: ScrollFocus,
     answer: ScrollFocus,
     scroll: ScrollHandle,
+}
+
+impl QuestionControls {
+    /// The control of a question's choice `at`: its option, or past them the tile of the answer written.
+    fn choice(&self, question: usize, at: usize) -> &ScrollFocus {
+        self.options[question].get(at).unwrap_or(&self.others[question])
+    }
 }
 
 type QuestionFocus<'a> = (&'a ScrollFocus, Option<&'a ScrollHandle>);
@@ -2772,13 +2783,29 @@ impl Root {
                     let form = detail.forms.iter().find(|form| form.permission_id == request.id)?;
                     let controls = form.question.as_ref()?;
                     let ready = form.question_ready(detail, cx);
-                    let fields = controls.options.iter().zip(&controls.text).flat_map(|(options, text)| {
-                        options
-                            .iter()
-                            .chain([text])
+                    let stops = !detail.answering.iter().any(|(id, _)| *id == form.permission_id);
+                    // A question that takes one answer is one stop, at its choice (gasho-web's radio buttons, with
+                    // その他): the arrows move in it. One that takes several stops at each.
+                    let fields = (0..controls.options.len()).flat_map(move |q| {
+                        let draft = &form.draft;
+                        let choices: Vec<&ScrollFocus> = if draft.takes_several(q) {
+                            controls.options[q].iter().chain([&controls.others[q]]).collect()
+                        } else {
+                            let at = (draft.picked(q).first().copied())
+                                .or_else(|| draft.is_other(q).then_some(controls.options[q].len()))
+                                .unwrap_or(0);
+                            vec![controls.choice(q, at)]
+                        };
+                        choices
+                            .into_iter()
+                            .chain([&controls.text[q]])
                             .map(|focus| (focus, Some(&controls.scroll)))
                     });
-                    Some(fields.chain(ready.then_some((&controls.answer, None))))
+                    Some(
+                        fields
+                            .chain(stops.then_some((&controls.stop, None)))
+                            .chain(ready.then_some((&controls.answer, None))),
+                    )
                 })
                 .flatten()
         })
@@ -4284,16 +4311,6 @@ impl Render for Root {
                 _ => {}
             }
         }
-        // What the fields of the forms hold now, for whether their answers can be sent.
-        if let Screen::Connected(live) = &mut self.screen
-            && let Some(detail) = &mut live.detail
-        {
-            for form in &mut detail.forms {
-                for (question, field) in form.fields.iter().enumerate() {
-                    form.draft.set_text(question, field.read(cx).text());
-                }
-            }
-        }
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         let idle = self.task.is_none();
@@ -4352,6 +4369,7 @@ impl Render for Root {
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
+                    tall: window.viewport_size().height,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -6284,16 +6302,18 @@ impl Root {
             }
             let form = match permission_card(&request) {
                 PermissionCard::Questions(questions) => {
-                    let fields: Vec<_> = questions
-                        .iter()
-                        .map(|_| {
+                    let fields: Vec<_> = (0..questions.len())
+                        .map(|q| {
                             let field =
                                 cx.new(|cx| TextInput::new(true, "", "その他（自分の言葉で答える）", cx).question());
                             let permission = request.id.clone();
-                            cx.subscribe(&field, move |this, _, event, cx| {
-                                if matches!(event, InputEvent::Submit) {
-                                    this.answer_questions(&permission, cx);
+                            cx.subscribe(&field, move |this, field, event, cx| match event {
+                                InputEvent::Submit => this.answer_questions(&permission, cx),
+                                InputEvent::Edited => {
+                                    let text = field.read(cx).text().to_owned();
+                                    this.write_answer(&permission, q, &text, cx);
                                 }
+                                _ => {}
                             })
                             .detach();
                             cx.observe(&field, |_, _, cx| cx.notify()).detach();
@@ -6305,10 +6325,12 @@ impl Root {
                             .iter()
                             .map(|q| q.options.iter().map(|_| ScrollFocus::new(cx.focus_handle())).collect())
                             .collect(),
+                        others: questions.iter().map(|_| ScrollFocus::new(cx.focus_handle())).collect(),
                         text: fields
                             .iter()
                             .map(|field| ScrollFocus::new(field.read(cx).focus_handle(cx)))
                             .collect(),
+                        stop: ScrollFocus::new(cx.focus_handle()),
                         answer: ScrollFocus::new(cx.focus_handle()),
                         scroll: ScrollHandle::new(),
                     };
@@ -6356,12 +6378,23 @@ impl Root {
             .is_some_and(|f| f.fields.iter().any(|field| field.read(cx).is_composing()))
     }
 
-    fn toggle_option(&mut self, permission_id: &str, question: usize, option: usize, cx: &mut Context<Self>) {
-        if let Some(form) = self
-            .detail_mut()
-            .and_then(|d| d.forms.iter_mut().find(|f| f.permission_id == permission_id))
-        {
-            form.draft.toggle(question, option);
+    fn draft_mut(&mut self, permission_id: &str) -> Option<&mut QuestionDraft> {
+        let forms = &mut self.detail_mut()?.forms;
+        Some(&mut forms.iter_mut().find(|f| f.permission_id == permission_id)?.draft)
+    }
+
+    /// Chooses a question's choice `at` ([`QuestionDraft::choose`]).
+    fn toggle_option(&mut self, permission_id: &str, question: usize, at: usize, cx: &mut Context<Self>) {
+        if let Some(draft) = self.draft_mut(permission_id) {
+            draft.choose(question, at);
+        }
+        cx.notify();
+    }
+
+    /// What is written as a question's answer: something written chooses it.
+    fn write_answer(&mut self, permission_id: &str, question: usize, text: &str, cx: &mut Context<Self>) {
+        if let Some(draft) = self.draft_mut(permission_id) {
+            draft.set_text(question, text);
         }
         cx.notify();
     }
@@ -6386,7 +6419,8 @@ impl Root {
         let Some(controls) = &form.question else {
             return;
         };
-        let options = &controls.options[question];
+        // The options, then the tile of the answer written: a radio group's arrows go round them all.
+        let choices = controls.options[question].len() + 1;
         let selected = match event.keystroke.key.as_str() {
             // The card that takes the place of the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
@@ -6395,16 +6429,19 @@ impl Root {
                 return;
             }
             "space" if !event.is_held => option,
-            "left" | "up" if !multi => (option + options.len() - 1) % options.len(),
-            "right" | "down" if !multi => (option + 1) % options.len(),
+            "left" | "up" if !multi => (option + choices - 1) % choices,
+            "right" | "down" if !multi => (option + 1) % choices,
             _ => return,
         };
         if selected != option {
-            focus_option(&options[selected], &controls.scroll, &detail.permission_scroll, cx);
+            focus_option(
+                controls.choice(question, selected),
+                &controls.scroll,
+                &detail.permission_scroll,
+                cx,
+            );
         }
-        if multi || !form.draft.is_picked(question, selected) {
-            self.toggle_option(permission_id, question, selected, cx);
-        }
+        self.toggle_option(permission_id, question, selected, cx);
         cx.stop_propagation();
     }
 
@@ -6425,21 +6462,10 @@ impl Root {
         let Some(form) = self.form(permission_id) else {
             return;
         };
-        let mut draft = form.draft.clone();
-        for (question, field) in form.fields.iter().enumerate() {
-            draft.set_text(question, field.read(cx).text());
-        }
-        if !draft.is_complete() {
+        let Some(answers) = form.draft.answers() else {
             return;
-        }
-        self.answer_with(
-            permission_id,
-            PermissionDecision::Allow,
-            Some(draft.answers()),
-            None,
-            None,
-            cx,
-        );
+        };
+        self.answer_with(permission_id, PermissionDecision::Allow, Some(answers), None, None, cx);
     }
 
     fn approve_plan(&mut self, permission_id: &str, mode: PlanMode, cx: &mut Context<Self>) {
@@ -8379,15 +8405,19 @@ mod tests {
                 .into();
                 root.sync_forms(cx);
 
-                let option_focus = root.form("p1").unwrap().question.as_ref().unwrap().options.clone();
-                for (key, current, picked, moved) in [
-                    ("space", 0, 0, None),
-                    ("space", 0, 0, None),
-                    ("space", 1, 1, None),
-                    ("right", 1, 0, Some(0)),
-                    ("up", 0, 1, Some(1)),
-                    ("down", 1, 0, Some(0)),
-                    ("left", 0, 1, Some(1)),
+                let controls = root.form("p1").unwrap().question.as_ref().unwrap();
+                let choice = |at: usize| controls.choice(0, at).handle.clone();
+                let (first, other) = (choice(0), choice(2));
+                // The radio buttons and the tile of その他: Space chooses, and the arrows go round the three, choosing.
+                for (key, current, picked, chose_other, moved) in [
+                    ("space", 0, &[0][..], false, None),
+                    ("space", 0, &[0][..], false, None),
+                    ("space", 1, &[1][..], false, None),
+                    ("right", 1, &[][..], true, Some(other.clone())),
+                    ("right", 2, &[0][..], false, Some(first.clone())),
+                    ("up", 0, &[][..], true, Some(other.clone())),
+                    ("down", 2, &[0][..], false, Some(first.clone())),
+                    ("left", 0, &[][..], true, Some(other)),
                 ] {
                     let mut new_focus = None;
                     root.question_option_key(
@@ -8397,28 +8427,31 @@ mod tests {
                         |focus, _, _, _| new_focus = Some(focus.handle.clone()),
                         cx,
                     );
-                    assert_eq!(root.form("p1").unwrap().draft.picked(0), &[picked], "{key}");
-                    assert_eq!(
-                        new_focus,
-                        moved.map(|index| option_focus[0][index].handle.clone()),
-                        "{key}"
-                    );
+                    let draft = &root.form("p1").unwrap().draft;
+                    assert_eq!(draft.picked(0), picked, "{key}");
+                    assert_eq!(draft.is_other(0), chose_other, "{key}");
+                    assert_eq!(new_focus, moved, "{key}");
                 }
-                for (key, option, picked) in [
-                    ("space", 0, &[0][..]),
-                    ("space", 1, &[0, 1][..]),
-                    ("left", 1, &[0, 1][..]),
-                    ("space", 1, &[0][..]),
-                    ("space", 0, &[][..]),
+                // The checkboxes, その他's too: Space chooses or no more, the arrows do nothing.
+                for (key, at, picked, chose_other) in [
+                    ("space", 0, &[0][..], false),
+                    ("space", 1, &[0, 1][..], false),
+                    ("left", 1, &[0, 1][..], false),
+                    ("space", 2, &[0, 1][..], true),
+                    ("space", 1, &[0][..], true),
+                    ("space", 2, &[0][..], false),
+                    ("space", 0, &[][..], false),
                 ] {
                     root.question_option_key(
                         "p1",
-                        (1, option, true),
+                        (1, at, true),
                         &question_key(key),
                         |_, _, _, _| panic!("checkbox keys should leave focus in place"),
                         cx,
                     );
-                    assert_eq!(root.form("p1").unwrap().draft.picked(1), picked, "{key}");
+                    let draft = &root.form("p1").unwrap().draft;
+                    assert_eq!(draft.picked(1), picked, "{key} {at}");
+                    assert_eq!(draft.is_other(1), chose_other, "{key} {at}");
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -8449,11 +8482,12 @@ mod tests {
                 let rename = root.focus(RENAME, cx);
                 let prompt = root.focus(INPUT, cx);
                 let controls = root.form("p1").unwrap().question.as_ref().unwrap();
+                // The radio buttons are one stop, at the one chosen; then 答えずに止める and 回答する.
                 let targets = [
                     &rename,
                     &controls.options[0][0].handle,
-                    &controls.options[0][1].handle,
                     &controls.text[0].handle,
+                    &controls.stop.handle,
                     &controls.answer.handle,
                     &prompt,
                 ];
@@ -8554,12 +8588,14 @@ mod tests {
                         .map(|(focus, _)| &focus.handle)
                         .collect::<Vec<_>>()
                 };
+                // A question that takes one answer is one stop (the first option, while none is chosen); then 答えずに
+                // 止める.
                 assert_eq!(
                     focus_order(),
                     [
                         &controls.options[0][0].handle,
-                        &controls.options[0][1].handle,
-                        &controls.text[0].handle
+                        &controls.text[0].handle,
+                        &controls.stop.handle
                     ],
                 );
                 root.answer("p1", PermissionDecision::Deny, cx);

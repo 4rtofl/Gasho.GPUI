@@ -13,7 +13,9 @@ use gpui::{
 };
 
 use super::fonts::cjk_in_sans;
-use super::theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
+use super::theme::{
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border,
+};
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -1076,6 +1078,18 @@ impl Render for TextInput {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.search, |b| b.py_0().tw_text_sm())
+            // The field of a question's own answer (`min-h-8 rounded-lg bg-black/30 px-2.5 py-1.5 text-[13.5px]
+            // ring-1 ring-white/[0.08] focus:ring-white/20`).
+            .when(self.question, |b| {
+                b.min_h(px(32.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(RADIUS_LG))
+                    .border_color(rgba(if focused { 0xffffff33 } else { 0xffffff14 }))
+                    .bg(rgba(0x0000004d))
+                    .text_size(px(13.5))
+                    .line_height(px(20.))
+            })
             .when(self.prompt, |b| {
                 b.px(px(12.))
                     .py(px(8.))
