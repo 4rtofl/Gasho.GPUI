@@ -968,7 +968,7 @@ struct Sending {
     after: u64,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 impl Sending {
     /// An input of `text` with no files, sent to the session `(machine, session_id)` as `request_id`.
     fn for_test(key: (&str, &str), request_id: &str, text: &str) -> Self {
