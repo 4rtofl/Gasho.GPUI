@@ -8,15 +8,16 @@
 
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::state::{
-    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus, SkillInfo,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus,
+    SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, HoverListenerMode,
-    Pixels, ScrollHandle, SharedString, StyleRefinement, Window, deferred, div, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Div, ElementId, Entity, Focusable, FontWeight,
+    HoverListenerMode, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, deferred, div, point,
+    prelude::*, px, rgb, rgba,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -69,6 +70,9 @@ pub(super) struct Paging {
     sent: Option<SentPage>,
     /// The request whose page was shown last as it came (gasho-web's `shownSent`).
     shown_sent: Option<String>,
+    /// The skill used whose details are open, under the page at its place: the place and the skill's place among those
+    /// used (gasho-web's `UsedSkills`' `open`, which the page's own).
+    skill_open: Option<(usize, usize)>,
 }
 
 /// The page of an instruction just sent from the pages while Claude was stopped: the newest page, until the turn it
@@ -146,6 +150,7 @@ impl Paging {
             self.at = None;
             self.turned = Some(PageTurn::Forward);
             self.steps_open = false;
+            self.skill_open = None;
             self.list_open = false;
             self.moved_at = Some(Instant::now());
             self.scroll.set_offset(point(px(0.), px(0.)));
@@ -412,6 +417,7 @@ impl Root {
                 paging.moved_at = Some(Instant::now());
             }
             paging.steps_open = false;
+            paging.skill_open = None;
             paging.scroll.set_offset(point(px(0.), px(0.)));
         }
         live.load_for_page();
@@ -469,6 +475,15 @@ impl Root {
     fn toggle_steps(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.paging.steps_open = !detail.paging.steps_open;
+            cx.notify();
+        }
+    }
+
+    /// Opens the details of skill `k` among those used under the page at `place`, or closes them when they are open.
+    fn toggle_skill(&mut self, place: usize, k: usize, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            let open = &mut detail.paging.skill_open;
+            *open = (*open != Some((place, k))).then_some((place, k));
             cx.notify();
         }
     }
@@ -684,6 +699,7 @@ pub(super) fn render(
     } else {
         let shown = Shown {
             files,
+            operations: &live.machines.operations,
             cards,
             wide,
             layer,
@@ -814,28 +830,24 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
         .text_size(chat_px(16., scale))
         .line_height(gpui::relative(1.8))
         .text_color(rgba(0xfafafae6))
-        .child(
-            div()
-                .mb_1()
-                .text_size(chat_px(13., scale))
-                .text_color(rgb(MUTED_FG))
-                .child(match timestamp(sent.turn.ts.as_deref(), clock) {
-                    Some(at) => format!("{n} 件目 · あなた · {at}"),
-                    None => format!("{n} 件目 · あなた"),
-                }),
-        )
+        .child(div().mb_1().text_size(px(13.)).text_color(rgb(MUTED_FG)).child(
+            match timestamp(sent.turn.ts.as_deref(), clock) {
+                Some(at) => format!("{n} 件目 · あなた · {at}"),
+                None => format!("{n} 件目 · あなた"),
+            },
+        ))
         .child(
             div()
                 .mb_6()
                 .flex()
                 .flex_col()
-                .text_size(chat_px(15., scale))
+                .text_size(px(15.))
                 .text_color(rgba(0xfafafab3))
                 .when(!sent.text.is_empty(), |b| b.child(sent.text.clone()))
                 .when(!sent.files.is_empty(), |b| {
                     b.child(
                         div()
-                            .text_size(chat_px(13., scale))
+                            .text_size(px(13.))
                             .text_color(rgb(MUTED_FG))
                             .child(sent.files.join("、")),
                     )
@@ -847,7 +859,7 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(chat_px(14., scale))
+                .tw_text_sm_by(scale)
                 .text_color(rgb(MUTED_FG))
                 .child(detail::place(
                     anim::spinner("sent-page-spinner", "loader-circle", 16., rgb(MUTED_FG)),
@@ -909,6 +921,8 @@ fn texts(entry: &TranscriptEntry) -> String {
 /// How a page is drawn besides its turn.
 struct Shown<'a> {
     files: detail::Files,
+    /// What was done from Gasho, by which the page says what was answered to its permission requests.
+    operations: &'a [MachineHookEvent],
     cards: Option<&'a CardsOf>,
     wide: bool,
     layer: Option<&'a Slots>,
@@ -950,31 +964,67 @@ fn page_view(
     // A slash or shell command shows its entries as they are.
     let as_is = parts.as_ref().is_some_and(|p| p.prompt.is_none());
     let asks_before = i > 0 && turns::turn_state(&turns[i - 1], false, SessionStatus::Unknown) == TurnState::Ask;
-    let header = div()
+    let header =
+        div()
+            .debug_selector(|| "page-header".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .mb_1()
+            .child(div().text_size(px(13.)).text_color(rgb(MUTED_FG)).child(
+                match timestamp(turn.ts.as_deref(), clock) {
+                    Some(at) => format!("{} 件目 · あなた · {at}", i + 1),
+                    None => format!("{} 件目 · あなた", i + 1),
+                },
+            ))
+            .when(asks_before, |b| {
+                b.child(
+                    div()
+                        .id("page-asked")
+                        .flex()
+                        .items_center()
+                        .min_h(px(28.))
+                        .text_size(px(13.))
+                        .text_color(rgb(SKY_300))
+                        .cursor_pointer()
+                        .hover_now(|b| b.underline())
+                        .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
+                        .child(format!("{i} 件目の確認への答え")),
+                )
+            });
+    // The sizes given in px are as they are; those of Tailwind's scale are multiplied (gasho-web's `.chat-text`).
+    let mut page = div()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(10.))
-        .mb_1()
-        .child(div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
-            match timestamp(turn.ts.as_deref(), clock) {
-                Some(at) => format!("{} 件目 · あなた · {at}", i + 1),
-                None => format!("{} 件目 · あなた", i + 1),
-            },
-        ))
-        .when(asks_before, |b| {
-            b.child(
-                div()
-                    .id("page-asked")
-                    .text_size(chat_px(13., scale))
-                    .text_color(rgb(SKY_300))
-                    .cursor_pointer()
-                    .hover_now(|b| b.underline())
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
-                    .child(format!("{i} 件目の確認への答え")),
+        .flex_col()
+        .text_size(chat_px(16., scale))
+        .line_height(gpui::relative(1.8))
+        .text_color(rgba(0xfafafae6))
+        .child(header);
+    let answered = turns::answered_lines(
+        shown.operations,
+        &transcript.machine,
+        &transcript.session_id,
+        turn.ts.as_deref().and_then(parse_iso),
+        next.and_then(|n| n.ts.as_deref()).and_then(parse_iso),
+    );
+    // The answers sent from Gasho while it went on, under the instruction.
+    let answered = (!answered.is_empty()).then(|| {
+        div()
+            .debug_selector(|| "page-answered".into())
+            .mt(px(-12.))
+            .mb_6()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .tw_text_xs_by(scale)
+            .text_color(rgb(MUTED_FG))
+            .children(
+                answered
+                    .into_iter()
+                    .map(|(at, text)| div().child(format!("{} {text}", clock.time_of_day(at)))),
             )
-        });
-    let mut page = div().flex().flex_col().text_size(chat_px(16., scale)).child(header);
+    });
     let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
         let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
@@ -982,10 +1032,11 @@ fn page_view(
             .child(
                 div()
                     .mb_6()
-                    .text_size(chat_px(15., scale))
+                    .text_size(px(15.))
                     .text_color(rgba(0xfafafab3))
                     .child(turn.prompt.clone()),
             )
+            .children(answered)
             .child(match older_error {
                 Some(error) => div()
                     .flex()
@@ -1012,7 +1063,7 @@ fn page_view(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(chat_px(13., scale))
+                    .tw_text_sm_by(scale)
                     .text_color(rgb(MUTED_FG))
                     .child(detail::place(
                         anim::spinner("page-loading", "loader-circle", 16., rgb(MUTED_FG)),
@@ -1053,18 +1104,37 @@ fn page_view(
                         scale,
                         cx,
                     )),
+                    TranscriptBlock::Image => Some(detail::image_mark(scale).into_any_element()),
                     _ => None,
                 }),
         )
     };
+    let added = parts.added.iter().map(|&at| {
+        div()
+            .mt(px(-12.))
+            .mb_6()
+            .text_size(px(15.))
+            .text_color(rgba(0xfafafab3))
+            .child(div().tw_text_xs_by(scale).text_color(rgb(MUTED_FG)).child(
+                match detail::time_of(&entries[at], clock) {
+                    Some(at) => format!("追加 · {at} に届きました"),
+                    None => "追加".to_owned(),
+                },
+            ))
+            .child(user("page-added", at))
+    });
     if as_is {
-        page = page.child(div().flex().flex_col().gap_4().children(items(&|_| true)));
+        page = page
+            .children(added)
+            .children(answered)
+            .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
     } else {
         page = page
             .child(
                 div()
+                    .debug_selector(|| "page-prompt".into())
                     .mb_6()
-                    .text_size(chat_px(15., scale))
+                    .text_size(px(15.))
                     .text_color(rgba(0xfafafab3))
                     .child(match (&typed, parts.prompt) {
                         (Some(typed), _) => typed_skill(typed, scale).into_any_element(),
@@ -1072,21 +1142,8 @@ fn page_view(
                         (None, None) => div().child(turn.prompt.clone()).into_any_element(),
                     }),
             )
-            .children(parts.added.iter().map(|&at| {
-                div()
-                    .mb_6()
-                    .text_size(chat_px(15., scale))
-                    .text_color(rgba(0xfafafab3))
-                    .child(
-                        div().text_size(chat_px(12., scale)).text_color(rgb(MUTED_FG)).child(
-                            match detail::time_of(&entries[at], clock) {
-                                Some(at) => format!("追加 · {at} に届きました"),
-                                None => "追加".to_owned(),
-                            },
-                        ),
-                    )
-                    .child(user("page-added", at))
-            }));
+            .children(added)
+            .children(answered);
         if let Some(cards) = shown.cards {
             let page_of = PageOf {
                 turns,
@@ -1097,14 +1154,20 @@ fn page_view(
                 first,
                 uses: &uses,
             };
-            // `leading-[1.8]` on the page, which the card's lines with none of their own take.
             return page
-                .line_height(gpui::relative(1.8))
                 .children(page_card(&page_of, cards, detail, shown, cx))
                 .into_any_element();
         }
         page = match state {
-            TurnState::Work => page.child(working_view(&parts, entries, &uses, skills.is_some(), layer, scale)),
+            TurnState::Work => page.child(working_view(
+                &parts,
+                entries,
+                &uses,
+                skills.is_some(),
+                layer,
+                scale,
+                clock,
+            )),
             TurnState::Wait => page.child(waiting_view(scale)),
             _ => {
                 let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
@@ -1115,12 +1178,10 @@ fn page_view(
                         .gap(px(10.))
                         .mb_2()
                         .when(!state.label().is_empty(), |b| b.child(state_badge(state)))
-                        .children(end_time(turn, clock).map(|end| {
-                            div()
-                                .text_size(chat_px(13., scale))
-                                .text_color(rgb(MUTED_FG))
-                                .child(end)
-                        })),
+                        .children(
+                            end_time(turn, clock)
+                                .map(|end| div().text_size(px(13.)).text_color(rgb(MUTED_FG)).child(end)),
+                        ),
                 )
                 .child(
                     div()
@@ -1139,7 +1200,8 @@ fn page_view(
                         .when(turn.title.as_ref().is_some_and(|t| t.by == "haiku"), |b| {
                             b.child(
                                 div()
-                                    .text_size(chat_px(18., scale))
+                                    // `text-[0.7em]`.
+                                    .text_size(chat_px(26. * 0.7, scale))
                                     .text_color(rgb(MUTED_FG))
                                     .child("✦"),
                             )
@@ -1153,7 +1215,7 @@ fn page_view(
                         .children(answers(&parts, entries, first, mark, detail, files, layer, scale, cx)),
                 )
                 .when(!uses.is_empty(), |b| {
-                    b.child(div().mt_4().child(skill_trail(&uses, false, scale)))
+                    b.child(used_skills(&uses, i, &detail.paging, scale, clock, cx))
                 })
                 .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
                     b.child(answer_link(next, i, scale, cx))
@@ -1170,7 +1232,7 @@ fn page_view(
                         .flex_wrap()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(chat_px(13., scale))
+                        .text_size(px(13.))
                         .text_color(rgb(MUTED_FG))
                         .child(format!(
                             "途中の発言 {} 件とツール {} 回は出していません",
@@ -1180,6 +1242,9 @@ fn page_view(
                             div()
                                 .id("page-steps")
                                 .debug_selector(|| "page-steps".into())
+                                .flex()
+                                .items_center()
+                                .min_h(px(36.))
                                 .px_1()
                                 .text_color(rgb(SKY_300))
                                 .cursor_pointer()
@@ -1203,7 +1268,7 @@ fn page_view(
                             .py_3()
                             .rounded(px(RADIUS_LG))
                             .bg(rgba(0x121212b3))
-                            .text_size(chat_px(14., scale))
+                            .tw_text_sm_by(scale)
                             .children(items(&|entry| steps.contains(&entry))),
                     )
                 });
@@ -1242,7 +1307,7 @@ fn answer_link(next: &TranscriptTurn, i: usize, scale: f32, cx: &Context<Root>) 
         .border_1()
         .border_color(rgb(SKY_900))
         .bg(alpha(SKY_950, 0x99))
-        .text_size(chat_px(14., scale))
+        .tw_text_sm_by(scale)
         .text_color(rgb(SKY_200))
         .cursor_pointer()
         .hover_now(|b| b.bg(rgb(SKY_950)))
@@ -1331,12 +1396,8 @@ fn page_card(
         files,
     };
     let awaiting = (cards.live.as_ref()).is_some_and(|live| live.awaiting.is_some()) && latest;
-    let skills = (!uses.is_empty() && !live && !awaiting).then(|| {
-        div()
-            .mt_4()
-            .child(skill_trail(uses, false, shown.scale))
-            .into_any_element()
-    });
+    let skills = (!uses.is_empty() && !live && !awaiting)
+        .then(|| used_skills(uses, i, &detail.paging, shown.scale, shown.clock, cx).into_any_element());
     let link = (turns.get(i + 1))
         .filter(|_| state == TurnState::Ask)
         .map(|next| answer_link(next, i, shown.scale, cx).into_any_element());
@@ -1369,16 +1430,45 @@ fn answers(
         } else {
             (detail.transcript_cache.markdown(text), Look::Text)
         };
-        div().text_size(chat_px(14., scale)).child(detail::reply_body(
-            &format!("page-answer-{}", first + at as u64),
-            &blocks,
-            look,
-            detail,
-            files,
-            layer,
-            scale,
-            cx,
-        ))
+        let n = first + at as u64;
+        div()
+            .debug_selector(move || format!("page-answer-{n}"))
+            .tw_text_sm_by(scale)
+            .child(detail::reply_body(
+                &format!("page-answer-{n}"),
+                &blocks,
+                look,
+                detail,
+                files,
+                layer,
+                scale,
+                cx,
+            ))
+    };
+    // The files Claude sent, as the conversation shows them; in a card, with why the call failed when it did (gasho-web
+    // gives the card the results of the calls).
+    let sent = |(at, b): (usize, usize)| {
+        let TranscriptBlock::ToolUse {
+            id, sent: Some(sent), ..
+        } = &entries[at].blocks[b]
+        else {
+            return div().into_any_element();
+        };
+        let error = (files.in_card).then(|| sent_error(entries, id.as_deref())).flatten();
+        let n = first + at as u64;
+        div()
+            .debug_selector(move || format!("page-sent-{n}"))
+            .my_3()
+            .child(detail::render_sent(
+                &format!("page-sent-{n}-{b}"),
+                sent,
+                error,
+                detail,
+                files,
+                scale,
+                cx,
+            ))
+            .into_any_element()
     };
     (parts.stops.iter())
         .flat_map(|stop| {
@@ -1387,7 +1477,7 @@ fn answers(
                 Some(
                     div()
                         .my_4()
-                        .text_size(chat_px(12., scale))
+                        .tw_text_xs_by(scale)
                         .text_color(rgb(MUTED_FG))
                         .child("Stop の hook で続けました")
                         .into_any_element(),
@@ -1396,12 +1486,31 @@ fn answers(
             .into_iter()
             .flatten()
         })
+        .chain(parts.sent.iter().map(|&at| sent(at)))
         .chain(parts.answer.map(|at| answer(at, mark).into_any_element()))
+        .chain(parts.sent_after.iter().map(|&at| sent(at)))
         .collect()
 }
 
+/// Why the call `id` that sent files failed, when its result among `entries` says it did.
+fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<&'a str> {
+    let id = id?;
+    entries.iter().flat_map(|e| e.blocks.iter()).find_map(|b| match b {
+        TranscriptBlock::ToolResult {
+            tool_use_id: Some(of),
+            content,
+            is_error: true,
+        } if of == id => Some(if content.is_empty() {
+            "（理由は記録されていません）"
+        } else {
+            content.as_str()
+        }),
+        _ => None,
+    })
+}
+
 /// A skill's name in a small purple box; `book` puts a book before it.
-fn skill_tag(name: &str, book: bool, scale: f32) -> impl IntoElement + use<> {
+fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
     div()
         .flex()
         .flex_none()
@@ -1416,7 +1525,8 @@ fn skill_tag(name: &str, book: bool, scale: f32) -> impl IntoElement + use<> {
         .bg(rgb(0x1e1830))
         .font_family(MONO)
         .text_size(chat_px(12., scale))
-        .line_height(chat_px(20., scale))
+        // `leading-5`, a size of the spacing's, which the text's size does not change.
+        .line_height(px(20.))
         .text_color(rgb(0xcdbbff))
         .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
         .child(div().min_w_0().truncate().child(mono_text(name.to_owned())))
@@ -1448,7 +1558,7 @@ fn typed_skill(typed: &SkillUse, scale: f32) -> impl IntoElement + use<> {
                     div()
                         .mt(px(6.))
                         .line_clamp(2)
-                        .text_size(chat_px(12., scale))
+                        .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .text_color(rgb(MUTED_FG))
                         .child(description)
@@ -1456,24 +1566,144 @@ fn typed_skill(typed: &SkillUse, scale: f32) -> impl IntoElement + use<> {
         )
 }
 
-/// The skills used in the turn, in order: under the page's answer, and (`arrows` between them) under what Claude is
-/// at while it works.
-fn skill_trail(uses: &[SkillUse], arrows: bool, scale: f32) -> impl IntoElement + use<> {
+/// The skills used in the turn, in order, under what Claude is at (gasho-web's `SkillTrail`).
+fn skill_trail(uses: &[SkillUse], scale: f32) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(6.))
-        .text_size(chat_px(12., scale))
+        .tw_text_xs_by(scale)
         .text_color(rgb(MUTED_FG))
         .child(div().mr(px(2.)).child("使ったスキル"))
         .children(uses.iter().enumerate().flat_map(|(i, u)| {
             [
-                (arrows && i > 0).then(|| icon("chevron-right", 12., rgb(MUTED_FG)).into_any_element()),
+                (i > 0).then(|| icon("chevron-right", 12., rgb(MUTED_FG)).into_any_element()),
                 Some(skill_tag(&u.skill.name, false, scale).into_any_element()),
             ]
             .into_iter()
             .flatten()
+        }))
+}
+
+/// Under the answer of the page at `place`: the skills used, in order; the one pressed tells what it does, when and how
+/// it was used (gasho-web's `UsedSkills`).
+fn used_skills(
+    uses: &[SkillUse],
+    place: usize,
+    paging: &Paging,
+    scale: f32,
+    clock: &Clock,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let open = paging.skill_open.filter(|&(at, _)| at == place).map(|(_, k)| k);
+    let shown = open.and_then(|k| uses.get(k));
+    div()
+        .mt_4()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(6.))
+                .tw_text_xs_by(scale)
+                .text_color(rgb(MUTED_FG))
+                .child(div().mr(px(2.)).child("使ったスキル"))
+                .children(uses.iter().enumerate().map(|(k, u)| {
+                    let tag = skill_tag(&u.skill.name, false, scale).id(("used-skill-tag", k));
+                    let tag = if open == Some(k) {
+                        tag.border_color(rgb(0x6d5aa8)).bg(rgb(0x2d2448))
+                    } else {
+                        tag
+                    };
+                    div()
+                        .id(("used-skill", k))
+                        .debug_selector(move || format!("used-skill-{k}"))
+                        .flex()
+                        .min_h(px(32.))
+                        .max_w_full()
+                        .items_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_skill(place, k, cx)))
+                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))))
+                })),
+        )
+        .children(shown.map(|u| {
+            div()
+                .debug_selector(|| "used-skill-details".into())
+                .mt_1()
+                .px_3()
+                .py(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgb(0x2f2f36))
+                .bg(rgb(0x141417))
+                .shadow(vec![BoxShadow {
+                    color: Hsla::from(rgba(0x00000073)),
+                    offset: point(px(0.), px(8.)),
+                    blur_radius: px(24.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_2()
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xcdbbff))
+                                .child(mono_text(u.skill.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .tw_text_xs_by(scale)
+                                .text_color(rgb(MUTED_FG))
+                                .child(used_by(u, clock)),
+                        ),
+                )
+                .children(
+                    u.skill
+                        .description
+                        .clone()
+                        .filter(|d| !d.is_empty())
+                        .map(|description| {
+                            div()
+                                .mt(px(6.))
+                                .tw_text_xs_by(scale)
+                                .leading_relaxed()
+                                .text_color(rgba(0xfafafacc))
+                                .child(description)
+                        }),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x(px(3.))
+                        .tw_text_xs_by(scale)
+                        .text_color(rgb(MUTED_FG))
+                        .when(!u.args.is_empty(), |b| {
+                            b.child("渡した引数")
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_color(rgba(0xfafafacc))
+                                        .child(mono_text(u.args.clone())),
+                                )
+                                .child("·")
+                        })
+                        .child(format!("この間のツール {} 回", u.tools)),
+                )
         }))
 }
 
@@ -1486,20 +1716,9 @@ fn working_view(
     tags: bool,
     layer: Option<&Slots>,
     scale: f32,
+    clock: &Clock,
 ) -> impl IntoElement + use<> {
-    let tool = parts
-        .last_tool
-        .and_then(|(entry, block)| match &entries[entry].blocks[block] {
-            TranscriptBlock::ToolUse {
-                name, input, summary, ..
-            } => Some(
-                tags.then(|| turns::skill_line(name, input))
-                    .flatten()
-                    .or_else(|| summary.clone())
-                    .unwrap_or_else(|| name.clone()),
-            ),
-            _ => None,
-        });
+    let tool = working_tool(parts, entries, tags);
     let current = uses.last().filter(|u| u.by == SkillBy::Claude);
     div()
         .flex()
@@ -1525,7 +1744,7 @@ fn working_view(
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(chat_px(13., scale))
+                                .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(AMBER_400))
                                 .child(if parts.tools > 0 {
@@ -1541,7 +1760,7 @@ fn working_view(
                                 .min_w_0()
                                 .items_center()
                                 .gap_2()
-                                .text_size(chat_px(12., scale))
+                                .tw_text_xs_by(scale)
                                 .text_color(rgb(MUTED_FG))
                                 .child(
                                     div()
@@ -1549,29 +1768,65 @@ fn working_view(
                                         .flex()
                                         .child(skill_tag(&current.skill.name, true, scale)),
                                 )
-                                .child(div().flex_none().child("を使用中"))
+                                .child(div().flex_none().child(using(current, clock)))
                         }))
                         .children(tool.map(|tool| {
                             div()
                                 .when(current.is_some(), |b| b.mt(px(6.)))
                                 .truncate()
                                 .font_family(MONO)
-                                .text_size(chat_px(14., scale))
+                                .tw_text_sm_by(scale)
                                 .text_color(rgba(0xfafafae6))
                                 .child(tool)
                         })),
                 ),
         )
         .when(current.is_some(), |b| {
-            b.child(div().mt_3().child(skill_trail(uses, true, scale)))
+            b.child(div().mt_3().child(skill_trail(uses, scale)))
         })
         .child(
             div()
                 .mt(px(14.))
-                .text_size(chat_px(13., scale))
+                .text_size(px(13.))
                 .text_color(rgb(MUTED_FG))
                 .child("終わると、ここに回答が出ます。"),
         )
+}
+
+/// What the latest tool call of the work does, as the page Claude works on says it: with `tags`, a call of a skill is
+/// the skill; else what the working server said it does, or what its input works on.
+fn working_tool(parts: &PageParts, entries: &[TranscriptEntry], tags: bool) -> Option<String> {
+    let (entry, block) = parts.last_tool?;
+    let TranscriptBlock::ToolUse {
+        name, input, summary, ..
+    } = &entries[entry].blocks[block]
+    else {
+        return None;
+    };
+    tags.then(|| turns::skill_line(name, input))
+        .flatten()
+        .or_else(|| summary.clone())
+        .or_else(|| Some(detail::tool_summary(input).into_owned()))
+}
+
+/// After the tag of the skill Claude is at: since when (gasho-web's `CurrentSkill`).
+fn using(current: &SkillUse, clock: &Clock) -> String {
+    match timestamp(current.ts.as_deref(), clock) {
+        Some(at) => format!("を使用中 · {at} から"),
+        None => "を使用中".to_owned(),
+    }
+}
+
+/// Who used a skill, and when, in its details.
+fn used_by(u: &SkillUse, clock: &Clock) -> String {
+    let by = match u.by {
+        SkillBy::Person => "あなたが打った",
+        SkillBy::Claude => "Claude が使った",
+    };
+    match timestamp(u.ts.as_deref(), clock) {
+        Some(at) => format!("{at} · {by}"),
+        None => by.to_owned(),
+    }
 }
 
 /// The latest page while Claude waits for the person's answer, which the message box takes.
@@ -1585,7 +1840,7 @@ fn waiting_view(scale: f32) -> impl IntoElement {
         .bg(rgb(SURFACE))
         .child(
             div()
-                .text_size(chat_px(13., scale))
+                .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(SKY_300))
                 .child("確認を待っています"),
@@ -1593,7 +1848,7 @@ fn waiting_view(scale: f32) -> impl IntoElement {
         .child(
             div()
                 .mt_0p5()
-                .text_size(chat_px(14., scale))
+                .tw_text_sm_by(scale)
                 .text_color(rgba(0xfafafacc))
                 .child("入力欄で答えてください"),
         )
@@ -2089,6 +2344,64 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    // gasho-web's `WorkingView`: `(skillLines && skillLine(tool)) || (tool.summary ?? toolSummary(tool.input))`.
+    #[test]
+    fn the_tool_claude_runs_is_said_by_its_summary_or_by_what_its_input_works_on() {
+        let call = |name: &str, input: &str, summary: Option<&str>| {
+            let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+                {"uuid": "p", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+                {"uuid": "c", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "name": name, "input": input, "summary": summary}
+                ]}
+            ]))
+            .unwrap();
+            let parts = turns::page_parts(&entries, "p", false);
+            (
+                working_tool(&parts, &entries, false),
+                working_tool(&parts, &entries, true),
+            )
+        };
+        let ls = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            call("Bash", r#"{"command":"ls -la"}"#, None),
+            (ls("ls -la"), ls("ls -la"))
+        );
+        assert_eq!(
+            call("Bash", r#"{"command":"ls"}"#, Some("一覧")),
+            (ls("一覧"), ls("一覧"))
+        );
+        assert_eq!(call("Edit", "{cut", None), (ls("{cut"), ls("{cut")));
+        assert_eq!(
+            call(turns::SKILL_TOOL, r#"{"skill":"pdf","args":"a.pdf"}"#, Some("Skill")),
+            (ls("Skill"), ls("pdf a.pdf"))
+        );
+    }
+
+    // gasho-web's `CurrentSkill` and `UsedSkills`: since when a skill runs, who used it and when.
+    #[test]
+    fn a_skill_used_says_when_it_began_and_who_used_it() {
+        let clock = Clock::new(now_ms());
+        let pdf = SkillInfo {
+            name: "pdf".into(),
+            description: None,
+        };
+        let at = "2026-12-13T05:04:00Z";
+        let time = clock.time_of_day(parse_iso(at).unwrap());
+        let mut used = SkillUse {
+            skill: &pdf,
+            args: String::new(),
+            by: SkillBy::Claude,
+            ts: Some(at.into()),
+            tools: 0,
+        };
+        assert_eq!(using(&used, &clock), format!("を使用中 · {time} から"));
+        assert_eq!(used_by(&used, &clock), format!("{time} · Claude が使った"));
+        used.ts = None;
+        used.by = SkillBy::Person;
+        assert_eq!(using(&used, &clock), "を使用中");
+        assert_eq!(used_by(&used, &clock), "あなたが打った");
+    }
 
     #[test]
     fn the_tick_of_a_turn_that_works_or_waits_pulses_but_for_the_page_shown() {
@@ -2645,5 +2958,199 @@ mod card_tests {
         );
         assert!(!drawn(cx, "background-list"));
         assert!(drawn(cx, "background-tasks"));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod content_tests {
+    use gasho_gpui::state::SKILL_TAGS;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// A window on the pages of s1 of m1, stopped, with the Beta features session-paging and skill-tags on, and the
+    /// skill pdf: its turns `turns` of its entries `entries`, at the chat's text size `text_size`, and what was done
+    /// from Gasho `operations`.
+    fn window(
+        app: &mut TestAppContext,
+        entries: Value,
+        turns: Value,
+        operations: Value,
+        text_size: u16,
+    ) -> (Entity<Root>, &mut VisualTestContext) {
+        let features: Vec<Value> = ["session-paging", SKILL_TAGS]
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312", "status": "trial",
+                    "default": true, "on": true, "chosen": false, "enabled": true
+                })
+            })
+            .collect();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.chat_text_size = text_size;
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
+            }]))
+            .unwrap();
+            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).unwrap();
+            live.machines.operations = serde_json::from_value(operations).unwrap();
+            let detail = live.detail.as_mut().unwrap();
+            detail.skills = Some(vec![SkillInfo {
+                name: "pdf".into(),
+                description: Some("PDF を読む".into()),
+            }]);
+            detail.transcript.loaded = true;
+            detail.transcript.entries = serde_json::from_value(entries).unwrap();
+            detail.transcript.turns = serde_json::from_value(turns).unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    /// One turn, from 03:00 to 03:40, which Haiku titled.
+    fn one_turn() -> Value {
+        json!([{
+            "index": 0, "uuid": "e0", "prompt": "直して", "ts": "2026-12-13T03:00:00Z",
+            "endTs": "2026-12-13T03:40:00Z", "title": {"text": "直した", "state": "done", "by": "haiku"}
+        }])
+    }
+
+    fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"))
+            .center();
+        cx.simulate_click(at, Modifiers::none());
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // gasho-web's `PageAnswers` and `answeredLines`: the instruction with its image said, what was answered from Gasho
+    // under it, and the files Claude sent before its answer and after it.
+    #[test]
+    fn a_page_shows_what_was_answered_from_gasho_and_the_files_sent_around_its_answer() {
+        let mut app = TestAppContext::single();
+        let sent = |id: &str, path: &str, kind: &str| {
+            json!({"type": "tool_use", "id": id, "name": "SendUserFile", "input": "{}",
+                "sent": {"files": [{"path": path, "kind": kind}]}})
+        };
+        let (_, cx) = window(
+            &mut app,
+            json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}, {"type": "image"}]},
+                {"uuid": "e1", "role": "assistant", "blocks": [sent("f1", "/repo/a.png", "image")]},
+                {"uuid": "e2", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "f1", "content": "ok"}]},
+                {"uuid": "e3", "role": "assistant", "blocks": [{"type": "text", "text": "直しました。"}]},
+                {"uuid": "e4", "role": "assistant", "blocks": [sent("f2", "/repo/b.txt", "file")]}
+            ]),
+            one_turn(),
+            json!([
+                {"machine": "m1", "sessionId": "s1", "event": "Gasho:permission.answer", "at": 1_797_131_100_000.0_f64,
+                    "summary": "[allow] Bash ls"},
+                {"machine": "m1", "sessionId": "s1", "event": "Gasho:permission.answer", "at": 1_797_130_200_000.0_f64,
+                    "summary": "[allow] before the turn"}
+            ]),
+            16,
+        );
+        let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
+            cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}"))
+        };
+        let prompt = bounds(cx, "page-prompt");
+        assert!(
+            prompt.contains(&bounds(cx, "image-mark").center()),
+            "画像, in the instruction"
+        );
+        let answered = bounds(cx, "page-answered");
+        // `-mt-3` under the instruction's `mb-6`.
+        assert_eq!(answered.top(), prompt.bottom() + px(12.));
+        let (before, answer, after) = (
+            bounds(cx, "page-sent-1"),
+            bounds(cx, "page-answer-3"),
+            bounds(cx, "page-sent-4"),
+        );
+        assert!(answered.bottom() < before.top());
+        assert!(before.bottom() <= answer.top() && answer.bottom() <= after.top());
+    }
+
+    // The px sizes of gasho-web's pages stay as they are at any text size picked; the page's lines are 1.8 times
+    // their text.
+    #[test]
+    fn the_sizes_given_in_px_on_a_page_are_not_multiplied_by_the_text_size() {
+        let entries = json!([
+            {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+            {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "直しました。"}]}
+        ]);
+        let header = |text_size: u16| {
+            let mut app = TestAppContext::single();
+            let (_, cx) = window(&mut app, entries.clone(), one_turn(), json!([]), text_size);
+            cx.debug_bounds("page-header").expect("its header").size.height
+        };
+        // `text-[13px]`, on a line of 1.8 (to the pixels drawn).
+        let at_16 = header(16);
+        assert!((at_16 - px(13. * 1.8)).abs() <= px(0.5), "{at_16:?}");
+        assert_eq!(header(20), at_16);
+    }
+
+    // gasho-web's `UsedSkills`: a tag pressed under the answer opens what the skill does and how it was used, and
+    // pressed again closes it; the page turned, it is closed.
+    #[test]
+    fn a_skill_used_pressed_under_the_answer_tells_how_it_was_used() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "読んで"}]},
+                {"uuid": "e1", "role": "assistant", "ts": "2026-12-13T03:01:00Z", "blocks": [
+                    {"type": "tool_use", "name": "Skill", "input": "{\"skill\":\"pdf\",\"args\":\"a.pdf\"}"}
+                ]},
+                {"uuid": "e2", "role": "assistant", "blocks": [{"type": "tool_use", "name": "Read", "input": "{}"}]},
+                {"uuid": "e3", "role": "assistant", "blocks": [{"type": "text", "text": "読みました。"}]},
+                {"uuid": "e4", "role": "user", "blocks": [{"type": "text", "text": "次"}]},
+                {"uuid": "e5", "role": "assistant", "blocks": [{"type": "text", "text": "はい。"}]}
+            ]),
+            json!([
+                {"index": 0, "uuid": "e0", "prompt": "読んで", "endTs": "2026-12-13T03:10:00Z"},
+                {"index": 4, "uuid": "e4", "prompt": "次", "endTs": "2026-12-13T03:20:00Z"}
+            ]),
+            json!([]),
+            16,
+        );
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("used-skill-details").is_none());
+        click(&root, cx, "used-skill-0");
+        let open = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.skill_open)
+        };
+        assert_eq!(open(&root, cx), Some((0, 0)));
+        let details = cx.debug_bounds("used-skill-details").expect("its details");
+        assert!(details.top() >= cx.debug_bounds("used-skill-0").unwrap().bottom());
+        click(&root, cx, "used-skill-0");
+        assert_eq!(open(&root, cx), None);
+        assert!(cx.debug_bounds("used-skill-details").is_none());
+
+        click(&root, cx, "used-skill-0");
+        root.update(cx, |root, cx| root.go_page(1, cx));
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        assert_eq!(open(&root, cx), None);
     }
 }

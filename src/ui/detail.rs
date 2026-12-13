@@ -16,8 +16,8 @@ use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutpu
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
-    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Element,
-    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
+    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Div,
+    Element, ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
     InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText,
     TextAlign, TextRun, Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb,
     rgba, size,
@@ -1919,15 +1919,7 @@ fn render_entry(
                 TranscriptBlock::Text { text } => {
                     user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
                 }
-                _ => div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .tw_text_xs_by(scale)
-                    .text_color(rgb(MUTED_FG))
-                    .child(icon("image", 14., rgb(MUTED_FG)))
-                    .child("画像")
-                    .into_any_element(),
+                _ => image_mark(scale).into_any_element(),
             },
             Part::Call(call) => {
                 tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
@@ -3196,10 +3188,23 @@ fn not_readable(media: bool, files: bool) -> &'static str {
     }
 }
 
+/// An image the person sent, which the conversation does not show: said so (gasho-web's `image` block).
+pub(super) fn image_mark(scale: f32) -> Div {
+    div()
+        .debug_selector(|| "image-mark".into())
+        .flex()
+        .items_center()
+        .gap_1()
+        .tw_text_xs_by(scale)
+        .text_color(rgb(MUTED_FG))
+        .child(icon("image", 14., rgb(MUTED_FG)))
+        .child("画像")
+}
+
 /// The files Claude sent with SendUserFile, as gasho-web's `SentFiles` (`sent-files.tsx`): its images (one alone large,
 /// several a grid), then the other files by name, Claude's caption, and why the call failed when it did. While the
 /// working server is offline, none is shown: they are all listed, and none can be pressed.
-fn render_sent(
+pub(super) fn render_sent(
     key: &str,
     sent: &SentFiles,
     error: Option<&str>,
