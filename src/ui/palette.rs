@@ -168,7 +168,7 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// The palette, its rows' moving parts laid out `over` the layer deferred after it, in a window `window` in size.
+/// The palette, its rows' moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     entries: Rc<Vec<PaletteEntry>>,
@@ -177,7 +177,7 @@ pub fn render(
     input: Entity<TextInput>,
     scroll: &ListState,
     follow: bool,
-    window: Size<Pixels>,
+    viewport: Size<Pixels>,
     over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -277,13 +277,7 @@ pub fn render(
                 .child(icon("search", 16., rgb(MUTED_FG)))
                 .child(
                     // The field without its own box (`h-12`): the palette's top is the box.
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(48.))
-                        .flex()
-                        .items_center()
-                        .child(input),
+                    div().flex_1().min_w_0().h(px(48.)).flex().items_center().child(input),
                 )
                 .child(close_button(cx)),
         )
@@ -305,7 +299,7 @@ pub fn render(
                 .child(div().flex_1())
                 .child(hint(&shortcut_keys(false, "K"), "開く・閉じる")),
         );
-    let width = f32::from(window.width);
+    let width = f32::from(viewport.width);
     let overlay = div()
         .id("palette-overlay")
         .occlude()
@@ -324,7 +318,7 @@ pub fn render(
                 .debug_selector(|| "palette-frame".into())
                 .w(px(WIDTH.min(width - 32.)))
                 .mt(px(if width >= 640. { 96. } else { 48. }))
-                .max_h(window.height - px(64.))
+                .max_h(viewport.height - px(64.))
                 .flex()
                 .flex_col(),
             div()
@@ -379,8 +373,8 @@ fn heading(group: String) -> impl IntoElement {
         .child(group)
 }
 
-fn description(entry: &PaletteEntry) -> &String {
-    entry.unavailable.as_ref().unwrap_or(&entry.item.description)
+fn description(entry: &PaletteEntry) -> &str {
+    entry.unavailable.as_deref().unwrap_or(&entry.item.description)
 }
 
 fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>) -> AnyElement {
@@ -434,7 +428,7 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
                                     .truncate()
                                     .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
-                                    .child(description.clone()),
+                                    .child(description.to_owned()),
                             )
                         }),
                 ),

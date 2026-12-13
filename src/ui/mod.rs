@@ -5486,8 +5486,9 @@ impl Root {
             };
         let operation =
             |label: &str, icon: &'static str, command: Command| entry("操作", label, String::new(), icon, command);
-        let page =
-            |label: &str, icon: &'static str, route: Route| entry("ページ", label, String::new(), icon, Command::Go(route));
+        let page = |label: &str, icon: &'static str, route: Route| {
+            entry("ページ", label, String::new(), icon, Command::Go(route))
+        };
         let sidebar = if self.sidebar.narrow || self.sidebar.collapsed {
             "サイドバーを開く"
         } else {
@@ -9617,6 +9618,43 @@ mod tests {
                 assert_eq!(*b, gasho_gpui::palette::shown(&items, "/b"));
                 assert!(b.len() < all.len());
                 assert_eq!(palette.found(""), all);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's palette: the sidebar's pages, the Beta features' among them on the Beta channel, and no logging out.
+    #[test]
+    fn the_palette_s_pages_are_the_sidebar_s_with_the_beta_features_on_the_beta_channel() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let labels = |root: &Root, group: &str| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!();
+                    };
+                    let lists = root.lists(live);
+                    let palette = lists.palette(root, live);
+                    palette
+                        .entries
+                        .iter()
+                        .filter(|e| e.item.group == group)
+                        .map(|e| e.item.label.clone())
+                        .collect::<Vec<_>>()
+                };
+                let pages = ["ホーム", "端末", "プラグイン", "設定"];
+                assert_eq!(labels(root, "ページ"), pages);
+                assert!(!labels(root, "操作").iter().any(|label| label.contains("ログアウト")));
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": []}))
+                    .expect("the Beta channel");
+                assert_eq!(
+                    labels(root, "ページ"),
+                    ["ホーム", "端末", "プラグイン", "Beta 機能", "設定"]
+                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
