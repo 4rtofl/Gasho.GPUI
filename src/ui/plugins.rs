@@ -12,8 +12,8 @@ use gasho_gpui::plugin::{
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Subscription, Task, Window,
+    div, prelude::*, px, rgb,
 };
 use serde_json::Value;
 
@@ -121,6 +121,12 @@ impl Plugins {
             self.finish(&request_id, false, Some("接続が切れました。".into()));
         }
         self.leave();
+    }
+
+    /// Whether the settings of `plugin` are open.
+    #[cfg(test)]
+    pub(super) fn settings_open(&self, plugin: &str) -> bool {
+        self.open.contains(plugin)
     }
 
     /// Leaving the screen: the plugin being updated by 「すべて更新」 goes on, the rest are not started.
@@ -357,6 +363,31 @@ impl Root {
             },
             cx,
         );
+    }
+
+    /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
+    #[cfg(feature = "just-chat")]
+    pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
+        let (id, key) = (plugin.to_owned(), key.to_owned());
+        self.plugin_command(
+            plugin,
+            Op::Setting,
+            |request_id| ClientToHub::PluginShared {
+                request_id,
+                plugin: id,
+                key,
+                value,
+            },
+            cx,
+        );
+    }
+
+    /// Opens a plugin's settings on the plugins screen, leaving them open if they are.
+    #[cfg(feature = "just-chat")]
+    pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        if !self.plugins.open.contains(plugin) {
+            self.toggle_plugin_settings(plugin, cx);
+        }
     }
 
     /// Saves what was typed for a text or number setting.
@@ -831,7 +862,8 @@ fn installed_card(
     let id = info.id.clone();
     let name = info.name().to_owned();
     let can_update = update.filter(|u| plugin::api_supported(&u.api));
-    let has_settings = info.server_settings().next().is_some();
+    let own = own_settings(info, machines, enabled, cx);
+    let has_settings = info.server_settings().next().is_some() || own.is_some();
     let settings_open = plugins.open.contains(&info.id);
     let theme = info.manifest.theme.is_some();
     let button_id = |what: &str| SharedString::from(format!("plugin-{what}-{}", info.id));
@@ -970,7 +1002,7 @@ fn installed_card(
             b.child(daemon_states(info, machines))
         })
         .when(settings_open && info.enabled, |b| {
-            b.child(settings_panel(info, plugins, enabled, cx))
+            b.child(settings_panel(info, own, plugins, enabled, cx))
         })
 }
 
@@ -1018,7 +1050,24 @@ fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 }
 
 /// The settings gasho-hub keeps for the plugin (those of a browser are that browser's).
-fn settings_panel(info: &PluginInfo, plugins: &Plugins, enabled: bool, cx: &Context<Root>) -> Div {
+/// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
+fn own_settings(info: &PluginInfo, machines: &[MachineInfo], enabled: bool, cx: &Context<Root>) -> Option<AnyElement> {
+    #[cfg(feature = "just-chat")]
+    return super::just_chat::settings(info, machines, enabled, cx);
+    #[cfg(not(feature = "just-chat"))]
+    {
+        let _ = (info, machines, enabled, cx);
+        None
+    }
+}
+
+fn settings_panel(
+    info: &PluginInfo,
+    own: Option<AnyElement>,
+    plugins: &Plugins,
+    enabled: bool,
+    cx: &Context<Root>,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1028,6 +1077,7 @@ fn settings_panel(info: &PluginInfo, plugins: &Plugins, enabled: bool, cx: &Cont
         .bg(rgb(super::theme::BACKGROUND))
         .border_1()
         .border_color(border())
+        .children(own)
         .children(
             info.server_settings()
                 .map(|(key, setting)| setting_row(info, key, setting, plugins, enabled, cx)),

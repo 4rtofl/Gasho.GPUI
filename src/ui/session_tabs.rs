@@ -855,7 +855,7 @@ pub(super) fn agent_mark(id: impl Into<gpui::ElementId>, agent: &str) -> Option<
 const AGENT_MARK: f32 = 14.;
 
 /// The icon of an agent's mark and its color, as the Web's (`ICON`).
-fn agent_icon(agent: &str) -> Option<(&'static str, u32)> {
+pub(super) fn agent_icon(agent: &str) -> Option<(&'static str, u32)> {
     match agent {
         CLAUDE => Some(("agent-claude", 0xd97757)),
         CODEX => Some(("agent-codex", 0x7a9dff)),

@@ -8,10 +8,12 @@ pub struct JustChat;
 
 impl JustChat {
     pub const ID: &str = "just-chat";
-    pub const API: &str = "1.24";
+    pub const API: &str = "1.30";
 }
 
-pub const LAST_CHOICE: &str = "lastChoice";
+/// The key of Just Chat's shared state that holds the working server new chats start on (its machine id), as
+/// gasho-web's Just Chat keeps it: the same for every screen.
+pub const WORKING_SERVER: &str = "workingServer";
 pub const FRESH_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,13 +21,18 @@ pub const FRESH_FOR: Duration = Duration::from_secs(30);
 pub enum Agent {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Agent {
+    /// The agents a chat starts with, in the order of the first screen's buttons.
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -33,22 +40,28 @@ impl Agent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
         }
     }
 
-    pub fn efforts(self) -> &'static [&'static str] {
+    /// What the first screen's button calls it: by its models' name.
+    pub fn start_name(self) -> &'static str {
         match self {
-            Self::Claude => &["low", "medium", "high", "xhigh", "max"],
-            Self::Codex => &["low", "medium", "high", "xhigh"],
+            Self::Claude => "Claude",
+            Self::Codex => "GPT",
+            Self::Antigravity => "Gemini",
         }
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Choice {
-    pub machine: String,
-    #[serde(flatten)]
-    pub options: Options,
+    /// What a new chat of it starts with: Claude Code with Opus and Gasho's default effort; Codex and Antigravity with
+    /// Gasho's defaults for them.
+    pub fn new_chat(self) -> Options {
+        Options {
+            agent: self,
+            model: (self == Self::Claude).then(|| "opus".into()),
+            effort: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
