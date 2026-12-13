@@ -215,8 +215,11 @@ pub struct SidebarState {
     over_list: bool,
     /// The worktrees and categories dragged into another order.
     sort: sortable::Sorter<sidebar::sorting::SortList>,
-    /// What the worktrees scroll in.
+    /// What the worktrees scroll in: the list, or the whole of the sidebar under its header while it is [`Self::together`].
     list_scroll: ScrollHandle,
+    /// The part of the sidebar that stays left the list less than [`sidebar::LIST_MIN`] when last drawn: the two scroll
+    /// together as one.
+    together: bool,
     /// What brings the open worktree's row into its view.
     reveal: sidebar::Reveal,
     /// The tooltip beside a row.
@@ -294,6 +297,7 @@ impl SidebarState {
                 sort
             },
             list_scroll,
+            together: false,
             reveal: sidebar::Reveal::default(),
             tip: sidebar::Tip::default(),
             focused: None,
