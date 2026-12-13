@@ -708,7 +708,6 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         sending: root.sending_inputs.contains_key(&detail_key),
         outside_banner: None,
         page_query: None,
-        narrow: root.sidebar.narrow,
         layers: root.parts.layers(),
         tabs: &root.tab_sort,
         wide,
