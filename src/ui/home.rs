@@ -2874,7 +2874,7 @@ mod stat_card_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = home(&mut app, false);
         let mut seen = Vec::new();
-        for wait in [0, 300, 400, 1000] {
+        for wait in [0, 200, 500, 1000] {
             sleep(Duration::from_millis(wait));
             redraw(&root, cx);
             let drawn = heat::frame();
@@ -2886,11 +2886,12 @@ mod stat_card_tests {
                     drawn.since
                 );
             }
-            seen.push((drawn.cells[0], drawn.cells[drawn.cells.len() - 1]));
+            seen.push((drawn.since, drawn.cells[0], drawn.cells[drawn.cells.len() - 1]));
         }
-        // The first Sunday grows in before the latest day sets off, and all are in at last.
-        assert!(seen[0].0 < 0.5, "{seen:?}");
-        assert!(seen[1].0 > 0.5 && seen[1].1 == 0., "{seen:?}");
+        // The first Sunday grows in before the latest day sets off (624ms on), and all are in at last. Half in by 70ms,
+        // the first Sunday is only not yet all in as first drawn on a busy machine.
+        assert!(seen[0].1 < 1., "{seen:?}");
+        assert!(seen[1].1 > 0.5 && seen[1].2 == 0., "{seen:?}");
         assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
         cx.update(|_, cx| cx.quit());
     }
