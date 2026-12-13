@@ -16,8 +16,8 @@ use gpui::{
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED, TwText, border,
-    border_hover, input_border,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED,
+    TwText, border, border_hover, input_border,
 };
 
 /// A link's underline (gasho-web's `textDecorationColor: var(--color-neutral-500)`).
@@ -145,6 +145,9 @@ pub struct TextInput {
     selecting_from: Option<(Range<usize>, Unit)>,
     /// The scrolling of a multiline field taller than it may grow.
     scroll: ScrollHandle,
+    /// The scrolling of what a file's editor is in, which grows with its text: that, not the editor, scrolls to the
+    /// cursor's line (gasho-web's `Editor`).
+    outer_scroll: Option<ScrollHandle>,
     /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
     follow_cursor: bool,
     /// A code to type exactly: larger, in monospace.
@@ -802,6 +805,7 @@ impl TextInput {
             selecting: false,
             selecting_from: None,
             scroll: ScrollHandle::new(),
+            outer_scroll: None,
             follow_cursor: false,
             code: false,
             small_code: false,
@@ -857,6 +861,11 @@ impl TextInput {
         input.buffer.move_to(0, false);
         input.editor_wrap = Some(wrap);
         input
+    }
+
+    /// The editor is in `scroll`, which scrolls to the cursor's line as the editor grows with its text.
+    pub fn set_outer_scroll(&mut self, scroll: ScrollHandle) {
+        self.outer_scroll = Some(scroll);
     }
 
     pub fn set_editor_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
@@ -1418,20 +1427,21 @@ impl TextInput {
 
     /// Scrolls the field so that the line whose top is at `top`, as painted now, is in view, painting it again.
     fn scroll_to(&self, at: Point<Pixels>, line_height: Pixels, window: &mut Window) {
+        if let Some(outer) = self.outer_scroll.as_ref().filter(|_| self.editor_wrap.is_some()) {
+            // The editor is as high as its text: what it is in scrolls the line into view.
+            let mut offset = outer.offset();
+            let before = offset.y;
+            offset.y = follow(offset.y, at.y, line_height, outer.bounds(), -outer.max_offset().y);
+            if offset.y != before {
+                outer.set_offset(offset);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        }
         let view = self.scroll.bounds();
         let mut offset = self.scroll.offset();
         let before = offset;
-        if at.y + line_height > view.bottom() {
-            offset.y -= at.y + line_height - view.bottom() + px(8.);
-        } else if at.y < view.top() {
-            offset.y += view.top() - at.y + px(8.);
-        }
-        let lowest = -self.scroll.max_offset().y;
-        if offset.y < lowest {
-            offset.y = lowest;
-        }
-        if offset.y > px(0.) {
-            offset.y = px(0.);
+        if self.outer_scroll.is_none() || self.editor_wrap.is_none() {
+            offset.y = follow(offset.y, at.y, line_height, view, -self.scroll.max_offset().y);
         }
         if self.editor_wrap == Some(false) {
             if at.x + px(8.) > view.right() {
@@ -1760,21 +1770,37 @@ impl Render for TextInput {
                     .text_size(px(15.))
                     .line_height(px(24.))
             })
-            .when(multiline, |b| {
+            .when(multiline && self.editor_wrap.is_none(), |b| {
                 b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
             })
+            // A file's editor (gasho-web's `Editor`): as high as its text, so that the panel scrolls rather than the
+            // box (`rounded-xl bg-surface font-mono text-[12.5px] leading-[1.6]`); long lines not wrapped scroll
+            // sideways in it.
             .when_some(self.editor_wrap, |b, wrap| {
-                b.max_h(px(480.))
-                    .min_h(px(180.))
+                b.rounded(px(RADIUS_XL))
+                    .bg(rgb(SURFACE))
                     .font_family(MONO)
-                    .tw_text_xs()
+                    .text_size(px(12.5))
                     .line_height(px(20.))
+                    .track_scroll(&self.scroll)
                     .when(!wrap, |b| b.overflow_x_scroll())
             })
             .child(TextElement { input: cx.entity() })
     }
+}
+
+/// Where a scroll at `offset` goes for the line whose top is at `top`, `height` high, to be in `view`, as far as
+/// `lowest` (the most it scrolls, below 0).
+fn follow(offset: Pixels, top: Pixels, height: Pixels, view: Bounds<Pixels>, lowest: Pixels) -> Pixels {
+    let mut offset = offset;
+    if top + height > view.bottom() {
+        offset -= top + height - view.bottom() + px(8.);
+    } else if top < view.top() {
+        offset += view.top() - top + px(8.);
+    }
+    offset.max(lowest).min(px(0.))
 }
 
 /// The field's text, selection and cursor, painted where the field gives the IME its input.

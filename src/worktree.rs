@@ -698,7 +698,7 @@ pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<RepoChoice> {
 
 /// Names in the order of the browser's `localeCompare`, as far as the names of repositories and machines go: letters
 /// whatever their case, then a small letter before its capital.
-fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
 
