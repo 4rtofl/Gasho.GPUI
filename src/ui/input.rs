@@ -455,6 +455,12 @@ impl TextInput {
         self
     }
 
+    /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
+    pub fn send_with_modifier(mut self) -> Self {
+        self.send_with_modifier = true;
+        self
+    }
+
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
@@ -510,6 +516,13 @@ impl TextInput {
     pub fn search(mut self) -> Self {
         self.bare = true;
         self.search = true;
+        self
+    }
+
+    /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
+    /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus = self.focus.clone().tab_stop(true);
         self
     }
 

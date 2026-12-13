@@ -32,6 +32,7 @@ mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
+mod layout_mark;
 mod lazy_rows;
 mod markdown_view;
 mod pages;
@@ -60,7 +61,10 @@ mod sheet;
 mod sidebar;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
+    expect(
+        dead_code,
+        reason = "clone-palette（4rtofl/Gasho.Epic#335）が使う。Beta 機能の画面は、一覧を受け取ってから開くので使わない"
+    )
 )]
 mod skeleton;
 mod sortable;
@@ -76,10 +80,6 @@ mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
-)]
 mod stretch_switch;
 mod tabs;
 mod terminal;
@@ -165,6 +165,35 @@ const SEND_FAILED_FOR: Duration = Duration::from_secs(5);
 /// such as 😀 is 2).
 pub fn input_len(text: &str) -> usize {
     text.encode_utf16().count()
+}
+
+/// How long a card whose answer was taken keeps its buttons disabled (gasho-web's `useAnswer`): its request leaves the
+/// session's list meanwhile, and the card with it.
+const ANSWERED_FOR: Duration = Duration::from_secs(15);
+
+/// The button of a permission's card an answer was sent with, which says 送信中… until the answer is taken or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pressed {
+    Allow,
+    Always,
+    Deny,
+    /// A plan's はい、auto モードで進める.
+    Auto,
+    /// A plan's はい、編集はその都度承認する.
+    Default,
+    /// A plan's 送る, with what to change.
+    Revise,
+}
+
+/// What became of the answer sent to a permission request (gasho-web's `useAnswer`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Answer {
+    /// Sent with the button `pressed`, as the request `request_id`, and not answered yet.
+    Sending { request_id: String, pressed: Pressed },
+    /// Taken, by the request `request_id`: the card sends nothing more for [`ANSWERED_FOR`].
+    Sent { request_id: String },
+    /// Not taken, for the reason the card says.
+    Failed(SharedString),
 }
 
 /// Whether the message box holds more than can be sent: counted as its counter shows it.
@@ -639,12 +668,14 @@ struct PermissionForm {
     draft: QuestionDraft,
     fields: Vec<Entity<TextInput>>,
     question: Option<QuestionControls>,
+    /// A plan's 直してほしいところを伝える, which has the focus back from the field it opens (gasho-web's `reviseButton`).
+    revise: Option<FocusHandle>,
 }
 
 impl PermissionForm {
     fn question_ready(&self, detail: &Detail, cx: &App) -> bool {
         self.draft.is_complete()
-            && !detail.answering.iter().any(|(id, _)| *id == self.permission_id)
+            && !detail.answer_held(&self.permission_id)
             && !self.fields.iter().any(|field| field.read(cx).is_composing())
     }
 }
@@ -934,8 +965,8 @@ struct Detail {
     attachment_thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     /// Active save operation `(op_id, remote_path)` for a `SendUserFile` file.
     saving_file: Option<(u64, String)>,
-    /// The permission requests answered and not acknowledged yet, by `permissionId`, with the `requestId`.
-    answering: Vec<(String, String)>,
+    /// What became of the answers sent to the session's permission requests, by `permissionId`.
+    answers: HashMap<String, Answer>,
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
     forms: Vec<PermissionForm>,
     permission_scroll: ScrollHandle,
@@ -1063,7 +1094,7 @@ impl Detail {
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
             saving_file: None,
-            answering: vec![],
+            answers: HashMap::new(),
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
             interrupting: None,
@@ -1189,7 +1220,7 @@ impl Detail {
         }
         let waited = self.loading == Some(Loading::Last)
             || had_inflight_send
-            || !self.answering.is_empty()
+            || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
             || self.renaming.is_some()
             || self.forking.is_some()
@@ -1198,7 +1229,7 @@ impl Detail {
             || self.cancelling.is_some()
             || self.history.resuming.is_some();
         self.loading = None;
-        self.answering.clear();
+        self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
         self.renaming = None;
         self.forking = None;
@@ -1212,6 +1243,14 @@ impl Detail {
             self.error =
                 Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
         }
+    }
+
+    /// Whether the card of the request `permission_id` sends nothing now: while its answer is sent, and for
+    /// [`ANSWERED_FOR`] once it was taken (gasho-web's `disabled`).
+    fn answer_held(&self, permission_id: &str) -> bool {
+        self.answers
+            .get(permission_id)
+            .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
     /// What gasho-web's `MessageInput` says of a command's result under a chat's box: the error as the working server
@@ -1676,9 +1715,23 @@ impl Live {
                     if let Some(session_id) = detail.history.result(&request_id, &result) {
                         detail.open_next = Some((detail.transcript.machine.clone(), session_id));
                     }
-                } else if let Some(at) = detail.answering.iter().position(|(_, r)| *r == request_id) {
-                    detail.answering.remove(at);
-                    detail.result(&result, "");
+                } else if let Some(answer) = detail
+                    .answers
+                    .values_mut()
+                    .find(|a| matches!(a, Answer::Sending { request_id: r, .. } if *r == request_id))
+                {
+                    *answer = if result.ok {
+                        Answer::Sent { request_id }
+                    } else {
+                        Answer::Failed(
+                            result
+                                .error
+                                .as_deref()
+                                .unwrap_or("答えられませんでした。")
+                                .to_owned()
+                                .into(),
+                        )
+                    };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
                     let chat = self
                         .machines
@@ -1798,6 +1851,8 @@ const DEVICE_NAME: usize = 17;
 const PAGE_QUERY: usize = 18;
 /// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
 const SETTINGS_QUERY: usize = 19;
+/// 「名前や ID で探す」, on the 「Beta 機能」 screen of the Beta feature beta-screen-columns.
+const BETA_QUERY: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -1815,8 +1870,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`] and [`SETTINGS_QUERY`].
-    inputs: [Entity<TextInput>; 20],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`] and [`BETA_QUERY`].
+    inputs: [Entity<TextInput>; 21],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1912,6 +1967,7 @@ pub struct Root {
     files: files_panel::Files,
     devices: devices::Devices,
     plugins: plugins::Plugins,
+    beta_page: beta::Page,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     chat_text_size: u16,
@@ -1962,6 +2018,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
+            cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2037,6 +2094,7 @@ impl Root {
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
+            beta_page: beta::Page::new(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             chat_text_size,
@@ -2572,10 +2630,23 @@ impl Root {
                     _ => None,
                 };
                 let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let taken = match &message {
+                    Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
+                        Some(request_id.clone())
+                    }
+                    _ => None,
+                };
                 if snapshot {
                     live.snapshot_for_detail();
                 }
                 let transcript_changed = message.is_some_and(|m| live.message_for_detail(m));
+                if let Some(request_id) = taken
+                    && live.detail.as_ref().is_some_and(|d| {
+                        (d.answers.values()).any(|a| matches!(a, Answer::Sent { request_id: r } if *r == request_id))
+                    })
+                {
+                    Self::forget_answered(request_id, cx);
+                }
                 live.follow_open_session();
                 let leave_to = leave_to.or_else(|| live.route_from_removed());
                 live.sync_watch();
@@ -2722,6 +2793,13 @@ impl Root {
                 if matches!(live.route, Route::Settings) && live.machines.beta_enabled(SETTINGS_SIDEBAR) {
                     return self.settings_fields(live);
                 }
+                if live.route == Route::Beta {
+                    return if self.beta_page.searching(live, self.sidebar.narrow) {
+                        &[BETA_QUERY]
+                    } else {
+                        &[]
+                    };
+                }
                 if matches!(live.route, Route::Settings) && headings(live).is_some() {
                     return if self.settings.renaming.is_some() {
                         &[HEADING_TITLE, HEADING_NEW]
@@ -2789,7 +2867,7 @@ impl Root {
                     let form = detail.forms.iter().find(|form| form.permission_id == request.id)?;
                     let controls = form.question.as_ref()?;
                     let ready = form.question_ready(detail, cx);
-                    let stops = !detail.answering.iter().any(|(id, _)| *id == form.permission_id);
+                    let stops = !detail.answer_held(&form.permission_id);
                     // A question that takes one answer is one stop, at its choice (gasho-web's radio buttons, with
                     // その他): the arrows move in it. One that takes several stops at each.
                     let fields = (0..controls.options.len()).flat_map(move |q| {
@@ -2879,12 +2957,21 @@ impl Root {
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
+            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
+                    return;
+                }
+                // Among the controls of the 「Beta 機能」 screen, as a browser's.
+                if index == BETA_QUERY {
+                    if *back {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
                     return;
                 }
                 let next = if *back {
@@ -2923,6 +3010,7 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 SETTINGS_QUERY => self.open_found_setting(cx),
+                BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.save_heading_title(cx),
                 RENAME => self.save_rename(cx),
@@ -3660,6 +3748,25 @@ impl Root {
         }
     }
 
+    /// Lets the card whose answer went as the request `request_id` send again once [`ANSWERED_FOR`] has passed.
+    fn forget_answered(request_id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ANSWERED_FOR).await;
+            this.update(cx, |this, cx| {
+                let Some(detail) = this.detail_mut() else {
+                    return;
+                };
+                let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
+                if detail.answers.values().any(sent) {
+                    detail.answers.retain(|_, a| !sent(a));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Stops saying that the input `request_id` was not taken once [`SEND_FAILED_FOR`] has passed.
     fn forget_send_failed(request_id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -4211,9 +4318,17 @@ impl Root {
         }) {
             return;
         }
-        if detail.answering.iter().any(|(p, _)| p == permission_id) {
+        if detail.answer_held(permission_id) {
             return;
         }
+        let pressed = match (decision, mode, message.is_some()) {
+            (PermissionDecision::Allow, Some(PlanMode::Auto), _) => Pressed::Auto,
+            (PermissionDecision::Allow, Some(PlanMode::Default), _) => Pressed::Default,
+            (PermissionDecision::Allow, None, _) => Pressed::Allow,
+            (PermissionDecision::Always, ..) => Pressed::Always,
+            (PermissionDecision::Deny, _, true) => Pressed::Revise,
+            (PermissionDecision::Deny, _, false) => Pressed::Deny,
+        };
         let message = ClientToHub::PermissionAnswer {
             request_id: request_id.clone(),
             machine: detail.transcript.machine.clone(),
@@ -4224,16 +4339,12 @@ impl Root {
             mode,
             message,
         };
-        let sent = live.send(&message);
+        let answer = match live.send(&message) {
+            Ok(()) => Answer::Sending { request_id, pressed },
+            Err(e) => Answer::Failed(e.to_string().into()),
+        };
         if let Some(detail) = &mut live.detail {
-            detail.notice = None;
-            match sent {
-                Ok(()) => {
-                    detail.answering.push((permission_id.to_owned(), request_id));
-                    detail.error = None;
-                }
-                Err(e) => detail.error = Some(format!("応答を送れませんでした: {e}").into()),
-            }
+            detail.answers.insert(permission_id.to_owned(), answer);
         }
         cx.notify();
     }
@@ -4298,9 +4409,11 @@ impl Render for Root {
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
+            && !self.revise_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
+            && !self.beta_page.focused(window)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
@@ -4309,7 +4422,8 @@ impl Render for Root {
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+            let settings =
+                matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings | Route::Beta));
             match visible.first() {
                 Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
                 // No field: the window's keys come here, for the shortcuts.
@@ -4395,7 +4509,14 @@ impl Render for Root {
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, &self.parts.root_motion, cx).into_any_element()
             }
-            (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
+            (Route::Beta, _, _) => beta::render(
+                live,
+                &self.beta_page,
+                &self.inputs[BETA_QUERY],
+                self.sidebar.narrow,
+                window.viewport_size().width >= px(640.),
+                cx,
+            ),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
@@ -5094,6 +5215,15 @@ impl Root {
         // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
         // there before is let go.
         let entering_settings = route == Route::Settings && live.route != Route::Settings;
+        // The 「Beta 機能」 screen opens at its list, and forgets what failed there before as it is opened from another.
+        let entering_beta = route == Route::Beta && live.route != Route::Beta;
+        if route == Route::Beta {
+            self.beta_page.open();
+        }
+        if entering_beta {
+            live.beta_changes
+                .retain(|_, change| matches!(change, beta::Change::Pending { .. }));
+        }
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
         }
@@ -5113,6 +5243,9 @@ impl Root {
         }
         if entering_settings {
             self.set_value(SETTINGS_QUERY, "", cx);
+        }
+        if entering_beta {
+            self.set_value(BETA_QUERY, "", cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -5404,6 +5537,15 @@ impl Root {
         self.open_launcher(&machine, "", placement, cx);
     }
 
+    /// Whether a plan's 直してほしいところを伝える has the focus, given back from the field it opened.
+    fn revise_focused(&self, window: &Window) -> bool {
+        self.detail_ref().is_some_and(|d| {
+            (d.forms.iter())
+                .filter_map(|f| f.revise.as_ref())
+                .any(|button| button.is_focused(window))
+        })
+    }
+
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
         self.form_fields()
@@ -5523,15 +5665,24 @@ impl Root {
                 self.cancel_heading_rename(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
-                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+            "escape"
+                if [SETTINGS_QUERY, BETA_QUERY]
+                    .iter()
+                    .any(|&i| self.focus(i, cx).is_focused(window)) =>
+            {
+                let query = if self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+                    SETTINGS_QUERY
+                } else {
+                    BETA_QUERY
+                };
+                if self.inputs[query].read(cx).text().is_empty() {
                     window.focus(&self.focus, cx);
                 } else {
-                    self.set_value(SETTINGS_QUERY, "", cx);
+                    self.set_value(query, "", cx);
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_beta(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"
                 if {
                     let typing = self
@@ -6345,21 +6496,35 @@ impl Root {
                         draft: QuestionDraft::new(questions),
                         fields,
                         question: Some(question),
+                        revise: None,
                     }
                 }
-                PermissionCard::Plan(_) => PermissionForm {
-                    permission_id: request.id.clone(),
-                    draft: QuestionDraft::default(),
-                    fields: vec![cx.new(|cx| {
+                PermissionCard::Plan(_) => {
+                    // Enter breaks the line, and Ctrl+Enter (⌘+Enter) sends it back (gasho-web's `sendOnModEnter`).
+                    let field = cx.new(|cx| {
                         TextInput::new(
                             true,
                             "",
                             "直してほしいところを書いてください。Claude は計画を立て直します",
                             cx,
                         )
-                    })],
-                    question: None,
-                },
+                        .send_with_modifier()
+                    });
+                    let permission = request.id.clone();
+                    cx.subscribe(&field, move |this, _, event, cx| {
+                        if matches!(event, InputEvent::Submit) {
+                            this.send_back_plan(&permission, cx);
+                        }
+                    })
+                    .detach();
+                    PermissionForm {
+                        permission_id: request.id.clone(),
+                        draft: QuestionDraft::default(),
+                        fields: vec![field],
+                        question: None,
+                        revise: Some(cx.focus_handle()),
+                    }
+                }
                 PermissionCard::Terminal(_) | PermissionCard::Permission => continue,
             };
             detail.forms.push(form);
@@ -6416,7 +6581,8 @@ impl Root {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        let Some(detail) = self.detail_ref() else {
+        // `<fieldset disabled>`: while the answer is sent, and once it was taken.
+        let Some(detail) = self.detail_ref().filter(|d| !d.answer_held(permission_id)) else {
             return;
         };
         let Some(form) = self.form(permission_id) else {
@@ -6479,6 +6645,35 @@ impl Root {
             return;
         }
         self.answer_with(permission_id, PermissionDecision::Allow, None, Some(mode), None, cx);
+    }
+
+    /// Opens the field of what to change in the plan `permission_id`, which takes the focus (gasho-web's `autoFocus`).
+    fn open_revise(&mut self, permission_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_revising(permission_id, true, cx);
+        if let Some(field) = self.form(permission_id).and_then(|f| f.fields.first()).cloned() {
+            window.focus(&field.read(cx).focus_handle(cx), cx);
+        }
+    }
+
+    /// Closes it: the button that opened it has the focus back, the field and 戻る that had it being gone.
+    fn close_revise(&mut self, permission_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_revising(permission_id, false, cx);
+        if let Some(button) = self.form(permission_id).and_then(|f| f.revise.clone()) {
+            window.focus(&button, cx);
+        }
+    }
+
+    fn set_revising(&mut self, permission_id: &str, on: bool, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            let key = format!("revise-{permission_id}");
+            let toggled = detail.toggled.make_mut();
+            if on {
+                toggled.insert(key);
+            } else {
+                toggled.remove(&key);
+            }
+        }
+        cx.notify();
     }
 
     /// Sends the plan back with what was written, or declines it when nothing was.
@@ -7601,6 +7796,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -7701,6 +7897,7 @@ mod tests {
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
+            beta_page: beta::Page::new(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
@@ -8623,7 +8820,7 @@ mod tests {
                     },
                 ] {
                     root.question_answer_key("p3", &event, cx);
-                    assert!(root.detail_ref().unwrap().answering.is_empty());
+                    assert!(root.detail_ref().unwrap().answers.is_empty());
                 }
                 root.question_answer_key("p3", &question_key(key), cx);
 

@@ -37,8 +37,8 @@ use super::reply_card;
 use super::session_pages::{self, ComposerPages};
 use super::theme::*;
 use super::{
-    Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, QuestionControls, Root, input_len,
-    over_limit,
+    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
+    input_len, over_limit,
 };
 
 mod motion;
@@ -598,8 +598,11 @@ fn card_button(
     look: Look,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let id = id.into();
+    let selector = id.clone();
     let b = div()
         .id(id)
+        .debug_selector(move || selector.to_string())
         .flex_none()
         .whitespace_nowrap()
         .px_3()
@@ -656,8 +659,36 @@ fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<Shared
         .child(title.into())
 }
 
-fn answering(detail: &Detail, request: &PermissionRequestInfo) -> bool {
-    detail.answering.iter().any(|(p, _)| *p == request.id)
+/// Whether the card of `request` sends nothing now ([`Detail::answer_held`]).
+fn held(detail: &Detail, request: &PermissionRequestInfo) -> bool {
+    detail.answer_held(&request.id)
+}
+
+/// A button's `label`, or 送信中… while the answer it sent is (`sending === which`).
+fn sending_label(
+    detail: &Detail,
+    request: &PermissionRequestInfo,
+    pressed: Pressed,
+    label: impl Into<SharedString>,
+) -> SharedString {
+    match detail.answers.get(&request.id) {
+        Some(Answer::Sending { pressed: sent, .. }) if *sent == pressed => "送信中…".into(),
+        _ => label.into(),
+    }
+}
+
+/// Why the answer was not taken (`error`), at the end of a card's buttons (`text-xs text-red-400`).
+fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: usize) -> Option<impl IntoElement> {
+    let Some(Answer::Failed(error)) = detail.answers.get(&request.id) else {
+        return None;
+    };
+    Some(
+        div()
+            .debug_selector(move || format!("answer-error-{index}"))
+            .tw_text_xs()
+            .text_color(rgb(DESTRUCTIVE))
+            .child(error.clone()),
+    )
 }
 
 pub(super) enum PermissionCard<'a> {
@@ -790,11 +821,12 @@ fn render_permission(
     prefix: &str,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let idle = !answering(detail, request);
+    let idle = !held(detail, request);
     // An older daemon can show these tools without the data needed to answer them.
     let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
-    let answer = |id: &'static str, label: String, decision: PermissionDecision, look: Look| {
+    let answer = |id: &'static str, label: String, decision: PermissionDecision, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
+        let label = sending_label(detail, request, pressed, label);
         card_button((id, index), label, look, idle).when(idle, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
         })
@@ -915,13 +947,20 @@ fn render_permission(
                 .pt_2()
                 .pb(px(10.))
                 .when(!needs_response, |b| {
-                    b.child(answer("allow", "許可".into(), PermissionDecision::Allow, Look::Primary))
+                    b.child(answer(
+                        "allow",
+                        "許可".into(),
+                        PermissionDecision::Allow,
+                        Pressed::Allow,
+                        Look::Primary,
+                    ))
                 })
                 .when_some(request.always.as_ref().filter(|_| !needs_response), |b, always| {
                     b.child(answer(
                         "always",
                         format!("今後も許可（{}）", clip(always, 60)),
                         PermissionDecision::Always,
+                        Pressed::Always,
                         Look::Secondary,
                     ))
                 })
@@ -934,8 +973,10 @@ fn render_permission(
                     }
                     .into(),
                     PermissionDecision::Deny,
+                    Pressed::Deny,
                     Look::Deny,
-                )),
+                ))
+                .children(answer_error_note(detail, request, index)),
         )
 }
 
@@ -1017,7 +1058,7 @@ fn render_questions(
         prefix,
         tall,
     } = *asks;
-    let idle = !answering(detail, request);
+    let idle = !held(detail, request);
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
     let ready = form.question_ready(detail, cx);
     let controls = form.question.as_ref().expect("question controls");
@@ -1057,7 +1098,7 @@ fn render_questions(
                 }))
         })
         .when(!can_stop, |b| b.opacity(0.4))
-        .child("答えずに止める")
+        .child(sending_label(detail, request, Pressed::Deny, "答えずに止める"))
         // `STOP text-neutral-500`: red under the pointer, unless it cannot be pressed.
         .hover_colors(if can_stop {
             HoverColors::default()
@@ -1091,7 +1132,7 @@ fn render_questions(
                 }))
         })
         .when(!ready, |b| b.opacity(0.4))
-        .child("回答する")
+        .child(sending_label(detail, request, Pressed::Allow, "回答する"))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
         .hover_colors(HoverColors::default().bg(rgb(NEUTRAL_100), rgb(if ready { 0xffffff } else { NEUTRAL_100 })))
         .focus_ring(Some(&controls.answer.handle))
@@ -1159,7 +1200,7 @@ fn render_questions(
                 .pb(px(6.))
                 .children(
                     (questions.iter().enumerate())
-                        .map(|(q, question)| render_question(index, q, question, &request.id, form, controls, cx)),
+                        .map(|(q, question)| render_question(asks, q, question, form, controls, !idle, cx)),
                 ),
         )
         .child(
@@ -1180,12 +1221,15 @@ fn render_questions(
                         .min_w_0()
                         .truncate()
                         .text_size(px(12.))
-                        .text_color(rgb(NEUTRAL_500))
-                        .child(format!(
-                            "{} / {} 問に答えました",
-                            form.draft.answered(),
-                            questions.len()
-                        )),
+                        .map(|said| match detail.answers.get(&request.id) {
+                            Some(Answer::Failed(error)) => said.text_color(rgb(DESTRUCTIVE)).child(error.clone()),
+                            Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
+                            _ => said.text_color(rgb(NEUTRAL_500)).child(format!(
+                                "{} / {} 問に答えました",
+                                form.draft.answered(),
+                                questions.len()
+                            )),
+                        }),
                 )
                 .child(stop)
                 .child(send),
@@ -1202,14 +1246,15 @@ fn render_questions(
 /// One question (`QuestionField`): its header, what it asks, and its rows: each option, and the answer written; the
 /// preview of the option chosen of a question that takes one, under them.
 fn render_question(
-    index: usize,
+    asks: &Asks<'_>,
     q: usize,
     question: &AskedQuestion,
-    permission_id: &str,
     form: &PermissionForm,
     controls: &QuestionControls,
+    held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let (index, permission_id) = (asks.index, asks.request.id.as_str());
     let multi = question.multi_select;
     let draft = &form.draft;
     let other = draft.is_other(q);
@@ -1228,7 +1273,6 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .cursor_pointer()
             .when(on, |b| b.bg(rgba(CHOSEN)))
             .track_focus(&focus.handle)
             .track_scroll(&focus.layout)
@@ -1241,7 +1285,11 @@ fn render_question(
                     cx,
                 );
             }))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+            // `<fieldset disabled>` while the answer is sent, and once it was taken.
+            .when(!held, |b| {
+                b.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+            })
     };
     let options = question.options.iter().enumerate().map(|(o, option)| {
         let on = draft.is_picked(q, o);
@@ -1296,7 +1344,6 @@ fn render_question(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
                     .debug_selector(move || format!("option-{q}-{at}"))
-                    .cursor_pointer()
                     .track_focus(&focus)
                     .track_scroll(&controls.others[q].layout)
                     .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -1308,7 +1355,10 @@ fn render_question(
                             cx,
                         );
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                    .when(!held, |b| {
+                        b.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                    })
                     .child(icon("pen-line", 16., rgb(if other { SKY_300 } else { NEUTRAL_400 })))
                     .focus_ring(Some(&focus))
                     .ring_color(rgba(0xffffff4d)),
@@ -1400,21 +1450,21 @@ fn render_plan(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let speaker = agent_speaker(agent).to_owned();
-    let idle = !answering(detail, request);
+    let idle = !held(detail, request);
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
     let written = feedback.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty());
     let ready = idle && !composing;
     let revise_key = format!("revise-{}", request.id);
     let revising = detail.toggled.contains(&revise_key);
-    let approve = |id: &'static str, label: &'static str, mode: PlanMode, look: Look| {
+    let approve = |id: &'static str, label: &'static str, mode: PlanMode, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
-        card_button((id, index), label, look, ready).when(ready, |b| {
+        card_button((id, index), sending_label(detail, request, pressed, label), look, ready).when(ready, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.approve_plan(&permission, mode, cx)))
         })
     };
     let (back, stop) = (request.id.clone(), request.id.clone());
-    let (open_revise, close_revise) = (revise_key.clone(), revise_key);
+    let (open_revise, close_revise) = (request.id.clone(), request.id.clone());
     card(VIOLET)
         .child(card_title(
             "clipboard-list",
@@ -1463,20 +1513,24 @@ fn render_plan(
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    card_button(("plan-send", index), "送る", Look::Primary, ready && written).when(
+                                    card_button(
+                                        ("plan-send", index),
+                                        sending_label(detail, request, Pressed::Revise, "送る"),
+                                        Look::Primary,
                                         ready && written,
-                                        |b| {
-                                            b.on_click(
-                                                cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)),
-                                            )
-                                        },
-                                    ),
+                                    )
+                                    .when(ready && written, |b| {
+                                        b.on_click(cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)))
+                                    }),
                                 )
                                 .child(
-                                    card_button(("plan-back", index), "戻る", Look::Quiet, true).on_click(
-                                        cx.listener(move |this, _, _, cx| this.toggle_fold(&close_revise, cx)),
-                                    ),
-                                ),
+                                    card_button(("plan-back", index), "戻る", Look::Quiet, idle).when(idle, |b| {
+                                        b.on_click(cx.listener(move |this, _, window, cx| {
+                                            this.close_revise(&close_revise, window, cx);
+                                        }))
+                                    }),
+                                )
+                                .children(answer_error_note(detail, request, index)),
                         ),
                 )
             } else {
@@ -1493,12 +1547,14 @@ fn render_plan(
                             "plan-auto",
                             "はい、auto モードで進める",
                             PlanMode::Auto,
+                            Pressed::Auto,
                             Look::Primary,
                         ))
                         .child(approve(
                             "plan-default",
                             "はい、編集はその都度承認する",
                             PlanMode::Default,
+                            Pressed::Default,
                             Look::Secondary,
                         ))
                         .child(
@@ -1508,17 +1564,27 @@ fn render_plan(
                                 Look::Secondary,
                                 ready,
                             )
+                            .when_some(form.revise.as_ref(), |b, button| b.track_focus(button))
                             .when(ready, |b| {
-                                b.on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&open_revise, cx)))
+                                b.on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_revise(&open_revise, window, cx);
+                                }))
                             }),
                         )
                         .child(
-                            card_button(("plan-stop", index), "止める", Look::Quiet, ready).when(ready, |b| {
+                            card_button(
+                                ("plan-stop", index),
+                                sending_label(detail, request, Pressed::Deny, "止める"),
+                                Look::Quiet,
+                                ready,
+                            )
+                            .when(ready, |b| {
                                 b.on_click(
                                     cx.listener(move |this, _, _, cx| this.answer(&stop, PermissionDecision::Deny, cx)),
                                 )
                             }),
-                        ),
+                        )
+                        .children(answer_error_note(detail, request, index)),
                 )
             }
         })
@@ -3538,5 +3604,240 @@ mod question_tests {
             "under the line (`border-t`), in `py-1.5`"
         );
         assert_eq!(answered.center().y, stop.center().y);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod answer_tests {
+    use std::time::Duration;
+
+    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, hub_event, root_for_test};
+    use super::super::{ANSWERED_FOR, Screen};
+    use super::*;
+
+    /// A window on the session s1, which waits on `request` (p1), connected to a hub: what it is sent, one by one.
+    fn waiting(app: &mut TestAppContext, request: Value) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
+        let (url, next) = ws_hub(&["permission.answer"]);
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "sessions": [{
+                        "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting",
+                        "permissionRequests": [request]
+                    }]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            live.follow_open_session();
+            root
+        });
+        root.update(cx, |root, cx| {
+            root.sync_forms(cx);
+            connect_for_test(root, &url, cx);
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        draw(&root, cx);
+        (root, cx, next)
+    }
+
+    /// Drawn again, the clock where it is.
+    fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    /// A click on `selector`, as it was last drawn.
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// gasho-hub's answer to what was sent as `wire`.
+    fn reply(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &Value, result: Value) {
+        let event = hub_event(json!({
+            "type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result
+        }));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        draw(root, cx);
+    }
+
+    fn answer_of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Answer> {
+        root.read_with(cx, |root, _| root.detail_ref().unwrap().answers.get("p1").cloned())
+    }
+
+    /// What the button `pressed` of p1's card says.
+    fn label(root: &Entity<Root>, cx: &mut VisualTestContext, pressed: Pressed) -> SharedString {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let (_, session) = live.open_session().expect("s1 is open");
+            sending_label(
+                root.detail_ref().unwrap(),
+                &session.permission_requests[0],
+                pressed,
+                "押す前",
+            )
+        })
+    }
+
+    fn bash() -> Value {
+        json!({"id": "p1", "toolName": "Bash", "input": "{}", "summary": "ls"})
+    }
+
+    // gasho-web's `useAnswer`: the button pressed says 送信中… until the answer is taken; then the card sends nothing
+    // for 15 seconds, by which its request has left the session's list.
+    #[test]
+    fn a_card_says_it_is_sending_and_then_sends_nothing_for_15_seconds() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = waiting(&mut app, bash());
+        click(cx, "allow-0");
+        let wire = next();
+        assert_eq!(wire["decision"], "allow");
+        let sending = Some(Answer::Sending {
+            request_id: wire["requestId"].as_str().unwrap().to_owned(),
+            pressed: Pressed::Allow,
+        });
+        assert_eq!(answer_of(&root, cx), sending);
+        assert_eq!(label(&root, cx, Pressed::Allow), "送信中…");
+        assert_eq!(label(&root, cx, Pressed::Deny), "押す前");
+        click(cx, "deny-0");
+        assert_eq!(answer_of(&root, cx), sending, "nothing else is sent meanwhile");
+
+        reply(&root, cx, &wire, json!({"ok": true}));
+        assert!(matches!(answer_of(&root, cx), Some(Answer::Sent { .. })));
+        assert_eq!(label(&root, cx, Pressed::Allow), "押す前");
+        click(cx, "deny-0");
+        assert!(
+            matches!(answer_of(&root, cx), Some(Answer::Sent { .. })),
+            "nor once taken"
+        );
+
+        cx.executor().advance_clock(ANSWERED_FOR - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert!(matches!(answer_of(&root, cx), Some(Answer::Sent { .. })));
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert_eq!(answer_of(&root, cx), None);
+        click(cx, "deny-0");
+        assert_eq!(next()["decision"], "deny", "15 seconds on");
+    }
+
+    // Why an answer was not taken is said in its card, in red after its buttons (gasho-web's `error`), not over the
+    // screen; it is sent again as before, which says it no more.
+    #[test]
+    fn why_an_answer_was_not_taken_is_said_in_its_card() {
+        for (result, said) in [
+            (json!({"ok": false, "error": "古い要求です"}), "古い要求です"),
+            (json!({"ok": false}), "答えられませんでした。"),
+        ] {
+            let mut app = TestAppContext::single();
+            let (root, cx, next) = waiting(&mut app, bash());
+            click(cx, "allow-0");
+            reply(&root, cx, &next(), result);
+            assert_eq!(answer_of(&root, cx), Some(Answer::Failed(said.into())));
+            let error = cx.debug_bounds("answer-error-0").expect("said in the card");
+            let deny = cx.debug_bounds("deny-0").expect("the card's last button");
+            assert!(error.left() > deny.right(), "after the buttons: {error:?} {deny:?}");
+            assert_eq!(
+                root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone()),
+                None
+            );
+
+            click(cx, "allow-0");
+            assert_eq!(next()["decision"], "allow", "{said}: sent again");
+            draw(&root, cx);
+            assert!(cx.debug_bounds("answer-error-0").is_none(), "{said}");
+        }
+    }
+
+    // A card of questions: its choices hold while its answer is sent and once it was taken (`<fieldset disabled>`).
+    #[test]
+    fn a_card_of_questions_holds_its_choices_once_answered() {
+        let mut app = TestAppContext::single();
+        let questions = json!([{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]);
+        let (root, cx, next) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": questions}),
+        );
+        let picked = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.form("p1").unwrap().draft.picked(0).to_vec())
+        };
+        click(cx, "option-0-0");
+        draw(&root, cx);
+        click(cx, "answer-questions");
+        let wire = next();
+        assert_eq!(wire["answers"], json!([{"picked": [0]}]));
+        assert_eq!(label(&root, cx, Pressed::Allow), "送信中…");
+        draw(&root, cx);
+        click(cx, "option-0-1");
+        assert_eq!(picked(cx), [0], "while it is sent");
+        reply(&root, cx, &wire, json!({"ok": true}));
+        click(cx, "option-0-1");
+        assert_eq!(picked(cx), [0], "once it was taken");
+    }
+
+    // gasho-web's `PlanCard`: 直してほしいところを伝える opens the field with the focus; Enter breaks the line, and
+    // Ctrl+Enter sends it back, as 送る does once something is written; 戻る gives the focus back to the button.
+    #[test]
+    fn what_to_change_in_a_plan_is_written_in_a_field_that_takes_the_focus() {
+        for by_key in [true, false] {
+            let mut app = TestAppContext::single();
+            let (root, cx, next) = waiting(
+                &mut app,
+                json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画"}),
+            );
+            let (field, button) = root.read_with(cx, |root, _| {
+                let form = root.form("p1").unwrap();
+                (form.fields[0].clone(), form.revise.clone().unwrap())
+            });
+            let focused = |cx: &mut VisualTestContext| {
+                cx.update(|window, cx| {
+                    (
+                        field.read(cx).focus_handle(cx).is_focused(window),
+                        button.is_focused(window),
+                    )
+                })
+            };
+            click(cx, "plan-revise-0");
+            assert_eq!(focused(cx), (true, false), "the field, as it opens");
+            click(cx, "plan-back-0");
+            assert_eq!(focused(cx), (false, true), "back to the button");
+            click(cx, "plan-revise-0");
+            assert_eq!(focused(cx), (true, false));
+
+            click(cx, "plan-send-0");
+            assert_eq!(answer_of(&root, cx), None, "nothing written");
+            cx.simulate_input("ここを直して");
+            cx.simulate_keystrokes("enter");
+            assert_eq!(
+                field.read_with(cx, |field, _| field.text().to_owned()),
+                "ここを直して\n"
+            );
+            assert_eq!(answer_of(&root, cx), None, "Enter breaks the line");
+            if by_key {
+                cx.simulate_keystrokes("ctrl-enter");
+            } else {
+                // Something written, 送る takes the click.
+                click(cx, "plan-send-0");
+            }
+            let wire = next();
+            assert_eq!(wire["decision"], "deny");
+            assert_eq!(wire["message"], "ここを直して");
+            assert_eq!(label(&root, cx, Pressed::Revise), "送信中…");
+        }
     }
 }
