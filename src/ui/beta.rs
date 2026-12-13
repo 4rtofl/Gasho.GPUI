@@ -21,10 +21,10 @@ use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::TextInput;
 use super::layout_mark::Mark;
-use super::press::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::stretch_switch::{SwitchSize, stretch_switch};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
 use super::theme::{
     AMBER_400, DESTRUCTIVE, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, SURFACE, TwText,
     alpha, border, border_hover, switch,

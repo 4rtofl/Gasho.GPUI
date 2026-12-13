@@ -46,7 +46,6 @@ mod parts;
 mod peek_card;
 mod pickers;
 mod plugins;
-mod press;
 mod range;
 mod reply_card;
 mod resize_edge;
@@ -85,6 +84,7 @@ mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod stretch_switch;
+mod tab_stops;
 mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
