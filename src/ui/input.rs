@@ -75,6 +75,8 @@ pub struct TextInput {
     visual_line: Option<usize>,
     /// Whether the mouse, pressed in the field, is selecting.
     selecting: bool,
+    /// The word or the line a double or a triple click selected: dragging from it selects whole ones.
+    selecting_from: Option<(Range<usize>, Unit)>,
     /// The scrolling of a multiline field taller than it may grow.
     scroll: ScrollHandle,
     /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
@@ -235,6 +237,22 @@ impl LayoutLine {
                 }
                 Ok(line_end_ix)
             }
+        }
+    }
+}
+
+/// What a double or a triple click selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Word,
+    Line,
+}
+
+impl Unit {
+    fn at(self, buffer: &TextBuffer, offset: usize) -> Range<usize> {
+        match self {
+            Self::Word => buffer.word_at(offset),
+            Self::Line => buffer.line_with_break_at(offset),
         }
     }
 }
@@ -433,6 +451,7 @@ impl TextInput {
             last_paint: None,
             visual_line: None,
             selecting: false,
+            selecting_from: None,
             scroll: ScrollHandle::new(),
             follow_cursor: false,
             code: false,
@@ -666,6 +685,10 @@ impl TextInput {
         })
         .modified();
         let editor = self.editor_wrap.is_some();
+        // By word: Ctrl, or ⌥ on macOS, where ⌘ goes to the line's end (CodeMirror's `standardKeymap`).
+        let mac = cfg!(target_os = "macos");
+        let word = if mac { modifiers.alt } else { modifiers.control };
+        let line_edge = mac && modifiers.platform;
         let at_first_line = self.layout.as_ref().map_or_else(
             || self.buffer.is_on_first_line(),
             |l| l.is_on_first_visual_line(self.buffer.cursor(), self.visual_line),
@@ -710,6 +733,10 @@ impl TextInput {
                 cx.stop_propagation();
                 return;
             }
+            "left" if line_edge => keep_visual_line = self.move_to_row_edge(false, shift),
+            "right" if line_edge => keep_visual_line = self.move_to_row_edge(true, shift),
+            "left" if word => self.buffer.move_word_left(shift),
+            "right" if word => self.buffer.move_word_right(shift),
             "left" => self.buffer.move_left(shift),
             "right" => self.buffer.move_right(shift),
             "up" | "down" if self.buffer.is_composing() => return,
@@ -749,10 +776,24 @@ impl TextInput {
                     }
                 }
             }
-            "home" => self.buffer.move_home(shift),
-            "end" => self.buffer.move_end(shift),
+            "home" if secondary => self.buffer.move_to(0, shift),
+            "end" if secondary => self.buffer.move_to(self.buffer.text().len(), shift),
+            "home" => keep_visual_line = self.move_to_row_edge(false, shift),
+            "end" => keep_visual_line = self.move_to_row_edge(true, shift),
+            "backspace" if word => self.buffer.delete_word_backward(),
+            "delete" if word => self.buffer.delete_word_forward(),
             "backspace" => self.buffer.backspace(),
             "delete" => self.buffer.delete(),
+            // CodeMirror's `historyKeymap`: Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y (⌘+Shift+Z on macOS).
+            "z" if secondary && shift => {
+                self.buffer.redo();
+            }
+            "z" if secondary => {
+                self.buffer.undo();
+            }
+            "y" if secondary && !mac => {
+                self.buffer.redo();
+            }
             "a" if secondary => self.buffer.select_all(),
             "c" if secondary => {
                 if let Some(text) = self.buffer.selected_text() {
@@ -795,6 +836,52 @@ impl TextInput {
             cx.emit(InputEvent::Edited);
         }
         cx.stop_propagation();
+        self.changed(cx);
+    }
+
+    /// Home and End: to the start or the end of the row the cursor is on as wrapped (CodeMirror's
+    /// `cursorLineBoundaryBackward`/`Forward`), Home to after a line's indent first. Whether the cursor's row is kept
+    /// for where it is drawn: the end of a row is where the next one starts.
+    fn move_to_row_edge(&mut self, end: bool, extend: bool) -> bool {
+        let cursor = self.buffer.cursor();
+        let text = self.buffer.text();
+        let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
+        let line_end = text[cursor..].find('\n').map_or(text.len(), |at| cursor + at);
+        let row = self.layout.as_ref().filter(|l| !l.placeholder).map(|layout| {
+            let (_, row) = layout.position_with_row(cursor, self.visual_line);
+            let start = layout.offset_on_visual_row(px(0.), row).0.clamp(line_start, line_end);
+            let end = layout
+                .offset_on_visual_row(px(f32::MAX / 4.), row)
+                .0
+                .clamp(line_start, line_end);
+            (row, start, end)
+        });
+        let (row, start, row_end) = row.unwrap_or((0, line_start, line_end));
+        if end {
+            self.buffer.move_to(row_end, extend);
+            self.visual_line = self.layout.is_some().then_some(row);
+            return self.visual_line.is_some();
+        }
+        let indent = text[line_start..line_end].len() - text[line_start..line_end].trim_start().len();
+        let target = if start == line_start && indent > 0 && cursor != line_start + indent {
+            line_start + indent
+        } else {
+            start
+        };
+        self.buffer.move_to(target, extend);
+        self.visual_line = (self.layout.is_some() && target == start).then_some(row);
+        self.visual_line.is_some()
+    }
+
+    /// Writes the whole text, the cursor at `cursor`, as an edit Ctrl+Z takes back: an emoji put in place of its name.
+    pub fn edit_text_at(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        let before = self.buffer.version();
+        self.buffer.edit_text_at(text, cursor);
+        self.layout = None;
+        self.visual_line = None;
+        if self.buffer.version() != before {
+            cx.emit(InputEvent::Edited);
+        }
         self.changed(cx);
     }
 
@@ -847,11 +934,35 @@ impl TextInput {
         window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
-        self.mouse_to(event.position, event.modifiers.shift, cx);
+        self.selecting_from = None;
+        // CodeMirror's: a double click selects the word, a triple click the line.
+        let unit = match event.click_count {
+            2 => Some(Unit::Word),
+            n if n >= 3 => Some(Unit::Line),
+            _ => None,
+        };
+        match unit {
+            Some(unit) if !event.modifiers.shift => self.select_unit_at(event.position, unit, cx),
+            _ => self.mouse_to(event.position, event.modifiers.shift, cx),
+        }
+    }
+
+    /// Selects the word or the line at `position`, and keeps it for a drag from it.
+    fn select_unit_at(&mut self, position: Point<Pixels>, unit: Unit, cx: &mut Context<Self>) {
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        let (offset, row) = layout.offset_and_row(position - layout.origin);
+        let range = unit.at(&self.buffer, offset);
+        self.buffer.select(range.clone(), false);
+        self.visual_line = Some(row);
+        self.selecting_from = Some((range, unit));
+        self.changed(cx);
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
+        self.selecting_from = None;
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -864,6 +975,17 @@ impl TextInput {
     fn mouse_to(&mut self, position: Point<Pixels>, extend: bool, cx: &mut Context<Self>) {
         if let Some(layout) = &self.layout {
             let (offset, row) = layout.offset_and_row(position - layout.origin);
+            if let Some((from, unit)) = self.selecting_from.clone().filter(|_| extend) {
+                let to = unit.at(&self.buffer, offset);
+                if to.start < from.start {
+                    self.buffer.select(to.start..from.end, true);
+                } else {
+                    self.buffer.select(from.start..to.end.max(from.end), false);
+                }
+                self.visual_line = Some(row);
+                self.changed(cx);
+                return;
+            }
             self.buffer.move_to(offset, extend);
             self.visual_line = Some(row);
             self.changed(cx);

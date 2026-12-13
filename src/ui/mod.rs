@@ -7063,7 +7063,8 @@ impl Root {
             return;
         };
         self.history_edited();
-        self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+        // As typed: Ctrl+Z takes the emoji back to its name (gasho-web's `putEmoji`).
+        self.inputs[INPUT].update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
         cx.notify();
     }
 
