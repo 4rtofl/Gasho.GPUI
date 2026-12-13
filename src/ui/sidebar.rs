@@ -49,6 +49,9 @@ pub const NARROW: f32 = 768.;
 const DRAWER_WIDTH: f32 = 272.;
 /// The top bar's height, gasho-web's `h-12`.
 const TOP_BAR: f32 = 48.;
+/// The height the list keeps at least, for about 4 rows, or else the part of the sidebar that stays scrolls with it as
+/// one (gasho-web's `LIST_MIN`): a low window, or many pages of plugins, leaves none of it out of reach.
+pub const LIST_MIN: f32 = 144.;
 /// How far down the list is scrolled for the part of the sidebar that stays to cast its shadow on it.
 const SCROLLED: f32 = 2.;
 /// How far below the part that stays its shadow reaches: 8 down, 12 in and 3σ of 8 out.
@@ -418,13 +421,16 @@ fn render_list(
             None => body.into_any_element(),
         }
     };
+    let together = state.together;
     let rows = div()
         .id("worktrees")
         .debug_selector(|| "worktrees".into())
-        .track_scroll(&state.list_scroll)
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
+        .when(!together, |b| {
+            b.track_scroll(&state.list_scroll)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+        })
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -462,27 +468,66 @@ fn render_list(
             }))
         })
         .child(state.reveal.open_in_view(list.open, &state.list_scroll));
-    let scrolled = -f32::from(state.list_scroll.offset().y) > SCROLLED;
+    let scrolled = !together && -f32::from(state.list_scroll.offset().y) > SCROLLED;
+    // The part that stays's height, then the list's room under it, as laid out.
+    let stays = Rc::new(Cell::new(0.));
+    let measured = stays.clone();
+    let fixed = div()
+        .debug_selector(|| "sidebar-fixed".into())
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .child(pages)
+        .child(heading)
+        .children(notice)
+        .child(
+            canvas(
+                move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+    let root = cx.entity().downgrade();
+    let room = canvas(
+        move |bounds, _, cx| {
+            let low = f32::from(bounds.size.height) - stays.get() < LIST_MIN;
+            if low != together {
+                cx.defer(move |cx| {
+                    root.update(cx, |root, cx| {
+                        root.sidebar.together = low;
+                        cx.notify();
+                    })
+                    .ok();
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0();
     div().flex_1().min_h_0().flex().flex_col().child(header).child(
         list_area("sidebar-list", true, cx)
+            .debug_selector(|| "sidebar-list".into())
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(pages)
-            .child(heading)
-            .children(notice)
+            .when(together, |b| b.track_scroll(&state.list_scroll).overflow_y_scroll())
+            .child(fixed)
             .child(
                 div()
                     .relative()
-                    .flex_1()
-                    .min_h_0()
+                    .when(!together, |b| b.flex_1().min_h_0())
                     .flex()
                     .flex_col()
                     .child(rows)
                     .child(scrolled_edge(scrolled)),
-            ),
+            )
+            .child(room),
     )
 }
 
@@ -2273,6 +2318,18 @@ pub(super) mod tests {
     // gasho-web's sidebar brings the item made active from elsewhere than the list into its view.
     #[test]
     fn the_worktree_opened_by_ctrl_alt_down_is_brought_into_the_list_s_view() {
+        brought_into_view(500., "worktrees");
+    }
+
+    // The same, in a window low enough for the sidebar to scroll as one (gasho-web's `together`): the nav scrolls.
+    #[test]
+    fn the_worktree_opened_by_ctrl_alt_down_is_brought_into_the_view_of_the_sidebar_scrolled_as_one() {
+        brought_into_view(360., "sidebar-list");
+    }
+
+    /// Opens each of 20 worktrees by Ctrl+Alt+↓ then back by Ctrl+Alt+↑ in a window `height` tall, whose sidebar
+    /// scrolls in `view`.
+    fn brought_into_view(height: f32, view: &'static str) {
         use gpui::{VisualTestContext, size};
 
         let mut app = gpui::TestAppContext::single();
@@ -2300,12 +2357,17 @@ pub(super) mod tests {
             }
             root
         });
-        cx.simulate_resize(size(px(1400.), px(500.)));
+        cx.simulate_resize(size(px(1400.), px(height)));
+        cx.run_until_parked();
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let together = root.read_with(cx, |root, _| root.sidebar.together);
+        assert_eq!(together, view == "sidebar-list");
         let row = |cx: &mut VisualTestContext, i: usize| {
             let selector = format!("sortable-{}", worktree::key("m1", &format!("/w{i:02}"))).leak();
             cx.debug_bounds(selector).expect("the row is drawn")
         };
-        let view = cx.debug_bounds("worktrees").expect("the list");
+        let view = cx.debug_bounds(view).expect("what scrolls");
         assert!(row(cx, 19).bottom() > view.bottom(), "the last is out of view at first");
         let last_id = SharedString::from(format!("worktree-{}", worktree::key("m1", "/w19"))).into();
         root.update(cx, |_, cx| cx.notify());
@@ -2436,7 +2498,8 @@ pub(super) mod tests {
 
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
-        cx.simulate_resize(size(px(1400.), px(420.)));
+        // Low enough for the list to scroll, with room enough for it to scroll alone.
+        cx.simulate_resize(size(px(1400.), px(480.)));
         cx.run_until_parked();
         let overflows = root.read_with(cx, |root, _| root.sidebar.list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
@@ -2471,6 +2534,61 @@ pub(super) mod tests {
             ]
         );
         assert_eq!(scrolled(0., cx), None, "back at the top");
+    }
+
+    // gasho-web's `together`: once the part of the sidebar that stays leaves the list less than `LIST_MIN` (144), the
+    // two scroll as one, and the part that stays casts no shadow; with room enough, the list scrolls alone under it.
+    #[test]
+    fn a_low_window_scrolls_the_sidebar_as_one_and_a_taller_one_its_list_alone() {
+        use gpui::{Bounds, Pixels, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
+        let drawn = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(150));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        let bounds = |name: &'static str, cx: &mut VisualTestContext| -> Bounds<Pixels> {
+            cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let mut seen = HashSet::new();
+        for height in 450..=470 {
+            cx.simulate_resize(size(px(1400.), px(height as f32)));
+            drawn(cx);
+            let room = bounds("sidebar-list", cx).size.height - bounds("sidebar-fixed", cx).size.height;
+            let together = root.read_with(cx, |root, _| root.sidebar.together);
+            assert_eq!(together, room < px(144.), "{height}: {room:?}");
+            seen.insert(together);
+        }
+        assert_eq!(seen.len(), 2, "both sides of LIST_MIN");
+
+        let scrolled = |height: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(size(px(1400.), px(height)));
+            drawn(cx);
+            root.update(cx, |root, cx| {
+                let down = root.sidebar.list_scroll.max_offset().y;
+                assert!(down > px(3.), "{height}: {down:?}");
+                root.sidebar.list_scroll.set_offset(point(px(0.), -down));
+                cx.notify();
+            });
+            drawn(cx);
+            let together = root.read_with(cx, |root, _| root.sidebar.together);
+            let moved = bounds("sidebar-list", cx).top() - bounds("sidebar-fixed", cx).top();
+            (together, moved, cx.debug_bounds("sidebar-scrolled"))
+        };
+        let (together, moved, shadow) = scrolled(360., cx);
+        assert!(together);
+        assert!(
+            moved > px(0.),
+            "the part that stays scrolled up with the list: {moved:?}"
+        );
+        assert_eq!(shadow, None);
+        let (together, moved, shadow) = scrolled(480., cx);
+        assert!(!together);
+        assert_eq!(moved, px(0.), "the part that stays stays");
+        assert!(shadow.is_some());
     }
 
     #[test]
@@ -2714,6 +2832,43 @@ pub(super) mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // A row dragged near the end of the sidebar scrolled as one scrolls the sidebar, the part that stays with it.
+    #[test]
+    fn a_row_dragged_near_the_end_of_the_sidebar_scrolled_as_one_scrolls_it() {
+        use gpui::{Modifiers, MouseButton, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = Grouping::Flat;
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(360.)));
+        cx.run_until_parked();
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.sidebar.together));
+        let list = cx.debug_bounds("sidebar-list").expect("the sidebar");
+        let row = cx.debug_bounds("sortable-m1\u{1f}/a").expect("the row is drawn");
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(row.center(), MouseButton::Left, none);
+        let end = point(row.center().x, list.bottom() - px(2.));
+        cx.simulate_mouse_move(end, held, none);
+        cx.simulate_mouse_move(end, held, none);
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let down = root.read_with(cx, |root, _| root.sidebar.list_scroll.offset().y);
+        assert!(down < px(0.), "{down:?}");
+        let fixed = cx.debug_bounds("sidebar-fixed").expect("the part that stays");
+        assert_eq!(fixed.top(), list.top() + down);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(end, MouseButton::Left, none);
     }
 
     #[test]
