@@ -418,6 +418,8 @@ pub struct View<'a> {
     pub(super) tabs: &'a session_tabs::TabSort,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub wide: bool,
+    /// The window's height (`100vh`).
+    pub tall: Pixels,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -934,7 +936,7 @@ fn render_transcript(
                 ) => {
                     let turn_items = &items[range.clone()];
                     let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
-                    let turn = reply_card::Turn {
+                    let mut turn = reply_card::Turn {
                         key: (transcript.start + first as u64).to_string(),
                         of: reply_card::Of::Items(turn_items),
                         entries,
@@ -945,7 +947,28 @@ fn render_transcript(
                         label: None,
                         timestamp: None,
                         title: None,
+                        carried: None,
                     };
+                    // The latest turn goes on with the steps of the turns before it (the Beta feature work-steps,
+                    // `useCarried`): those of the last of them, as far as they are loaded.
+                    if cards.steps && index + 1 == grouped.rows.len() && turn.shows_working(cards) {
+                        let before: Vec<&Range<usize>> = (grouped.rows[..index].iter().rev())
+                            .filter_map(|row| match row {
+                                Row::Card { items, .. } => Some(items),
+                                Row::Item(_) => None,
+                            })
+                            .take(reply_card::CARRIED)
+                            .collect();
+                        turn.carried = reply_card::carried(
+                            (before.into_iter().rev()).map(|range| {
+                                (
+                                    reply_turns::reply_steps(&items[range.clone()], entries, true),
+                                    &entries[..],
+                                )
+                            }),
+                            files.at_work,
+                        );
+                    }
                     // While the agent works on it, the rows that are not steps, as rows of the conversation
                     // (`WorkingTurn`); in its card, those under its activity (`InCard`).
                     let (body, files) = if turn.shows_working(cards) {
@@ -3082,6 +3105,7 @@ pub(super) fn render_visual(
                 .id(SharedString::from(format!("{key}-visual")))
                 .min_w_0()
                 .overflow_x_scroll()
+                .map(markdown_view::takes_swipes)
                 .border_t_1()
                 .border_color(border())
                 .child(

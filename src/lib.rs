@@ -41,6 +41,7 @@ pub mod text_edit;
 pub mod transcript_group;
 pub mod turns;
 pub mod usage;
+pub mod work_steps;
 pub mod working;
 pub mod worktree;
 pub mod ws;

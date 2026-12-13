@@ -11,13 +11,55 @@ use gpui::{App, ClickEvent, ElementId, Entity, Focusable, Transformation, Window
 use super::anim::{FocusAlong, HoverColorsExt, Timing, TransitionExt, Way, focus_along, mix_oklab, presence};
 use super::icons::icon;
 use super::input::TextInput;
-use super::theme::{FOREGROUND, MUTED_FG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, border, border_hover};
+use super::theme::{FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, border, border_hover};
+
+/// The box's shape: its height, its corners and the room inside its ends, which a screen may set (`className`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BarShape {
+    height: f32,
+    /// Its corners' radius; none for round ends (`rounded-full`).
+    radius: Option<f32>,
+    pad: f32,
+}
+
+impl BarShape {
+    /// Its own: `h-9 rounded-full px-3`.
+    pub(super) const ROUND: Self = Self {
+        height: 36.,
+        radius: None,
+        pad: 12.,
+    };
+
+    /// The 「Beta 機能」 screen's on a wide window: `rounded-lg px-2.5 h-[30px]`.
+    pub(super) const LIST: Self = Self {
+        height: 30.,
+        radius: Some(RADIUS_LG),
+        pad: 10.,
+    };
+
+    /// …and on a narrow one: `rounded-lg px-2.5 h-9`.
+    pub(super) const LIST_NARROW: Self = Self {
+        height: 36.,
+        ..Self::LIST
+    };
+}
 
 /// The search box of `input` (made with [`TextInput::search`]), `on_clear` clearing it from its clear button and giving
 /// it the focus.
 pub(super) fn search_bar(
     id: impl Into<ElementId>,
     input: &Entity<TextInput>,
+    on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> FocusAlong {
+    shaped_search_bar(id, input, BarShape::ROUND, on_clear, cx)
+}
+
+/// [`search_bar`] in `shape`.
+pub(super) fn shaped_search_bar(
+    id: impl Into<ElementId>,
+    input: &Entity<TextInput>,
+    shape: BarShape,
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> FocusAlong {
@@ -31,12 +73,15 @@ pub(super) fn search_bar(
             .id("bar")
             .debug_selector(|| "search-bar".into())
             .flex()
-            .h_9()
+            .h(px(shape.height))
             .w_full()
             .items_center()
-            .rounded_full()
+            .map(|bar| match shape.radius {
+                Some(radius) => bar.rounded(px(radius)),
+                None => bar.rounded_full(),
+            })
             .border_1()
-            .px_3()
+            .px(px(shape.pad))
             .hover_along(move |bar, hovered| {
                 let rest = mix_oklab(border().into(), border_hover().into(), hovered);
                 let (border, bg) = (
@@ -176,6 +221,7 @@ mod tests {
 
     struct Field {
         input: Entity<TextInput>,
+        shape: BarShape,
     }
 
     impl Render for Field {
@@ -184,15 +230,24 @@ mod tests {
                 this.input.update(cx, |input, cx| input.set_text("", cx));
                 window.focus(&this.input.read(cx).focus_handle(cx), cx);
             });
-            div()
-                .p_10()
-                .child(div().w(px(300.)).child(search_bar("search", &self.input, on_clear, cx)))
+            div().p_10().child(div().w(px(300.)).child(shaped_search_bar(
+                "search",
+                &self.input,
+                self.shape,
+                on_clear,
+                cx,
+            )))
         }
     }
 
     fn field(app: &mut TestAppContext) -> (Entity<Field>, &mut VisualTestContext) {
+        shaped_field(app, BarShape::ROUND)
+    }
+
+    fn shaped_field(app: &mut TestAppContext, shape: BarShape) -> (Entity<Field>, &mut VisualTestContext) {
         let (field, cx) = app.add_window_view(|_, cx| Field {
             input: cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
+            shape,
         });
         redraw(&field, cx);
         (field, cx)
@@ -258,6 +313,21 @@ mod tests {
             (px(6.), px(13.))
         );
         assert_eq!(bounds(cx, "search-clear-face"), clear);
+    }
+
+    // The 「Beta 機能」 screen's `rounded-lg px-2.5`, `h-[30px]` on a wide window and `h-9` on a narrow one.
+    #[gpui::test]
+    fn a_screen_s_shape_sets_the_box_s_height_and_the_room_inside_its_ends(app: &mut TestAppContext) {
+        for (shape, height) in [(BarShape::LIST, 30.), (BarShape::LIST_NARROW, 36.)] {
+            let (_, cx) = shaped_field(app, shape);
+            let (bar, magnifier) = (bounds(cx, "search-bar"), bounds(cx, "search-magnifier"));
+            assert_eq!(bar.size, gpui::size(px(300.), px(height)));
+            assert_eq!(magnifier.left() - bar.left(), px(1. + 10.), "{shape:?}");
+            assert_eq!(magnifier.center().y, bar.center().y, "{shape:?}");
+            assert_eq!(bar.right() - bounds(cx, "search-field").right(), px(11.), "{shape:?}");
+        }
+        assert_eq!(BarShape::LIST.radius, Some(RADIUS_LG), "rounded-lg");
+        assert_eq!(BarShape::ROUND.radius, None, "rounded-full");
     }
 
     // `transition-colors duration-200` from `border-border bg-surface` to `border-border-hover bg-surface-raised`, the

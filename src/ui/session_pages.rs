@@ -7,6 +7,7 @@
 //! `components/skill-tags.tsx` shows them.
 
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
+use gasho_gpui::reply_turns;
 use gasho_gpui::state::{
     CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus,
     SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
@@ -16,8 +17,9 @@ use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    HoverListenerMode, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
+    HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
+    rgb, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -31,7 +33,7 @@ use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::Look;
+use super::markdown_view::{self, Look};
 use super::reply_card::{self, CardsOf};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
@@ -42,6 +44,22 @@ const MAX_PAGE: u64 = 500;
 /// Esc this soon after it moved to the latest page stops nothing: the person pressed it to move (gasho-web's
 /// `MOVED_MS`).
 const MOVED: Duration = Duration::from_millis(500);
+
+/// How far a swipe goes sideways to flip a page (gasho-web's `SWIPE_PX`, a finger's on a phone), more than twice as far
+/// as it goes up or down.
+const SWIPE_PX: f32 = 60.;
+/// The trackpad's scrolls this close one after the other are one swipe: the OS (X11's, Windows', most of Wayland's) does
+/// not tell when the fingers are lifted, and its momentum goes on with the swipe.
+const SWIPE_GAP: Duration = Duration::from_millis(200);
+
+/// What the trackpad has scrolled over the page in a swipe: a page flipped, the rest of it flips no more.
+#[derive(Clone, Copy, Debug)]
+struct Swipe {
+    x: f32,
+    y: f32,
+    last: Instant,
+    flipped: bool,
+}
 
 /// Where the pages of the open conversation are.
 #[derive(Default)]
@@ -79,6 +97,8 @@ pub(super) struct Paging {
     skill_open: Option<(usize, usize)>,
     /// The list as a sheet over a narrow window.
     sheet: Sheet,
+    /// How far the trackpad has gone over the page since it began to ([`Swipe`]).
+    swipe: Option<Swipe>,
 }
 
 /// framer-motion's spring back to where a drag holds what stretches past it (`dragElastic`): `bounceStiffness: 200,
@@ -259,6 +279,27 @@ impl Paging {
         self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
     }
 
+    /// The trackpad went `by` over the page at `now`: the way to flip the pages, once a swipe goes far enough sideways.
+    fn swiped(&mut self, by: Point<Pixels>, now: Instant) -> Option<isize> {
+        let mut swipe = (self.swipe)
+            .filter(|swipe| now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            .unwrap_or(Swipe {
+                x: 0.,
+                y: 0.,
+                last: now,
+                flipped: false,
+            });
+        swipe.x += f32::from(by.x);
+        swipe.y += f32::from(by.y);
+        swipe.last = now;
+        let step = (!swipe.flipped && swipe.x.abs() >= SWIPE_PX && swipe.x.abs() > 2. * swipe.y.abs())
+            // Moved to the right, as a finger on gasho-web's page: the page before.
+            .then_some(if swipe.x > 0. { -1 } else { 1 });
+        swipe.flipped |= step.is_some();
+        self.swipe = Some(swipe);
+        step
+    }
+
     /// When the page at `place` was first drawn: `now`, unless it was the page drawn last.
     fn drawn_since(&self, place: usize, now: Instant) -> Instant {
         let mut drawn = self.drawn.borrow_mut();
@@ -314,8 +355,10 @@ fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
 }
 
 impl Live {
-    /// The turns of the open conversation while the screen shows it a turn at a time: the Beta feature is enabled,
-    /// the session is Claude Code's, and gasho-daemon listed its turns.
+    /// The turns of the open conversation while the screen shows it a turn at a time: the Beta feature is enabled and
+    /// the session is Claude Code's. Before they are read, there are none, and the pages say why ([`no_page`]); a
+    /// conversation read with them asked for that came without (gasho-daemon lists none for another agent's) is shown
+    /// as a whole (gasho-web's `fallback`).
     pub(super) fn shown_turns(&self) -> Option<&[TranscriptTurn]> {
         if !self.machines.beta_enabled(SESSION_PAGING) || !matches!(self.route, Route::Session { .. }) {
             return None;
@@ -324,7 +367,12 @@ impl Live {
         if session.agent() != CLAUDE {
             return None;
         }
-        self.detail.as_ref()?.transcript.turns.as_deref()
+        let detail = self.detail.as_ref()?;
+        match detail.transcript.turns.as_deref() {
+            Some(turns) => Some(turns),
+            None if asked(detail) && detail.loading.is_none() && detail.transcript.asked_turns => None,
+            None => Some(&[]),
+        }
     }
 
     /// The turns the pages show, with the page of an instruction just sent until its turn comes.
@@ -424,7 +472,8 @@ impl Live {
     /// Whether a message sent now begins a turn shown as the newest page at once (gasho-web's `newPage`): on the pages,
     /// while the latest turn neither works nor waits.
     pub(super) fn sends_new_page(&self) -> bool {
-        self.pages().is_some_and(|pages| !self.latest_works(&pages))
+        self.detail.as_ref().is_some_and(|d| d.transcript.turns.is_some())
+            && self.pages().is_some_and(|pages| !self.latest_works(&pages))
     }
 
     /// The request whose card takes the place of the message box, and the keys.
@@ -770,10 +819,35 @@ impl Root {
         }
     }
 
-    /// ←→ flip the pages, from the message box while it is empty. `true` when they did.
+    /// ←→ flip the pages (gasho-web's): in the message box while it is empty and has nothing attached, before it
+    /// moves its cursor ([`Self::flip_from_box`]); out of the fields, whatever is attached (a field takes them, to move
+    /// its cursor). `true` when they did.
+    /// The trackpad scrolled over the page: a swipe sideways flips the pages (gasho-web's, a finger's). X11 and Windows
+    /// send it by lines. Not with a modifier held (shift and the wheel scroll what is wide sideways), nor over a box that
+    /// scrolls sideways, which takes it.
+    fn swipe_pages(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        if markdown_view::swipe_taken(event, cx) || event.modifiers.modified() {
+            return;
+        }
+        let by = event.delta.pixel_delta(window.line_height());
+        let now = cx.background_executor().now();
+        let Some((live, count, _)) = self.live_pages() else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let Some(step) = detail.paging.swiped(by, now) else {
+            return;
+        };
+        if let Some(to) = detail.paging.current(count).checked_add_signed(step) {
+            self.go_page(to, cx);
+        }
+    }
+
     pub(super) fn flip_page(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) -> bool {
-        let in_box = self.focus(INPUT, cx).is_focused(window) && self.inputs[INPUT].read(cx).text().is_empty();
-        if !in_box && !self.focus.is_focused(window) {
+        let in_box = self.focus(INPUT, cx).is_focused(window);
+        if in_box && !self.inputs[INPUT].read(cx).text().is_empty() {
             return false;
         }
         let Some((live, count, _)) = self.live_pages() else {
@@ -782,7 +856,7 @@ impl Root {
         let Some(detail) = &live.detail else {
             return false;
         };
-        if !detail.attachments.is_empty() {
+        if in_box && !detail.attachments.is_empty() {
             return false;
         }
         let cur = detail.paging.current(count);
@@ -790,6 +864,67 @@ impl Root {
             self.go_page(to, cx);
         }
         true
+    }
+}
+
+/// Whether the conversation was asked for (gasho-web's `state`): read, being read, or failed to be.
+fn asked(detail: &Detail) -> bool {
+    detail.transcript.loaded || detail.loading.is_some() || detail.transcript_error.is_some()
+}
+
+/// Why the pages have no page to show (gasho-web's `SessionPages`).
+#[derive(Debug, PartialEq)]
+enum NoPage {
+    /// Not asked for while the working server is offline: it is read once that connects.
+    Offline,
+    Loading,
+    /// Why the latest page, with its turns, could not be read.
+    Failed(SharedString),
+    /// gasho-daemon listed no turn.
+    Empty,
+}
+
+impl NoPage {
+    fn text(&self) -> SharedString {
+        match self {
+            Self::Offline => "working server がオフラインなので、会話を読めません。つながったら読み込みます。".into(),
+            Self::Loading => "読み込み中…".into(),
+            Self::Failed(error) => format!("会話を読み込めませんでした：{error}").into(),
+            Self::Empty => "まだ会話がありません".into(),
+        }
+    }
+}
+
+/// Why `detail` has no page to show, the working server `online` or not.
+fn no_page(detail: &Detail, online: bool) -> NoPage {
+    if detail.transcript.turns.is_some() {
+        return NoPage::Empty;
+    }
+    match &detail.transcript_error {
+        Some(error) if detail.loading.is_none() => NoPage::Failed(error.clone()),
+        _ if !asked(detail) && !online => NoPage::Offline,
+        _ => NoPage::Loading,
+    }
+}
+
+/// The page ←→ (no modifier) step to (gasho-web's `onKey`).
+fn page_key(event: &KeyDownEvent) -> Option<isize> {
+    match event.keystroke.key.as_str() {
+        _ if event.keystroke.modifiers.modified() => None,
+        "left" => Some(-1),
+        "right" => Some(1),
+        _ => None,
+    }
+}
+
+impl Root {
+    /// ←→ pressed in the message box: they flip the pages while it is empty, before the box moves its cursor.
+    pub(super) fn flip_from_box(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(step) = page_key(event)
+            && self.flip_page(step, window, cx)
+        {
+            cx.stop_propagation();
+        }
     }
 }
 
@@ -817,16 +952,19 @@ pub(super) fn render(
     let latest = cur == last;
     let note = |text: SharedString| {
         div()
-            .flex()
-            .justify_center()
-            .text_size(chat_px(12., scale))
+            .debug_selector(|| "no-page".into())
+            .text_center()
+            .tw_text_sm_by(scale)
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
     // The skills' tags show with both Beta features, once the session's skills are read.
     let skills = detail.skills.as_deref().filter(|_| live.machines.skill_tags_enabled());
     let body = if turns.is_empty() {
-        note("まだ会話がありません".into()).into_any_element()
+        let none = no_page(detail, files.online);
+        note(none.text())
+            .when(matches!(none, NoPage::Failed(_)), |b| b.text_color(rgb(DESTRUCTIVE)))
+            .into_any_element()
     } else {
         let shown = Shown {
             files,
@@ -845,7 +983,13 @@ pub(super) fn render(
             Some(sent) => sent_page_view(cur + 1, sent, layer, scale, clock),
             None => page_view(detail, turns, cur, &states, skills, &shown, cx),
         };
-        page_turn(page, paging, cur, cx.background_executor().now())
+        page_turn(
+            page,
+            paging,
+            cur,
+            cx.background_executor().now(),
+            anim::motion_reduced(cx),
+        )
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -856,10 +1000,14 @@ pub(super) fn render(
         .child(
             div()
                 .id("session-page")
+                .debug_selector(|| "session-page".into())
                 .track_scroll(&paging.scroll)
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| this.swipe_pages(event, window, cx)))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                // A swipe sideways does not scroll it down, as a browser's.
+                .restrict_scroll_to_axis()
                 .child(column(div().pt_6().pb_8().child(body))),
         )
         // Over the message box, which has the ticks at its top.
@@ -920,12 +1068,13 @@ pub(super) fn page_controls(
     Some(controls(&shown, &detail.paging, query, narrow, Some(layer), &clock, cx).into_any_element())
 }
 
-/// The page at `place`, coming in from the side it was turned to as it is first drawn ([`turning`]).
-fn page_turn(page: AnyElement, paging: &Paging, place: usize, now: Instant) -> AnyElement {
+/// The page at `place`, coming in from the side it was turned to as it is first drawn ([`turning`]); where the OS
+/// asks for less motion (`reduced`), in its place at once (gasho-web's `initial={reduce || ... ? false : ...}`).
+fn page_turn(page: AnyElement, paging: &Paging, place: usize, now: Instant, reduced: bool) -> AnyElement {
     // The same id with or without the animation, for the page's own elements to keep theirs.
     let id = ElementId::from(("page", place));
     let column = div().flex().flex_col().child(page);
-    match turning(paging, place, now) {
+    match turning(paging, place, now).filter(|_| !reduced) {
         Some(turned) => {
             let from = turned.side_x();
             column
@@ -995,7 +1144,7 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
                 .tw_text_sm_by(scale)
                 .text_color(rgb(MUTED_FG))
                 .child(detail::place(
-                    anim::spinner("sent-page-spinner", "loader-circle", 16., rgb(MUTED_FG)),
+                    anim::spinner("sent-page-spinner", "loader-circle", 16., rgb(MUTED_FG)).reduced_to(0.),
                     layer,
                 ))
                 .child(sent.status()),
@@ -1490,7 +1639,7 @@ fn page_card(
     let live = state.live();
     let latest = i + 1 == turns.len();
     let answered: Vec<usize> = parts.stops.iter().flatten().copied().collect();
-    let card = reply_card::Turn {
+    let mut card = reply_card::Turn {
         key: format!("page-{}", turn.index),
         of: reply_card::Of::Page { answers: &answered },
         entries,
@@ -1502,8 +1651,24 @@ fn page_card(
         label: Some(state.label()).filter(|label| !label.is_empty()),
         timestamp: end_time(turn, shown.clock),
         title: turn.title.as_ref(),
+        carried: None,
     };
     let working = card.shows_working(cards);
+    // The latest page goes on with the steps of the pages before (the Beta feature work-steps, `pagesBefore`): their
+    // entries, as far as they are loaded.
+    if cards.steps && latest && working {
+        let transcript = &detail.transcript;
+        let before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
+            .rev()
+            .map_while(|k| {
+                turns::turn_range(turns, k, transcript.start, transcript.entries.len()).map(|r| &transcript.entries[r])
+            })
+            .collect();
+        card.carried = reply_card::carried(
+            (before.into_iter().rev()).map(|entries| (reply_turns::page_steps(entries, &[], true), entries)),
+            live,
+        );
+    }
     // What Claude answered is in the card (`InCard`); what it waits on is in the card or under what it does.
     let files = if working {
         shown.files
@@ -1865,7 +2030,7 @@ fn working_view(
                 .border_color(alpha(AMBER_900, 0x80))
                 .bg(rgb(SURFACE))
                 .child(detail::place(
-                    anim::spinner("page-working", "loader-circle", 20., rgb(AMBER_400)),
+                    anim::spinner("page-working", "loader-circle", 20., rgb(AMBER_400)).reduced_to(0.),
                     layer,
                 ))
                 .child(
@@ -2724,6 +2889,34 @@ mod tests {
         );
     }
 
+    // gasho-web's `SessionPages` before it has a page: why, as the pages say it.
+    #[test]
+    fn the_pages_say_why_they_have_no_page_yet() {
+        let mut detail = Detail::new("m1", "s1", false);
+        assert_eq!(no_page(&detail, false), NoPage::Offline);
+        assert_eq!(
+            NoPage::Offline.text(),
+            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
+        );
+        assert_eq!(no_page(&detail, true), NoPage::Loading);
+        detail.loading = Some(super::super::Loading::Last);
+        assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
+        assert_eq!(NoPage::Loading.text(), "読み込み中…");
+
+        detail.transcript_error = Some("見つかりません".into());
+        assert_eq!(no_page(&detail, true), NoPage::Loading, "asked for again");
+        detail.loading = None;
+        assert_eq!(no_page(&detail, true), NoPage::Failed("見つかりません".into()));
+        assert_eq!(
+            NoPage::Failed("見つかりません".into()).text(),
+            "会話を読み込めませんでした：見つかりません"
+        );
+
+        detail.transcript.turns = Some(Vec::new());
+        assert_eq!(no_page(&detail, true), NoPage::Empty);
+        assert_eq!(NoPage::Empty.text(), "まだ会話がありません");
+    }
+
     // gasho-web's `WaitingView`: how long it has waited, by the second (`useNow(1_000)`).
     #[test]
     fn a_page_waiting_for_the_person_says_how_long_it_has() {
@@ -2859,7 +3052,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod layer_tests {
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
     use super::super::Loading;
@@ -3102,6 +3295,258 @@ mod layer_tests {
         assert!(!root.read_with(cx, |root, _| root.turn_list_open()));
     }
 
+    // gasho-web's `motion.article`: a page turned to comes in 24px from the side it was turned to, but where the OS asks
+    // for less motion (`useReducedMotion`), where it is at once.
+    #[test]
+    fn a_page_turned_to_comes_in_from_the_side_unless_motion_is_reduced() {
+        for reduced in [false, true] {
+            let mut cx = TestAppContext::single();
+            let (root, cx) = paged(&mut cx);
+            cx.update(|_, cx| anim::set_motion_reduced(cx, reduced));
+            let rest = cx.debug_bounds("page-header").expect("the latest page").left();
+            root.update(cx, |root, cx| root.go_page(0, cx));
+            cx.run_until_parked();
+            let left = cx.debug_bounds("page-header").expect("the first page").left();
+            let from = if reduced { px(0.) } else { px(-24.) };
+            assert!((left - rest - from).abs() < px(0.5), "{reduced}: {left:?} {rest:?}");
+        }
+    }
+
+    // `motion-reduce:animate-none` on the spinner of a page at work, and on that of a page just sent.
+    #[test]
+    fn where_the_os_asks_for_less_motion_the_spinners_of_the_pages_stand_still() {
+        for reduce in [true, false] {
+            for status in ["busy", "idle"] {
+                let mut app = TestAppContext::single();
+                app.update(|cx| anim::set_motion_reduced(cx, reduce));
+                let (root, cx) = paged_with(&mut app, json!({"status": status}));
+                if status == "idle" {
+                    send(&root, cx, "r1", "直して", true);
+                    assert!(cx.debug_bounds("sent-page").is_some());
+                }
+                let layer = root.read_with(cx, |root, _| root.parts.over_conversation.entity_id());
+                let before = anim::moving::times(layer);
+                cx.update(|_, cx| cx.notify(layer));
+                let moving = usize::from(!reduce);
+                assert_eq!(
+                    anim::moving::times(layer) - before,
+                    moving,
+                    "{status}, reduced: {reduce}"
+                );
+            }
+        }
+    }
+
+    /// [`paged`], s1 idle, in a window 900px tall, the latest page Claude's answer: a code block of a long line, then more than
+    /// the window holds.
+    fn swiping(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = paged_with(cx, json!({"status": "idle"}));
+        root.update(cx, |root, cx| {
+            let mut text = format!("```\n{}\n```\n", "x".repeat(400));
+            for i in 0..40 {
+                text.push_str(&format!("\n段落 {i}\n"));
+            }
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries[6] = serde_json::from_value(
+                json!({"uuid": "e106", "role": "assistant", "blocks": [{"type": "text", "text": text}]}),
+            )
+            .unwrap();
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(800.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn swipe(cx: &mut VisualTestContext, at: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta,
+            modifiers,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    fn pixels(x: f32, y: f32) -> ScrollDelta {
+        ScrollDelta::Pixels(point(px(x), px(y)))
+    }
+
+    fn page_now(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+        root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2))
+    }
+
+    // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
+    // across, more than twice as far as up or down; to the right, the page before. Its momentum flips no more.
+    #[test]
+    fn a_swipe_sideways_over_the_page_flips_it_once() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let at = point(page.left() + px(4.), page.center().y);
+        assert_eq!(page_now(&root, cx), 1);
+        swipe(cx, at, pixels(30., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "not far enough yet");
+        swipe(cx, at, pixels(30., 5.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 0, "to the right, the page before");
+        for _ in 0..5 {
+            cx.executor().advance_clock(SWIPE_GAP / 2);
+            swipe(cx, at, pixels(-80., 0.), Modifiers::none());
+        }
+        assert_eq!(page_now(&root, cx), 0, "the same swipe, its momentum");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(-60., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "a swipe again, to the left: the page after");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(70., 40.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "not twice as far across as down");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(80., 0.), Modifiers::shift());
+        assert_eq!(page_now(&root, cx), 1, "a modifier held");
+
+        // X11 and Windows send it by lines.
+        cx.executor().advance_clock(SWIPE_GAP);
+        let line = cx.update(|window, _| f32::from(window.line_height()));
+        swipe(
+            cx,
+            at,
+            ScrollDelta::Lines(point(60. / line + 0.1, 0.)),
+            Modifiers::none(),
+        );
+        assert_eq!(page_now(&root, cx), 0, "by lines");
+    }
+
+    // Over a box that scrolls sideways (a code block's), the swipe is the box's, as gasho-web on a desktop, whose pages
+    // a trackpad does not flip; and a swipe sideways does not scroll the page down (`restrict_scroll_to_axis`).
+    #[test]
+    fn a_box_that_scrolls_sideways_takes_the_swipe_and_the_page_does_not_scroll_down_for_one() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let code = cx.debug_bounds("code-scroll").expect("the code block");
+        assert!(page.contains(&code.center()), "{code:?} in {page:?}");
+        swipe(cx, code.center(), pixels(100., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "the code block's, not to the page before");
+
+        let at = point(page.left() + px(4.), page.center().y);
+        let down = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.offset().y)
+        };
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(-30., 0.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(0.), "across, not down");
+        swipe(cx, at, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(-30.), "it scrolls down");
+    }
+
+    // gasho-web's ←→: in the message box while it is empty and has nothing attached; in another field, never.
+    #[test]
+    fn the_arrows_flip_the_pages_from_the_message_box_while_it_is_empty() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let cur = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2))
+        };
+        cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+        cx.simulate_keystrokes("left");
+        assert_eq!(cur(&root, cx), 0, "from the empty message box");
+        cx.simulate_keystrokes("right");
+        assert_eq!(cur(&root, cx), 1);
+        cx.simulate_keystrokes("shift-left");
+        assert_eq!(cur(&root, cx), 1, "a modifier held");
+
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("a", cx))
+        });
+        cx.simulate_keystrokes("left");
+        assert_eq!(cur(&root, cx), 1, "the box moves its cursor");
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+            let file = gasho_gpui::attachment::IncomingFile {
+                name: "a.txt".into(),
+                mime: Some("text/plain".into()),
+                dedup: None,
+                bytes: b"a".to_vec(),
+            };
+            let _ = root
+                .detail_mut()
+                .unwrap()
+                .attachments
+                .add_incoming(vec![file], Vec::new(), false);
+        });
+        cx.simulate_keystrokes("left");
+        assert_eq!(cur(&root, cx), 1, "something attached in the box");
+
+        // The list's field, open in a wide window, has the keys: they move its cursor.
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_turn_list(window, cx)));
+        cx.run_until_parked();
+        let in_list =
+            cx.update(|window, cx| root.read_with(cx, |root, cx| root.focus(PAGE_QUERY, cx).is_focused(window)));
+        assert!(in_list);
+        cx.simulate_keystrokes("left");
+        assert_eq!(cur(&root, cx), 1, "in another field");
+    }
+
+    // Out of the fields (the window's keys, while Claude's card takes the message box's place), ←→ flip the pages
+    // whatever is attached.
+    #[test]
+    fn out_of_the_fields_the_arrows_flip_the_pages_whatever_is_attached() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged_with(
+            &mut cx,
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
+        );
+        root.update(cx, |root, _| {
+            let file = gasho_gpui::attachment::IncomingFile {
+                name: "a.txt".into(),
+                mime: Some("text/plain".into()),
+                dedup: None,
+                bytes: b"a".to_vec(),
+            };
+            let _ = root
+                .detail_mut()
+                .unwrap()
+                .attachments
+                .add_incoming(vec![file], Vec::new(), false);
+        });
+        cx.run_until_parked();
+        let at_root = cx.update(|window, cx| root.read_with(cx, |root, _| root.focus.is_focused(window)));
+        assert!(at_root, "the window's keys");
+        cx.simulate_keystrokes("left");
+        let cur = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2));
+        assert_eq!(cur, 0);
+    }
+
+    // gasho-web's `SessionPages`: from the start, while the conversation is read with its turns; read without them, the
+    // conversation as a whole (`fallback`).
+    #[test]
+    fn the_pages_show_from_the_start_and_give_way_to_a_conversation_without_turns() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        root.update(cx, |root, _| {
+            let detail = root.detail_mut().unwrap();
+            detail.transcript.turns = None;
+            detail.transcript.asked_turns = true;
+            detail.loading = Some(Loading::Last);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("no-page").is_some(), "読み込み中…");
+        assert!(cx.debug_bounds("session-page").is_some());
+        assert!(cx.debug_bounds("page-controls").is_none(), "no turn to tick yet");
+
+        root.update(cx, |root, _| root.detail_mut().unwrap().loading = None);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("no-page").is_none());
+        assert!(cx.debug_bounds("session-page").is_none());
+    }
+
     // gasho-web's `TurnList`: between turns an hour or more apart, the pause, while nothing narrows it.
     #[test]
     fn the_list_says_where_the_person_paused() {
@@ -3220,8 +3665,12 @@ mod layer_tests {
         assert_eq!(placeholder(&root, cx), "割り込んで指示する");
         root.update(cx, |root, cx| root.go_page(0, cx));
         assert_eq!(placeholder(&root, cx), "送ると 2 件目の作業に届きます");
-        // gasho-daemon lists no turns: the conversation is not in pages.
-        root.update(cx, |root, _| root.detail_mut().unwrap().transcript.turns = None);
+        // Asked for with its turns, it came without (gasho-daemon lists none): the conversation is not in pages.
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.turns = None;
+            transcript.asked_turns = true;
+        });
         assert_eq!(placeholder(&root, cx), PROMPT_PLACEHOLDER);
     }
 
@@ -3493,6 +3942,78 @@ mod card_tests {
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.debug_bounds(selector).is_some()
+    }
+
+    // gasho-web's `pagesBefore` (the Beta feature work-steps): the latest page goes on with the steps of the page before,
+    // which waited with steps not done. Its calls show how they went (gasho-web's page, which reads only its own
+    // results, says they stopped).
+    #[test]
+    fn the_latest_page_goes_on_with_the_steps_of_the_page_before_as_they_went() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            "busy",
+            false,
+            &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING, gasho_gpui::state::WORK_STEPS],
+        );
+        root.update(cx, |root, cx| {
+            let steps = json!({"steps": [
+                {"title": "PR を出す", "status": "completed"},
+                {"title": "CI を待つ", "status": "in_progress"},
+                {"title": "報告する", "status": "pending"}
+            ]});
+            let call = |uuid: &str, id: &str, name: &str, input: String| {
+                json!({"uuid": uuid, "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": id, "name": name, "input": input}
+                ]})
+            };
+            let result = |uuid: &str, id: &str, error: bool| {
+                json!({"uuid": uuid, "role": "user", "blocks": [
+                    {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
+                ]})
+            };
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries = serde_json::from_value(json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
+                call("e1", "s1", "mcp__gasho__set_steps", steps.to_string()),
+                result("e2", "s1", false),
+                call("e3", "c1", "Bash", json!({"command": "gh run watch"}).to_string()),
+                result("e4", "c1", true),
+                call("e5", "w1", "Bash", json!({"command": "gasho-daemon session wait --for CI --then 報告"}).to_string()),
+                result("e6", "w1", false),
+                {"uuid": "e7", "role": "user", "blocks": [{"type": "text", "text": "CI が終わりました"}]},
+                call("e8", "c2", "Bash", json!({"command": "gh run view"}).to_string())
+            ]))
+            .unwrap();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "e0", "prompt": "出して", "ts": "2026-12-13T03:00:00Z"},
+                {"index": 7, "uuid": "e7", "prompt": "CI が終わりました", "ts": "2026-12-13T03:10:00Z"}
+            ]))
+            .unwrap();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx, "work-steps"));
+        assert!(drawn(cx, "step-1-current"));
+        assert!(drawn(cx, "work-steps-errors"), "the call of the page before failed");
+
+        // Back from an older page, the steps done have their checks whole, as gasho-web's Stepper is drawn anew.
+        let whole = cx.debug_bounds("step-check-0").expect("its check").size.width;
+        let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "work-steps"), "on the page before");
+        root.update(cx, |root, cx| root.go_page(1, cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("step-check-0").expect("its check").size.width, whole);
     }
 
     // gasho-web's `TurnPage` with ai-response-cards: the answer in a `PageReplyCard`, under its heading in bold, with

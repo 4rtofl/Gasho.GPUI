@@ -5,19 +5,26 @@
 //! stop button (`BackgroundList`, `components/background-tasks.tsx`), and the rows of the turn that are not steps. Its
 //! calls of `gasho-daemon session wait` are neither shown nor counted.
 
-use gasho_gpui::reply_turns;
+use std::time::Instant;
+
+use gasho_gpui::reply_turns::{self, Step as TurnStep};
 use gasho_gpui::state::{BackgroundTask, SessionAwaiting};
+use gasho_gpui::transcript_group::CallState;
+use gasho_gpui::turns;
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes};
+use gasho_gpui::work_steps::{self, WorkStep, WorkStepStatus};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative, rgb};
 
 use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
 use super::super::anim::{self, HoverColorsExt, mix_oklab};
-use super::super::detail::{chat_px, place, reply_body};
+use super::super::detail::{chat_px, place, reply_body, tool_summary};
+use super::super::fonts::mono_text;
 use super::super::markdown_view::Look as MarkdownLook;
+use super::super::stepper::{self, Opens, StepState, StepperState};
 use super::super::theme::*;
 use super::super::tooltip;
-use super::{CardState, Drawn, LiveTurn, Root, Turn, activity_steps, closing_time, step_status};
+use super::{CardState, Drawn, LiveTurn, Root, Turn, WorkCall, activity_steps, call_of, closing_time, step_status};
 
 /// `leading-relaxed`.
 const RELAXED: f32 = 1.625;
@@ -34,15 +41,43 @@ pub(super) fn render(
     let generating = turn.generating();
     // What the latest turn's agent waits for (`useAwaiting`).
     let awaiting = live.awaiting.as_ref().filter(|_| turn.latest);
-    let steps = reply_turns::working_steps(&turn.steps(true), turn.entries);
+    let all = reply_turns::working_steps(&turn.steps(true), turn.entries);
+    // With the Beta feature work-steps, its calls of set_steps are neither shown nor counted.
+    let steps: Vec<TurnStep> = (all.iter())
+        .filter(|step| {
+            !drawn.cards.steps
+                || !matches!(step, TurnStep::Call(call) if work_steps::is_set_steps(call_of(call, turn.entries).name))
+        })
+        .copied()
+        .collect();
+    // The steps it wrote with set_steps, or that it goes on with from the turn before.
+    let plan = drawn.cards.steps.then(|| {
+        let calls: Vec<WorkCall<'_>> = (all.iter())
+            .filter_map(|step| match step {
+                TurnStep::Call(call) => Some(WorkCall::of(call, turn.entries, turn.at_work)),
+                TurnStep::Said(_) => None,
+            })
+            .collect();
+        work_steps::work_steps(&calls, turn.carried.as_deref())
+    });
+    let plan = plan.flatten();
     let (activity, told_open) = {
         let mut states = drawn.state.states.borrow_mut();
         let state = states.entry(turn.key.clone()).or_default();
-        let activity = activity_of(turn, &steps, state, generating, awaiting.is_some(), drawn, now);
+        let activity = match &plan {
+            Some(plan) => work_steps_view(&turn.key, plan, &mut state.stepper, drawn, now, cx),
+            None => {
+                state.stepper.forget();
+                let activity = activity_of(turn, &steps, state, generating, awaiting.is_some(), drawn, now);
+                agent_activity::render(activity, drawn.layer, cx).into_any_element()
+            }
+        };
         (activity, state.told_open)
     };
+    // 「いまの様子」 shows what it said last only with no steps.
     let said = match awaiting {
         Some(_) => None,
+        None if plan.is_some() => None,
         None => reply_turns::last_said(&steps, turn.entries),
     };
     let now_box = (awaiting.is_some() || said.is_some()).then(|| {
@@ -129,10 +164,259 @@ pub(super) fn render(
                 .flex_col()
                 .gap_3()
                 .children(now_box)
-                .child(agent_activity::render(activity, drawn.layer, cx))
+                .child(activity)
                 .children(background_list(&turn.key, live, "バックグラウンドで実行中", drawn, cx)),
         )
         .children(body)
+        .into_any_element()
+}
+
+/// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.
+fn call_word(status: Status) -> &'static str {
+    match status {
+        Status::Running => "実行中",
+        Status::Success => "成功",
+        Status::Error => "エラー",
+        Status::Cancelled => "止まりました",
+    }
+}
+
+fn call_status(call: &WorkCall<'_>) -> Status {
+    match call.state {
+        CallState::Running => Status::Running,
+        CallState::Success => Status::Success,
+        CallState::Error => Status::Error,
+        CallState::Stopped => Status::Cancelled,
+    }
+}
+
+/// What a call worked on, for its row in a step (`callTarget`): a skill's name, else the call's summary.
+fn call_target(call: &WorkCall<'_>) -> (String, String) {
+    match turns::skill_line(call.name, call.input) {
+        Some(line) => ("スキル".to_owned(), line),
+        None => (
+            call.name.to_owned(),
+            call.summary
+                .map_or_else(|| tool_summary(call.input).into_owned(), str::to_owned),
+        ),
+    }
+}
+
+/// How many of `calls` failed.
+fn failed(calls: &[WorkCall<'_>]) -> usize {
+    calls.iter().filter(|call| call.state == CallState::Error).count()
+}
+
+/// `text-red-600 dark:text-red-400`.
+const RED: u32 = DESTRUCTIVE;
+
+/// A step's calls as its row says them (`StepCount`): 「ツール 3 件」, and 「 · エラー 1 件」 in red when some failed.
+fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
+    div()
+        .debug_selector(|| "step-count".into())
+        .flex()
+        .flex_wrap()
+        .tw_text_xs_by(scale)
+        .line_height(relative(RELAXED))
+        .text_color(rgb(MUTED_FG))
+        .tabular_nums()
+        .child(format!("ツール {calls} 件"))
+        .when(errors > 0, |b| {
+            b.child(div().text_color(rgb(RED)).child(format!(" · エラー {errors} 件")))
+        })
+}
+
+/// The step now, while it is closed (`data-step-now`): the ring while its latest call runs, how many calls it made,
+/// and the latest of them.
+fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui::Div> {
+    let latest = calls.last()?;
+    let (tool, target) = call_target(latest);
+    Some(
+        div()
+            .debug_selector(|| "step-now".into())
+            .mt(px(6.))
+            .flex()
+            .min_w_0()
+            .items_baseline()
+            .gap(px(6.))
+            .tw_text_xs_by(drawn.scale)
+            .line_height(relative(RELAXED))
+            .text_color(rgb(MUTED_FG))
+            .when(latest.state == CallState::Running, |b| {
+                b.child(
+                    stepper::progress_ring(SharedString::from(format!("step-now-ring-{key}")), drawn.layer)
+                        .self_center(),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .tabular_nums()
+                    .child(format!("ツール {} 件 ·", calls.len())),
+            )
+            .child(div().flex_none().max_w(relative(0.4)).truncate().child(tool))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO)
+                    .child(mono_text(clip(&target, 200))),
+            ),
+    )
+}
+
+/// A call in a step's list (`WorkCallRow`): its state's circle (in the middle of the line), then the tool and what it
+/// worked on (monospaced), on the line their letters sit on.
+fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
+    let status = call_status(call);
+    let (tool, target) = call_target(call);
+    div()
+        .debug_selector(|| "work-call".into())
+        .flex()
+        .min_w_0()
+        .items_baseline()
+        .gap_2()
+        .px(px(10.))
+        .py(px(6.))
+        .text_size(chat_px(13., drawn.scale))
+        .line_height(px(18.))
+        .text_color(rgb(if status == Status::Running {
+            FOREGROUND
+        } else {
+            MUTED_FG
+        }))
+        .child(
+            div()
+                .id(SharedString::from(format!("work-call-state-{key}")))
+                .flex_none()
+                .self_center()
+                .tooltip(tooltip::text(call_word(status)))
+                .child(agent_activity::state_circle(status, key, drawn.layer)),
+        )
+        .child(div().flex_none().max_w(relative(0.45)).truncate().child(tool))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(MONO)
+                .text_size(chat_px(12., drawn.scale))
+                .child(mono_text(clip(&target, 200))),
+        )
+}
+
+/// The steps the agent wrote with set_steps, on the Stepper (`WorkStepsView`, the Beta feature work-steps):
+/// 「作業の工程」 and how many are done (and how many calls failed, in red), then the steps. Each step's calls are closed
+/// at first and open on a press of its row, and stay as they are once it is done; the step now says, while closed,
+/// the ring (while a call runs), how many calls it made and the latest of them.
+fn work_steps_view(
+    turn_key: &str,
+    steps: &[WorkStep<WorkCall<'_>>],
+    state: &mut StepperState,
+    drawn: &Drawn<'_>,
+    now: Instant,
+    cx: &Context<Root>,
+) -> AnyElement {
+    state
+        .closed
+        .retain(|_, at| now.saturating_duration_since(*at) < stepper::closing_time());
+    let done = steps.iter().filter(|s| s.status == WorkStepStatus::Completed).count();
+    let errors: usize = steps.iter().map(|s| failed(&s.calls)).sum();
+    let items: Vec<stepper::Step> = (steps.iter().enumerate())
+        .map(|(i, s)| {
+            let key = format!("{i}:{}", s.title);
+            let open = state.open.contains(&key);
+            let shown = match s.status {
+                WorkStepStatus::Completed => StepState::Complete,
+                WorkStepStatus::InProgress => StepState::Current,
+                WorkStepStatus::Pending => StepState::Upcoming,
+            };
+            let row_key = format!("{turn_key}-{key}");
+            let description = match shown {
+                StepState::Complete => {
+                    Some(step_count(s.calls.len(), failed(&s.calls), drawn.scale).into_any_element())
+                }
+                StepState::Current if !open => step_now(&row_key, &s.calls, drawn).map(IntoElement::into_any_element),
+                _ => None,
+            };
+            let opens = (!s.calls.is_empty()).then(|| {
+                let (card, step) = (turn_key.to_owned(), key.clone());
+                let content = state.drawn_open(&key, now).then(|| {
+                    div()
+                        .debug_selector(|| "work-calls".into())
+                        .flex()
+                        .flex_col()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(border())
+                        .bg(rgb(SURFACE))
+                        .py(px(6.))
+                        .children(
+                            (s.calls.iter().enumerate())
+                                .map(|(j, call)| call_row(&format!("{row_key}-{j}"), call, drawn)),
+                        )
+                        .into_any_element()
+                });
+                Opens {
+                    open,
+                    content,
+                    toggle: Box::new(cx.listener(move |this, _, _, cx| this.toggle_work_step(&card, &step, cx))),
+                }
+            });
+            stepper::Step {
+                key,
+                title: SharedString::from(s.title.clone()),
+                state: shown,
+                description,
+                opens,
+            }
+        })
+        .collect();
+    div()
+        .debug_selector(|| "work-steps".into())
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(10.))
+                .gap_y_1()
+                .px(px(2.))
+                .child(
+                    div()
+                        .text_size(chat_px(13., drawn.scale))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(FOREGROUND))
+                        .child("作業の工程"),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "work-steps-done".into())
+                        .tw_text_xs_by(drawn.scale)
+                        .text_color(rgb(MUTED_FG))
+                        .tabular_nums()
+                        .child(format!("{} 件中 {done} 件完了", steps.len())),
+                )
+                .when(errors > 0, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "work-steps-errors".into())
+                            .tw_text_xs_by(drawn.scale)
+                            .text_color(rgb(RED))
+                            .child(format!("エラー {errors} 件")),
+                    )
+                }),
+        )
+        .child(div().px(px(2.)).child(stepper::stepper(
+            &format!("work-steps-{turn_key}"),
+            items,
+            state,
+            anim::motion_reduced(cx),
+            drawn.scale,
+        )))
         .into_any_element()
 }
 
@@ -502,8 +786,8 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
-    use gasho_gpui::state::{ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS};
-    use gpui::{Entity, TestAppContext, VisualTestContext, size};
+    use gasho_gpui::state::{ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, WORK_STEPS};
+    use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
     use super::super::super::anim;
@@ -714,6 +998,302 @@ mod window_tests {
             cx.update(|_, cx| cx.notify(layer));
             assert_eq!(anim::moving::times(layer) - before, moving, "reduced: {reduce}");
         }
+    }
+
+    const STEPS: &[&str] = &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING, WORK_STEPS];
+
+    fn said(uuid: &str, role: &str, text: &str) -> Value {
+        json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
+    }
+
+    fn bash(uuid: &str, id: &str, command: &str) -> Value {
+        json!({"uuid": uuid, "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": id, "name": "Bash", "input": json!({"command": command}).to_string()}
+        ]})
+    }
+
+    fn set_steps(uuid: &str, id: &str, steps: &[(&str, &str)]) -> Value {
+        let steps: Vec<Value> = steps
+            .iter()
+            .map(|(title, status)| json!({"title": title, "status": status}))
+            .collect();
+        json!({"uuid": uuid, "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": id, "name": "mcp__gasho__set_steps", "input": json!({"steps": steps}).to_string()}
+        ]})
+    }
+
+    fn result(uuid: &str, id: &str, error: bool) -> Value {
+        json!({"uuid": uuid, "role": "user", "blocks": [
+            {"type": "tool_result", "toolUseId": id, "content": if error { "error TS1109" } else { "ok" }, "isError": error}
+        ]})
+    }
+
+    /// gasho-web's `working`: Claude fetched, wrote its steps, read, moved to the next step, whose typecheck failed, and
+    /// runs the tests.
+    fn working() -> Vec<Value> {
+        vec![
+            said("u1", "user", "Stepper を入れて"),
+            bash("a0", "c0", "git fetch"),
+            result("r0", "c0", false),
+            set_steps(
+                "s1",
+                "s1",
+                &[("読む", "in_progress"), ("書く", "pending"), ("確かめる", "pending")],
+            ),
+            result("rs1", "s1", false),
+            json!({"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "c1", "name": "Read", "input": "{\"file_path\":\"src/transcript.tsx\"}"}
+            ]}),
+            result("r1", "c1", false),
+            set_steps(
+                "s2",
+                "s2",
+                &[("読む", "completed"), ("書く", "in_progress"), ("確かめる", "pending")],
+            ),
+            result("rs2", "s2", false),
+            bash("a2", "c2", "npm run typecheck"),
+            result("r2", "c2", true),
+            bash("a3", "c3", "npm test"),
+        ]
+    }
+
+    fn change_steps(root: &Entity<Root>, cx: &mut VisualTestContext, session: Value, entries: Vec<Value>) {
+        root.update(cx, |root, _| set_with(root, session, Value::Array(entries), STEPS));
+        redraw(root, cx);
+    }
+
+    fn work_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let states = detail.reply_cards.states.borrow();
+            let mut open: Vec<String> = states
+                .get("0")
+                .map_or_else(Vec::new, |s| s.stepper.open.iter().cloned().collect());
+            open.sort();
+            open
+        })
+    }
+
+    // gasho-web's `WorkStepsView`: with set_steps in the turn, what Claude does is its steps on the Stepper, done, now
+    // and to come, the errors of their calls counted, in place of the activity and of 「いまの様子」.
+    #[test]
+    fn with_set_steps_in_the_turn_what_claude_does_is_its_steps_on_the_stepper() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+        assert!(drawn(cx, "work-steps"));
+        for step in ["step-0-complete", "step-1-current", "step-2-upcoming"] {
+            assert!(drawn(cx, step), "{step}");
+        }
+        assert!(drawn(cx, "work-steps-errors"));
+        assert!(drawn(cx, "step-count"), "the step done says how many calls it made");
+        assert!(!drawn(cx, "activity"));
+        assert!(!drawn(cx, "working-now"), "no 「いまの様子」 while it works");
+        // A step to come with no call does not open; the ring is around the step now.
+        assert!(drawn(cx, "step-row-0") && drawn(cx, "step-row-1") && !drawn(cx, "step-row-2"));
+        let ring = cx.debug_bounds("step-ring").expect("the ring");
+        assert_eq!(ring.center(), cx.debug_bounds("step-indicator-1").unwrap().center());
+        // `-inset-[5px]` from inside its border, as CSS places what is absolute.
+        assert_eq!(ring.size.width, px(36.));
+        // The line under the step done is filled; the one under the step now is not.
+        let line = cx.debug_bounds("step-line-0").unwrap();
+        assert_eq!(
+            cx.debug_bounds("step-line-fill-0").unwrap().size.height,
+            line.size.height
+        );
+        assert_eq!(cx.debug_bounds("step-line-fill-1").unwrap().size.height, px(0.));
+        assert_eq!(line.top() - cx.debug_bounds("step-0-complete").unwrap().top(), px(34.));
+    }
+
+    // As the step now goes on to the next, the ring moves to it from where it was (`layoutId`, the spring of 420), the
+    // step done draws its check (after 80ms, in 300ms) and the line under it fills (in 350ms); a step done as the
+    // Stepper is first drawn has its check whole. Where the OS asks for less motion, at once.
+    #[test]
+    fn as_a_step_is_done_the_ring_moves_on_its_check_draws_itself_and_its_line_fills() {
+        for reduce in [false, true] {
+            let mut app = TestAppContext::single();
+            app.update(|cx| anim::set_motion_reduced(cx, reduce));
+            let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+            let whole = px(14. * 20.5 / 24.);
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+            assert!(
+                near(cx.debug_bounds("step-check-0").unwrap().size.width, whole),
+                "done at first"
+            );
+            let was = cx.debug_bounds("step-indicator-1").unwrap().center();
+            let mut next = working();
+            next.extend([
+                result("r3", "c3", false),
+                set_steps(
+                    "s3",
+                    "s3",
+                    &[
+                        ("読む", "completed"),
+                        ("書く", "completed"),
+                        ("確かめる", "in_progress"),
+                    ],
+                ),
+                result("rs3", "s3", false),
+            ]);
+            change_steps(&root, cx, session("busy", false, false), next);
+            let ring = cx.debug_bounds("step-ring").unwrap().center();
+            let now = cx.debug_bounds("step-indicator-2").unwrap().center();
+            let check = cx.debug_bounds("step-check-1").unwrap().size.width;
+            let fill = cx.debug_bounds("step-line-fill-1").unwrap().size.height;
+            if reduce {
+                assert_eq!(ring, now, "at once");
+                assert!(near(check, whole));
+                assert_eq!(fill, cx.debug_bounds("step-line-1").unwrap().size.height);
+            } else {
+                // From where it was, as the steps were last laid out.
+                assert!((ring.y - was.y).abs() < px(8.), "{ring:?} {was:?}");
+                assert_eq!(check, px(0.));
+                assert_eq!(fill, px(0.));
+                cx.executor().advance_clock(std::time::Duration::from_millis(200));
+                redraw(&root, cx);
+                let check = cx.debug_bounds("step-check-1").unwrap().size.width;
+                assert!(px(0.) < check && check < whole - px(1.), "{check:?}");
+                cx.executor().advance_clock(stepper::closing_time());
+                redraw(&root, cx);
+                let now = cx.debug_bounds("step-indicator-2").unwrap().center();
+                assert_eq!(cx.debug_bounds("step-ring").unwrap().center(), now);
+                assert!(near(cx.debug_bounds("step-check-1").unwrap().size.width, whole));
+                assert_eq!(
+                    cx.debug_bounds("step-line-fill-1").unwrap().size.height,
+                    cx.debug_bounds("step-line-1").unwrap().size.height
+                );
+            }
+        }
+    }
+
+    // A step's calls are closed at first, and open and close on a press of its row; the step now says the ring, how
+    // many and the latest while closed; done, a step stays as it is.
+    #[test]
+    fn a_step_s_calls_open_and_close_on_a_press_of_its_row() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+        assert!(!drawn(cx, "work-calls"));
+        assert!(drawn(cx, "step-now"));
+        assert!(drawn(cx, "progress-ring"), "its latest call runs");
+        click(cx, "step-row-1");
+        cx.executor().advance_clock(stepper::closing_time());
+        redraw(&root, cx);
+        assert_eq!(work_open(&root, cx), ["1:書く"]);
+        assert!(drawn(cx, "work-calls"));
+        assert!(drawn(cx, "work-call"));
+        assert!(!drawn(cx, "step-now"), "open, it has no folded line");
+
+        let mut next = working();
+        next.extend([
+            result("r3", "c3", false),
+            set_steps(
+                "s3",
+                "s3",
+                &[
+                    ("読む", "completed"),
+                    ("書く", "completed"),
+                    ("確かめる", "in_progress"),
+                ],
+            ),
+            result("rs3", "s3", false),
+        ]);
+        change_steps(&root, cx, session("busy", false, false), next);
+        assert!(drawn(cx, "step-1-complete"));
+        assert_eq!(work_open(&root, cx), ["1:書く"], "done, it stays open");
+        assert!(drawn(cx, "work-calls"));
+        assert!(!drawn(cx, "step-now"), "the step now has no call yet");
+        click(cx, "step-row-1");
+        cx.executor().advance_clock(stepper::closing_time());
+        redraw(&root, cx);
+        assert!(work_open(&root, cx).is_empty());
+        assert!(!drawn(cx, "work-calls"));
+    }
+
+    // The ring shows only while the latest call of the step now runs.
+    #[test]
+    fn the_ring_shows_only_while_a_call_runs() {
+        let mut entries = working();
+        entries.push(result("r3", "c3", false));
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(entries), STEPS);
+        assert!(drawn(cx, "step-now"));
+        assert!(!drawn(cx, "progress-ring"));
+    }
+
+    // While Claude waits, 「いまの様子」 shows over the Stepper.
+    #[test]
+    fn while_claude_waits_what_it_waits_for_shows_over_the_stepper() {
+        let mut entries = working();
+        entries.extend([
+            result("r3", "c3", false),
+            bash("aw", "w1", "gasho-daemon session wait --for 'CI' --then '報告'"),
+            result("rw", "w1", false),
+        ]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("idle", true, false), Value::Array(entries), STEPS);
+        let note = cx.debug_bounds("working-awaiting").expect("「いまの様子」");
+        assert!(note.bottom() < cx.debug_bounds("work-steps").expect("the steps").top());
+    }
+
+    // A turn after a wait goes on with the steps of the turn before, until it sets its own; not when every step of
+    // the turn before was done.
+    #[test]
+    fn a_turn_after_a_wait_goes_on_with_the_steps_of_the_turn_before() {
+        let before = vec![
+            said("u1", "user", "出して"),
+            set_steps(
+                "s1",
+                "s1",
+                &[
+                    ("PR を出す", "completed"),
+                    ("CI を待つ", "in_progress"),
+                    ("報告する", "pending"),
+                ],
+            ),
+            result("rs1", "s1", false),
+            bash("a1", "c1", "gh run watch"),
+            result("r1", "c1", false),
+            bash("aw", "w1", "gasho-daemon session wait --for CI --then 報告"),
+            result("rw", "w1", false),
+        ];
+        let mut after = before.clone();
+        after.extend([said("u2", "user", "CI が終わりました"), bash("a2", "c2", "gh run view")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(after), STEPS);
+        assert!(drawn(cx, "work-steps"));
+        assert!(drawn(cx, "step-0-complete") && drawn(cx, "step-1-current") && drawn(cx, "step-2-upcoming"));
+        // Its calls are those of the turn before and its own, the latest of them running.
+        click(cx, "step-row-1");
+        cx.executor().advance_clock(stepper::closing_time());
+        redraw(&root, cx);
+        assert!(drawn(cx, "work-call"));
+
+        let done = vec![
+            said("u1", "user", "出して"),
+            set_steps("s1", "s1", &[("PR を出す", "completed")]),
+            result("rs1", "s1", false),
+            bash("aw", "w1", "gasho-daemon session wait --for CI --then 報告"),
+            result("rw", "w1", false),
+            said("u2", "user", "次"),
+            bash("a2", "c2", "ls"),
+        ];
+        change_steps(&root, cx, session("busy", false, false), done);
+        assert!(!drawn(cx, "work-steps"));
+        assert!(drawn(cx, "activity"));
+    }
+
+    // A turn with no set_steps, and the feature off, show the activity as before.
+    #[test]
+    fn with_no_set_steps_or_the_feature_off_the_activity_shows_as_before() {
+        let plain = json!([said("u1", "user", "テスト"), bash("a1", "c1", "npm test")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("busy", false, false), plain, STEPS);
+        assert!(drawn(cx, "activity"));
+        assert!(!drawn(cx, "work-steps"));
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), BOTH);
+        assert!(drawn(cx, "activity"));
+        assert!(!drawn(cx, "work-steps"));
     }
 
     // `useStopTasks`: what a stop said is under the list, red when it failed, until a stop starts again or nothing

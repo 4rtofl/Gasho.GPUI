@@ -26,11 +26,12 @@ use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
     ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, BackgroundTask, ClientToHub, CommandResult, SessionAwaiting,
-    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, WORK_STEPS, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
 use gasho_gpui::usage::now_ms;
+use gasho_gpui::work_steps::{self, StepCall, WorkStep};
 use gpui::{
     Animation, AnyElement, App, Bounds, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder, Pixels,
     SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
@@ -43,6 +44,7 @@ use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, t
 use super::icons::icon;
 use super::markdown_view::COPIED_FOR;
 use super::session_tabs::agent_mark_sized;
+use super::stepper::StepperState;
 use super::theme::*;
 use super::tooltip;
 use super::{Detail, Live, Pending, PendingState, Root, Screen};
@@ -69,6 +71,9 @@ pub(super) struct CardsOf {
     pub(super) agent: SharedString,
     /// What the latest turn shows of the session, while the Beta feature activity-while-working is on too.
     pub(super) live: Option<LiveTurn>,
+    /// With it, the Beta feature work-steps: what the agent does, in a turn in which it wrote its steps with set_steps,
+    /// is those steps on the Stepper (`ReplyCards`' `steps`).
+    pub(super) steps: bool,
 }
 
 /// What the latest turn shows of the session with the Beta feature activity-while-working (`LiveTurnInfo`): what the
@@ -124,6 +129,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
         }),
+        steps: live.machines.beta_enabled(ACTIVITY_WHILE_WORKING) && live.machines.beta_enabled(WORK_STEPS),
     })
 }
 
@@ -163,6 +169,8 @@ struct CardState {
     /// wrote while it waits is open.
     peek_all: bool,
     told_open: bool,
+    /// While the agent works on its turn, the Stepper of the steps it wrote.
+    stepper: StepperState,
 }
 
 /// What the cards of the session open keep of their own, by their keys.
@@ -214,6 +222,68 @@ pub(super) struct Turn<'a> {
     pub(super) timestamp: Option<String>,
     /// The heading under the header (a page's).
     pub(super) title: Option<&'a TurnTitle>,
+    /// The steps it goes on with from the turns before it, with the Beta feature work-steps (the latest turn's).
+    pub(super) carried: Option<Vec<WorkStep<WorkCall<'a>>>>,
+}
+
+/// A tool call as the steps of the agent's work take it (the Beta feature work-steps): its tool, its input, and how
+/// it went in the conversation loaded.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WorkCall<'a> {
+    pub(super) name: &'a str,
+    pub(super) input: &'a str,
+    pub(super) summary: Option<&'a str>,
+    pub(super) state: CallState,
+}
+
+impl<'a> WorkCall<'a> {
+    pub(super) fn of(call: &Call, entries: &'a [TranscriptEntry], at_work: bool) -> Self {
+        let shown = call_of(call, entries);
+        Self {
+            name: shown.name,
+            input: shown.input,
+            summary: shown.summary,
+            state: call.state(at_work),
+        }
+    }
+}
+
+impl StepCall for WorkCall<'_> {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn input(&self) -> &str {
+        self.input
+    }
+
+    fn refused(&self) -> bool {
+        self.state == CallState::Error
+    }
+}
+
+/// How many turns before the latest one its steps are carried from, at most (a chain of waits; `CARRIED_TURNS`,
+/// `CARRIED_PAGES`).
+pub(super) const CARRIED: usize = 8;
+
+/// The steps the latest turn goes on with (the Beta feature work-steps, `carriedInto`): those of the turns before it,
+/// oldest first (each its steps and the entries they index), when the one just before waited with steps not done.
+pub(super) fn carried<'a>(
+    turns: impl IntoIterator<Item = (Vec<TurnStep>, &'a [TranscriptEntry])>,
+    at_work: bool,
+) -> Option<Vec<WorkStep<WorkCall<'a>>>> {
+    let calls: Vec<Vec<WorkCall<'a>>> = turns
+        .into_iter()
+        .map(|(steps, entries)| {
+            (steps.iter())
+                .filter_map(|step| match step {
+                    TurnStep::Call(call) => Some(WorkCall::of(call, entries, at_work)),
+                    TurnStep::Said(_) => None,
+                })
+                .collect()
+        })
+        .collect();
+    work_steps::carried_into(calls.iter().map(Vec::as_slice))
 }
 
 /// What a card's turn is made of.
@@ -1107,6 +1177,15 @@ impl Root {
                     state.steps_closed.insert(step, now);
                 }
             });
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes the calls of the step `step` of the Stepper in the turn `key` (the Beta feature work-steps).
+    pub(super) fn toggle_work_step(&mut self, key: &str, step: &str, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some(detail) = self.detail_mut() {
+            detail.reply_cards.change(key, |state| state.stepper.toggle(step, now));
         }
         cx.notify();
     }

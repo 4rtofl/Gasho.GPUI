@@ -711,6 +711,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layers: root.parts.layers(),
         tabs: &root.tab_sort,
         wide,
+        tall: px(root.sidebar.window_height),
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
