@@ -37,6 +37,11 @@ mod markdown_view;
 mod pages;
 mod palette;
 mod parts;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
+)]
+mod peek_card;
 mod pickers;
 mod plugins;
 mod reply_card;
@@ -47,10 +52,35 @@ mod search_bar;
 mod session_pages;
 mod session_tabs;
 mod settings;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
+)]
+mod sheet;
 mod sidebar;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
+)]
+mod skeleton;
 mod sortable;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
+)]
+mod split_button;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
+)]
+mod spotlight_card;
 mod stat_card;
 mod stepper;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
+)]
+mod stretch_switch;
 mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
@@ -59,6 +89,11 @@ mod test_hub;
 mod theme;
 mod tooltip;
 mod trail;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
+)]
+mod undo_toast;
 
 pub use parts::Shell;
 
