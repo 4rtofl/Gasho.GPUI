@@ -357,14 +357,6 @@ fn remove_session_key(keystroke: &Keystroke) -> bool {
     keystroke.key == "w" && secondary_modifier(m) && m.alt && m.number_of_modifiers() == 2
 }
 
-fn alt_shortcut(key: &str) -> SharedString {
-    if cfg!(target_os = "macos") {
-        format!("⌥⌘{key}").into()
-    } else {
-        format!("Ctrl+Alt+{key}").into()
-    }
-}
-
 /// What a row of the command palette does.
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
@@ -380,7 +372,6 @@ enum Command {
     Go(Route),
     Worktree(String),
     Session(String, String),
-    Logout,
 }
 
 /// A row of the command palette.
@@ -391,8 +382,8 @@ pub struct PaletteEntry {
     /// In place of the icon: the dot of the worktree or the session it opens, and what names the dot among the rows'.
     /// gasho-web keys a row by what it opens, which keeps a bell from shaking again as a search finds other rows.
     dot: Option<(SharedString, StatusDot)>,
-    /// The keys of its shortcut.
-    keys: Option<SharedString>,
+    /// The keys of its shortcut, each a chip.
+    keys: Vec<&'static str>,
     unavailable: Option<String>,
 }
 
@@ -4230,6 +4221,7 @@ impl Render for Root {
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
                 follow,
+                window.viewport_size(),
                 &self.parts.palette_motion,
                 cx,
             )
@@ -4380,6 +4372,8 @@ struct ListInputs {
     held: Option<sidebar::sorting::Held>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
+    /// On the Beta channel: the palette has the page of the Beta features.
+    beta: bool,
 }
 
 impl ListInputs {
@@ -4410,6 +4404,7 @@ impl ListInputs {
             unread: session_tabs::unread_notified(&live.machines)
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
+            beta: live.machines.beta_features().is_some(),
         }
     }
 
@@ -4435,9 +4430,11 @@ impl ListInputs {
             row_order,
             held,
             unread,
+            beta,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
+            && *beta == live.machines.beta_features().is_some()
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
             && *online == matches!(live.link, Link::Online)
@@ -4485,6 +4482,23 @@ struct Palette {
 }
 
 impl Lists {
+    /// The key of the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the
+    /// last while none of them is open. None past the ends (gasho-web's `rowFrom`).
+    fn worktree_from(&self, step: isize) -> Option<&str> {
+        let keys: Vec<&str> = self
+            .rows
+            .iter()
+            .chain(self.groups.iter().flat_map(|group| &group.rows))
+            .map(|r| self.entries[r.index].key.as_str())
+            .collect();
+        let at = self.open.as_deref().and_then(|o| keys.iter().position(|k| *k == o));
+        match at {
+            Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)).copied(),
+            None if step > 0 => keys.first().copied(),
+            None => keys.last().copied(),
+        }
+    }
+
     fn of(root: &Root, live: &Live) -> Self {
         let all = live.machines.list.worktrees();
         let repos = worktree::repo_choices(all);
@@ -4505,12 +4519,7 @@ impl Lists {
 
     fn palette(&self, root: &Root, live: &Live) -> &Palette {
         self.palette.get_or_init(|| {
-            let entries = if root.shown_grouping(live) == Grouping::Flat {
-                root.palette_entries(live, &self.entries, &self.rows)
-            } else {
-                let (entries, rows) = root.sidebar_list(live);
-                root.palette_entries(live, &entries, &rows)
-            };
+            let entries = root.palette_entries(live, self);
             Palette {
                 index: PaletteIndex::new(entries.iter().map(|e| &e.item)),
                 entries: Rc::new(entries),
@@ -4547,14 +4556,6 @@ impl Root {
         let lists = Rc::new(Lists::of(self, live));
         *self.lists.borrow_mut() = Some((ListInputs::of(self, live), lists.clone()));
         lists
-    }
-
-    /// The ungrouped rows used by the command palette and by reordering.
-    fn sidebar_list(&self, live: &Live) -> (Vec<WorktreeEntry>, Vec<Row>) {
-        let entries = self.nested(worktree::narrow(self.arranged(live), &self.narrowed(live)));
-        let open = open_worktree_key(live, &entries);
-        let rows = worktree::rows(&entries, &self.sidebar.folded, open.as_deref());
-        (entries, rows)
     }
 
     /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
@@ -4946,14 +4947,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (keys, open) = self.shown_worktrees(live);
-        let at = open.and_then(|o| keys.iter().position(|k| *k == o));
-        let next = match at {
-            Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)),
-            None if step > 0 => keys.first(),
-            None => keys.last(),
-        };
-        if let Some(key) = next.cloned() {
+        let next = self.lists(live).worktree_from(step).map(str::to_owned);
+        if let Some(key) = next {
             self.open_worktree(&key, cx);
         }
     }
@@ -5468,12 +5463,14 @@ impl Root {
             Command::Go(route) => self.go(route, cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
-            Command::Logout => self.logout(cx),
         }
         cx.notify();
     }
 
-    fn palette_entries(&self, live: &Live, entries: &[WorktreeEntry], rows: &[Row]) -> Vec<PaletteEntry> {
+    /// The palette's commands, as gasho-web's `paletteItems`: what can be done, each with the keys of its shortcut and,
+    /// while it cannot be done, why; the sidebar's pages; every worktree, however the sidebar narrows, groups or folds
+    /// them, in the order dragged into; and the sessions, those of the worktree used last first.
+    fn palette_entries(&self, live: &Live, lists: &Lists) -> Vec<PaletteEntry> {
         let entry =
             |group: &str, label: &str, description: String, icon: &'static str, command: Command| PaletteEntry {
                 item: PaletteItem {
@@ -5484,9 +5481,13 @@ impl Root {
                 command,
                 icon,
                 dot: None,
-                keys: None,
+                keys: Vec::new(),
                 unavailable: None,
             };
+        let operation =
+            |label: &str, icon: &'static str, command: Command| entry("操作", label, String::new(), icon, command);
+        let page =
+            |label: &str, icon: &'static str, route: Route| entry("ページ", label, String::new(), icon, Command::Go(route));
         let sidebar = if self.sidebar.narrow || self.sidebar.collapsed {
             "サイドバーを開く"
         } else {
@@ -5496,103 +5497,83 @@ impl Root {
         let unread = session_tabs::Unread::of(&live.machines);
         let mut items = vec![
             PaletteEntry {
-                keys: Some(theme::shortcut("B").into()),
-                ..entry("操作", sidebar, String::new(), "panel-left", Command::Sidebar)
+                keys: palette::shortcut_keys(false, "B"),
+                ..operation(sidebar, "panel-left", Command::Sidebar)
             },
             PaletteEntry {
-                keys: Some(alt_shortcut("↓")),
-                ..entry(
-                    "操作",
-                    "1 つ下の worktree へ移る",
-                    String::new(),
-                    "arrow-down",
-                    Command::Next,
-                )
+                keys: palette::shortcut_keys(true, "↓"),
+                unavailable: lists
+                    .worktree_from(1)
+                    .is_none()
+                    .then(|| "サイドバーの一番下の worktree です。".into()),
+                ..operation("1 つ下の worktree へ移る", "arrow-down", Command::Next)
             },
             PaletteEntry {
-                keys: Some(alt_shortcut("↑")),
-                ..entry(
-                    "操作",
-                    "1 つ上の worktree へ移る",
-                    String::new(),
-                    "arrow-up",
-                    Command::Previous,
-                )
+                keys: palette::shortcut_keys(true, "↑"),
+                unavailable: lists
+                    .worktree_from(-1)
+                    .is_none()
+                    .then(|| "サイドバーの一番上の worktree です。".into()),
+                ..operation("1 つ上の worktree へ移る", "arrow-up", Command::Previous)
             },
             PaletteEntry {
-                keys: Some(alt_shortcut("W")),
+                keys: palette::shortcut_keys(true, "W"),
                 unavailable: live.remove_unavailable(),
-                ..entry(
-                    "操作",
-                    "開いているセッションを削除…",
-                    String::new(),
-                    "trash-2",
-                    Command::RemoveSession,
-                )
+                ..operation("開いているセッションを削除…", "trash-2", Command::RemoveSession)
             },
-            entry("操作", "新しいセッション…", String::new(), "plus", Command::Launch),
-            entry(
-                "操作",
-                "リポジトリを登録・解除…",
-                String::new(),
-                "folder-git-2",
-                Command::Repos,
-            ),
-            entry(
-                "操作",
-                "リポジトリを clone…",
-                String::new(),
-                "book-open",
-                Command::CloneRepo,
-            ),
-            entry("操作", "ログアウト", String::new(), "log-out", Command::Logout),
-            entry("ページ", "ホーム", String::new(), "home", Command::Go(Route::Home)),
-            entry(
-                "ページ",
-                "端末",
-                String::new(),
-                "key-round",
-                Command::Go(Route::Devices),
-            ),
-            entry(
-                "ページ",
-                "プラグイン",
-                String::new(),
-                "puzzle",
-                Command::Go(Route::Plugins),
-            ),
-            entry(
-                "ページ",
-                "設定",
-                String::new(),
-                "settings",
-                Command::Go(Route::Settings),
-            ),
+            operation("新しいセッション…", "plus", Command::Launch),
+            operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
+            operation("リポジトリを clone…", "book-open", Command::CloneRepo),
+            page("ホーム", "home", Route::Home),
         ];
+        // The sidebar's pages, in its order.
         #[cfg(feature = "just-chat")]
         if live.has_chat() {
             items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
         }
-        let sessions = live
+        items.push(page("端末", "key-round", Route::Devices));
+        items.push(page("プラグイン", "puzzle", Route::Plugins));
+        if live.machines.beta_features().is_some() {
+            items.push(page("Beta 機能", "flask-conical", Route::Beta));
+        }
+        items.push(page("設定", "settings", Route::Settings));
+
+        let all = live.machines.list.shared_worktrees();
+        fn key<'a>(entry: &'a &WorktreeEntry) -> &'a str {
+            &entry.key
+        }
+        let held = self.sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
+        let worktrees = worktree::arrange_by(
+            worktree::arrange_by(all.iter().collect(), held, key),
+            &self.sidebar.order,
+            key,
+        );
+        let sessions: HashMap<(&str, &str), (&MachineInfo, &SessionInfo)> = live
             .machines
             .list
             .iter()
-            .flat_map(|m| &m.sessions)
-            .filter(|s| s.is_listed())
-            .count();
-        items.reserve(rows.len() + sessions);
-        for row in rows {
-            let w = &entries[row.index];
-            let mut description = String::new();
-            if let Some(repo) = &w.repo {
-                description.push_str(repo);
-                description.push_str(" · ");
-            }
-            if several {
-                description.push_str(&w.machine_name);
-                description.push_str(" · ");
-            }
-            description.push_str(&w.path);
+            .flat_map(|m| {
+                m.sessions
+                    .iter()
+                    .map(move |s| ((m.id.as_str(), s.session_id.as_str()), (m, s)))
+            })
+            .collect();
+        items.reserve(worktrees.len() + sessions.len());
+        for w in worktrees {
+            // What the name given to it stands in for (gasho-web's `worktreeOrigin`).
+            let origin = w.name.as_ref().map(|_| match &w.branch {
+                Some(branch) => format!("ブランチ {branch}"),
+                None => format!("フォルダー {}", w.label),
+            });
+            let description = [
+                w.repo.as_deref(),
+                several.then_some(w.machine_name.as_str()),
+                origin.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
@@ -5604,13 +5585,26 @@ impl Root {
                 )
             });
         }
-        for machine in &live.machines.list {
-            for s in machine.sessions.iter().filter(|s| s.is_listed()) {
-                let description = if several {
-                    format!("{} · {}", s.cwd, machine.name)
-                } else {
-                    s.cwd.clone()
-                };
+        for w in all.iter() {
+            let mut shown: Vec<_> = w
+                .sessions
+                .iter()
+                .filter_map(|s| sessions.get(&(w.machine_id.as_str(), s.session_id.as_str())))
+                // Those started from Gasho, as gasho-web's `shownSessions`.
+                .filter(|(_, s)| s.managed)
+                .collect();
+            shown.sort_by(|(_, a), (_, b)| {
+                a.started_at
+                    .unwrap_or(0.)
+                    .total_cmp(&b.started_at.unwrap_or(0.))
+                    .then_with(|| a.session_id.cmp(&b.session_id))
+            });
+            let description = if several {
+                format!("{} · {}", w.title(), w.machine_name)
+            } else {
+                w.title().to_owned()
+            };
+            for &&(machine, s) in &shown {
                 items.push(PaletteEntry {
                     dot: Some((
                         format!("session-{}-{}", machine.id, s.session_id).into(),
@@ -5619,7 +5613,7 @@ impl Root {
                     ..entry(
                         "セッション",
                         &display_name(s),
-                        description,
+                        description.clone(),
                         "terminal",
                         Command::Session(machine.id.clone(), s.session_id.clone()),
                     )
@@ -7009,7 +7003,7 @@ fn default_download_dir() -> PathBuf {
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{Keystroke, alt_shortcut, remove_session_key};
+    use super::{Keystroke, palette, remove_session_key};
 
     #[test]
     fn remove_shortcut_requires_alt_and_the_platform_modifier() {
@@ -7029,14 +7023,16 @@ mod shortcut_tests {
         }
     }
 
+    // gasho-web's `shortcutKeys`: each key a chip of its own.
     #[test]
-    fn remove_shortcut_label_uses_the_platform_modifiers() {
-        let expected = if cfg!(target_os = "macos") {
-            "⌥⌘W"
+    fn a_shortcut_s_keys_are_the_platform_s() {
+        let (remove, palette) = if cfg!(target_os = "macos") {
+            (["⌥", "⌘", "W"].as_slice(), ["⌘", "K"].as_slice())
         } else {
-            "Ctrl+Alt+W"
+            (["Ctrl", "Alt", "W"].as_slice(), ["Ctrl", "K"].as_slice())
         };
-        assert_eq!(alt_shortcut("W").as_ref(), expected);
+        assert_eq!(palette::shortcut_keys(true, "W"), remove);
+        assert_eq!(palette::shortcut_keys(false, "K"), palette);
     }
 }
 
@@ -8593,9 +8589,9 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let palette = root.palette_entries(live, &[], &[]);
+                    let palette = root.palette_entries(live, &root.lists(live));
                     let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
-                    assert_eq!(remove.keys.as_ref().map(|keys| keys.as_ref()), Some("Ctrl+Alt+W"));
+                    assert_eq!(remove.keys, ["Ctrl", "Alt", "W"]);
                     assert_eq!(remove.unavailable.as_deref(), reason);
                     assert_eq!(
                         root.palette_rows(cx, |entries, rows| rows
@@ -8638,7 +8634,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!();
                 };
-                let palette = root.palette_entries(live, &[], &[]);
+                let palette = root.palette_entries(live, &root.lists(live));
                 let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
                 assert_eq!(
                     remove.unavailable.as_deref(),
@@ -9606,8 +9602,7 @@ mod tests {
                 };
                 let lists = root.lists(live);
                 let palette = lists.palette(root, live);
-                let (entries, rows) = root.sidebar_list(live);
-                let made = root.palette_entries(live, &entries, &rows);
+                let made = root.palette_entries(live, &lists);
                 assert_eq!(
                     palette.entries.iter().map(|e| &e.command).collect::<Vec<_>>(),
                     made.iter().map(|e| &e.command).collect::<Vec<_>>()
@@ -9654,9 +9649,8 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let (entries, rows) = root.sidebar_list(live);
                     let mut dots: Vec<(String, StatusDot)> = root
-                        .palette_entries(live, &entries, &rows)
+                        .palette_entries(live, &root.lists(live))
                         .into_iter()
                         .filter_map(|e| e.dot)
                         .map(|(key, dot)| (key.to_string(), dot))

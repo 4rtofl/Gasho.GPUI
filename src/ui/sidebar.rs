@@ -3179,8 +3179,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let (entries, rows) = root.sidebar_list(live);
-                    root.palette_entries(live, &entries, &rows)
+                    root.palette_entries(live, &root.lists(live))
                         .into_iter()
                         .find(|entry| matches!(entry.command, super::super::Command::Sidebar))
                         .unwrap()
