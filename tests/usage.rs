@@ -5,7 +5,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{
     LimitKind, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning,
     elapsed_time, elapsed_time_changes, footer_rows, iso_time, limit_rows, memory_amount, memory_percent, parse_iso,
-    relative_time, relative_time_changes, reset_label, session_limit_rows, short_tokens, span_name, tone,
+    relative_time, relative_time_changes, relative_time_changes_in, relative_time_in, reset_label, session_limit_rows,
+    short_tokens, span_name, tone,
 };
 
 #[test]
@@ -85,6 +86,44 @@ fn times_are_said_from_now() {
     assert_eq!(relative_time(0., 3. * 3_600_000.), "3 時間前");
     assert_eq!(reset_label(0., 1.), "リセット済み");
     assert_eq!(reset_label(133. * 60_000., 0.), "2 時間 13 分後にリセット");
+}
+
+// gasho-web's `relativeTime`: from 45 seconds, rounded; past a day, the days of the calendar here.
+#[test]
+fn times_are_said_as_the_web_says_them() {
+    const JST: i64 = 9 * 3600;
+    let minute = 60_000.;
+    let hour = 60. * minute;
+    // 2026-12-19 08:00 in Japan.
+    let now = 1_797_634_800_000.;
+    let said = |at: f64| relative_time_in(at, now, JST);
+    assert_eq!(said(now - 44_000.), "たった今");
+    assert_eq!(said(now + 30_000.), "たった今");
+    assert_eq!(said(now - 45_000.), "1 分前");
+    assert_eq!(said(now - 89_000.), "1 分前");
+    assert_eq!(said(now - 90_000.), "2 分前");
+    assert_eq!(said(now - 59.6 * minute), "60 分前");
+    assert_eq!(said(now - hour), "1 時間前");
+    assert_eq!(said(now - 90. * minute), "2 時間前");
+    assert_eq!(said(now - 23.6 * hour), "24 時間前");
+    assert_eq!(said(now + 2. * minute), "2 分後");
+    // 2026-12-17 23:00 is the day before yesterday, though not two days ago.
+    assert_eq!(said(now - 25. * hour), "昨日");
+    assert_eq!(said(now - 33. * hour), "一昨日");
+    assert_eq!(said(now - 3. * 24. * hour), "3 日前");
+    // In UTC the same times fall on other days.
+    assert_eq!(relative_time_in(now - 33. * hour, now, 0), "昨日");
+}
+
+#[test]
+fn a_day_is_said_until_midnight() {
+    const JST: i64 = 9 * 3600;
+    let now = 1_797_634_800_000.;
+    let at = now - 25. * 3_600_000.;
+    let midnight = 1_797_692_400_000.;
+    assert_eq!(relative_time_changes_in(at, now, JST), midnight);
+    assert_eq!(relative_time_in(at, midnight - 1., JST), "昨日");
+    assert_eq!(relative_time_in(at, midnight, JST), "一昨日");
 }
 
 #[test]

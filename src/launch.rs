@@ -220,14 +220,3 @@ impl LaunchFlow {
         sending
     }
 }
-
-/// How long ago `at` was, from `now` (both ms since the epoch), as the history lists it.
-pub fn ago(at: f64, now: f64) -> String {
-    let minutes = ((now - at) / 60_000.).floor().max(0.) as u64;
-    match minutes {
-        0 => "たった今".into(),
-        1..60 => format!("{minutes} 分前"),
-        60..1440 => format!("{} 時間前", minutes / 60),
-        _ => format!("{} 日前", minutes / 1440),
-    }
-}
