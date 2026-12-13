@@ -1385,3 +1385,39 @@ fn a_folded_category_counts_its_worktrees_that_wait_nested_ones_too() {
     assert_eq!(groups[0].waiting, 2);
     assert!(groups[0].rows.is_empty());
 }
+
+#[test]
+fn a_child_before_a_cycle_keeps_its_parent_and_only_the_first_member_is_cut() {
+    let list = worktrees(&[machine(
+        "m",
+        vec![
+            launched_from(session("child", "/child", None), "/b"),
+            launched_from(session("a", "/a", None), "/b"),
+            launched_from(session("b", "/b", None), "/a"),
+        ],
+    )]);
+    assert_eq!(
+        shape(&list, &rows(&list, &HashSet::new(), None)),
+        [("a".into(), 0), ("b".into(), 1), ("child".into(), 2),]
+    );
+}
+
+#[test]
+fn the_deepest_git_folder_wins_at_component_boundaries_on_either_platform() {
+    let list = worktrees(&[machine(
+        "m",
+        vec![
+            in_worktree(session("repo", "/repo", None), "/repo/", "/repo", None),
+            in_worktree(session("git", "/repo/a", None), "/repo/a", "/repo", None),
+            session("plain", "/repo/a/b", None),
+            launched_from(session("child", "/c", None), "/repo/a/b/src"),
+            launched_from(session("other", "/d", None), "/repo/ab"),
+            in_worktree(session("win", "C:\\repo", None), "C:\\repo\\", "C:\\repo", None),
+            launched_from(session("w", "/w", None), "C:\\repo\\src"),
+        ],
+    )]);
+    let found = parents(&list);
+    for (child, parent) in [("/c", "/repo/a"), ("/d", "/repo/"), ("/w", "C:\\repo\\")] {
+        assert_eq!(found[&key("m", child)], key("m", parent));
+    }
+}

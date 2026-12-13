@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -1946,11 +1946,14 @@ fn readable_entries<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
         return Ok(Vec::new());
     };
     Ok(list
-        .iter()
+        .into_iter()
         .map(|entry| {
+            // Keep only the fallback fields so the decoder can take ownership of long replies and tool output.
+            let uuid = entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let ts = entry.get("ts").and_then(Value::as_str).map(str::to_owned);
             TranscriptEntry::deserialize(entry).unwrap_or_else(|_| TranscriptEntry {
-                uuid: entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                ts: entry.get("ts").and_then(Value::as_str).map(str::to_owned),
+                uuid,
+                ts,
                 role: TranscriptRole::System,
                 unreadable: true,
                 ..TranscriptEntry::default()
@@ -2256,7 +2259,7 @@ pub struct MachineList {
     /// The worktrees the sidebar keeps once their sessions are gone, listed with the others.
     kept: worktree::Kept,
     version: u64,
-    worktrees: OnceLock<Vec<WorktreeEntry>>,
+    worktrees: OnceLock<Arc<Vec<WorktreeEntry>>>,
 }
 
 /// One for all the lists: a list put in the place of another never takes its version.
@@ -2270,8 +2273,13 @@ impl MachineList {
 
     /// [`worktree::worktrees_with`] of the list and of what is kept, worked out once for each version.
     pub fn worktrees(&self) -> &[WorktreeEntry] {
+        self.shared_worktrees()
+    }
+
+    /// The same list for views that outlive this borrow.
+    pub fn shared_worktrees(&self) -> &Arc<Vec<WorktreeEntry>> {
         self.worktrees
-            .get_or_init(|| worktree::worktrees_with(&self.machines, &self.kept))
+            .get_or_init(|| Arc::new(worktree::worktrees_with(&self.machines, &self.kept)))
     }
 
     /// What the sidebar keeps of the worktrees.
@@ -2611,40 +2619,17 @@ impl Machines {
     /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
     /// did not change stay as they were. Otherwise the whole machine is asked for again.
     fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: Vec<SessionInfo>) {
-        let known = self.list.iter_mut().find(|m| m.id == machine);
-        // Already in it: a machine asked for again came first.
-        if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
+        let known = self.list.iter().position(|m| m.id == machine);
+        let previous = known.and_then(|i| self.list[i].sessions_seq);
+        if previous.is_some_and(|s| seq <= s) {
             return;
         }
-        let rebuilt = known.and_then(|m| {
-            if m.sessions_seq.is_none_or(|s| s + 1 != seq) {
+        let rebuilt = known.and_then(|i| {
+            if previous? + 1 != seq {
                 return None;
             }
-            if sessions.len() <= 1 && ids.iter().eq(m.sessions.iter().map(|s| &s.session_id)) {
-                if let Some(changed) = sessions.into_iter().next()
-                    && let Some(slot) = m.sessions.iter_mut().find(|s| s.session_id == changed.session_id)
-                {
-                    *slot = changed;
-                }
-                m.sessions_seq = Some(seq);
-                return Some(());
-            }
-            // Where each id is among the sessions told, then those known: all found before any is moved.
-            let order = {
-                let mut at = HashMap::with_capacity(sessions.len() + m.sessions.len());
-                for (i, s) in sessions.iter().chain(&m.sessions).enumerate() {
-                    at.entry(s.session_id.as_str()).or_insert(i);
-                }
-                ids.iter()
-                    .map(|id| at.get(id.as_str()).copied())
-                    .collect::<Option<Vec<_>>>()?
-            };
-            let mut pool: Vec<_> = sessions
-                .into_iter()
-                .chain(std::mem::take(&mut m.sessions))
-                .map(Some)
-                .collect();
-            m.sessions = order.into_iter().filter_map(|i| pool[i].take()).collect();
+            let m = &mut self.list[i];
+            update_sessions(&mut m.sessions, ids, sessions)?;
             m.sessions_seq = Some(seq);
             Some(())
         });
@@ -2734,6 +2719,79 @@ impl Machines {
             None => self.list.push(machine),
         }
     }
+}
+
+/// Applies a delta only once every requested session is known. The first change for an id wins.
+fn update_sessions(current: &mut Vec<SessionInfo>, ids: &[String], changes: Vec<SessionInfo>) -> Option<()> {
+    let destinations = if ids.iter().eq(current.iter().map(|s| &s.session_id)) {
+        if changes.len() <= 1 {
+            if let Some(change) = changes.into_iter().next()
+                && let Some(slot) = current.iter_mut().find(|s| s.session_id == change.session_id)
+            {
+                *slot = change;
+            }
+            return Some(());
+        }
+        let mut changed = HashMap::with_capacity(changes.len());
+        for (i, change) in changes.iter().enumerate() {
+            changed.entry(change.session_id.as_str()).or_insert(i);
+        }
+        let mut destinations = vec![None; changes.len()];
+        for (i, id) in ids.iter().enumerate() {
+            if let Some(index) = changed.remove(id.as_str()) {
+                destinations[index] = Some(i);
+                if changed.is_empty() {
+                    break;
+                }
+            }
+        }
+        destinations
+    } else {
+        reorder_sessions(current, ids, &changes)?
+    };
+    for (change, index) in changes.into_iter().zip(destinations) {
+        if let Some(i) = index {
+            current[i] = change;
+        }
+    }
+    Some(())
+}
+
+fn reorder_sessions(
+    current: &mut Vec<SessionInfo>,
+    ids: &[String],
+    changes: &[SessionInfo],
+) -> Option<Vec<Option<usize>>> {
+    let mut missing = HashMap::with_capacity(ids.len());
+    for id in ids {
+        let next = missing.len();
+        missing.entry(id.as_str()).or_insert(next);
+    }
+    let len = missing.len();
+    let mut destination = |s: &SessionInfo| missing.remove(s.session_id.as_str());
+    let changed: Vec<_> = changes.iter().map(&mut destination).collect();
+    let mut kept: Vec<_> = current.iter().map(destination).collect();
+    if !missing.is_empty() {
+        return None;
+    }
+
+    // Swapping indices along with their sessions avoids a second full list, even for a rotation.
+    current.resize_with(len.max(current.len()), SessionInfo::default);
+    kept.resize(current.len(), None);
+    for i in 0..kept.len() {
+        while let Some(j) = kept[i] {
+            if i == j {
+                break;
+            }
+            current.swap(i, j);
+            kept.swap(i, j);
+        }
+    }
+    current.truncate(len);
+    if current.capacity() / 2 > len {
+        current.shrink_to_fit();
+    }
+    Some(changed)
 }
 
 /// The name to list a session by: its `name`, its `title`, the last folder of its `cwd`, else what there is.

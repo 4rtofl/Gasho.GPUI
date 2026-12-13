@@ -108,14 +108,19 @@ pub enum Inline {
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
     if !text.is_empty()
         && !text.starts_with('\u{feff}')
-        && text.bytes().all(|b| b.is_ascii_alphanumeric() || !b.is_ascii())
+        // A branch per byte keeps the compiler from vectorizing this check. Stop at the first chunk with markup.
+        && text.as_bytes().chunks(64).all(|chunk| {
+            chunk.iter().fold(true, |plain, b| plain & (!b.is_ascii() | b.is_ascii_alphanumeric()))
+        })
     {
         return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
     }
     if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
         && lang.bytes().all(|b| b.is_ascii_alphanumeric())
         && let Some(code) = body.strip_suffix('\n').unwrap_or(body).strip_suffix("\n```")
-        && !code.contains(['\r', '\0', '`'])
+        && !code.contains('\r')
+        && !code.contains('\0')
+        && !code.contains('`')
     {
         return vec![Block::CodeBlock {
             lang: code_language(Some(lang)),
@@ -545,6 +550,20 @@ pub fn image_label(alt: &str, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markup_and_multibyte_characters_at_a_chunk_boundary_match_gfm() {
+        for n in [62, 63, 64, 65, 127, 128] {
+            for end in ["日本語🦀", "**bold**", " &amp; ", "\n# heading", "\0"] {
+                let source = "a".repeat(n) + end;
+                assert_eq!(
+                    parse(&source, Html::Skip),
+                    parse_gfm(&source, Html::Skip),
+                    "{n} {end:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn shortcuts_match_gfm() {

@@ -1383,6 +1383,113 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "run in release mode with --nocapture for timings"]
+    fn profile_sidebar() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            let sessions = &mut live(root).machines.list[0].sessions;
+            for i in 2..=500 {
+                let mut s = sessions[0].clone();
+                s.session_id = format!("s{i}");
+                s.cwd = format!("/worktrees/{i}");
+                sessions.push(s);
+            }
+        });
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            times.push(start.elapsed().as_micros());
+        }
+        times.sort();
+        eprintln!("sidebar median {} µs, draws {:?}", times[7], drawn_times(&root, cx));
+    }
+
+    #[test]
+    #[ignore = "run in release mode with --nocapture for timings"]
+    fn profile_palette_navigation() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            let sessions = &mut live(root).machines.list[0].sessions;
+            for i in 2..=1000 {
+                let mut s = sessions[0].clone();
+                s.session_id = format!("s{i}");
+                s.name = Some(format!("作業 {i}"));
+                sessions.push(s);
+            }
+            live(root).route = super::super::Route::Home;
+            root.palette = Some(0);
+        });
+        root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            root.update(cx, |root, cx| root.step_palette(1, cx));
+            cx.run_until_parked();
+            times.push(start.elapsed().as_micros());
+        }
+        times.sort();
+        eprintln!(
+            "palette step median {} µs, draws {:?}",
+            times[7],
+            drawn_times(&root, cx)
+        );
+    }
+
+    #[test]
+    fn the_palette_measures_only_nearby_rows_and_follows_the_selection_across_both_ends() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, working());
+            let sessions = &mut live(root).machines.list[0].sessions;
+            for i in 2..=200 {
+                let mut s = sessions[0].clone();
+                s.session_id = format!("s{i}");
+                sessions.push(s);
+            }
+            root.palette = Some(0);
+        });
+        root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
+        let scroll = root.read_with(cx, |root, _| root.palette_scroll.clone());
+        let last = scroll.item_count() - 1;
+        assert!(last >= 199);
+        assert!(scroll.bounds_for_item(0).is_some());
+        assert!(scroll.bounds_for_item(last).is_none());
+        root.update(cx, |root, cx| root.step_palette(-1, cx));
+        assert!(
+            scroll.bounds_for_item(last).is_some(),
+            "active={:?} top={:?} bounds={:?}",
+            root.read_with(cx, |r, _| r.palette),
+            scroll.logical_scroll_top(),
+            scroll.viewport_bounds()
+        );
+        assert!(scroll.bounds_for_item(0).is_none());
+        root.update(cx, |root, cx| root.step_palette(1, cx));
+        assert!(scroll.bounds_for_item(0).is_some());
+        root.update(cx, |root, cx| root.set_value(PALETTE, "no-match", cx));
+        assert_eq!(root.read_with(cx, |root, _| root.palette_scroll.item_count()), 0);
+    }
+
+    #[test]
+    fn the_palette_s_rows_fill_its_width_inside_the_padding() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.palette = Some(0);
+        });
+        let view = root.read_with(cx, |root, _| root.palette_scroll.viewport_bounds());
+        // The first is under its group's heading, the second is not.
+        for row in ["palette-row-0", "palette-row-1"] {
+            let row = cx.debug_bounds(row).expect("drawn");
+            assert_eq!(row.left(), view.left() + px(6.));
+            assert_eq!(row.right(), view.right() - px(6.));
+        }
+    }
+
     /// The ids of the parts the palette, open on what "repo" finds (s1's worktree, then s1), laid out over its layer.
     fn palette_found(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Entity<Layer>, Vec<String>) {
         // Their rows first, where the list shows them without being scrolled to.

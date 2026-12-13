@@ -87,3 +87,17 @@ fn the_highlight_goes_round_at_the_ends() {
     assert_eq!(step(0, 3, -1), 2);
     assert_eq!(step(0, 0, 1), 0);
 }
+
+#[test]
+fn the_first_matching_row_determines_the_order_of_the_groups_for_each_search() {
+    let items = [
+        item("a", "skip", ""),
+        item("b", "pick", ""),
+        item("a", "pick", ""),
+        item("b", "pick", ""),
+    ];
+    let index = gasho_gpui::palette::PaletteIndex::new(&items);
+    assert_eq!(index.shown(""), [0, 2, 1, 3]);
+    assert_eq!(index.shown("ＰｉＣｋ"), [1, 3, 2]);
+    assert_eq!(index.shown("skip"), [0]);
+}

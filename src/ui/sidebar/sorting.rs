@@ -547,7 +547,7 @@ impl Root {
         let grouping = self.shown_grouping(live);
         let categories = (grouping != Grouping::Flat).then(|| {
             // Every row, those of folded categories and parents too, for when they unfold.
-            let entries = self.sidebar_entries(live, live.machines.list.worktrees().to_vec());
+            let entries = self.sidebar_entries(live, &self.narrowed(live));
             let groups = grouping::groups(
                 grouping,
                 &entries,

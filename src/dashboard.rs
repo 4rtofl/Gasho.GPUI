@@ -16,22 +16,35 @@ const JST: f64 = 9. * HOUR;
 /// The sessions the home screen shows: those started from Gasho, waiting first, then working, then idle (offline last),
 /// the latest activity first within each.
 pub fn home_sessions(machines: &[MachineInfo]) -> Vec<(&MachineInfo, &SessionInfo)> {
+    home_order(machines)
+        .into_iter()
+        .map(|(m, s)| (&machines[m], &machines[m].sessions[s]))
+        .collect()
+}
+
+/// Positions of [`home_sessions`] for the home screen to keep while the list stays unchanged.
+pub fn home_order(machines: &[MachineInfo]) -> Vec<(usize, usize)> {
     let order = |m: &MachineInfo, s: &SessionInfo| match (m.connected, shown_status(s)) {
         (true, SessionStatus::Waiting) => 0,
         (true, SessionStatus::Busy) => 1,
         (true, SessionStatus::Idle) => 2,
         _ => 3,
     };
-    let mut rows: Vec<(&MachineInfo, &SessionInfo)> = machines
+    let mut rows: Vec<_> = machines
         .iter()
-        .flat_map(|m| {
-            m.sessions
+        .enumerate()
+        .flat_map(|(m, machine)| {
+            machine
+                .sessions
                 .iter()
-                .filter(|s| s.managed && s.is_listed())
-                .map(move |s| (m, s))
+                .enumerate()
+                .filter(|(_, s)| s.managed && s.is_listed())
+                .map(move |(s, _)| (m, s))
         })
         .collect();
-    rows.sort_by(|(am, a), (bm, b)| {
+    rows.sort_by(|&(am, a), &(bm, b)| {
+        let (am, bm) = (&machines[am], &machines[bm]);
+        let (a, b) = (&am.sessions[a], &bm.sessions[b]);
         order(am, a).cmp(&order(bm, b)).then_with(|| {
             let at = |s: &SessionInfo| s.last_activity_at.unwrap_or(0.);
             at(b).total_cmp(&at(a))
@@ -73,32 +86,41 @@ pub struct StatusSummary {
 }
 
 pub fn status_summary(machines: &[MachineInfo]) -> StatusSummary {
-    let rows: Vec<_> = home_sessions(machines)
-        .into_iter()
-        .filter(|(m, _)| m.connected)
-        .collect();
-    let count = |status: SessionStatus| {
-        let names: Vec<String> = rows
-            .iter()
-            .filter(|(_, s)| shown_status(s) == status)
-            .map(|(_, s)| session_label(s))
-            .collect();
-        let shown = match names.len() {
-            0 => "なし".to_owned(),
-            1 | 2 => names.join("、"),
-            n => format!("{} ほか {} 件", names[..2].join("、"), n - 2),
-        };
-        StateCount {
-            count: names.len(),
-            names: shown,
+    summary_of(home_sessions(machines))
+}
+
+/// The counts and the first two names of each state, in home screen order.
+pub fn summary_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a SessionInfo)>) -> StatusSummary {
+    let mut summary = StatusSummary::default();
+    for (machine, session) in rows {
+        if !machine.connected {
+            continue;
         }
-    };
-    StatusSummary {
-        online: rows.len(),
-        busy: count(SessionStatus::Busy),
-        waiting: count(SessionStatus::Waiting),
-        idle: count(SessionStatus::Idle),
+        summary.online += 1;
+        let count = match shown_status(session) {
+            SessionStatus::Busy => &mut summary.busy,
+            SessionStatus::Waiting => &mut summary.waiting,
+            SessionStatus::Idle => &mut summary.idle,
+            SessionStatus::Unknown => continue,
+        };
+        count.count += 1;
+        match count.count {
+            1 => count.names = session_label(session),
+            2 => {
+                count.names.push('、');
+                count.names.push_str(&session_label(session));
+            }
+            _ => {}
+        }
     }
+    for state in [&mut summary.busy, &mut summary.waiting, &mut summary.idle] {
+        match state.count {
+            0 => state.names = "なし".into(),
+            1 | 2 => {}
+            n => state.names.push_str(&format!(" ほか {} 件", n - 2)),
+        }
+    }
+    summary
 }
 
 /// A count over the last 24 hours, in twelve 2-hour steps, and over the 24 hours before when that is known.
@@ -179,6 +201,10 @@ impl TokenTrend {
 }
 
 pub fn token_trend(rows: &[(&MachineInfo, &SessionInfo)], now: f64) -> TokenTrend {
+    token_trend_of(rows.iter().copied(), now)
+}
+
+pub fn token_trend_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a SessionInfo)>, now: f64) -> TokenTrend {
     let hour_now = (now / HOUR).floor() * HOUR;
     let start = hour_now - 23. * HOUR;
     let mut steps = vec![0u64; 12];

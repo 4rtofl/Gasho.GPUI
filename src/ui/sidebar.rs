@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
@@ -60,7 +61,7 @@ const SECTION_NOTICE: u32 = 0xffb900;
 
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
-    pub entries: &'a [WorktreeEntry],
+    pub entries: &'a Arc<Vec<WorktreeEntry>>,
     pub rows: &'a [Row],
     pub groups: &'a [Group],
     /// The grouping shown: the one picked, or none while it cannot be used ([`Root::shown_grouping`]).
@@ -773,12 +774,13 @@ fn route_page(route: &Route) -> Option<&'static str> {
 /// padding, and the icon stays where it was, as the sidebar narrows.
 /// The group a row of the sidebar is: its icons light up with its text under the pointer.
 pub(super) const ROW: &str = "sidebar-row";
+const ROW_HEIGHT: f32 = 36.;
 
 fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .hover_group(ROW)
-        .min_h(px(36.))
+        .min_h(px(ROW_HEIGHT))
         .flex()
         .items_center()
         .gap_3()
@@ -1001,11 +1003,73 @@ pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot 
 }
 
 fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread, cx: &Context<Root>) -> AnyElement {
-    let collapsed = look.collapsed;
-    let grouping = list.grouping;
     let entry = &list.entries[row.index];
-    let open = list.open == Some(entry.key.as_str());
-    let selected = list.selection.contains(&entry.key);
+    let style = RowStyle {
+        open: list.open == Some(entry.key.as_str()),
+        selected: list.selection.contains(&entry.key),
+        dot: worktree_dot(entry, unread),
+        several,
+        grouping: list.grouping,
+    };
+    // Sorting and keyboard navigation need every row's bounds. The sliding highlight also needs the open
+    // row's contents, even before it scrolls into view.
+    if style.open {
+        return row_body(entry, row, look, style, cx);
+    }
+    let described = look.labelled()
+        && list.grouping != Grouping::Repo
+        && (entry.repo.as_ref().is_some_and(|r| !r.is_empty())
+            || several && (entry.repo.is_some() || !entry.machine_name.is_empty()));
+    let entries = list.entries.clone();
+    let row = row.clone();
+    let over = look.over.cloned();
+    let (collapsed, labels) = (look.collapsed, look.labels);
+    let root = cx.entity();
+    canvas(
+        move |bounds, window, cx| {
+            if !window.content_mask().bounds.intersects(&bounds) {
+                return None;
+            }
+            let mut body = root.update(cx, |root, cx| {
+                let look = Look {
+                    collapsed,
+                    labels,
+                    motion: &root.sidebar.motion,
+                    over: over.as_ref(),
+                };
+                row_body(&entries[row.index], &row, look, style, cx)
+            });
+            body.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            Some(body)
+        },
+        |_, body, window, cx| {
+            if let Some(mut body) = body {
+                body.paint(window, cx);
+            }
+        },
+    )
+    .flex_none()
+    .h(px(if described { 44. } else { ROW_HEIGHT }))
+    .into_any_element()
+}
+
+struct RowStyle {
+    open: bool,
+    selected: bool,
+    dot: StatusDot,
+    several: bool,
+    grouping: Grouping,
+}
+
+fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &Context<Root>) -> AnyElement {
+    let collapsed = look.collapsed;
+    let RowStyle {
+        open,
+        selected,
+        dot,
+        several,
+        grouping,
+    } = style;
     let description = (grouping != Grouping::Repo)
         .then(|| {
             [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
@@ -1054,7 +1118,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
         })
         .child(slot(status_dot(
             SharedString::from(format!("sidebar-ping-{}", entry.key)),
-            worktree_dot(entry, unread),
+            dot,
             10.,
             look.over,
         )))
@@ -1161,7 +1225,7 @@ mod tests {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let entries = root.sidebar_entries(live, live.machines.list.worktrees().to_vec());
+        let entries = root.sidebar_entries(live, &root.narrowed(live));
         let (rows, groups) = root.sidebar_rows(live, &entries, None);
         assert!(rows.is_empty());
         groups
@@ -1716,6 +1780,23 @@ mod tests {
         })
     }
 
+    #[test]
+    fn two_line_rows_keep_their_height_and_nested_click_targets() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let row = |path| format!("worktree-{}", worktree::key("m1", path));
+        let first = laid(&root, cx, row("/r1"));
+        let child = laid(&root, cx, row("/r1-wt"));
+        let next = laid(&root, cx, row("/r2"));
+        assert_eq!(first.size.height, px(44.));
+        assert_eq!(child.top(), first.bottom() + px(2.));
+        assert_eq!(child.left(), first.left() + px(24.));
+        assert_eq!(child.right(), first.right());
+        assert_eq!(next.top(), child.bottom() + px(2.));
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's sidebar tooltip (`tip`).
     #[test]
     fn the_tip_tells_a_folded_row_s_name_or_an_open_named_worktree_s_branch_and_stays_until_the_list_is_left() {
@@ -2021,6 +2102,9 @@ mod tests {
         };
         let view = cx.debug_bounds("worktrees").expect("the list");
         assert!(row(cx, 19).bottom() > view.bottom(), "the last is out of view at first");
+        let last_id = SharedString::from(format!("worktree-{}", worktree::key("m1", "/w19"))).into();
+        root.update(cx, |_, cx| cx.notify());
+        assert!(root.read_with(cx, |root, _| root.sidebar.motion.laid(&last_id).is_none()));
         for _ in 0..19 {
             cx.simulate_keystrokes("ctrl-alt-down");
         }
@@ -2040,6 +2124,7 @@ mod tests {
             "{last:?} in {view:?}"
         );
         assert_eq!(last.bottom(), view.bottom(), "scrolled as little as it takes");
+        assert!(root.read_with(cx, |root, _| root.sidebar.motion.laid(&last_id).is_some()));
 
         // Up again to the first: it comes back into view at the top.
         for _ in 0..19 {
@@ -2252,9 +2337,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen")
                     };
-                    root.sidebar_entries(live, live.machines.list.worktrees().to_vec())[0]
-                        .path
-                        .clone()
+                    root.sidebar_entries(live, &root.narrowed(live))[0].path.clone()
                 };
                 root.pick_grouping(Grouping::Repo, cx);
                 assert_eq!(first(root), "/a");

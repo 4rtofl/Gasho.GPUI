@@ -13,37 +13,95 @@ pub struct PaletteItem {
 /// `text` as it is compared: in lower case, full-width letters, digits and spaces (typed with a Japanese input method
 /// left on) as their ASCII ones.
 pub fn fold(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\u{3000}' => ' ',
-            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-            _ => c,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
+    let mut folded = String::with_capacity(text.len());
+    fold_into(text, &mut folded);
+    folded
+}
+
+fn fold_into(text: &str, folded: &mut String) {
+    if text.is_ascii() {
+        let start = folded.len();
+        folded.push_str(text);
+        folded[start..].make_ascii_lowercase();
+        return;
+    }
+    folded.extend(
+        text.chars()
+            .map(|c| match c {
+                '\u{3000}' => ' ',
+                '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+                _ => c,
+            })
+            .flat_map(char::to_lowercase),
+    );
+}
+
+/// The text and group of each command, folded once for all the searches while the commands stay the same.
+pub struct PaletteIndex {
+    rows: Vec<(usize, String)>,
+    groups: usize,
+}
+
+impl PaletteIndex {
+    pub fn new<'a>(items: impl IntoIterator<Item = &'a PaletteItem>) -> Self {
+        let mut groups = std::collections::HashMap::new();
+        let rows = items
+            .into_iter()
+            .map(|item| {
+                let next = groups.len();
+                let group = *groups.entry(item.group.as_str()).or_insert(next);
+                (group, search_text(item))
+            })
+            .collect();
+        Self {
+            rows,
+            groups: groups.len(),
+        }
+    }
+
+    /// Matching rows together by group, in the order of each group's first match.
+    pub fn shown(&self, query: &str) -> Vec<usize> {
+        let query = fold(query);
+        let words: Vec<_> = query.split_whitespace().collect();
+        let mut order = Vec::new();
+        let mut groups = vec![Vec::new(); self.groups];
+        for (i, (group, text)) in self.rows.iter().enumerate() {
+            if words.iter().all(|word| text.contains(word)) {
+                if groups[*group].is_empty() {
+                    order.push(*group);
+                }
+                groups[*group].push(i);
+            }
+        }
+        let mut order = order.into_iter();
+        let Some(first) = order.next() else { return Vec::new() };
+        let mut rows = std::mem::take(&mut groups[first]);
+        for i in order {
+            rows.append(&mut groups[i]);
+        }
+        rows
+    }
+}
+
+fn search_text(item: &PaletteItem) -> String {
+    let mut text = String::with_capacity(item.label.len() + item.description.len() + item.group.len() + 2);
+    fold_into(&item.label, &mut text);
+    text.push(' ');
+    fold_into(&item.description, &mut text);
+    text.push(' ');
+    fold_into(&item.group, &mut text);
+    text
 }
 
 /// Whether every word of `query` is in the item.
 pub fn matches(item: &PaletteItem, query: &str) -> bool {
-    let query = fold(query);
-    let text = fold(&format!("{} {} {}", item.label, item.description, item.group));
-    query.split_whitespace().all(|word| text.contains(word))
+    let text = search_text(item);
+    fold(query).split_whitespace().all(|word| text.contains(word))
 }
 
-/// The indexes of the items `query` finds, in the order they show: the rows of a group together, the groups in the
-/// order of their first rows.
+/// The indexes of the items `query` finds, in the order they show.
 pub fn shown(items: &[PaletteItem], query: &str) -> Vec<usize> {
-    let found: Vec<usize> = (0..items.len()).filter(|&i| matches(&items[i], query)).collect();
-    let mut groups: Vec<&str> = Vec::new();
-    for &i in &found {
-        if !groups.contains(&items[i].group.as_str()) {
-            groups.push(&items[i].group);
-        }
-    }
-    groups
-        .iter()
-        .flat_map(|g| found.iter().copied().filter(move |&i| items[i].group == *g))
-        .collect()
+    PaletteIndex::new(items).shown(query)
 }
 
 /// The row `step` rows from `active` among `len`, going round at the ends.

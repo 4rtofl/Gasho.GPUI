@@ -144,22 +144,17 @@ pub fn groups(
         }
     }
     // A row nested under a folded one still counts in its category.
-    let listed: Vec<usize> = by_category.into_iter().flatten().collect();
-    let mut of = category.clone();
-    for row in rows_in_order(entries, listed.iter().copied(), &HashSet::new(), open) {
-        if let Some(parent) = row.under {
-            of[row.index] = of[parent];
+    let listed = by_category.into_iter().flatten();
+    let rows = rows_in_order(entries, listed, folded_parents, open, |i, parent| {
+        if let Some(parent) = parent {
+            category[i] = category[parent];
         }
-        if entries[row.index].waits() {
-            groups[of[row.index]].waiting += 1;
+        if entries[i].waits() {
+            groups[category[i]].waiting += 1;
         }
-    }
-    let rows = rows_in_order(entries, listed, folded_parents, open);
+    });
     let mut shown = vec![false; groups.len()];
     for row in rows {
-        if let Some(parent) = row.under {
-            category[row.index] = category[parent];
-        }
         shown[category[row.index]] = true;
         let group = &mut groups[category[row.index]];
         if !group.folded {
