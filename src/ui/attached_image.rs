@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::theme::{MUTED_FG, RADIUS_LG, RADIUS_XL, TwText, border, border_hover};
-use super::{MediaEntry, Root, Screen, enter, icons::icon};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -308,11 +308,17 @@ pub(super) fn render(
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(format!("{}%", (view.scale * 100.).round()))
+                    .child(
+                        div()
+                            .id("attached-viewer-scale")
+                            .tooltip(tooltip::text("倍率"))
+                            .child(format!("{}%", (view.scale * 100.).round())),
+                    )
                     .child(
                         div()
                             .id("attached-viewer-fit")
                             .debug_selector(|| "attached-viewer-fit".into())
+                            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
                             // gasho-web's `PANEL_BUTTON`, in the colour of the line it is in.
                             .flex()
                             .items_center()
@@ -345,6 +351,8 @@ pub(super) fn render(
                 .py(px(6.))
                 .child(
                     div()
+                        .id("attached-viewer-title")
+                        .tooltip(tooltip::text(viewer.path.clone()))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -356,6 +364,7 @@ pub(super) fn render(
                 .child(
                     div()
                         .id("attached-viewer-close")
+                        .tooltip(tooltip::text("閉じる（Esc）"))
                         .size(px(36.))
                         .flex()
                         .items_center()

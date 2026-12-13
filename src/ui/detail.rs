@@ -38,6 +38,7 @@ use super::input::TextInput;
 use super::markdown_view::{self, Md, Pictures};
 use super::parts::RootLayers;
 use super::theme::*;
+use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
     composer, footer, session_pages, session_tabs,
@@ -1865,6 +1866,7 @@ fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown
     div()
         .id(SharedString::from(id.to_owned()))
         .debug_selector(|| "attachment-thumbnail".into())
+        .tooltip(tooltip::text(format!("{path}（押すと表示）")))
         // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
         .flex()
         .flex_none()
@@ -1917,6 +1919,11 @@ fn attachment_chip(
     div()
         .id(SharedString::from(id.to_owned()))
         .debug_selector(|| "attachment-chip".into())
+        .tooltip(tooltip::text(if image {
+            format!("{path}（押すと表示）")
+        } else {
+            path.to_owned()
+        }))
         .flex()
         .flex_none()
         .max_w_full()
@@ -3082,14 +3089,16 @@ fn file_chip(
         .tw_text_xs_by(scale)
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => b
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer()
                 .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx))),
             Some(ChipPress::Save { saving: None }) => b
+                .tooltip(tooltip::text(format!("{}（押すと保存）", file.path)))
                 .cursor_pointer()
                 .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx))),
-            Some(ChipPress::Save { .. }) | None => b,
+            Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
         .when(saving, |b| b.opacity(0.6))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
@@ -3157,6 +3166,7 @@ fn sent_picture(
         Some(MediaEntry::Loaded(image)) => {
             let image = image.clone();
             slot.id(SharedString::from(format!("picture-{id}")))
+                .tooltip(tooltip::text(format!("{}（押すと大きく表示）", file_name(path))))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx)))
@@ -3198,6 +3208,7 @@ fn sent_picture(
         Some(MediaEntry::Unsupported(mime)) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
             unavailable(
+                id,
                 path,
                 &format!("：この形式は表示できません（{mime}）"),
                 cell,
@@ -3206,6 +3217,7 @@ fn sent_picture(
             )
         }
         Some(MediaEntry::Failed) => unavailable(
+            id,
             path,
             "：表示できません（ファイルが消えたか、移された可能性があります）",
             cell,
@@ -3216,7 +3228,7 @@ fn sent_picture(
 }
 
 /// Says that an image could not be shown (gasho-web's `Unavailable`): on a line, or in its cell of a grid.
-fn unavailable(path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> AnyElement {
+fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> AnyElement {
     let name = file_name(path);
     let text = format!("{name}{why}");
     let named = HighlightStyle {
@@ -3225,6 +3237,8 @@ fn unavailable(path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> A
         ..HighlightStyle::default()
     };
     div()
+        .id(SharedString::from(format!("unavailable-{id}")))
+        .tooltip(tooltip::text(path.to_owned()))
         .flex()
         .gap_2()
         .px_3()
@@ -3261,9 +3275,10 @@ fn unavailable(path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> A
 pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
-    let round = |id: &'static str, name: &'static str, size_px: f32| {
+    let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
         div()
             .id(id)
+            .tooltip(tooltip::text(title))
             .size(px(36.))
             .flex_none()
             .flex()
@@ -3371,9 +3386,9 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         _ => stage,
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
-    let side = |id: &'static str, name: &'static str, by: isize| {
+    let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
         div().absolute().top_0().bottom_0().flex().items_center().child(
-            round(id, name, 20.)
+            round(id, name, 20., title)
                 .debug_selector(move || id.into())
                 .bg(rgba(0x00000066))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3398,6 +3413,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 .py(px(6.))
                 .child(
                     div()
+                        .id("viewer-title")
+                        .tooltip(tooltip::text(path.clone()))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -3421,7 +3438,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
                     b.child(
-                        round("viewer-download", "download", 18.)
+                        round("viewer-download", "download", 18., "保存")
                             .when(saving, |b| b.opacity(0.5))
                             .when(!saving, |b| {
                                 b.on_click(
@@ -3430,12 +3447,15 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             }),
                     )
                 })
-                .child(round("viewer-close", "x", 20.).on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
+                .child(
+                    round("viewer-close", "x", 20., "閉じる（Esc）")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
+                ),
         )
         .child(stage)
         .when(several, |b| {
-            b.child(side("viewer-previous", "chevron-left", -1).left_2())
-                .child(side("viewer-next", "chevron-right", 1).right_2())
+            b.child(side("viewer-previous", "chevron-left", -1, "前へ（←）").left_2())
+                .child(side("viewer-next", "chevron-right", 1, "次へ（→）").right_2())
         });
     enter::backdrop(
         "viewer-backdrop",
@@ -4090,6 +4110,47 @@ mod layer_tests {
             .expect("the picture's box is drawn");
         let said = cx.debug_bounds("user-said").expect("the text is drawn");
         assert_eq!(thumbnail.origin.y, said.bottom());
+    }
+
+    // gasho-web's `title`s: an image Claude sent, and one the person sent, say what they are and what pressing them does
+    // once the pointer has rested on them.
+    #[test]
+    fn the_images_sent_say_what_pressing_them_does_once_the_pointer_rests_on_them() {
+        const SHOT: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let rest_on = |cx: &mut VisualTestContext, selector: &'static str| {
+            let part = cx.debug_bounds(selector).expect("the part is drawn");
+            cx.simulate_mouse_move(part.center(), None, Modifiers::none());
+            cx.executor().advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            cx.debug_bounds("tooltip").is_some()
+        };
+        let (sent, attached) = (picture(40, 30, cx), picture(40, 40, cx));
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![("/repo/a.bmp", sent)]);
+        });
+        redraw(&root, cx);
+        assert!(rest_on(cx, "sent-slot"));
+
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![(SHOT, attached)]);
+            beta(root, &[ATTACHMENT_THUMBNAILS]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![
+                serde_json::from_value(serde_json::json!({
+                    "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
+                }))
+                .expect("an entry"),
+            ];
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+        assert!(rest_on(cx, "attachment-thumbnail"));
     }
 
     /// The Beta features `ids` on, and no other.
