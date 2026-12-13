@@ -11,7 +11,8 @@ use std::rc::Rc;
 use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionStatus, WorktreeChanges, display_name,
+    CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus, WorktreeChanges,
+    display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -34,15 +35,17 @@ use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root,
-    Route, Screen, ScrollFocus, WORKTREE_NAME, failed, with_warning,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 mod bulk_remove;
 mod repo_unregister;
 mod session_remove;
+mod session_rename;
 use bulk_remove::BulkRemove;
 pub use repo_unregister::RepoUnregister;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
+pub use session_rename::SessionRename;
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -75,6 +78,7 @@ pub enum Dialog {
     DeviceRevoke(DeviceDialog),
     RepoUnregister(RepoUnregister),
     SessionRemove(SessionRemove),
+    SessionRename(SessionRename),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -82,9 +86,12 @@ pub enum Dialog {
 pub struct Repos {
     /// The working server a folder typed in is registered with.
     pub target: String,
-    busy: Option<RepoRequest>,
-    pub error: Option<SharedString>,
-    pub notice: Option<SharedString>,
+    /// What the working servers wait for: one at a time on each, the others usable meanwhile (gasho-web's
+    /// `MachineRepos`).
+    busy: Vec<RepoRequest>,
+    /// What went wrong and what was done last on each working server, by its id: shown in its section.
+    pub errors: HashMap<String, SharedString>,
+    pub notices: HashMap<String, SharedString>,
 }
 
 struct RepoRequest {
@@ -104,17 +111,14 @@ impl Repos {
     /// The folder `machine` is busy with, whichever way it was asked for: the list's row of it shows the spinner, as
     /// gasho-web's.
     fn busy_with(&self, machine: &str) -> Option<&str> {
-        self.busy
-            .as_ref()
-            .filter(|r| r.machine == machine)
-            .map(|r| r.path.as_str())
+        self.busy.iter().find(|r| r.machine == machine).map(|r| r.path.as_str())
     }
 
     /// The folder being registered with `machine`: typed in, or picked from the list.
     fn registering(&self, machine: &str, typed: bool) -> Option<&str> {
         self.busy
-            .as_ref()
-            .filter(|r| r.machine == machine && matches!(r.action, RepoAction::Register { typed: t } if t == typed))
+            .iter()
+            .find(|r| r.machine == machine && matches!(r.action, RepoAction::Register { typed: t } if t == typed))
             .map(|r| r.path.as_str())
     }
 }
@@ -133,8 +137,78 @@ pub struct CloneRepo {
     /// Where the clone went, once it is known.
     pub cloned: Option<String>,
     pub error: Option<SharedString>,
-    /// Cloned or perhaps cloned, but not known to be registered: what to say, the folder and why.
-    pub unfinished: Option<(SharedString, String, SharedString)>,
+    /// Where the clone goes, as far as it was known when it was asked (gasho-web's `target ?? parent`).
+    pub target: String,
+    /// Cloned or perhaps cloned, but not known to be registered.
+    pub unfinished: Option<Unfinished>,
+}
+
+/// Cloned or perhaps cloned, but not known to be registered (gasho-web's `Unfinished`): nothing is left to do but close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    pub title: SharedString,
+    pub path: String,
+    pub reason: SharedString,
+    pub hint: SharedString,
+}
+
+/// How the folder cloned can still be registered (gasho-web's `REGISTER_HINT`).
+pub const REGISTER_HINT: &str = "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+
+impl Unfinished {
+    /// The connection was lost while `step` waited for its answer (gasho-web's `cloneAndRegister` and
+    /// `registerCloned`): this app's to the Gasho server, or, `machine_gone`, the working server's to it. `path`: where
+    /// the clone goes, or went.
+    pub fn lost(step: CloneStep, machine_gone: bool, path: String) -> Self {
+        let lost = if machine_gone {
+            " working server と Gasho サーバーの"
+        } else {
+            " Gasho サーバーとの"
+        };
+        match step {
+            CloneStep::Clone => Self {
+                title: "clone できたか分かりません".into(),
+                path,
+                reason: format!(
+                    "clone の途中で{lost}接続が切れました。working server では clone が続いていることがあります。"
+                )
+                .into(),
+                hint: format!(
+                    "clone が終わると、このフォルダーができます。{}{REGISTER_HINT}",
+                    if machine_gone {
+                        "working server がつながったら、"
+                    } else {
+                        ""
+                    }
+                )
+                .into(),
+            },
+            CloneStep::Register => Self {
+                title: "clone できましたが、登録できたか分かりません".into(),
+                path,
+                reason: format!("登録の途中で{lost}接続が切れました。").into(),
+                hint: format!(
+                    "サイドバーの一覧に出ないときは、{}{REGISTER_HINT}",
+                    if machine_gone {
+                        "working server がつながってから、"
+                    } else {
+                        ""
+                    }
+                )
+                .into(),
+            },
+        }
+    }
+
+    /// Cloned into `path`, but the registration failed `reason` (gasho-web's `unregistered`).
+    pub fn unregistered(path: String, reason: impl Into<SharedString>) -> Self {
+        Self {
+            title: "clone できましたが、登録できませんでした".into(),
+            path,
+            reason: reason.into(),
+            hint: REGISTER_HINT.into(),
+        }
+    }
 }
 
 pub struct WorktreeName {
@@ -142,8 +216,8 @@ pub struct WorktreeName {
     pub path: String,
     /// The name it has now.
     pub current: Option<String>,
-    /// Its branch, or its folder's name, which it shows without a name.
-    pub label: String,
+    /// What a name stands in for ([`WorktreeEntry::origin`]).
+    pub origin: String,
     pub machine_name: String,
     pub busy: Option<String>,
     pub error: Option<SharedString>,
@@ -217,11 +291,44 @@ pub struct WorktreeRemove {
     pub branch: Option<String>,
     /// The sessions it ends: their id, name and dot, and whether the dot pings.
     pub sessions: Vec<(String, String, u32, Ping)>,
+    /// Whether one of them is another agent than Claude Code.
+    pub other_agent: bool,
+    /// Whether one of them is working (or waiting for an answer).
+    pub working: bool,
     pub delete_branch: bool,
     pub busy: Option<String>,
     pub error: Option<SharedString>,
     /// What kept it from being removed: the next removal is with `force`.
     pub changes: Option<WorktreeChanges>,
+}
+
+/// Whether `s` is another agent than Claude Code, as gasho-web's worktree menu tells it (`s.agent !== "claude"`).
+pub(super) fn other_agent(s: &SessionInfo) -> bool {
+    s.agent.as_deref().is_some_and(|a| a != CLAUDE)
+}
+
+/// Whether `s` works, or waits for an answer: removing it stops that (gasho-web's worktree menu).
+pub(super) fn stops_work(s: &SessionInfo) -> bool {
+    matches!(shown_status(s), SessionStatus::Busy | SessionStatus::Waiting)
+}
+
+/// What removing worktrees does to the `sessions` in them (gasho-web's `RemoveDialog` and `BatchRemoveDialog`).
+pub(super) fn removal_text(sessions: usize, other_agent: bool, working: bool) -> String {
+    let mut text = match (sessions, other_agent) {
+        (0, _) => "worktree のフォルダーを削除します（git worktree remove）。".to_owned(),
+        (n, true) => {
+            format!("中の {n} 件のセッションを終了し、worktree のフォルダーを削除します（git worktree remove）。")
+        }
+        (n, false) => {
+            format!(
+                "中の {n} 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。"
+            )
+        }
+    };
+    if working {
+        text.push_str("作業中のセッションは、作業が途中で止まります。");
+    }
+    text
 }
 
 pub struct OutsideRow {
@@ -285,6 +392,7 @@ impl Dialog {
             }
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             Self::DeviceRename(_) => &[DEVICE_NAME],
+            Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             _ => &[],
         }
@@ -293,7 +401,7 @@ impl Dialog {
     /// Whether something waits for its answer: the dialog stays open to show it.
     pub fn busy(&self) -> bool {
         match self {
-            Self::Repos(d) => d.busy.is_some(),
+            Self::Repos(d) => !d.busy.is_empty(),
             Self::Clone(d) => d.running.is_some(),
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
@@ -303,30 +411,24 @@ impl Dialog {
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
+            Self::SessionRename(d) => d.busy.is_some(),
         }
     }
 
     pub fn connection_lost(&mut self) {
         match self {
             Self::Repos(d) => {
-                if d.busy.take().is_some() {
-                    d.error = Some(LOST.into());
+                for request in d.busy.drain(..) {
+                    d.errors.insert(request.machine, LOST.into());
                 }
             }
             Self::Clone(d) => {
                 if let Some((step, _)) = d.running.take() {
-                    let (title, path) = match step {
-                        CloneStep::Clone => ("clone できたか分かりません", String::new()),
-                        CloneStep::Register => (
-                            "clone できましたが、登録できたか分かりません",
-                            d.cloned.clone().unwrap_or_default(),
-                        ),
+                    let path = match step {
+                        CloneStep::Clone => d.target.clone(),
+                        CloneStep::Register => d.cloned.clone().unwrap_or_default(),
                     };
-                    d.unfinished = Some((
-                        title.into(),
-                        path,
-                        "途中で Gasho サーバーとの接続が切れました。working server では clone が続いていることがあります。絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。".into(),
-                    ));
+                    d.unfinished = Some(Unfinished::lost(step, false, path));
                 }
             }
             Self::WorktreeName(d) => {
@@ -357,6 +459,7 @@ impl Dialog {
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
+            Self::SessionRename(d) => d.connection_lost(),
         }
     }
 }
@@ -383,8 +486,11 @@ pub enum Control {
     CloneRun,
     /// 「…ローカルのブランチも消す」 of a dialog removing worktrees.
     DeleteBranch,
-    /// The button doing what a dialog asks to confirm (gasho-web's `AlertDialog`): 「削除する」, 「登録を外す」….
+    /// The button doing what a dialog asks to confirm (gasho-web's `AlertDialog`): 「削除する」, 「登録を外す」…, or
+    /// what a name dialog does: 「変更する」.
     Confirm,
+    /// 「名前を消す」 of the dialog naming a worktree.
+    Clear,
 }
 
 /// A place Tab goes to in a dialog: a field, by its index, or a control.
@@ -487,7 +593,7 @@ fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 fn repos_ready(d: &Repos, inputs: &[Entity<TextInput>], cx: &App) -> bool {
     let field = inputs[REPO_PATH].read(cx);
-    d.busy.is_none() && !field.text().trim().is_empty() && !field.is_composing()
+    d.busy_with(&d.target).is_none() && !field.text().trim().is_empty() && !field.is_composing()
 }
 
 /// The working servers that can clone, and whether the dialog shows them to pick one.
@@ -533,9 +639,9 @@ impl Dialog {
         let mut stops = vec![];
         match self {
             Self::Repos(d) => {
-                let busy = d.busy.is_some();
-                stops.push(control(Control::Close, !busy));
+                stops.push(control(Control::Close, d.busy.is_empty()));
                 for m in &live.machines.list {
+                    let busy = d.busy_with(&m.id).is_some();
                     stops.extend(
                         m.repos
                             .iter()
@@ -611,6 +717,31 @@ impl Dialog {
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
             }
+            // The name dialogs (gasho-web's `Dialog`): the field, then the buttons in the order they show.
+            Self::WorktreeName(d) => {
+                let free = d.busy.is_none();
+                stops.push((Stop::Field(WORKTREE_NAME), true));
+                if d.current.is_some() {
+                    stops.push(control(Control::Clear, free));
+                }
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(Control::Confirm, worktree_name_ready(d, inputs, cx)));
+            }
+            Self::DeviceRename(d) => {
+                stops.push((Stop::Field(DEVICE_NAME), true));
+                stops.push(control(Control::Cancel, !d.busy));
+                stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
+            }
+            Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
+            Self::SessionRename(d) => {
+                let field = inputs[SESSION_NAME].read(cx);
+                stops.push((Stop::Field(SESSION_NAME), true));
+                stops.push(control(Control::Cancel, d.busy.is_none()));
+                stops.push(control(
+                    Control::Confirm,
+                    d.ready(field.text()) && !field.is_composing(),
+                ));
+            }
             _ => return None,
         }
         Some(stops)
@@ -641,6 +772,8 @@ pub struct OpenMenu {
     pub menu: Menu,
     /// Where it was clicked, in the window.
     pub at: Point<Pixels>,
+    /// The item the keys or the pointer highlight, among all of them (Radix's `data-highlighted`).
+    pub highlight: Option<usize>,
 }
 
 impl OpenMenu {
@@ -994,7 +1127,13 @@ pub fn render(
             panel,
             cx,
         ),
-        Dialog::WorktreeName(d) => modal("worktree-name", 448., render_worktree_name(d, inputs, cx), None, cx),
+        Dialog::WorktreeName(d) => modal(
+            "worktree-name",
+            448.,
+            render_worktree_name(d, inputs, focus, cx),
+            None,
+            cx,
+        ),
         Dialog::WorktreeNames(d) => modal(
             "worktree-names",
             512.,
@@ -1011,13 +1150,26 @@ pub fn render(
         ),
         Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, focus, cx), None, cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, focus, layer, cx), None, cx),
-        Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
+        Dialog::DeviceRename(d) => modal(
+            "device-rename",
+            448.,
+            devices::render_rename(d, inputs, focus, cx),
+            None,
+            cx,
+        ),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, focus, cx), None, cx),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
         Dialog::SessionRemove(d) => modal(
             "session-remove",
             448.,
             session_remove::render(live, d, focus, cx),
+            None,
+            cx,
+        ),
+        Dialog::SessionRename(d) => modal(
+            "session-rename",
+            448.,
+            session_rename::render(d, inputs, focus, cx),
             None,
             cx,
         ),
@@ -1032,7 +1184,6 @@ fn render_repos(
     layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
-    let busy = d.busy.is_some();
     let machines = &live.machines.list;
     let ready = repos_ready(d, inputs, cx);
     div()
@@ -1042,7 +1193,7 @@ fn render_repos(
         .child(title(
             "リポジトリの登録",
             "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
-            busy,
+            !d.busy.is_empty(),
             focus.get(&Control::Close),
             cx,
         ))
@@ -1051,6 +1202,15 @@ fn render_repos(
         })
         .children(machines.iter().map(|m| {
             let target = m.id == d.target;
+            let busy = d.busy_with(&m.id).is_some();
+            // What went wrong and what was done, at the end of its section (gasho-web's `MachineRepos`).
+            let said = |section: gpui::Div| {
+                section
+                    .children(error_text(d.errors.get(&m.id).cloned()))
+                    .when_some(d.notices.get(&m.id).cloned(), |b, notice| {
+                        b.child(div().tw_text_sm().text_color(rgb(EMERALD_400)).child(notice))
+                    })
+            };
             let section = div()
                 .flex()
                 .flex_col()
@@ -1068,7 +1228,12 @@ fn render_repos(
                         }),
                 );
             let section = if m.repos.is_empty() {
-                section.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("登録したリポジトリはありません。"))
+                // The Gasho server tells an offline working server's repositories once it has connected.
+                section.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(if m.connected {
+                    "登録したリポジトリはありません。"
+                } else {
+                    "つながると、登録したリポジトリがここに出ます。"
+                }))
             } else {
                 section.child(
                     div()
@@ -1129,7 +1294,7 @@ fn render_repos(
                                 .child(pressable_button(
                                     secondary(
                                         SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
-                                        if d.busy.as_ref().is_some_and(|request| {
+                                        if d.busy.iter().any(|request| {
                                             matches!(request.action, RepoAction::Unregister)
                                                 && request.machine == m.id
                                                 && request.path == r.path
@@ -1151,7 +1316,7 @@ fn render_repos(
                 )
             };
             if !m.connected {
-                return section;
+                return said(section);
             }
             let offered = offered_repos(m);
             let candidates = match (&m.folder_repos, focus.lists.get(&m.id)) {
@@ -1202,8 +1367,8 @@ fn render_repos(
                         },
                     )
                     .active(list.active);
-                    let combobox = match &d.busy {
-                        Some(_) => combobox
+                    let combobox = match busy {
+                        true => combobox
                             .busy(d.busy_with(&m.id).map(|path| {
                                 let spinner = anim::spinner(
                                     SharedString::from(format!("offer-spin-{}", m.id)),
@@ -1216,7 +1381,7 @@ fn render_repos(
                                 (SharedString::from(path.to_owned()), spinner)
                             }))
                             .into_any_element(),
-                        None => combobox.into_any_element(),
+                        false => combobox.into_any_element(),
                     };
                     // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
@@ -1232,7 +1397,7 @@ fn render_repos(
                 }
             };
             let id = m.id.clone();
-            section
+            let section = section
                 .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
                 .child(candidates)
                 .child(if target {
@@ -1282,12 +1447,9 @@ fn render_repos(
                     )
                     .focus(|b| b.text_color(rgb(FOREGROUND)).underline())
                     .into_any_element()
-                })
+                });
+            said(section)
         }))
-        .children(error_text(d.error.clone()))
-        .when_some(d.notice.clone(), |b, notice| {
-            b.child(div().tw_text_sm().text_color(rgb(EMERALD_400)).child(notice))
-        })
 }
 
 /// gasho-daemon 0.10.0 clones.
@@ -1321,7 +1483,13 @@ fn render_clone(
         cx,
     );
     let panel = div().flex().flex_col().gap_4().child(header);
-    if let Some((what, path, reason)) = &d.unfinished {
+    if let Some(Unfinished {
+        title: what,
+        path,
+        reason,
+        hint,
+    }) = &d.unfinished
+    {
         return panel
             .child(
                 notice_box(AMBER)
@@ -1341,7 +1509,8 @@ fn render_clone(
                     .when(!path.is_empty(), |b| {
                         b.child(div().font_family(MONO).tw_text_xs().child(mono_text(path.clone())))
                     })
-                    .child(div().tw_text_xs().child(reason.clone())),
+                    .child(div().child(reason.clone()))
+                    .child(div().tw_text_xs().child(hint.clone())),
             )
             .child(div().flex().justify_end().child(pressable_button(
                 secondary("clone-close", "閉じる", true),
@@ -1497,11 +1666,21 @@ fn render_clone(
         )
 }
 
-fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
+/// Whether 「変更する」 names the worktree as written: another name than it has.
+fn worktree_name_ready(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let field = inputs[WORKTREE_NAME].read(cx);
+    let unchanged = field.text().trim() == d.current.as_deref().unwrap_or_default();
+    d.busy.is_none() && !unchanged && !field.is_composing()
+}
+
+fn render_worktree_name(
+    d: &WorktreeName,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let busy = d.busy.is_some();
-    let typed = inputs[WORKTREE_NAME].read(cx).text().trim().to_owned();
-    let unchanged = typed == d.current.clone().unwrap_or_default();
-    let ready = !busy && !unchanged && !inputs[WORKTREE_NAME].read(cx).is_composing();
+    let ready = worktree_name_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -1516,7 +1695,7 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
                 .font_family(MONO)
                 .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
-                .child(mono_text(format!("{} · {}", d.label, d.machine_name))),
+                .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
         .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -1529,21 +1708,30 @@ fn render_worktree_name(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &Con
                 .gap_2()
                 .when(d.current.is_some(), |b| {
                     b.child(
-                        secondary("worktree-name-clear", "名前を消す", !busy)
-                            .mr_auto()
-                            .when(!busy, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.save_worktree_name(true, cx)))
-                            }),
+                        pressable_button(
+                            secondary("worktree-name-clear", "名前を消す", !busy),
+                            focus.get(&Control::Clear),
+                            !busy,
+                            cx,
+                            |this, _, cx| this.save_worktree_name(true, cx),
+                        )
+                        .mr_auto(),
                     )
                 })
-                .child(
-                    secondary("worktree-name-cancel", "キャンセル", !busy)
-                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
-                )
-                .child(
-                    primary("worktree-name-save", if busy { "変更しています…" } else { "変更する" }, ready)
-                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.save_worktree_name(false, cx)))),
-                ),
+                .child(pressable_button(
+                    secondary("worktree-name-cancel", "キャンセル", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
+                    primary("worktree-name-save", if busy { "変更しています…" } else { "変更する" }, ready),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.save_worktree_name(false, cx),
+                )),
         )
 }
 
@@ -1717,12 +1905,10 @@ fn render_worktree_remove(
                 .gap(px(6.))
                 .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
-                .child(if n > 0 {
-                    format!("中の {n} 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。")
-                } else {
-                    "worktree のフォルダーを削除します（git worktree remove）。".to_owned()
-                })
-                .when(n > 0, |b| b.child(format!("会話の記録は {} に残ります。", d.machine_name))),
+                .child(removal_text(n, d.other_agent, d.working))
+                .when(n > 0, |b| {
+                    b.child(format!("会話の記録は {} に残ります。", d.machine_name))
+                }),
         )
         .child(facts(&[
             Fact::path("フォルダー", d.path.clone()),
@@ -1735,9 +1921,13 @@ fn render_worktree_remove(
         .when(n > 0, |b| {
             b.child(
                 div()
+                    .id("worktree-remove-sessions")
                     .mt_3()
                     .flex()
                     .flex_col()
+                    // gasho-web's `max-h-48`: the rest scrolls.
+                    .max_h(px(192.))
+                    .overflow_y_scroll()
                     .p_1()
                     .rounded(px(RADIUS_LG))
                     .border_1()
@@ -1766,7 +1956,10 @@ fn render_worktree_remove(
                 d.delete_branch,
                 !busy,
                 focus.get(&Control::DeleteBranch),
-                div().flex_1().min_w_0().child(format!("ローカルのブランチ {branch} も消す")),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(format!("ローカルのブランチ {branch} も消す")),
                 cx,
                 Root::toggle_delete_branch,
             ))
@@ -1999,11 +2192,134 @@ pub(super) fn move_in_place(window: &mut Window, cx: &mut App) {
     window.dispatch_event(PlatformInput::MouseMove(event), cx);
 }
 
+/// What an item of a right-click menu does: picked by a click, or by Enter or Space once the keys highlight it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuAction {
+    RenameWorktree(String),
+    RemoveWorktree(String),
+    RenameWorktrees(Vec<String>),
+    RemoveWorktrees(Vec<String>),
+    Launch {
+        tabs: bool,
+        key: String,
+        agent: &'static str,
+        account: Option<String>,
+    },
+    UnregisterRepo {
+        machine: String,
+        path: String,
+        title: String,
+    },
+    Session {
+        machine: String,
+        session_id: String,
+        action: SessionAction,
+    },
+}
+
+/// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
+/// was opened on is gone.
+pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
+    match menu {
+        Menu::Worktree(key) => {
+            let entries = live.machines.list.worktrees();
+            let Some(entry) = entries.iter().find(|e| e.key == *key) else {
+                return vec![];
+            };
+            let machine = live.machines.list.iter().find(|m| m.id == entry.machine_id);
+            let removable = machine.is_some_and(|m| remove_problem(m, entry).is_none());
+            vec![
+                Some(MenuAction::RenameWorktree(key.clone())),
+                removable.then(|| MenuAction::RemoveWorktree(key.clone())),
+            ]
+        }
+        Menu::Worktrees(keys) => vec![
+            Some(MenuAction::RenameWorktrees(keys.clone())),
+            BulkRemove::can_remove(&live.machines.list, keys).then(|| MenuAction::RemoveWorktrees(keys.clone())),
+        ],
+        Menu::Launch(key) | Menu::TabLaunch(key) => {
+            let tabs = matches!(menu, Menu::TabLaunch(_));
+            let entries = live.machines.list.worktrees();
+            let Some(machine) = entries
+                .iter()
+                .find(|e| e.key == *key)
+                .and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id))
+            else {
+                return vec![];
+            };
+            let (_, items, _) = super::sidebar::launch_menu_items(machine, key);
+            items
+                .into_iter()
+                .map(|item| {
+                    item.enabled.then_some(MenuAction::Launch {
+                        tabs,
+                        key: item.key,
+                        agent: item.agent,
+                        account: item.account,
+                    })
+                })
+                .collect()
+        }
+        Menu::Repo { machine, path, title } => {
+            let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
+                return vec![];
+            };
+            vec![
+                worktree::unregister_problem(m, path)
+                    .is_none()
+                    .then(|| MenuAction::UnregisterRepo {
+                        machine: machine.clone(),
+                        path: path.clone(),
+                        title: title.clone(),
+                    }),
+            ]
+        }
+        Menu::Session { machine, session_id } => {
+            let Some((m, s)) = live.machines.session(machine, session_id) else {
+                return vec![];
+            };
+            let ok = session_actions_unavailable(m).is_none() && s.managed;
+            let action = |action| MenuAction::Session {
+                machine: machine.clone(),
+                session_id: session_id.clone(),
+                action,
+            };
+            let mut actions = vec![ok.then(|| action(SessionAction::Rename))];
+            if m.can_do(s.agent(), "fork") {
+                actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
+            }
+            actions.push(ok.then(|| action(SessionAction::Remove)));
+            actions
+        }
+    }
+}
+
+/// Where the keys move the highlight among the items `usable` from `at` (Radix's menus): ↓ to the next, ↑ to the one
+/// before, from none to the first or the last, not round the ends; Home and End to the ends. What cannot be used is
+/// passed over.
+pub(super) fn menu_step(usable: &[bool], at: Option<usize>, key: &str) -> Option<usize> {
+    let mut usable_at = usable.iter().enumerate().filter(|(_, u)| **u).map(|(i, _)| i);
+    match key {
+        "home" => usable_at.next(),
+        "end" => usable_at.next_back(),
+        "down" => match at {
+            None => usable_at.next(),
+            Some(at) => usable_at.find(|&i| i > at).or(Some(at)),
+        },
+        "up" => match at {
+            None => usable_at.next_back(),
+            Some(at) => usable_at.rfind(|&i| i < at).or(Some(at)),
+        },
+        _ => at,
+    }
+}
+
 /// An item of a menu that says what it does without an icon (gasho-web's `MENU_ITEM` with text alone).
 fn text_item(
     id: impl Into<gpui::ElementId>,
     label: impl IntoElement,
     enabled: bool,
+    highlighted: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
@@ -2015,6 +2331,7 @@ fn text_item(
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
+        .when(highlighted, |b| b.bg(rgb(SURFACE_RAISED)))
         .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
 }
 
@@ -2024,8 +2341,14 @@ fn menu_item(
     label: &'static str,
     enabled: bool,
     destructive: bool,
+    highlighted: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
     let color = if destructive { DESTRUCTIVE } else { FOREGROUND };
+    let lit = match (enabled, destructive) {
+        (false, _) => None,
+        (true, true) => Some(soft(RED_500)),
+        (true, false) => Some(rgb(SURFACE_RAISED)),
+    };
     div()
         .id(id)
         .flex()
@@ -2037,13 +2360,36 @@ fn menu_item(
         .text_color(rgb(color))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
-        .hover_now(move |b| match (enabled, destructive) {
-            (false, _) => b,
-            (true, true) => b.bg(soft(RED_500)),
-            (true, false) => b.bg(rgb(SURFACE_RAISED)),
+        .when_some(lit.filter(|_| highlighted), |b, bg| b.bg(bg))
+        .hover_now(move |b| match lit {
+            Some(bg) => b.bg(bg),
+            None => b,
         })
         .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG })))
         .child(label)
+}
+
+/// The item `i` of the menu: a click does what it does, and the pointer over it highlights it, from where the keys go
+/// on (Radix's `onPointerMove`).
+fn menu_entry(
+    item: Hovered<gpui::Stateful<gpui::Div>>,
+    i: usize,
+    action: Option<MenuAction>,
+    cx: &Context<Root>,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let usable = action.is_some();
+    item.on_mouse_move(cx.listener(move |this, _, _, cx| {
+        if let Some(open) = this.menu.as_mut()
+            && usable
+            && open.highlight != Some(i)
+        {
+            open.highlight = Some(i);
+            cx.notify();
+        }
+    }))
+    .when_some(action, |b, action| {
+        b.on_click(cx.listener(move |this, _, window, cx| this.run_menu_action(action.clone(), window, cx)))
+    })
 }
 
 pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyElement {
@@ -2058,92 +2404,78 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .child(text)
     };
     let separator = || div().mx_1().my_1().h(px(1.)).bg(border());
+    let note = |text: String| {
+        div()
+            .max_w(px(240.))
+            .px(px(10.))
+            .pt(px(6.))
+            .pb_1()
+            .tw_text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child(text)
+    };
+    let actions = menu_actions(live, &open.menu);
+    let lit = |i: usize| open.highlight == Some(i);
+    let entry = |item, i: usize| menu_entry(item, i, actions.get(i).cloned().flatten(), cx);
+    let usable = |i: usize| actions.get(i).is_some_and(Option::is_some);
     let content = match &open.menu {
         Menu::Worktree(key) => {
             let entries = live.machines.list.worktrees();
-            let Some(entry) = entries.iter().find(|e| e.key == *key) else {
+            let Some(entry_of) = entries.iter().find(|e| e.key == *key) else {
                 return div().into_any_element();
             };
-            let machine = live.machines.list.iter().find(|m| m.id == entry.machine_id);
+            let machine = live.machines.list.iter().find(|m| m.id == entry_of.machine_id);
             let problem = machine.map_or_else(
                 || Some("working server が一覧から外れました。".to_owned()),
-                |m| remove_problem(m, entry),
+                |m| remove_problem(m, entry_of),
             );
-            let (rename_key, remove_key) = (key.clone(), key.clone());
             div()
-                .child(header(entry.title().to_owned()))
                 .child(
-                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.menu = None;
-                            this.open_worktree_name(&rename_key, window, cx);
-                        },
-                    )),
+                    div()
+                        .max_w(px(288.))
+                        .px(px(10.))
+                        .pt_1()
+                        .pb(px(6.))
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(div().truncate().child(entry_of.title().to_owned()))
+                        // What the name stands in for, as gasho-web's menu shows it where no pointer hovers.
+                        .when(entry_of.name.is_some(), |b| {
+                            b.child(
+                                div()
+                                    .truncate()
+                                    .font_family(MONO)
+                                    .text_size(px(11.))
+                                    .child(mono_text(entry_of.origin())),
+                            )
+                        }),
                 )
+                .child(entry(
+                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                    0,
+                ))
                 .child(separator())
-                .child(
-                    menu_item("menu-worktree-remove", "trash-2", "削除…", problem.is_none(), true).when(
-                        problem.is_none(),
-                        |b| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.menu = None;
-                                this.open_worktree_remove(&remove_key, cx);
-                            }))
-                        },
-                    ),
-                )
-                .when_some(problem, |b, problem| {
-                    b.child(
-                        div()
-                            .max_w(px(240.))
-                            .px(px(10.))
-                            .pt(px(6.))
-                            .pb_1()
-                            .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
-                            .child(problem),
-                    )
-                })
+                .child(entry(
+                    menu_item("menu-worktree-remove", "trash-2", "削除…", usable(1), true, lit(1)),
+                    1,
+                ))
+                .when_some(problem, |b, problem| b.child(note(problem)))
         }
-        Menu::Worktrees(keys) => {
-            let can_remove = BulkRemove::can_remove(&live.machines.list, keys);
-            let (rename_keys, remove_keys) = (keys.clone(), keys.clone());
-            div()
-                .child(header(format!("選んだ {} 件の worktree", keys.len())))
-                .child(
-                    menu_item("menu-worktrees-rename", "pencil", "名前を変更…", true, false).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.menu = None;
-                            if this.open_worktree_names(rename_keys.clone(), cx) {
-                                window.focus(&this.focus(NAMES_SEARCH, cx), cx);
-                            }
-                        },
-                    )),
-                )
-                .child(separator())
-                .child(
-                    menu_item("menu-worktrees-remove", "trash-2", "削除…", can_remove, true).when(can_remove, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu = None;
-                            this.open_bulk_remove(&remove_keys, cx);
-                        }))
-                    }),
-                )
-                .when(!can_remove, |b| {
-                    b.child(
-                        div()
-                            .max_w(px(240.))
-                            .px(px(10.))
-                            .pt(px(6.))
-                            .pb_1()
-                            .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
-                            .child("選んだ worktree は、どれも削除できません。"),
-                    )
-                })
-        }
+        Menu::Worktrees(keys) => div()
+            .child(header(format!("選んだ {} 件の worktree", keys.len())))
+            .child(entry(
+                menu_item("menu-worktrees-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                0,
+            ))
+            .child(separator())
+            .child(entry(
+                menu_item("menu-worktrees-remove", "trash-2", "削除…", usable(1), true, lit(1)),
+                1,
+            ))
+            .when(!usable(1), |b| {
+                b.child(note("選んだ worktree は、どれも削除できません。".into()))
+            }),
         Menu::Launch(key) | Menu::TabLaunch(key) => {
-            let tabs = matches!(open.menu, Menu::TabLaunch(_));
             let entries = live.machines.list.worktrees();
             let Some(machine) = entries
                 .iter()
@@ -2156,8 +2488,6 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             div()
                 .child(header(label.to_owned()))
                 .children(items.into_iter().enumerate().map(|(i, item)| {
-                    let enabled = item.enabled;
-                    let (key, agent, account) = (item.key, item.agent, item.account);
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
                     let label = match item.account_name {
@@ -2172,27 +2502,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             ..HighlightStyle::default()
                         },
                     )]);
-                    text_item(("menu-launch", i), label, enabled).when(enabled, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu = None;
-                            if tabs {
-                                this.launch_in_worktree_as(Some(agent), account.clone(), cx);
-                            } else {
-                                this.launch_in(&key, Some(agent), account.clone(), cx);
-                            }
-                        }))
-                    })
+                    entry(text_item(("menu-launch", i), label, item.enabled, lit(i)), i)
                 }))
-                .children(problems.into_iter().map(|problem| {
-                    div()
-                        .max_w(px(240.))
-                        .px(px(10.))
-                        .pt(px(6.))
-                        .pb_1()
-                        .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .child(problem)
-                }))
+                .children(problems.into_iter().map(note))
         }
         Menu::Repo { machine, path, title } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
@@ -2200,7 +2512,6 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let problem = worktree::unregister_problem(m, path);
             let place = format!("{} · {path}", m.name);
-            let (machine, path, title) = (machine.clone(), path.clone(), title.clone());
             div()
                 .child(
                     div()
@@ -2222,76 +2533,51 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         ),
                 )
                 .child(separator())
-                .child(
+                .child(entry(
                     menu_item(
                         "menu-repo-unregister",
                         "circle-minus",
                         "登録を外す…",
-                        problem.is_none(),
+                        usable(0),
                         true,
-                    )
-                    .when(problem.is_none(), |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu = None;
-                            this.open_repo_unregister(&machine, &path, &title, cx);
-                        }))
-                    }),
-                )
-                .when_some(problem, |b, problem| {
-                    b.child(
-                        div()
-                            .max_w(px(240.))
-                            .px(px(10.))
-                            .pt(px(6.))
-                            .pb_1()
-                            .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
-                            .child(problem),
-                    )
-                })
+                        lit(0),
+                    ),
+                    0,
+                ))
+                .when_some(problem, |b, problem| b.child(note(problem)))
         }
         Menu::Session { machine, session_id } => {
             let Some((m, s)) = live.machines.session(machine, session_id) else {
                 return div().into_any_element();
             };
             let unavailable = session_actions_unavailable(m);
-            let ok = unavailable.is_none() && s.managed;
-            let target = |action: SessionAction| {
-                let (machine, session_id) = (machine.clone(), session_id.clone());
-                cx.listener(
-                    move |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
-                        this.menu = None;
-                        this.session_action(&machine, &session_id, action, window, cx);
-                    },
-                )
-            };
+            let fork = m.can_do(s.agent(), "fork");
+            let remove = if fork { 2 } else { 1 };
             div()
                 .child(header(gasho_gpui::dashboard::session_label(s)))
-                .child(
-                    menu_item("menu-session-rename", "pencil", "名前を変更…", ok, false)
-                        .when(ok, |b| b.on_click(target(SessionAction::Rename))),
-                )
-                .children(m.can_do(s.agent(), "fork").then(|| {
-                    menu_item("menu-session-fork", "git-fork", "フォーク…", ok && m.can_launch, false)
-                        .when(ok && m.can_launch, |b| b.on_click(target(SessionAction::Fork)))
+                .child(entry(
+                    menu_item("menu-session-rename", "pencil", "名前を変更…", usable(0), false, lit(0)),
+                    0,
+                ))
+                .children(fork.then(|| {
+                    entry(
+                        menu_item("menu-session-fork", "git-fork", "フォーク…", usable(1), false, lit(1)),
+                        1,
+                    )
                 }))
                 .child(separator())
-                .child(
-                    menu_item("menu-session-remove", "trash-2", "削除…", ok, true)
-                        .when(ok, |b| b.on_click(target(SessionAction::Remove))),
-                )
-                .when_some(unavailable, |b, text| {
-                    b.child(
-                        div()
-                            .max_w(px(240.))
-                            .px(px(10.))
-                            .pt(px(6.))
-                            .pb_1()
-                            .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
-                            .child(text),
-                    )
-                })
+                .child(entry(
+                    menu_item(
+                        "menu-session-remove",
+                        "trash-2",
+                        "削除…",
+                        usable(remove),
+                        true,
+                        lit(remove),
+                    ),
+                    remove,
+                ))
+                .when_some(unavailable, |b, text| b.child(note(text)))
         }
     };
     deferred(
@@ -2316,11 +2602,110 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .tw_text_sm()
                     .text_color(rgb(FOREGROUND))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                    // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
+                            open.highlight = None;
+                            cx.notify();
+                        }
+                    }))
                     .child(content),
             )),
     )
     .with_priority(3)
     .into_any_element()
+}
+
+impl Root {
+    /// Does what an item of the open menu does: the menu closes first.
+    pub(super) fn run_menu_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        match action {
+            MenuAction::RenameWorktree(key) => self.open_worktree_name(&key, window, cx),
+            MenuAction::RemoveWorktree(key) => self.open_worktree_remove(&key, cx),
+            MenuAction::RenameWorktrees(keys) => {
+                if self.open_worktree_names(keys, cx) {
+                    window.focus(&self.focus(NAMES_SEARCH, cx), cx);
+                }
+            }
+            MenuAction::RemoveWorktrees(keys) => self.open_bulk_remove(&keys, cx),
+            MenuAction::Launch {
+                tabs,
+                key,
+                agent,
+                account,
+            } => {
+                if tabs {
+                    self.launch_in_worktree_as(Some(agent), account, cx);
+                } else {
+                    self.launch_in(&key, Some(agent), account, cx);
+                }
+            }
+            MenuAction::UnregisterRepo { machine, path, title } => {
+                self.open_repo_unregister(&machine, &path, &title, cx)
+            }
+            MenuAction::Session {
+                machine,
+                session_id,
+                action,
+            } => self.session_action(&machine, &session_id, action, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// The keys of the open menu (Radix's `ContextMenu`): ↑↓, Home and End move the highlight, Enter and Space do
+    /// what the item highlighted does. Whether it took the key.
+    pub(super) fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(open) = &self.menu else {
+            return false;
+        };
+        let actions = menu_actions(live, &open.menu);
+        match key {
+            "up" | "down" | "home" | "end" => {
+                let usable: Vec<bool> = actions.iter().map(Option::is_some).collect();
+                let next = menu_step(&usable, open.highlight, key);
+                if let Some(open) = &mut self.menu {
+                    open.highlight = next;
+                }
+                cx.notify();
+                true
+            }
+            "enter" | "space" => {
+                if let Some(action) = open.highlight.and_then(|i| actions.get(i).cloned().flatten()) {
+                    self.run_menu_action(action, window, cx);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A right-click menu or the sidebar's filter takes the keys as it opens, and gives them back to what had them once
+    /// it closes (Radix's `ContextMenu` and `DropdownMenu`). A dialog opened from it gives them back there too as it
+    /// closes.
+    pub(super) fn sync_menu_focus(&mut self, window: &mut Window, cx: &mut App) {
+        let open = self.menu.is_some() || self.sidebar.filter_open;
+        if open && !self.menu_keys {
+            self.menu_keys = true;
+            self.menu_opener = window.focused(cx).filter(|f| *f != self.focus);
+            window.focus(&self.focus, cx);
+        } else if !open && self.menu_keys {
+            self.menu_keys = false;
+            let Some(opener) = self.menu_opener.take() else {
+                return;
+            };
+            if self.modal_open() {
+                if self.dialog_opener.as_ref().is_none_or(|f| *f == self.focus) {
+                    self.dialog_opener = Some(opener);
+                }
+            } else if self.focus.is_focused(window) {
+                window.focus(&opener, cx);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2384,15 +2769,18 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether the registering, the clone or a confirming dialog is open: what had the focus gets it back as it closes.
+    /// Whether the registering, the clone, a name or a confirming dialog is open: what had the focus gets it back as it
+    /// closes.
     fn focus_dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-            if live.dialog.as_ref().is_some_and(|d| matches!(d, Dialog::Repos(_) | Dialog::Clone(_)) || d.confirms()))
+            if live.dialog.as_ref().is_some_and(|d| matches!(d,
+                Dialog::Repos(_) | Dialog::Clone(_) | Dialog::WorktreeName(_) | Dialog::DeviceRename(_) | Dialog::SessionRename(_))
+                || d.confirms()))
     }
 
     /// What had the focus as the registering or the clone dialog opens, given back when it closes: what had it before,
     /// while one of them is open already (and gives way to the other).
-    fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
+    pub(super) fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
         if self.focus_dialog_open() {
             self.dialog_opener.take()
         } else {
@@ -2539,7 +2927,11 @@ impl Root {
 
     pub(super) fn open_menu(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.sidebar.filter_open = false;
-        self.menu = Some(OpenMenu { menu, at });
+        self.menu = Some(OpenMenu {
+            menu,
+            at,
+            highlight: None,
+        });
         cx.notify();
     }
 
@@ -2605,7 +2997,7 @@ impl Root {
 
     fn repos_target(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
-            && d.busy.is_none()
+            && d.busy.is_empty()
         {
             d.target = machine.to_owned();
             if self.visible_fields(cx).contains(&REPO_PATH) {
@@ -2616,7 +3008,8 @@ impl Root {
     }
 
     fn repos_send(&mut self, machine: &str, path: &str, action: RepoAction, cx: &mut Context<Self>) {
-        if !matches!(self.live_mut().and_then(|l| l.dialog.as_ref()), Some(Dialog::Repos(d)) if d.busy.is_none()) {
+        if !matches!(self.live_mut().and_then(|l| l.dialog.as_ref()), Some(Dialog::Repos(d)) if d.busy_with(machine).is_none())
+        {
             return;
         }
         let sent = self.send_command(|request_id| {
@@ -2636,18 +3029,20 @@ impl Root {
             }
         });
         if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-            d.notice = None;
+            d.notices.remove(machine);
             match sent {
                 Ok(request_id) => {
-                    d.busy = Some(RepoRequest {
+                    d.busy.push(RepoRequest {
                         request_id,
                         machine: machine.to_owned(),
                         path: path.to_owned(),
                         action,
                     });
-                    d.error = None;
+                    d.errors.remove(machine);
                 }
-                Err(e) => d.error = Some(e),
+                Err(e) => {
+                    d.errors.insert(machine.to_owned(), e);
+                }
             }
         }
         cx.notify();
@@ -2656,7 +3051,8 @@ impl Root {
     fn register_repo(&mut self, machine: &str, path: &str, typed: bool, cx: &mut Context<Self>) {
         if !path.starts_with('/') {
             if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                d.error = Some("フォルダーを絶対パスで入れてください。".into());
+                d.errors
+                    .insert(machine.to_owned(), "フォルダーを絶対パスで入れてください。".into());
             }
             cx.notify();
             return;
@@ -2705,6 +3101,7 @@ impl Root {
                 running: None,
                 cloned: None,
                 error: None,
+                target: String::new(),
                 unfinished: None,
             }),
             cx,
@@ -2752,6 +3149,7 @@ impl Root {
             return;
         }
         let machine = d.machine.clone();
+        let target = clone_path(&parent, &repo, &name).unwrap_or_else(|| parent.clone());
         if let Some(problem) = clone_problem(&parent, &repo, &name) {
             if let Some(Dialog::Clone(d)) = &mut live.dialog {
                 d.error = Some(problem.into());
@@ -2770,6 +3168,7 @@ impl Root {
             match sent {
                 Ok(request_id) => {
                     d.running = Some((CloneStep::Clone, request_id));
+                    d.target = target;
                     d.error = None;
                 }
                 Err(e) => d.error = Some(e),
@@ -2786,18 +3185,26 @@ impl Root {
             return;
         };
         self.set_value(WORKTREE_NAME, entry.name.as_deref().unwrap_or(""), cx);
+        // As gasho-web's: the branch (or the folder) shows where no name is written, and the name is selected.
+        let origin = entry.origin();
+        self.inputs[WORKTREE_NAME].update(cx, |input, cx| {
+            input.set_placeholder(entry.label.clone(), cx);
+            input.select_all(cx);
+        });
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(
             Dialog::WorktreeName(WorktreeName {
                 machine: entry.machine_id,
                 path: entry.path,
                 current: entry.name,
-                label: entry.label,
+                origin,
                 machine_name: entry.machine_name,
                 busy: None,
                 error: None,
             }),
             cx,
         );
+        self.dialog_opener = opener;
         window.focus(&self.focus(WORKTREE_NAME, cx), cx);
     }
 
@@ -2931,10 +3338,15 @@ impl Root {
         if remove_problem(machine, &entry).is_some() {
             return;
         }
-        let sessions = machine
+        let inside: Vec<&SessionInfo> = machine
             .sessions
             .iter()
             .filter(|s| is_inside(&s.cwd, &entry.path))
+            .collect();
+        let other_agent = inside.iter().any(|s| other_agent(s));
+        let working = inside.iter().any(|s| stops_work(s));
+        let sessions = inside
+            .into_iter()
             .map(|s| {
                 (
                     s.session_id.clone(),
@@ -2951,6 +3363,8 @@ impl Root {
                 path: entry.path,
                 branch: entry.branch,
                 sessions,
+                other_agent,
+                working,
                 delete_branch: true,
                 busy: None,
                 error: None,
@@ -3216,18 +3630,13 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if action == SessionAction::Remove {
-            self.ask_remove(machine, session_id, cx);
-            return;
-        }
-        self.open_session(machine, session_id, cx);
         match action {
-            SessionAction::Rename => {
-                self.header_open = true;
-                self.start_rename(window, cx);
+            SessionAction::Remove => self.ask_remove(machine, session_id, cx),
+            SessionAction::Rename => self.ask_rename(machine, session_id, window, cx),
+            SessionAction::Fork => {
+                self.open_session(machine, session_id, cx);
+                self.fork(cx);
             }
-            SessionAction::Fork => self.fork(cx),
-            SessionAction::Remove => {}
         }
     }
 
@@ -3241,26 +3650,41 @@ impl Root {
         };
         match dialog {
             Dialog::Repos(d) => {
-                let Some(request) = d.busy.take_if(|r| r.request_id == request_id) else {
+                let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
                     return;
                 };
-                if result.ok {
-                    let notice = match request.action {
-                        RepoAction::Register { .. } => {
-                            let registered = result.path.as_deref().unwrap_or(&request.path);
-                            format!("登録しました：{registered}")
-                        }
-                        RepoAction::Unregister => format!("解除しました：{}", request.path),
+                let request = d.busy.remove(at);
+                let registering = matches!(request.action, RepoAction::Register { .. });
+                if !result.ok {
+                    let failed = if registering {
+                        "登録できませんでした。"
+                    } else {
+                        "解除できませんでした。"
                     };
-                    d.notice = Some(with_warning(&notice, &result.warning));
+                    let error = result.error.clone().unwrap_or_else(|| failed.into());
+                    d.errors.insert(request.machine, error.into());
+                } else if registering {
+                    // As gasho-web's: a registration says where it went; taking one off says nothing, the list shows it.
+                    let registered = result.path.as_deref().unwrap_or(&request.path);
+                    d.notices
+                        .insert(request.machine, format!("登録しました：{registered}").into());
                     if matches!(request.action, RepoAction::Register { typed: true }) {
                         self.set_value(REPO_PATH, "", cx);
                     }
-                } else {
-                    d.error = Some(failed("できませんでした", result));
                 }
             }
             Dialog::Clone(d) => match d.running.take_if(|(_, r)| r == request_id) {
+                // gasho-daemon goes on without the Gasho server: a working server that has gone says nothing of what it
+                // was asked.
+                Some((step, _))
+                    if !result.ok && !live.machines.list.iter().any(|m| m.id == d.machine && m.connected) =>
+                {
+                    let path = match step {
+                        CloneStep::Clone => d.target.clone(),
+                        CloneStep::Register => d.cloned.clone().unwrap_or_default(),
+                    };
+                    d.unfinished = Some(Unfinished::lost(step, true, path));
+                }
                 Some((CloneStep::Clone, _)) => match result.path.clone().filter(|_| result.ok) {
                     None => d.error = Some(failed("clone できませんでした", result)),
                     Some(path) => {
@@ -3274,23 +3698,22 @@ impl Root {
                         if let Some(Dialog::Clone(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
                             match sent {
                                 Ok(request_id) => d.running = Some((CloneStep::Register, request_id)),
-                                Err(e) => {
-                                    d.unfinished = Some(("clone できましたが、登録できませんでした".into(), path, e))
-                                }
+                                Err(e) => d.unfinished = Some(Unfinished::unregistered(path, e)),
                             }
                         }
                     }
                 },
                 Some((CloneStep::Register, _)) => {
                     if result.ok {
+                        // As gasho-web's: nothing is said, the sidebar shows it.
                         let path = result.path.clone().or(d.cloned.clone()).unwrap_or_default();
+                        let machine = d.machine.clone();
                         live.dialog = None;
-                        self.notice = Some(format!("clone して登録しました：{path}").into());
+                        self.show_cloned(&machine, &path);
                     } else {
-                        d.unfinished = Some((
-                            "clone できましたが、登録できませんでした".into(),
+                        d.unfinished = Some(Unfinished::unregistered(
                             d.cloned.clone().unwrap_or_default(),
-                            failed("登録できませんでした", result),
+                            result.error.clone().unwrap_or_else(|| "原因が分かりません。".into()),
                         ));
                     }
                 }
@@ -3443,6 +3866,11 @@ impl Root {
                 Some(true) => live.dialog = None,
                 Some(false) => {}
             },
+            Dialog::SessionRename(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
         }
         cx.notify();
     }
@@ -3458,7 +3886,48 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::next_stop;
+    use super::{CloneStep, Unfinished, menu_step, next_stop};
+
+    // gasho-web's `clone.ts`: which connection was lost, and what to do once the clone is done.
+    #[test]
+    fn a_clone_cut_off_says_which_connection_was_lost_and_how_to_register_it() {
+        let cut = Unfinished::lost(CloneStep::Clone, false, "/r".into());
+        assert_eq!(cut.title.as_ref(), "clone できたか分かりません");
+        assert_eq!(
+            cut.reason.as_ref(),
+            "clone の途中で Gasho サーバーとの接続が切れました。working server では clone が続いていることがあります。"
+        );
+        assert_eq!(
+            cut.hint.as_ref(),
+            "clone が終わると、このフォルダーができます。絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。"
+        );
+        let gone = Unfinished::lost(CloneStep::Register, true, "/r".into());
+        assert_eq!(gone.title.as_ref(), "clone できましたが、登録できたか分かりません");
+        assert_eq!(
+            gone.reason.as_ref(),
+            "登録の途中で working server と Gasho サーバーの接続が切れました。"
+        );
+        assert_eq!(
+            gone.hint.as_ref(),
+            "サイドバーの一覧に出ないときは、working server がつながってから、絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。"
+        );
+    }
+
+    // Radix's menus: ↑↓ go past what cannot be used and stop at the ends, Home and End go to the first and the last
+    // that can; with none highlighted, ↓ highlights the first and ↑ the last.
+    #[test]
+    fn the_keys_move_a_menu_s_highlight_past_what_cannot_be_used_and_stop_at_its_ends() {
+        let usable = [true, false, true, false];
+        assert_eq!(menu_step(&usable, None, "down"), Some(0));
+        assert_eq!(menu_step(&usable, None, "up"), Some(2));
+        assert_eq!(menu_step(&usable, Some(0), "down"), Some(2));
+        assert_eq!(menu_step(&usable, Some(2), "down"), Some(2));
+        assert_eq!(menu_step(&usable, Some(0), "up"), Some(0));
+        assert_eq!(menu_step(&usable, Some(2), "up"), Some(0));
+        assert_eq!(menu_step(&usable, Some(2), "home"), Some(0));
+        assert_eq!(menu_step(&usable, None, "end"), Some(2));
+        assert_eq!(menu_step(&[false, false], None, "down"), None);
+    }
 
     #[test]
     fn tab_goes_round_the_ends_past_what_cannot_be_used() {
@@ -3484,6 +3953,7 @@ mod tests {
         let open = |x: f32, y: f32| super::OpenMenu {
             menu: super::Menu::Worktree("m1:/repo".into()),
             at: gpui::point(gpui::px(x), gpui::px(y)),
+            highlight: None,
         };
         // Drawn again where it is, it does not come in again.
         assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());
@@ -3495,12 +3965,12 @@ mod tests {
     fn a_folder_being_registered_turns_a_spinner_where_it_was_asked_for() {
         use super::{RepoAction, RepoRequest, Repos};
         let asked = |action| Repos {
-            busy: Some(RepoRequest {
+            busy: vec![RepoRequest {
                 request_id: "r1".into(),
                 machine: "m1".into(),
                 path: "/repo".into(),
                 action,
-            }),
+            }],
             ..Repos::default()
         };
         // Typed in: on 「登録する」.
@@ -3755,6 +4225,7 @@ mod root_tests {
                     running: None,
                     cloned: None,
                     error: None,
+                    target: String::new(),
                     unfinished: None,
                 }));
                 let chips = folder_choices(&folders, &[], true);
@@ -3798,7 +4269,11 @@ mod root_tests {
                     panic!("expected the clone dialog");
                 };
                 d.running = None;
-                d.unfinished = Some(("clone できたか分かりません".into(), String::new(), "".into()));
+                d.unfinished = Some(crate::ui::dialogs::Unfinished::lost(
+                    CloneStep::Clone,
+                    false,
+                    String::new(),
+                ));
                 assert_eq!(
                     root.dialog_stops(cx).unwrap(),
                     vec![control(Control::Close, true), control(Control::Cancel, true)]
@@ -3815,6 +4290,8 @@ mod root_tests {
             path: "/wt".into(),
             branch: branch.map(Into::into),
             sessions: vec![],
+            other_agent: false,
+            working: false,
             delete_branch: true,
             busy: busy.then(|| "r1".to_owned()),
             error: None,
@@ -3862,6 +4339,7 @@ mod root_tests {
                         id: "d1".into(),
                         name: "phone".into(),
                         kind: "browser".into(),
+                        current: false,
                         busy,
                         error: None,
                     })
@@ -4075,6 +4553,7 @@ mod root_tests {
                     id: "d1".into(),
                     name: "phone".into(),
                     kind: "browser".into(),
+                    current: false,
                     busy: false,
                     error: None,
                 }),

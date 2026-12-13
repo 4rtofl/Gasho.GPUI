@@ -832,6 +832,18 @@ impl TextInput {
 
     /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
     /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
+    /// Typing and pasting make it no longer than `max` UTF-16 units (an input's `maxLength`).
+    pub fn max_len(mut self, max: usize) -> Self {
+        self.buffer.set_max_len(Some(max));
+        self
+    }
+
+    /// Selects all of its text, as an input's `select()` (gasho-web's name dialogs as they open).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.buffer.select_all();
+        cx.notify();
+    }
+
     pub fn tab_stop(mut self) -> Self {
         self.focus = self.focus.clone().tab_stop(true);
         self

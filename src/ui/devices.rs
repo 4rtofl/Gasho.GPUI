@@ -13,8 +13,8 @@ use gasho_gpui::{
     usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful, Task,
-    Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful,
+    Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -51,6 +51,8 @@ pub struct DeviceDialog {
     /// Its name when the dialog opened, which the dialog says.
     pub name: String,
     pub kind: String,
+    /// It is this app's own registration: taking it away signs out, back to the pairing screen.
+    pub current: bool,
     /// The request was sent and its answer is still to come.
     pub busy: bool,
     /// Why gasho-hub did not do it: the dialog stays open to try again.
@@ -63,10 +65,18 @@ impl DeviceDialog {
             id: device.id.clone(),
             name: device.name.clone(),
             kind: device.kind.clone(),
+            current: device.current,
             busy: false,
             error: None,
         }
     }
+}
+
+/// Whether 「変更する」 renames the device to the name written: another name than it has.
+pub(super) fn rename_ready(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let input = inputs[DEVICE_NAME].read(cx);
+    let typed = input.text().trim();
+    !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing()
 }
 
 enum DeviceRequest {
@@ -316,7 +326,9 @@ impl Root {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
             return false;
         }
+        // As gasho-web's: the name written, selected.
         self.set_value(DEVICE_NAME, &device.name, cx);
+        self.inputs[DEVICE_NAME].update(cx, |input, cx| input.select_all(cx));
         self.open_dialog(Dialog::DeviceRename(DeviceDialog::new(device)), cx);
         true
     }
@@ -355,6 +367,12 @@ impl Root {
             return;
         };
         if d.busy {
+            return;
+        }
+        // This app's own: signing out takes it away and shows the pairing screen (gasho-web's `unregisterThisBrowser`).
+        if d.current {
+            self.close_device_dialog();
+            self.logout(cx);
             return;
         }
         let id = d.id.clone();
@@ -666,10 +684,13 @@ pub(super) fn render(
 }
 
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
-pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
-    let input = inputs[DEVICE_NAME].read(cx);
-    let typed = input.text().trim();
-    let ready = !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing();
+pub(super) fn render_rename(
+    d: &DeviceDialog,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let ready = rename_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -692,14 +713,6 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
         )
         .child(
             div()
-                .mt_3()
-                .truncate()
-                .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
-                .child(target_label(d)),
-        )
-        .child(
-            div()
                 .mt_4()
                 .child(field_label("名前").child(inputs[DEVICE_NAME].clone())),
         )
@@ -710,12 +723,14 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("device-rename-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("device-rename-cancel", "キャンセル", !d.busy),
+                    focus.get(&Control::Cancel),
+                    !d.busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     primary(
                         "device-rename-save",
                         if d.busy {
@@ -724,11 +739,12 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                             "変更する"
                         },
                         ready,
-                    )
-                    .when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.save_device_name(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.save_device_name(cx),
+                )),
         )
 }
 
@@ -748,7 +764,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                 .mt_2()
                 .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
-                .child("取り消すと、もう一度登録するまで使えません。"),
+                .child(revoke_says(d)),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
@@ -787,8 +803,22 @@ fn target_label(d: &DeviceDialog) -> String {
     format!("{}「{}」", kind_label(&d.kind), d.name)
 }
 
+/// gasho-web's `RevokeDialog`, whose own browser is this app here.
 fn revoke_title(d: &DeviceDialog) -> String {
+    if d.current {
+        return "この端末の登録を取り消しますか？".into();
+    }
     format!("{}の登録を取り消しますか？", target_label(d))
+}
+
+fn revoke_says(d: &DeviceDialog) -> String {
+    if d.current {
+        return format!(
+            "いま開いているこの端末（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
+            d.name
+        );
+    }
+    "取り消すと、もう一度登録するまで使えません。".into()
 }
 
 pub(super) fn row() -> Div {
@@ -1548,7 +1578,9 @@ fn device_row(
             small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
                 let device = device.clone();
                 b.on_click(cx.listener(move |this, _, window, cx| {
+                    let opener = this.dialog_opener_now(window, cx);
                     if this.open_device_rename(&device, cx) {
+                        this.dialog_opener = opener;
                         window.focus(&this.focus(DEVICE_NAME, cx), cx);
                     }
                 }))
@@ -1557,13 +1589,7 @@ fn device_row(
         .child(
             small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
                 let device = device.clone();
-                b.on_click(cx.listener(move |this, _, window, cx| {
-                    if device.current {
-                        this.confirm_device_action(Confirm::Logout, window, cx);
-                    } else {
-                        this.open_device_revoke(&device, cx);
-                    }
-                }))
+                b.on_click(cx.listener(move |this, _, _, cx| this.open_device_revoke(&device, cx)))
             }),
         );
     let id = device.id.clone();
@@ -1600,6 +1626,25 @@ fn device_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // gasho-web's `DevicesView`: taking this app's own registration away says it goes back to the pairing screen.
+    #[test]
+    fn taking_this_device_s_own_registration_away_says_it_goes_back_to_pairing() {
+        let mut d = DeviceDialog {
+            id: "d".into(),
+            name: "ノート".into(),
+            kind: "desktop".into(),
+            current: false,
+            busy: false,
+            error: None,
+        };
+        assert_eq!(revoke_says(&d), "取り消すと、もう一度登録するまで使えません。");
+        d.current = true;
+        assert_eq!(
+            revoke_says(&d),
+            "いま開いているこの端末（「ノート」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。"
+        );
+    }
 
     #[test]
     fn device_actions_can_supersede_a_list_but_cannot_be_superseded() {

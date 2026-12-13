@@ -1,34 +1,47 @@
 use std::collections::VecDeque;
 
-use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, SessionStatus, WorktreeChanges};
-use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem, shown_status};
+use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges};
+use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, pressable_button, secondary,
-    shows_removed_worktree, with_warning,
+    Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, other_agent,
+    pressable_button, removal_text, secondary, shows_removed_worktree, stops_work,
 };
 
+/// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
+/// removed are left out, with why. Those with changes that would be lost stay, with how many, and only a second press
+/// ("変更を捨てて削除") removes them all the same. Once all are gone, it closes.
 pub struct BulkRemove {
     targets: Vec<Target>,
     delete_branch: bool,
-    started: bool,
     pending: VecDeque<usize>,
     in_flight: Option<(usize, String)>,
+    /// How many this press removes, while it does (gasho-web's `busy.of`).
+    of: usize,
+    /// The warnings of those this press removed, told together once it is done.
+    warnings: Vec<String>,
 }
 
 struct Target {
     entry: WorktreeEntry,
+    /// The sessions in it as the dialog opened: their id, and whether they work.
     sessions: Vec<(String, bool)>,
+    /// Whether one of them is another agent than Claude Code.
+    other_agent: bool,
+    /// How many sessions were in it as the dialog opened (gasho-web's `inside`).
+    inside: usize,
+    /// It was left out as the dialog opened.
+    left_out: bool,
     outcome: Outcome,
 }
 
 enum Outcome {
     Ready,
     Excluded(String),
-    Removed(Option<String>),
+    Removed,
     Failed(SharedString, Option<WorktreeChanges>),
 }
 
@@ -46,25 +59,21 @@ impl Outcome {
 
     fn from_result(result: &CommandResult) -> Self {
         if result.ok {
-            Self::Removed(result.warning.clone())
+            Self::Removed
         } else {
-            let reason = match result.changes {
-                Some(changes) => {
-                    format!("{}があります。削除すると、これらは失われます。", changes_text(&changes)).into()
-                }
-                None => result.error.as_deref().unwrap_or("理由は不明です").to_owned().into(),
-            };
-            Self::Failed(reason, result.changes)
+            let error = result.error.as_deref().unwrap_or("削除できませんでした。").to_owned();
+            Self::Failed(error.into(), result.changes)
         }
     }
 
-    fn label(&self, started: bool) -> Option<SharedString> {
+    /// What its row says under its place: why it was not removed (gasho-web's `text-amber-400` for changes, else
+    /// `text-red-400`).
+    fn failure(&self) -> Option<(SharedString, u32)> {
         match self {
-            Self::Ready => None,
-            Self::Excluded(reason) if !started => Some(reason.clone().into()),
-            Self::Excluded(reason) => Some(format!("除外しました（{reason}）").into()),
-            Self::Removed(warning) => Some(with_warning("削除しました", warning)),
-            Self::Failed(reason, _) => Some(format!("削除できませんでした（{reason}）").into()),
+            Self::Failed(_, Some(changes)) => Some((format!("{}があります", changes_text(changes)).into(), AMBER_400)),
+            Self::Failed(error, None) => Some((error.clone(), DESTRUCTIVE)),
+            Self::Excluded(reason) => Some((reason.clone().into(), DESTRUCTIVE)),
+            _ => None,
         }
     }
 }
@@ -89,28 +98,32 @@ impl BulkRemove {
         let targets = keys
             .iter()
             .filter_map(|key| entries.iter().find(|entry| entry.key == *key))
-            .map(|entry| Target {
-                entry: entry.clone(),
-                sessions: machines
+            .map(|entry| {
+                let inside: Vec<_> = machines
                     .iter()
                     .find(|m| m.id == entry.machine_id)
                     .into_iter()
                     .flat_map(|m| &m.sessions)
                     .filter(|s| is_inside(&s.cwd, &entry.path))
-                    .map(|s| {
-                        let working = matches!(shown_status(s), SessionStatus::Busy | SessionStatus::Waiting);
-                        (s.session_id.clone(), working)
-                    })
-                    .collect(),
-                outcome: problem(machines, entry).map_or(Outcome::Ready, Outcome::Excluded),
+                    .collect();
+                let problem = problem(machines, entry);
+                Target {
+                    entry: entry.clone(),
+                    other_agent: inside.iter().any(|s| other_agent(s)),
+                    inside: inside.len(),
+                    sessions: inside.iter().map(|s| (s.session_id.clone(), stops_work(s))).collect(),
+                    left_out: problem.is_some(),
+                    outcome: problem.map_or(Outcome::Ready, Outcome::Excluded),
+                }
             })
             .collect();
         Self {
             targets,
             delete_branch: true,
-            started: false,
             pending: VecDeque::new(),
             in_flight: None,
+            of: 0,
+            warnings: Vec::new(),
         }
     }
 
@@ -118,13 +131,30 @@ impl BulkRemove {
         self.in_flight.is_some() || !self.pending.is_empty()
     }
 
+    /// Those that can be removed as the dialog opened (gasho-web's `removable`).
+    fn removable(&self) -> impl Iterator<Item = &Target> {
+        self.targets.iter().filter(|t| !t.left_out)
+    }
+
+    /// Those not removed yet (gasho-web's `remaining`).
     fn candidates(&self) -> impl Iterator<Item = (usize, &Target)> {
         self.targets.iter().enumerate().filter(|(_, t)| t.outcome.retryable())
     }
 
     fn start(&mut self) {
         self.pending = self.candidates().map(|(i, _)| i).collect();
-        self.started = true;
+        self.of = self.pending.len();
+        self.warnings.clear();
+    }
+
+    /// How many of this press's are done.
+    fn done(&self) -> usize {
+        self.of - self.pending.len() - usize::from(self.in_flight.is_some())
+    }
+
+    /// Every one that could be removed is gone.
+    fn all_removed(&self) -> bool {
+        self.removable().all(|t| matches!(t.outcome, Outcome::Removed))
     }
 
     pub(super) fn connection_lost(&mut self) {
@@ -137,109 +167,123 @@ impl BulkRemove {
     }
 }
 
-/// What Tab goes through in the dialog, as [`Dialog::stops`]: its checkbox, its cancel, and its button removing them
-/// while it shows.
+/// What Tab goes through in the dialog, as [`Dialog::stops`]: its checkbox, its cancel, and its button removing them.
 pub(super) fn stops(d: &BulkRemove, stops: &mut Vec<(Stop, bool)>) {
     let busy = d.busy();
     let count = d.candidates().count();
-    if d.candidates().any(|(_, t)| t.entry.branch.is_some()) {
+    if d.removable().any(|t| t.entry.branch.is_some()) {
         stops.push((Stop::Control(Control::DeleteBranch), !busy));
     }
     stops.push((Stop::Control(Control::Cancel), !busy));
-    if count > 0 || busy {
-        stops.push((Stop::Control(Control::Confirm), !busy && count > 0));
-    }
+    stops.push((Stop::Control(Control::Confirm), !busy && count > 0));
 }
 
 pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy();
-    let showing_results = d.started && !busy;
     let count = d.candidates().count();
     let ready = !busy && count > 0;
-    let sessions = d.candidates().flat_map(|(_, t)| &t.sessions).count();
-    let working = d
-        .candidates()
-        .flat_map(|(_, t)| &t.sessions)
-        .any(|(_, working)| *working);
-    let with_changes = d.candidates().any(|(_, t)| t.outcome.changes().is_some());
-    let rows = |id, excluded| {
+    let removable = d.removable().count();
+    let sessions = d.removable().map(|t| t.inside).sum::<usize>();
+    let other_agent = d.removable().any(|t| t.other_agent);
+    let working = d.removable().flat_map(|t| &t.sessions).any(|(_, working)| *working);
+    let with_changes = d.candidates().filter(|(_, t)| t.outcome.changes().is_some()).count();
+    let list = |id, max_h: f32| {
         div()
             .id(id)
             .mt_1()
-            .max_h(px(if excluded { 128. } else { 192. }))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .max_h(px(max_h))
             .overflow_y_scroll()
             .p_1()
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
-            .children(
-                d.targets
-                    .iter()
-                    .filter(|t| matches!(t.outcome, Outcome::Excluded(_)) == excluded)
-                    .map(|t| {
-                        div()
-                            .px_2()
-                            .py_1()
-                            .child(t.entry.title().to_owned())
-                            .child(
-                                div()
-                                    .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
-                                    .child(format!("{} · {}", t.entry.machine_name, t.entry.path)),
-                            )
-                            .when(!t.sessions.is_empty() && !excluded && t.outcome.retryable(), |b| {
-                                b.child(
-                                    div()
-                                        .tw_text_xs()
-                                        .text_color(rgb(MUTED_FG))
-                                        .child(format!("終了するセッション {} 件", t.sessions.len())),
-                                )
-                            })
-                            .when_some(t.outcome.label(d.started), |b, label| {
-                                b.child(
-                                    div()
-                                        .tw_text_xs()
-                                        .text_color(rgb(if matches!(t.outcome, Outcome::Failed(..)) {
-                                            DESTRUCTIVE
-                                        } else {
-                                            MUTED_FG
-                                        }))
-                                        .child(label),
-                                )
-                            })
+            .tw_text_sm()
+    };
+    let targets = d.removable().map(|t| {
+        let place = [
+            t.entry.repo.clone(),
+            Some(t.entry.machine_name.clone()),
+            (t.inside > 0).then(|| format!("セッション {} 件", t.inside)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        div()
+            .px_2()
+            .py(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().truncate().child(t.entry.title().to_owned()))
+                    .when(matches!(t.outcome, Outcome::Removed), |b| {
+                        b.child(
+                            div()
+                                .flex_none()
+                                .tw_text_xs()
+                                .text_color(rgb(EMERALD_400))
+                                .child("削除しました"),
+                        )
                     }),
             )
-            .scrollbars()
+            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(place))
+            .when_some(t.outcome.failure(), |b, (text, color)| {
+                b.child(div().tw_text_xs().text_color(rgb(color)).child(text))
+            })
+    });
+    let left_out = d.targets.iter().filter(|t| t.left_out).map(|t| {
+        let reason = match &t.outcome {
+            Outcome::Excluded(reason) => reason.clone(),
+            _ => String::new(),
+        };
+        div()
+            .px_2()
+            .py(px(6.))
+            .text_color(rgb(MUTED_FG))
+            .child(div().truncate().child(t.entry.title().to_owned()))
+            .child(div().tw_text_xs().child(reason))
+    });
+    let label = if busy {
+        format!("削除しています…（{}/{}）", d.done(), d.of)
+    } else if with_changes > 0 {
+        "変更を捨てて削除".to_owned()
+    } else {
+        format!("{count} 件を削除する")
     };
-    let heading = |text| div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
 
     div()
         .flex()
         .flex_col()
-        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(if busy {
-            "worktree を削除しています…".to_owned()
-        } else if showing_results {
-            "worktree の削除結果".to_owned()
-        } else {
-            format!("{count} 件の worktree を削除しますか？")
-        }))
-        .when(count > 0, |b| {
-            b.child(div().mt_2().text_color(rgb(MUTED_FG))
-                .child(if sessions > 0 {
-                    format!("中の {sessions} 件のセッションを終了し、worktree のフォルダーを削除します。会話の記録はそれぞれの working server に残ります。")
-                } else {
-                    "worktree のフォルダーを削除します（git worktree remove）。".to_owned()
-                })
-                .when(working, |b| b.child(div().child("作業中のセッションは、作業が途中で止まります。"))))
+        .child(
+            div()
+                .tw_text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("{removable} 件の worktree を削除しますか？")),
+        )
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .tw_text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(removal_text(sessions, other_agent, working))
+                .when(sessions > 0, |b| b.child("会話の記録は、それぞれの working server に残ります。")),
+        )
+        .when(removable > 0, |b| {
+            b.child(list("bulk-remove-targets", 224.).mt_3().children(targets).scrollbars())
         })
-        .when(d.targets.iter().any(|t| !matches!(t.outcome, Outcome::Excluded(_))), |b| {
-            b.child(heading(if showing_results { "削除の対象にした worktree" } else { "削除する worktree" }))
-                .child(rows("bulk-remove-targets", false))
+        .when(d.targets.iter().any(|t| t.left_out), |b| {
+            b.child(div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child("削除しない worktree"))
+                .child(list("bulk-remove-excluded", 160.).children(left_out).scrollbars())
         })
-        .when(d.targets.iter().any(|t| matches!(t.outcome, Outcome::Excluded(_))), |b| {
-            b.child(heading("削除しない worktree")).child(rows("bulk-remove-excluded", true))
-        })
-        .when(d.candidates().any(|(_, t)| t.entry.branch.is_some()), |b| {
+        .when(d.removable().any(|t| t.entry.branch.is_some()), |b| {
             b.child(checkbox(
                 "bulk-remove-branch",
                 d.delete_branch,
@@ -255,33 +299,31 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 },
             ))
         })
+        .when(with_changes > 0 && !busy, |b| {
+            b.child(div().mt_3().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(format!(
+                "{with_changes} 件の worktree は、未コミットの変更か push していない commit があるため、削除していません。削除すると、これらは失われます。"
+            )))
+        })
         .child(
-            div().mt_5().flex().justify_end().gap_2()
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
                 .child(pressable_button(
-                    secondary("bulk-remove-close", if d.started { "閉じる" } else { "キャンセル" }, !busy),
+                    secondary("bulk-remove-close", "キャンセル", !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
-                .when(count > 0 || busy, |b| {
-                    let label = if busy {
-                        "削除しています…".to_owned()
-                    } else if with_changes {
-                        "変更を捨てて削除".to_owned()
-                    } else if d.started {
-                        format!("{count} 件を再試行する")
-                    } else {
-                        format!("{count} 件を削除する")
-                    };
-                    b.child(pressable_button(
-                        danger("bulk-remove-run", label, ready),
-                        focus.get(&Control::Confirm),
-                        ready,
-                        cx,
-                        |this, _, cx| this.confirm_bulk_remove(cx),
-                    ))
-                }),
+                .child(pressable_button(
+                    danger("bulk-remove-run", label, ready),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.confirm_bulk_remove(cx),
+                )),
         )
 }
 
@@ -306,18 +348,19 @@ impl Root {
     fn confirm_bulk_remove(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.bulk_remove_mut().filter(|d| !d.busy()) {
             d.start();
-            self.send_next_removal();
+            self.send_next_removal(cx);
             cx.notify();
         }
     }
 
     // Git operations on worktrees of the same repository can contend for its locks.
-    fn send_next_removal(&mut self) {
+    fn send_next_removal(&mut self, cx: &mut Context<Self>) {
         while let Some(live) = self.live_mut() {
             let Some(Dialog::BulkRemove(d)) = &mut live.dialog else {
                 return;
             };
             let Some(i) = d.pending.pop_front() else {
+                self.bulk_removal_done(cx);
                 return;
             };
             let t = &mut d.targets[i];
@@ -343,6 +386,22 @@ impl Root {
         }
     }
 
+    /// This press has removed what it could: the warnings show together at the top of the window, and the dialog closes
+    /// once every one is gone (gasho-web's `BatchRemoveDialog`).
+    fn bulk_removal_done(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.bulk_remove_mut() else {
+            return;
+        };
+        let warnings = std::mem::take(&mut d.warnings);
+        let all = d.all_removed();
+        if !warnings.is_empty() {
+            self.notice = Some(warnings.join(" ").into());
+        }
+        if all {
+            self.close_modal(cx);
+        }
+    }
+
     pub(super) fn bulk_remove_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else {
             return;
@@ -364,13 +423,16 @@ impl Root {
             false
         };
         t.outcome = Outcome::from_result(result);
+        if let Some(warning) = result.warning.clone().filter(|_| result.ok) {
+            d.warnings.push(warning);
+        }
         if let Some(key) = removed {
             self.forget_worktree(&key);
         }
         if shows {
             self.replacing(cx, |this, cx| this.go(Route::Home, cx));
         }
-        self.send_next_removal();
+        self.send_next_removal(cx);
         cx.notify();
     }
 }
@@ -436,42 +498,44 @@ mod tests {
             Some("gasho-daemon は古い"),
             None,
         ]) {
+            assert_eq!(target.left_out, expected.is_some());
             match expected {
                 Some(reason) => {
-                    let label = target.outcome.label(true).unwrap();
-                    assert!(label.contains("除外しました"));
-                    assert!(label.contains(reason), "{label}");
+                    let (text, _) = target.outcome.failure().unwrap();
+                    assert!(text.contains(reason), "{text}");
                 }
-                None => assert!(target.outcome.label(false).is_none()),
+                None => assert!(target.outcome.failure().is_none()),
             }
         }
         assert_eq!(d.targets.len(), keys.len());
+        assert_eq!(d.removable().count(), 2);
         assert!(!d.busy());
         d.start();
         assert_eq!(d.pending, [3, 5]);
+        assert_eq!((d.done(), d.of), (0, 2));
+        d.pending.pop_front();
+        d.in_flight = Some((3, "r1".into()));
+        assert_eq!(d.done(), 0, "the first is on its way");
+        d.in_flight = None;
+        assert_eq!(d.done(), 1);
     }
 
+    // gasho-web's rows: what kept one from going, in amber for changes that would be lost, else in red.
     #[test]
-    fn result_labels_keep_warnings_and_explain_when_a_second_confirmation_is_needed() {
+    fn a_row_tells_why_it_was_not_removed() {
         let removed = Outcome::from_result(&CommandResult {
             ok: true,
             warning: Some("ブランチは残りました".into()),
             ..Default::default()
         });
-        assert_eq!(
-            removed.label(true).unwrap().as_ref(),
-            "削除しました（ブランチは残りました）"
-        );
+        assert!(removed.failure().is_none());
         assert!(!removed.retryable());
 
         let failed = Outcome::from_result(&CommandResult {
             error: Some("ロックされています".into()),
             ..Default::default()
         });
-        assert_eq!(
-            failed.label(true).unwrap().as_ref(),
-            "削除できませんでした（ロックされています）"
-        );
+        assert_eq!(failed.failure(), Some(("ロックされています".into(), DESTRUCTIVE)));
         assert!(failed.retryable());
         assert_eq!(failed.changes(), None);
 
@@ -483,10 +547,32 @@ mod tests {
             changes: Some(changes),
             ..Default::default()
         });
-        let label = refused.label(true).unwrap();
-        assert!(label.contains("未コミットの変更 2 件、push していない commit 1 件"));
-        assert!(label.contains("削除すると、これらは失われます"));
+        assert_eq!(
+            refused.failure(),
+            Some((
+                "未コミットの変更 2 件、push していない commit 1 件があります".into(),
+                AMBER_400
+            ))
+        );
         assert_eq!(refused.changes(), Some(changes));
+    }
+
+    // gasho-web's `RemoveDialog` and `BatchRemoveDialog`: Claude Code is named only when every session is its, and
+    // the work stopped is told in the same sentence.
+    #[test]
+    fn the_removal_says_what_ends_with_the_worktrees() {
+        assert_eq!(
+            removal_text(0, false, false),
+            "worktree のフォルダーを削除します（git worktree remove）。"
+        );
+        assert_eq!(
+            removal_text(2, false, true),
+            "中の 2 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。作業中のセッションは、作業が途中で止まります。"
+        );
+        assert_eq!(
+            removal_text(1, true, false),
+            "中の 1 件のセッションを終了し、worktree のフォルダーを削除します（git worktree remove）。"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -590,7 +676,7 @@ mod tests {
                 assert!(!d.busy());
                 assert!(matches!(d.targets[0].outcome, Outcome::Failed(..)));
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
-                assert!(matches!(d.targets[2].outcome, Outcome::Removed(_)));
+                assert!(matches!(d.targets[2].outcome, Outcome::Removed));
                 assert!(
                     kept(root, "/first") && !kept(root, "/second"),
                     "only the one removed is forgotten"
@@ -603,12 +689,15 @@ mod tests {
                 assert_eq!(retry["path"], "/first");
                 assert_eq!(retry["force"], true);
                 assert!(retry.get("branch").is_none());
-                root.dialog_result(retry["requestId"].as_str().unwrap(), &ok, cx);
-                let d = root.bulk_remove_mut().unwrap();
-                assert!(!d.busy());
-                assert_eq!(d.candidates().count(), 0);
-                assert!(matches!(d.targets[0].outcome, Outcome::Removed(_)));
-                assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
+                let warned = CommandResult {
+                    ok: true,
+                    warning: Some("ブランチ first は残りました。".into()),
+                    ..Default::default()
+                };
+                root.dialog_result(retry["requestId"].as_str().unwrap(), &warned, cx);
+                // As gasho-web's: once every one is gone, it closes, and the warnings show at the top.
+                assert!(root.bulk_remove_mut().is_none(), "closed once all are removed");
+                assert_eq!(root.notice.as_deref(), Some("ブランチ first は残りました。"));
                 assert!(!kept(root, "/first"));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();

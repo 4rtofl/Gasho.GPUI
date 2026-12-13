@@ -264,6 +264,8 @@ pub struct SidebarState {
     window_width: f32,
     /// The repositories to narrow the list to are being picked.
     filter_open: bool,
+    /// The item of the filter's menu the keys or the pointer highlight, among its items in the order they show.
+    filter_highlight: Option<usize>,
     /// The press under way began on the filter's button: it is not one outside its menu.
     filter_pressed: bool,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
@@ -346,6 +348,7 @@ impl SidebarState {
             edge: resize_edge::Edge::default(),
             window_width: 0.,
             filter_open: false,
+            filter_highlight: None,
             filter_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
@@ -1898,6 +1901,8 @@ const PAGE_QUERY: usize = 18;
 const SETTINGS_QUERY: usize = 19;
 /// 「名前や ID で探す」, on the 「Beta 機能」 screen of the Beta feature beta-screen-columns.
 const BETA_QUERY: usize = 20;
+/// The name of a session, in the dialog its menu opens.
+pub(crate) const SESSION_NAME: usize = 21;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -1915,8 +1920,9 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`] and [`BETA_QUERY`].
-    inputs: [Entity<TextInput>; 21],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`] and
+    /// [`SESSION_NAME`].
+    inputs: [Entity<TextInput>; 22],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     /// The buttons of the message box's toolbar that take the focus.
@@ -1998,6 +2004,10 @@ pub struct Root {
     outside_notices: HashMap<String, SharedString>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
+    /// What had the focus as a menu opened and took the keys, given back once it closes (Radix's `ContextMenu`).
+    menu_opener: Option<FocusHandle>,
+    /// A menu has taken the keys ([`Root::sync_menu_focus`]).
+    menu_keys: bool,
     panel: SidePanel,
     terminal: Option<terminal::Panel>,
     terminal_focus: FocusHandle,
@@ -2063,15 +2073,16 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "owner/name か GitHub の URL", cx)),
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
-            cx.new(|cx| TextInput::new(false, "", "名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2134,6 +2145,8 @@ impl Root {
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
             menu: None,
+            menu_opener: None,
+            menu_keys: false,
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
@@ -3013,6 +3026,7 @@ impl Root {
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
+            InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             InputEvent::Edited => {}
@@ -3072,6 +3086,7 @@ impl Root {
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 DEVICE_NAME => self.save_device_name(cx),
+                SESSION_NAME => self.save_session_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 PAGE_QUERY => {
                     if self.pick_listed(cx) {
@@ -4487,6 +4502,7 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.sync_sent_page();
         self.sync_dialog_focus(cx);
+        self.sync_menu_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
@@ -4618,7 +4634,7 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, layers, cx)
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5533,6 +5549,7 @@ impl Root {
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = !self.sidebar.filter_open;
+        self.sidebar.filter_highlight = None;
         cx.notify();
     }
 
@@ -5581,6 +5598,19 @@ impl Root {
         };
         self.keep_sidebar();
         cx.notify();
+    }
+
+    /// The repository just cloned into `path` on `machine` is added to those the list is narrowed to, while it is
+    /// narrowed: it would not show otherwise (gasho-web's `showCloned`).
+    pub(super) fn show_cloned(&mut self, machine: &str, path: &str) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if self.narrowed(live).is_empty() {
+            return;
+        }
+        self.sidebar.repos.insert(worktree::key(machine, path));
+        self.keep_sidebar();
     }
 
     /// Nests the worktrees under those they were started from, or no longer.
@@ -5754,6 +5784,10 @@ impl Root {
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -7926,6 +7960,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -8013,6 +8048,8 @@ mod tests {
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
             menu: None,
+            menu_opener: None,
+            menu_keys: false,
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
