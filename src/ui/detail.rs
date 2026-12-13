@@ -4024,6 +4024,17 @@ mod layer_tests {
         assert!(attached(&root, cx));
         let stage = cx.debug_bounds("attached-viewer-stage").expect("the box is drawn");
         assert_eq!(stage.size.height, px(630.));
+        // Once read, its size and zoom below it, with 「全体を表示」 as gasho-web's `PANEL_BUTTON`: a line of `text-xs` and
+        // `py-1` in its border.
+        let read = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            let media = root.detail_mut().expect("the session is open").media.make_mut();
+            media.insert("/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(), read);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let fit = cx.debug_bounds("attached-viewer-fit").expect("「全体を表示」 is drawn");
+        assert_eq!(fit.size.height, px(26.));
     }
 
     // As gasho-web's `THUMBNAIL` (`h-24 w-32`, `object-cover`) and the margins around it: an image the person sent is

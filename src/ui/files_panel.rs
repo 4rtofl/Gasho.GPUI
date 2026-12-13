@@ -955,7 +955,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
         .into_any_element()
 }
 
-pub(super) fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(28.))

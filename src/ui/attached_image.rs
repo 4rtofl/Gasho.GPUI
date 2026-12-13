@@ -9,8 +9,7 @@ use gpui::{
     Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgb, rgba,
 };
 
-use super::files_panel::panel_button;
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
+use super::theme::{MUTED_FG, RADIUS_LG, RADIUS_XL, TwText, border, border_hover};
 use super::{MediaEntry, Root, Screen, enter, icons::icon};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
@@ -311,7 +310,20 @@ pub(super) fn render(
                     .gap(px(6.))
                     .child(format!("{}%", (view.scale * 100.).round()))
                     .child(
-                        panel_button("attached-viewer-fit", true)
+                        div()
+                            .id("attached-viewer-fit")
+                            .debug_selector(|| "attached-viewer-fit".into())
+                            // gasho-web's `PANEL_BUTTON`, in the colour of the line it is in.
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(10.))
+                            .py_1()
+                            .rounded(px(RADIUS_LG))
+                            .border_1()
+                            .border_color(border())
+                            .cursor_pointer()
+                            .hover(|b| b.border_color(border_hover()))
                             .child(icon("maximize", 14., rgb(MUTED_FG)))
                             .child("全体を表示")
                             .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
