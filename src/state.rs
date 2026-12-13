@@ -905,6 +905,9 @@ pub struct MachineInfo {
     pub can_resume: bool,
     #[serde(default)]
     pub daemon_version: Option<String>,
+    /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
+    #[serde(default)]
+    pub plugin_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.

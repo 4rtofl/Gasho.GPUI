@@ -681,9 +681,8 @@ impl Root {
         );
     }
 
-    /// 「設定で変える」: Just Chat's settings, on the plugins screen.
+    /// 「設定で変える」: Just Chat's settings, on the settings screen.
     fn chat_settings(&mut self, cx: &mut Context<Self>) {
-        self.go(Route::Plugins, cx);
         self.open_plugin_settings(JustChat::ID, cx);
     }
 
@@ -1221,7 +1220,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_working_server_is_set_in_just_chats_settings_on_the_plugins_screen() {
+    fn the_working_server_is_set_in_just_chats_settings_on_the_settings_screen() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
@@ -1234,12 +1233,12 @@ mod tests {
                 assert!(settings(&info, &machines, true, cx).is_none());
 
                 root.chat_settings(cx);
-                assert_eq!(root.chat_live().unwrap().route, Route::Plugins);
-                assert!(root.plugins.settings_open(JustChat::ID));
-                // Pressed again, they stay open.
+                assert_eq!(root.chat_live().unwrap().route, Route::Settings);
+                assert!(root.settings.plugin_shown(JustChat::ID));
+                // Pressed again, its section stays open.
                 root.go(Route::JustChat, cx);
                 root.chat_settings(cx);
-                assert!(root.plugins.settings_open(JustChat::ID));
+                assert!(root.settings.plugin_shown(JustChat::ID));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

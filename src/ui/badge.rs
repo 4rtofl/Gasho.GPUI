@@ -10,12 +10,15 @@ use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, Div, ElementId, FontWeight, Rgba, SharedString, div, point, prelude::*, px, rgb};
 
 use super::anim::{Slots, Timing, Way, presence_list};
-use super::theme::{AMBER, AMBER_400, EMERALD, NEUTRAL_300, NEUTRAL_400, NEUTRAL_800, Ping, TwText, alpha, state_dot};
+use super::theme::{
+    AMBER, AMBER_400, EMERALD, EMERALD_400, NEUTRAL_300, NEUTRAL_400, NEUTRAL_800, Ping, TwText, alpha, state_dot,
+};
 
 /// The tone of a badge (gasho-web's `BadgeTone`), of those Gasho's badges are drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tone {
     Neutral,
+    Success,
     Warning,
 }
 
@@ -24,6 +27,7 @@ impl Tone {
     fn colors(self) -> (Rgba, u32, u32) {
         match self {
             Self::Neutral => (rgb(NEUTRAL_800), NEUTRAL_300, NEUTRAL_400),
+            Self::Success => (alpha(EMERALD, 0x1a), EMERALD_400, EMERALD),
             Self::Warning => (alpha(AMBER, 0x1a), AMBER_400, AMBER),
         }
     }

@@ -1,15 +1,17 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
-use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE, STABLE_CONFIRM_LINES};
+use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE};
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, TranscriptEntry, WorktreeHeading, agent_name,
@@ -17,12 +19,13 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString,
-    Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window, div,
+    prelude::*, px, rgb, rgba,
 };
 
 use super::accordion::{unfold_body, unfold_title};
-use super::anim::{HoverColorsExt, PressExt, pressed_icon};
+use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt};
+use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::composer::EFFORTS;
 use super::detail::{Files, chat_scale, render_item};
@@ -33,7 +36,7 @@ use super::input::TextInput;
 use super::range::{OnChange, range};
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, SelectOption, labelled, select};
-use super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
@@ -44,6 +47,10 @@ mod nav;
 use nav::Category;
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
+/// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
+const PLUGIN_KEY: &str = "plugin:";
+/// neutral-600: the round mark of a model card not picked.
+const NEUTRAL_600: u32 = 0x525252;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn trim_heading_title(title: &str) -> &str {
@@ -144,20 +151,21 @@ impl Section {
                     "そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。"
                 ),
             ),
+            // gasho-web's 「Gasho を開いていないときも」: this app notifies while it runs, as the OS's notifications.
             Self::Notify => (
                 "bell",
-                "デスクトップ通知",
+                "この端末に通知する",
                 concat!(
-                    "Gasho を見ていないときに、セッションの名前と通知の種類を OS の通知で出します。会話の中身は出しません。",
-                    "Gasho を前面に出して、その通知のセッションを開いているあいだは出しません。この端末だけの設定です。"
+                    "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
+                    "Gasho を前面に出しているあいだは、この端末には通知しません。"
                 ),
             ),
             Self::Home => (
                 "home",
                 "ホームに出す通知",
                 concat!(
-                    "ホームの通知の一覧と、サイドバーの「ホーム」の横の数に出す種類です。どの端末でも同じです。",
-                    "オフにした種類の通知も残ります。この端末に出す OS の通知は「デスクトップ通知」で決めます。"
+                    "ホームの通知の一覧と「ホーム」の横の数に出す種類です。どの端末でも同じです。",
+                    "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
                 ),
             ),
             Self::Headings => (
@@ -181,6 +189,16 @@ impl Section {
         };
         (Some(glyph), title, description)
     }
+
+    /// Where it is kept, said beside its title in a category whose sections are kept in different places (gasho-web's
+    /// `scope` of `SettingsSection`): none for the versions, which are not kept.
+    fn scope(self) -> Option<&'static str> {
+        match self {
+            Self::Notify => Some(nav::THIS_DEVICE),
+            Self::Home | Self::Channel => Some(nav::EVERY_DEVICE),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +213,75 @@ struct PendingChange {
     _timeout: gpui::Task<()>,
 }
 
+/// The kinds of notification the home shows, as last sent (gasho-web's `sent` of `HomeNotificationsSection`): shown,
+/// and changed further, while gasho-hub's list is still the one they were made from, so that a second switch turned
+/// before the first's list comes keeps the first change. Each change is sent at once, its answer not waited for.
+#[derive(Default)]
+struct HomeKinds {
+    /// gasho-hub's list they were made from, and the kinds sent.
+    sent: Option<(Vec<String>, Vec<String>)>,
+    /// The changes not answered yet, by request id.
+    pending: Vec<(String, gpui::Task<()>)>,
+    error: Option<SharedString>,
+}
+
+impl HomeKinds {
+    /// The kinds shown, of gasho-hub's `told`.
+    fn shown<'a>(&'a self, told: &'a [String]) -> &'a [String] {
+        match &self.sent {
+            Some((from, kinds)) if from == told => kinds,
+            _ => told,
+        }
+    }
+
+    /// Takes the answer to `id`, if it is one of these changes; a failure shows gasho-hub's list again and says why.
+    fn answered(&mut self, id: &str, error: Option<SharedString>) -> bool {
+        let Some(at) = self.pending.iter().position(|(pending, _)| pending == id) else {
+            return false;
+        };
+        drop(self.pending.remove(at));
+        if error.is_some() {
+            self.sent = None;
+            self.error = error;
+        }
+        true
+    }
+}
+
+/// The changes of the headings sent and not answered yet (gasho-web's `save`, which waits for none of them before the
+/// next), and what was said of the last refused.
+#[derive(Default)]
+struct HeadingChanges {
+    pending: Vec<(String, gpui::Task<()>)>,
+    error: Option<SharedString>,
+    /// A heading renamed and not yet so on gasho-hub: its id, its name then, and the new one, shown in its place
+    /// meanwhile, as gasho-web's field keeps what was typed.
+    renamed: Option<(String, String, String)>,
+}
+
+impl HeadingChanges {
+    /// Takes the answer to `id`, if it is one of these changes.
+    fn answered(&mut self, id: &str, error: Option<&str>) -> bool {
+        let Some(at) = self.pending.iter().position(|(pending, _)| pending == id) else {
+            return false;
+        };
+        drop(self.pending.remove(at));
+        if let Some(error) = error {
+            self.renamed = None;
+            self.error = Some(format!("保存できませんでした：{error}").into());
+        }
+        true
+    }
+
+    /// The name `heading` shows: the one it was renamed to, until gasho-hub's list has it.
+    fn title<'a>(&'a self, heading: &'a WorktreeHeading) -> &'a str {
+        match &self.renamed {
+            Some((id, from, to)) if *id == heading.id && *from == heading.title => to,
+            _ => &heading.title,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Settings {
     open: [bool; 11],
@@ -207,29 +294,72 @@ pub(super) struct Settings {
     effort: Change,
     codex: Change,
     antigravity: Change,
-    headings: Change,
-    home: Change,
+    headings: HeadingChanges,
     channel: Change,
+    home_kinds: HomeKinds,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen of the Beta feature settings-sidebar is.
     pub(super) nav: nav::Nav,
     /// The focus of each control the keys come to.
-    stops: Stops,
+    pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
     sample: OnceCell<Box<Detail>>,
+    /// The plugins whose sections are open, and those drawn once, by id (gasho-web's `plugin:<id>` sections).
+    plugin_open: HashSet<String>,
+    plugin_drawn: HashSet<String>,
+    /// The plugin whose section is to be scrolled to as the screen is next drawn (its 「設定」 on the plugins screen).
+    to_plugin: RefCell<Option<String>>,
+    /// Where that section is among what the page holds, as it was drawn.
+    plugin_item: Cell<Option<usize>>,
+    /// Where the page is scrolled to.
+    scroll: ScrollHandle,
 }
 
 impl Settings {
     /// With the sections of `keys` open, as they were left, and the rest folded.
     pub(super) fn opened(keys: &[String]) -> Self {
         let open = Section::ALL.map(|section| keys.iter().any(|key| key == section.key()));
+        let plugin_open: HashSet<String> = keys
+            .iter()
+            .filter_map(|key| key.strip_prefix(PLUGIN_KEY))
+            .map(str::to_owned)
+            .collect();
         Self {
             open,
             drawn: open,
+            plugin_drawn: plugin_open.clone(),
+            plugin_open,
             ..Self::default()
         }
+    }
+
+    /// The sections open, by gasho-web's keys, as they are kept for the next run.
+    fn open_keys(&self) -> Vec<String> {
+        let mut plugins: Vec<&String> = self.plugin_open.iter().collect();
+        plugins.sort();
+        Section::ALL
+            .into_iter()
+            .filter(|section| self.open[*section as usize])
+            .map(|section| section.key().to_owned())
+            .chain(plugins.into_iter().map(|id| format!("{PLUGIN_KEY}{id}")))
+            .collect()
+    }
+
+    /// Whether the section of `plugin` is open, and to be scrolled to.
+    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    pub(super) fn plugin_shown(&self, plugin: &str) -> bool {
+        self.plugin_open.contains(plugin) && self.to_plugin.borrow().as_deref() == Some(plugin)
+    }
+
+    /// Opens the section of `plugin` and scrolls to it as the screen is next drawn, in the category 「プラグイン」 with
+    /// the Beta feature settings-sidebar (gasho-web's `#/settings/p/<plugin>`).
+    pub(super) fn show_plugin(&mut self, plugin: &str) {
+        self.plugin_open.insert(plugin.to_owned());
+        self.plugin_drawn.insert(plugin.to_owned());
+        *self.to_plugin.borrow_mut() = Some(plugin.to_owned());
+        self.nav.show(Category::Plugins);
     }
 
     /// The conversation the size of its text is seen by.
@@ -257,21 +387,34 @@ impl Settings {
 
     /// Afresh for another connection, with the sections open as they are.
     pub(super) fn reset(&mut self) {
+        let plugin_open = std::mem::take(&mut self.plugin_open);
         *self = Self {
             open: self.open,
             drawn: self.open,
+            plugin_drawn: plugin_open.clone(),
+            plugin_open,
             ..Self::default()
         };
     }
 
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
-        self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)))
+        let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or("Gasho サーバーが断りました。"));
+        if self.headings.answered(id, refused) {
+            return false;
+        }
+        let error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
+        if self.home_kinds.answered(id, error.clone()) {
+            return false;
+        }
+        self.finish(id, error)
             .is_some_and(|pending| result.ok && pending.reset_codex_effort)
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        self.finish(id, Some("設定の変更がタイムアウトしました。".into()))
-            .is_some()
+        let error = Some(SharedString::from("設定の変更がタイムアウトしました。"));
+        self.headings.answered(id, Some("答えが来ませんでした。"))
+            || self.home_kinds.answered(id, error.clone())
+            || self.finish(id, error).is_some()
     }
 
     fn finish(&mut self, id: &str, error: Option<SharedString>) -> Option<PendingChange> {
@@ -281,8 +424,6 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.antigravity,
-            &mut self.headings,
-            &mut self.home,
             &mut self.channel,
         ] {
             if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
@@ -300,13 +441,23 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.antigravity,
-            &mut self.headings,
-            &mut self.home,
             &mut self.channel,
         ] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
             }
+        }
+        let headings = &mut self.headings;
+        if !headings.pending.is_empty() {
+            headings.pending.clear();
+            headings.renamed = None;
+            headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
+        }
+        let home = &mut self.home_kinds;
+        if !home.pending.is_empty() {
+            home.pending.clear();
+            home.sent = None;
+            home.error = Some("設定の変更中に接続が切れました。".into());
         }
     }
 }
@@ -340,14 +491,41 @@ impl Root {
         let open = !self.settings.open[index];
         self.settings.open[index] = open;
         self.settings.drawn[index] |= open;
-        let keys = Section::ALL
-            .into_iter()
-            .filter(|section| self.settings.open[*section as usize])
-            .map(|section| section.key().to_owned())
-            .collect();
+        self.keep_open_sections(cx);
+    }
+
+    /// Opens or folds the section of `plugin`'s settings, and keeps which are open for the next run.
+    fn toggle_plugin_section(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        let settings = &mut self.settings;
+        if !settings.plugin_open.remove(plugin) {
+            settings.plugin_open.insert(plugin.to_owned());
+            settings.plugin_drawn.insert(plugin.to_owned());
+        }
+        self.keep_open_sections(cx);
+    }
+
+    fn keep_open_sections(&mut self, cx: &mut Context<Self>) {
+        let keys = self.settings.open_keys();
         // Where it cannot be written, it is kept for this run only, as gasho-web's is where storage is blocked.
         let _ = self.save_config(|saved| saved.settings_open = keys);
         cx.notify();
+    }
+
+    /// Turns this device's notifications on or off with the switch beside their title (gasho-web's `toggle`): on, with
+    /// the default kinds each time, and the section opened to show them where it was folded.
+    fn switch_notify(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set_notify(
+            |notify| {
+                notify.enabled = on;
+                if on {
+                    notify.kinds = notify::DEFAULT_KINDS.map(str::to_owned).to_vec();
+                }
+            },
+            cx,
+        );
+        if on && self.settings.notify_error.is_none() && !self.settings.open[Section::Notify as usize] {
+            self.toggle_section(Section::Notify, cx);
+        }
     }
 
     fn set_notify(&mut self, change: impl FnOnce(&mut config::Notify), cx: &mut Context<Self>) {
@@ -443,13 +621,14 @@ impl Root {
         send_change(live, change, request_id, &message, reset_codex_effort, cx);
     }
 
-    /// Shows `kind` on the home, or no longer, for every client.
+    /// Shows `kind` on the home, or no longer, for every client: shown so at once, and kept so unless gasho-hub refuses
+    /// (gasho-web's `toggle` of `HomeNotificationsSection`).
     fn set_home_kind(&mut self, kind: &str, on: bool, cx: &mut Context<Self>) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(kinds) = live
+        let Some(told) = live
             .machines
             .server
             .as_ref()
@@ -457,25 +636,61 @@ impl Root {
         else {
             return;
         };
+        let home = &mut self.settings.home_kinds;
+        let kinds = toggled_kinds(home.shown(told), kind, on);
         let message = ClientToHub::HomeNotificationKindsSet {
             request_id: request_id.clone(),
-            kinds: toggled_kinds(kinds, kind, on),
+            kinds: kinds.clone(),
         };
-        send_change(live, &mut self.settings.home, request_id, &message, false, cx);
+        home.error = None;
+        match live.send(&message) {
+            Ok(()) => {
+                home.sent = Some((told.to_vec(), kinds));
+                let id = request_id.clone();
+                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
+                let timeout = cx.spawn(async move |this, cx| {
+                    timer.await;
+                    this.update(cx, |this, cx| {
+                        if this.settings.timeout(&id) {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
+                home.pending.push((request_id, timeout));
+            }
+            Err(e) => home.error = Some(format!("設定を変更できませんでした。{e}").into()),
+        }
+        cx.notify();
     }
 
-    /// Sends a change of the headings unless one is still in flight; whether it was sent.
+    /// Sends a change of the headings, not waiting for the answer to another; whether it was sent.
     fn send_heading(&mut self, message: impl FnOnce(String) -> ClientToHub, cx: &mut Context<Self>) -> bool {
-        if self.settings.headings.pending.is_some() {
-            return false;
-        }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
         let message = message(request_id.clone());
-        send_change(live, &mut self.settings.headings, request_id, &message, false, cx);
-        self.settings.headings.pending.is_some()
+        let headings = &mut self.settings.headings;
+        headings.error = None;
+        cx.notify();
+        if let Err(e) = live.send(&message) {
+            headings.error = Some(format!("保存できませんでした：{e}").into());
+            return false;
+        }
+        let id = request_id.clone();
+        let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
+        let timeout = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this.settings.timeout(&id) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        headings.pending.push((request_id, timeout));
+        true
     }
 
     fn heading_title_fits(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
@@ -500,11 +715,46 @@ impl Root {
         }
     }
 
-    fn start_heading_rename(&mut self, heading: &WorktreeHeading, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.renaming = Some(heading.id.clone());
-        self.set_value(HEADING_TITLE, &heading.title, cx);
+    /// Puts the field of a heading's name in its place, with its name in it, to be written over (gasho-web's name is
+    /// a field from the first). What was typed in another's is kept first, as leaving that field keeps it.
+    fn start_heading_rename(&mut self, id: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.renaming.as_deref() == Some(id) {
+            return;
+        }
+        self.save_heading_title(cx);
+        self.settings.renaming = Some(id.to_owned());
+        self.set_value(HEADING_TITLE, title, cx);
         window.focus(&self.focus(HEADING_TITLE, cx), cx);
         cx.notify();
+    }
+
+    /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
+    pub(super) fn revert_heading_title(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.settings.renaming.clone() else {
+            return;
+        };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(title) = headings(live)
+            .and_then(|hs| hs.iter().find(|h| h.id == id))
+            .map(|h| self.settings.headings.title(h).to_owned())
+        else {
+            return self.cancel_heading_rename(cx);
+        };
+        self.set_value(HEADING_TITLE, &title, cx);
+        cx.notify();
+    }
+
+    /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
+    pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.settings.renaming.clone() else {
+            return;
+        };
+        self.save_heading_title(cx);
+        if self.settings.renaming.is_none() {
+            window.focus(&self.settings.stops.get(heading_name_stop(&id), cx), cx);
+        }
     }
 
     pub(super) fn cancel_heading_rename(&mut self, cx: &mut Context<Self>) {
@@ -521,24 +771,29 @@ impl Root {
             return;
         }
         let current = match &self.screen {
-            Screen::Connected(live) => {
-                headings(live).and_then(|hs| hs.iter().find(|h| h.id == id).map(|h| h.title.clone()))
-            }
+            Screen::Connected(live) => headings(live).and_then(|hs| {
+                hs.iter()
+                    .find(|h| h.id == id)
+                    .map(|h| (h.title.clone(), self.settings.headings.title(h).to_owned()))
+            }),
             _ => None,
         };
-        let Some(current) = current else {
+        let Some((told, current)) = current else {
             return self.cancel_heading_rename(cx);
         };
         let title = trim_heading_title(self.inputs[HEADING_TITLE].read(cx).text()).to_owned();
+        // A heading has a name: an empty one is not kept.
         if title.is_empty() || title == current {
             return self.cancel_heading_rename(cx);
         }
         if !self.heading_title_fits(&title, cx) {
             return;
         }
+        let renamed = (id.clone(), told, title.clone());
         if self.send_heading(|request_id| ClientToHub::HeadingRename { request_id, id, title }, cx) {
-            self.cancel_heading_rename(cx);
+            self.settings.headings.renamed = Some(renamed);
         }
+        self.cancel_heading_rename(cx);
     }
 
     fn move_heading(&mut self, id: &str, delta: i8, cx: &mut Context<Self>) {
@@ -554,36 +809,13 @@ impl Root {
         self.send_heading(|request_id| ClientToHub::HeadingRemove { request_id, id }, cx);
     }
 
-    /// What the switch of 「Beta を有効にする」 does, as gasho-web's does: Beta at once, Stable once asked.
-    fn switch_release_channel(&mut self, to: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    /// What the switch of 「Beta を有効にする」 does, as gasho-web's does: Beta at once, Stable once asked in a dialog of
+    /// the app (`ConfirmStable`).
+    fn switch_release_channel(&mut self, to: &'static str, cx: &mut Context<Self>) {
         if to == BETA {
             return self.set_release_channel(BETA, cx);
         }
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Beta を Off にしますか？",
-            Some(&STABLE_CONFIRM_LINES.join("\n")),
-            &[
-                PromptButton::Ok("Off にする".into()),
-                PromptButton::Cancel("キャンセル".into()),
-            ],
-            cx,
-        );
-        self.stable_once_confirmed(answer, cx).detach();
-    }
-
-    /// Puts gasho-hub on Stable once `answer` is 0 (「Off にする」); a cancel, or a dialog closed unanswered, sends
-    /// nothing. Apart from the prompt, which needs a window, for the tests.
-    fn stable_once_confirmed<E>(
-        &mut self,
-        answer: impl Future<Output = Result<usize, E>> + 'static,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            if matches!(answer.await, Ok(0)) {
-                this.update(cx, |this, cx| this.set_release_channel(STABLE, cx)).ok();
-            }
-        })
+        self.open_dialog(super::dialogs::Dialog::StableConfirm(Default::default()), cx);
     }
 
     /// Puts gasho-hub on the release channel `to`, for every client, unless it is on it already or knows none.
@@ -600,6 +832,12 @@ impl Root {
             channel: to,
         };
         send_change(live, &mut self.settings.channel, request_id, &message, false, cx);
+    }
+
+    /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
+    fn open_updates(&mut self, cx: &mut Context<Self>) {
+        self.devices.show_updates();
+        self.go(super::Route::Devices, cx);
     }
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
@@ -662,6 +900,9 @@ pub(super) struct Page<'a> {
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
     pub(super) narrow: bool,
+    /// The width of the screen beside the sidebar.
+    pub(super) width: f32,
+    pub(super) plugins: &'a super::plugins::Plugins,
 }
 
 /// The settings: in categories with the Beta feature settings-sidebar ([`nav`]), otherwise all on one page, each
@@ -670,36 +911,57 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
     if page.live.machines.beta_enabled(SETTINGS_SIDEBAR) {
         return nav::render(page, cx);
     }
+    let title = div()
+        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("設定"))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(rgb(MUTED_FG))
+                // gasho-web's 「スマホと PC で別々に」: this app is on a computer, of which each has its own.
+                .child("この端末で使う設定です。端末ごとに別々に決められます。"),
+        );
+    let shown = sections(page, None, cx);
+    // `p-6 gap-6`.
+    let items = std::iter::once(title).chain(shown).collect();
+    scrolled_page("settings", page, (24., 24.), 24., items, 1)
+}
+
+/// A page of the settings, `pad` in from its sides and its top and bottom, and `gap` between what it holds, in a column 768px wide at most,
+/// scrolled to the section of the plugin asked for: what it holds is the scrolled box's own, one after another, so that
+/// a section is its item to scroll to. `before` of them come before the sections.
+fn scrolled_page(
+    id: impl Into<gpui::ElementId>,
+    page: &Page,
+    (pad_x, pad_y): (f32, f32),
+    gap: f32,
+    items: Vec<Div>,
+    before: usize,
+) -> AnyElement {
+    let settings = page.settings;
+    if settings.to_plugin.borrow_mut().take().is_some()
+        && let Some(at) = settings.plugin_item.get()
+    {
+        settings.scroll.scroll_to_top_of_item(before + at);
+    }
     div()
-        .id("settings")
+        .id(id)
         .flex_1()
         .min_w_0()
         .h_full()
         .overflow_y_scroll()
-        .child(
-            div()
-                .mx_auto()
-                .w_full()
-                .max_w(px(768.))
-                .p_6()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(
-                    div()
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("設定"))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .text_color(rgb(MUTED_FG))
-                                // gasho-web's 「スマホと PC で別々に」: this app is on a computer, of which each has its own.
-                                .child("この端末で使う設定です。端末ごとに別々に決められます。"),
-                        ),
-                )
-                .children(sections(page, None, cx)),
+        .track_scroll(&settings.scroll)
+        .py(px(pad_y))
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+        .children(
+            items
+                .into_iter()
+                .map(|item| div().w_full().max_w(px(768.)).mx_auto().px(px(pad_x)).child(item)),
         )
         .scrollbars()
+        .handle(&settings.scroll)
         .into_any_element()
 }
 
@@ -726,6 +988,13 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
     let effort = server.and_then(|s| s.default_effort.as_deref());
     let (default_agent, agents) = default_agent(live);
 
+    // The agents' categories have cards of their own (gasho-web's `ClaudeDefaults`, `AgentDefaults`).
+    match only {
+        Some(Category::Claude) => return claude_cards(page, cx),
+        Some(Category::Codex) => return agent_cards(page, CODEX, cx),
+        Some(Category::Antigravity) => return agent_cards(page, ANTIGRAVITY, cx),
+        _ => {}
+    }
     let mut shown = Vec::new();
     if wanted(Category::Display) {
         shown.push(accordion(
@@ -762,6 +1031,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
             Section::Agent,
             agent_description(&agents).into(),
             div().child(agent_name(current).to_owned()).into_any_element(),
+            None,
             || agent_choices_view(&agents, current, settings, cx),
             cx,
         ));
@@ -819,24 +1089,28 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
         ));
     }
     if wanted(Category::Notify) {
-        let desktop = accordion(
+        let desktop = accordion_described(
             settings,
             flat,
             Section::Notify,
-            div()
-                .child(if notify.enabled { "オン" } else { "オフ" })
-                .into_any_element(),
+            Section::Notify.heading().2.into(),
+            notify_switch(notify, settings, cx),
+            notes(error(settings.notify_error.as_ref())),
             || notify_choices(notify, settings, cx),
             cx,
         );
         // Not shown with an older gasho-hub, which shows them all.
-        let home = server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
-            accordion(
+        let online = matches!(live.link, Link::Online);
+        let home = server.and_then(|s| s.home_notification_kinds.as_deref()).map(|told| {
+            let kinds = settings.home_kinds.shown(told);
+            accordion_described(
                 settings,
                 flat,
                 Section::Home,
+                Section::Home.heading().2.into(),
                 div().child(home_kinds_summary(kinds)).into_any_element(),
-                || home_kinds(kinds, &settings.home, cx),
+                notes(error(settings.home_kinds.error.as_ref())),
+                || home_kinds(kinds, online, settings, cx),
                 cx,
             )
         });
@@ -849,6 +1123,15 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
             shown.push(desktop);
         }
     }
+    settings.plugin_item.set(None);
+    if wanted(Category::Plugins) {
+        for info in super::plugins::with_settings(live) {
+            if settings.to_plugin.borrow().as_deref() == Some(info.id.as_str()) {
+                settings.plugin_item.set(Some(shown.len()));
+            }
+            shown.push(plugin_section(info, page, cx));
+        }
+    }
     if wanted(Category::About) {
         let channel = release_channel_section(live, settings, flat, cx);
         let versions = versions(live, settings, flat, cx);
@@ -859,6 +1142,484 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
             shown.extend(channel);
             shown.push(versions);
         }
+    }
+    shown
+}
+
+/// The section of a plugin's settings (gasho-web's `PluginSettingsSection`): folded as it was left, in a category too,
+/// with the plugin's name for its title.
+fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
+    let settings = page.settings;
+    let open = settings.plugin_open.contains(&info.id);
+    let drawn = open || settings.plugin_drawn.contains(&info.id);
+    let key = SharedString::from(format!("plugin-settings-{}", info.id));
+    let id = info.id.clone();
+    let title = pressable(
+        unfold_title(
+            gpui::ElementId::Name(key.clone()),
+            open,
+            None,
+            info.name().to_owned().into(),
+            "プラグインの設定です。".into(),
+            cx,
+        ),
+        &settings.stops.get(key.clone(), cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.toggle_plugin_section(&id, cx))),
+    );
+    let body = drawn.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pb_4()
+            .child(super::plugins::settings_body(info, page.live, page.plugins, cx))
+            .into_any_element()
+    });
+    let fold = gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into());
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_2XL))
+        .bg(rgba(0x12121266))
+        .border_1()
+        .border_color(border())
+        .debug_selector(move || key.to_string())
+        .child(div().p_4().child(title))
+        .child(unfold_body(fold, open, body, cx))
+}
+
+/// A card always open under the heading of its category on the settings-sidebar screen (gasho-web's `SettingsCard`):
+/// `title` over `description`, `action` beside them, `notes` under them, and `body` under it all. `key` names it, its
+/// body and its action for the tests.
+fn card(
+    key: String,
+    title: SharedString,
+    description: Option<SharedString>,
+    action: Option<AnyElement>,
+    notes: Option<Div>,
+    body: Option<Div>,
+) -> Div {
+    let (card, body_key, action_key) = (
+        format!("settings-card-{key}"),
+        format!("settings-body-{key}"),
+        format!("settings-action-{key}"),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_2XL))
+        .bg(rgba(0x12121266))
+        .border_1()
+        .border_color(border())
+        .debug_selector(move || card)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .justify_between()
+                .gap_x_3()
+                .gap_y_2()
+                .p_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(240.))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                        .children(
+                            description.map(|d| div().mt(px(2.)).tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
+                        ),
+                )
+                .children(action.map(|action| div().flex_none().debug_selector(move || action_key).child(action))),
+        )
+        .children(notes)
+        .children(body.map(|body| {
+            div()
+                .flex()
+                .flex_col()
+                .px_4()
+                .pb_4()
+                .child(body.debug_selector(move || body_key))
+        }))
+}
+
+/// 「既定のエージェントにする」, at the top of an agent's category, once there is an agent besides Claude Code to pick
+/// (gasho-web's `DefaultAgentSwitch`). Claude Code is what is left when another is turned off: it is turned off by
+/// turning another on.
+fn default_agent_switch(page: &Page, agent: &'static str, cx: &Context<Root>) -> Option<Div> {
+    let current = default_agent(page.live).0?;
+    let settings = page.settings;
+    let on = current == agent;
+    let name = agent_name(agent);
+    let description = if agent == CLAUDE {
+        "「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。".to_owned()
+    } else {
+        format!(
+            "「＋」で {name} を起動します。{name} を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。"
+        )
+    };
+    let enabled = !(agent == CLAUDE && on) && settings.agent.pending.is_none();
+    let to = if on { CLAUDE } else { agent };
+    let switch = pressable(
+        switch(SharedString::from(format!("default-agent-switch-{agent}")), on, enabled)
+            .debug_selector(move || format!("default-agent-switch-{agent}"))
+            .tooltip(tooltip::text("既定のエージェントにする")),
+        &settings.stops.get(format!("default-agent-switch-{agent}"), cx),
+        BUTTON_KEYS,
+        enabled.then(|| act(cx, move |this, _, cx| this.set_default(Section::Agent, Some(to), cx))),
+    );
+    Some(card(
+        format!("default-agent-{agent}"),
+        "既定のエージェントにする".into(),
+        Some(description.into()),
+        Some(switch),
+        notes(error(settings.agent.error.as_ref())),
+        None,
+    ))
+}
+
+/// A model to pick a default from, as a card (gasho-web's `ModelCard`).
+struct ModelCard {
+    name: String,
+    description: Option<String>,
+    disabled: bool,
+}
+
+/// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
+/// 100%),1fr))] gap-2`): as many 208px ones as the card's body has room for, 8px apart.
+fn card_columns(page: &Page) -> u16 {
+    let padding = if !page.live.machines.beta_enabled(SETTINGS_SIDEBAR) {
+        48.
+    } else if page.narrow {
+        32.
+    } else {
+        64.
+    };
+    // The page's column (`max-w-3xl`), and the card's border and padding.
+    let body = page.width.min(768.) - padding - 34.;
+    (((body + 8.) / 216.).floor() as u16).max(1)
+}
+
+/// What picking the card at an index does.
+type PickCard = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// The models to pick a default from, as cards with a round mark of the one picked (gasho-web's `ModelCards`): one that
+/// is picked or disabled does nothing pressed.
+fn model_cards(
+    id: &'static str,
+    cards: Vec<ModelCard>,
+    at: Option<usize>,
+    pick: Option<PickCard>,
+    page: &Page,
+    cx: &Context<Root>,
+) -> Div {
+    let settings = page.settings;
+    div()
+        .debug_selector(move || format!("{id}-cards"))
+        .grid()
+        .grid_cols(card_columns(page))
+        .gap_2()
+        .children(cards.into_iter().enumerate().map(|(i, model)| {
+            let on = at == Some(i);
+            let card = div()
+                .id((id, i))
+                .debug_selector(move || format!("{id}-card-{i}"))
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .p_3()
+                .min_w_0()
+                .when_else(
+                    on,
+                    |b| b.border_color(rgba(0xfafafab3)).bg(rgb(SURFACE_RAISED)),
+                    |b| b.border_color(border()).bg(rgb(BACKGROUND)),
+                )
+                .when(model.disabled, |b| b.cursor_not_allowed())
+                .when(!model.disabled && !on, |b| b.cursor_pointer())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(model.name))
+                        .children(
+                            model
+                                .description
+                                .map(|d| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
+                        ),
+                )
+                .child(div().mt(px(2.)).flex_none().size_4().rounded_full().when_else(
+                    on,
+                    |b| b.border(px(5.)).border_color(rgb(FOREGROUND)),
+                    |b| b.border(px(1.5)).border_color(rgb(NEUTRAL_600)),
+                ))
+                .hover_colors(if on || model.disabled {
+                    HoverColors::default()
+                } else {
+                    HoverColors::default().border(border(), border_hover())
+                });
+            if model.disabled {
+                return card.opacity(0.5).into_any_element();
+            }
+            let pick = pick.clone().filter(|_| !on);
+            pressable(
+                card,
+                &settings.stops.get(format!("{id}-card-{i}"), cx),
+                BUTTON_KEYS,
+                Some(move |window: &mut Window, cx: &mut App| {
+                    if let Some(pick) = &pick {
+                        pick(i, window, cx)
+                    }
+                }),
+            )
+        }))
+}
+
+/// Claude Code's category: whether it is the default agent, and the model and effort level its new sessions start
+/// with (gasho-web's `ClaudeDefaults`).
+fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    let (live, settings) = (page.live, page.settings);
+    let mut shown: Vec<Div> = default_agent_switch(page, CLAUDE, cx).into_iter().collect();
+    let Some(server) = live.machines.server.as_ref() else {
+        return shown;
+    };
+    let machines = &live.machines.list;
+    let offers_fable = offers_fable(machines);
+    let has_pro = machines
+        .iter()
+        .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
+    let current = server.default_model.as_deref();
+    let models: Vec<_> = model::MODELS
+        .into_iter()
+        .filter(|&(id, ..)| offers_fable || id != "fable")
+        .collect();
+    let listed = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
+    let unshown = listed.is_none().then(|| ModelCard {
+        name: "Fable".into(),
+        description: Some("Pro プランでは使えません".into()),
+        disabled: true,
+    });
+    let first = usize::from(unshown.is_some());
+    let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
+    let cards = unshown
+        .into_iter()
+        .chain(models.iter().map(|&(id, name, description)| ModelCard {
+            name: name.into(),
+            description: Some(if id == "default" {
+                "working server の Claude Code の設定のまま".into()
+            } else {
+                description.into()
+            }),
+            disabled: false,
+        }))
+        .collect();
+    let pick = settings.model.pending.is_none().then(|| {
+        let listener = cx.listener(move |this, &i: &usize, _, cx| {
+            if let Some(&value) = i.checked_sub(first).and_then(|i| values.get(i)) {
+                this.set_default(Section::Model, value, cx)
+            }
+        });
+        Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
+    });
+    let at = Some(listed.map_or(0, |at| at + first));
+    shown.push(card(
+        (Section::Model as usize).to_string(),
+        "モデル".into(),
+        Some(
+            concat!(
+                "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。",
+                "起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。"
+            )
+            .into(),
+        ),
+        None,
+        notes(error(settings.model.error.as_ref())),
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(model_cards("claude-model", cards, at, pick, page, cx))
+                .when(has_pro, |b| {
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+                        "Pro プランの working server では Fable を使えません。",
+                        "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
+                    )))
+                }),
+        ),
+    ));
+    let effort = server.default_effort.as_deref();
+    let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == effort);
+    let steps = EFFORTS
+        .iter()
+        .map(|(_, name, description)| GaugeStep {
+            name: (*name).into(),
+            description: (*description).into(),
+        })
+        .collect();
+    let pick = settings.effort.pending.is_none().then(|| {
+        Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
+            this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
+        })) as PickOrOwn
+    });
+    let own = "working server の Claude Code の設定（effortLevel）のまま起動します。".into();
+    shown.push(card(
+        (Section::Effort as usize).to_string(),
+        "Effort".into(),
+        Some(
+            concat!(
+                "新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、",
+                "そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。"
+            )
+            .into(),
+        ),
+        None,
+        notes(error(settings.effort.error.as_ref())),
+        Some(effort_tabs("effort", steps, at, own, pick)),
+    ));
+    shown
+}
+
+/// Codex's or Antigravity's category: whether it is the default agent, and the model and effort level its new sessions
+/// start with, with why a saved one will not be used as it is (gasho-web's `AgentDefaults`).
+fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div> {
+    let (live, settings) = (page.live, page.settings);
+    let machines = &live.machines.list;
+    let mut shown: Vec<Div> = default_agent_switch(page, agent, cx).into_iter().collect();
+    let Some(defaults) = live.machines.server.as_ref().and_then(|s| s.agent_defaults.as_ref()) else {
+        return shown;
+    };
+    if !offers(machines, agent) {
+        return shown;
+    }
+    let (section, change) = if agent == CODEX {
+        (Section::Codex, &settings.codex)
+    } else {
+        (Section::Antigravity, &settings.antigravity)
+    };
+    let saved = defaults.get(agent);
+    let name = agent_name(agent);
+    let models = agent_models(machines, agent);
+    let model = saved.and_then(|saved| saved.model.as_deref());
+    let effort = saved.and_then(|saved| saved.effort.as_deref());
+    let listed = models.iter().copied().find(|m| Some(m.id.as_str()) == model);
+    let levels = agent_efforts(&models, listed.map(|m| m.id.as_str()));
+    let no_efforts = listed.is_some_and(|m| m.efforts.is_empty());
+    let steps: Vec<&str> = match effort {
+        Some(effort) if !no_efforts && !levels.contains(&effort) => levels.into_iter().chain([effort]).collect(),
+        _ => levels,
+    };
+    let unlisted = model.filter(|_| listed.is_none());
+    let values: Vec<Option<String>> = std::iter::once(None)
+        .chain(unlisted.map(|id| Some(id.to_owned())))
+        .chain(models.iter().map(|m| Some(m.id.clone())))
+        .collect();
+    let cards = std::iter::once(ModelCard {
+        name: "既定".into(),
+        description: Some(format!("working server の {name} の設定のまま")),
+        disabled: false,
+    })
+    .chain(unlisted.map(|id| ModelCard {
+        name: id.to_owned(),
+        description: Some("一覧にありません".into()),
+        disabled: false,
+    }))
+    .chain(models.iter().map(|m| ModelCard {
+        name: m.name.clone(),
+        description: None,
+        disabled: false,
+    }))
+    .collect();
+    let at = values.iter().position(|value| value.as_deref() == model);
+    let pick = change.pending.is_none().then(|| {
+        let listener = cx.listener(move |this, &i: &usize, _, cx| {
+            this.set_agent_default(agent, AgentDefaultField::Model, values[i].as_deref(), cx);
+        });
+        Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
+    });
+    let how = if agent == ANTIGRAVITY {
+        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
+    } else {
+        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
+    };
+    let id = format!("{agent}-model");
+    shown.push(card(
+        (section as usize).to_string(),
+        "モデル".into(),
+        Some(
+            format!(
+                "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。"
+            )
+            .into(),
+        ),
+        None,
+        notes(error(change.error.as_ref())),
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    model_cards(if agent == CODEX { "codex-model" } else { "antigravity-model" }, cards, at, pick, page, cx)
+                        .debug_selector(move || format!("{id}-field")),
+                )
+                .when(models.is_empty(), |b| {
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                        "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
+                    )))
+                }),
+        ),
+    ));
+    if !steps.is_empty() || no_efforts {
+        let own = format!("{name} の設定のまま起動します。");
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(!steps.is_empty(), |b| {
+                b.child(
+                    agent_effort_picker(agent, &own, &steps, effort, true, change, settings, cx)
+                        .debug_selector(move || format!("{agent}-effort")),
+                )
+            })
+            .when_some(listed.filter(|_| no_efforts && effort.is_none()), |b, model| {
+                b.child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(format!("{} には Effort がありません。", model.name)),
+                )
+            });
+        shown.push(card(
+            format!("{agent}-effort"),
+            "Effort".into(),
+            None,
+            None,
+            None,
+            Some(body),
+        ));
+    }
+    let problems = agent_default_problems(agent, &models, saved);
+    if !problems.is_empty() {
+        // `space-y-1.5`, each `text-xs text-amber-400`.
+        shown.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(problems.into_iter().enumerate().map(move |(i, problem)| {
+                    div()
+                        .debug_selector(move || format!("{agent}-problem-{i}"))
+                        .tw_text_xs()
+                        .text_color(rgb(AMBER_400))
+                        .child(problem)
+                })),
+        );
     }
     shown
 }
@@ -930,17 +1691,36 @@ fn accordion(
     cx: &Context<Root>,
 ) -> Div {
     let description = section.heading().2.into();
-    accordion_described(settings, flat, section, description, action, body_of, cx)
+    accordion_described(settings, flat, section, description, action, None, body_of, cx)
+}
+
+/// What is said under a section's heading, folded too (gasho-web's `notes`: `-mt-1 space-y-1 px-4 pb-4`): why what is
+/// beside its title cannot be used, or what went wrong with it. None while there is nothing to say.
+fn notes(lines: impl IntoIterator<Item = Div>) -> Option<Div> {
+    let lines: Vec<Div> = lines.into_iter().collect();
+    (!lines.is_empty()).then(|| {
+        div()
+            .debug_selector(|| "settings-notes".into())
+            .mt(px(-4.))
+            .px_4()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(lines)
+    })
 }
 
 /// A section of the settings that says `description`: folded as it was left on the page of them all, and always open
-/// in a category (`flat`), `action` beside its title.
+/// in a category (`flat`), `action` beside its title and `notes` under its heading.
+#[allow(clippy::too_many_arguments)]
 fn accordion_described(
     settings: &Settings,
     flat: bool,
     section: Section,
     description: SharedString,
     action: AnyElement,
+    notes: Option<Div>,
     body_of: impl FnOnce() -> Div,
     cx: &Context<Root>,
 ) -> Div {
@@ -962,7 +1742,8 @@ fn accordion_described(
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .children(glyph.map(|glyph| icon(glyph, 16., rgb(FOREGROUND))))
-                    .child(title),
+                    .child(title)
+                    .children(section.scope().map(nav::scope_chip)),
             )
             .child(
                 div()
@@ -1027,6 +1808,7 @@ fn accordion_described(
                         .child(action),
                 ),
         )
+        .children(notes)
         .map(|card| {
             if flat {
                 card.child(body(body_of()))
@@ -1037,70 +1819,174 @@ fn accordion_described(
         })
 }
 
-/// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them.
+/// The stop of the name of the heading `id`, which the keys come back to as its field is left by Enter.
+fn heading_name_stop(id: &str) -> String {
+    format!("heading-name-{id}")
+}
+
+/// A button of the headings' section (gasho-web's `BUTTON`: `h-8 rounded-md border px-3 text-xs font-medium gap-1.5`,
+/// its icon 14px): `SECONDARY` (`border-border bg-surface`, lit under the pointer) or `GHOST` (`border-transparent
+/// text-muted-foreground`, `hover:bg-surface-hover hover:text-foreground`), only its icon (`w-8 px-0`) without a label.
+/// Disabled, it is drawn at 40% and the keys do not come to it.
+#[allow(clippy::too_many_arguments)]
+fn heading_button(
+    id: impl Into<gpui::ElementId>,
+    glyph: &'static str,
+    label: Option<&'static str>,
+    title: Option<&'static str>,
+    secondary: bool,
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    stop: String,
+    settings: &Settings,
+    cx: &App,
+) -> AnyElement {
+    let enabled = act.is_some();
+    let (fg, fg_hover) = if secondary {
+        (FOREGROUND, FOREGROUND)
+    } else {
+        (MUTED_FG, FOREGROUND)
+    };
+    let colors = if secondary {
+        HoverColors::default()
+            .bg(rgb(SURFACE), rgb(if enabled { SURFACE_HOVER } else { SURFACE }))
+            .border(border(), if enabled { border_hover() } else { border() })
+    } else {
+        HoverColors::default()
+            .bg(
+                rgba(0x24242400),
+                if enabled { rgb(SURFACE_HOVER) } else { rgba(0x24242400) },
+            )
+            .border(gpui::transparent_black(), gpui::transparent_black())
+            .text(rgb(fg), rgb(if enabled { fg_hover } else { fg }))
+    };
+    let button = div()
+        .id(id)
+        .h_8()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .whitespace_nowrap()
+        .tw_text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(fg))
+        .when_else(label.is_some(), |b| b.px_3(), |b| b.w_8())
+        .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.4))
+        .when_some(title, |b, title| b.tooltip(tooltip::text(title)))
+        .child(icon(glyph, 14., rgb(fg)))
+        .children(label)
+        .hover_colors(colors);
+    if !enabled {
+        return button.into_any_element();
+    }
+    pressable(button, &settings.stops.get(stop, cx), BUTTON_KEYS, act)
+}
+
+/// A heading's name as a field (gasho-web's `FIELD`: `rounded-lg border border-border bg-background px-2.5 py-1.5
+/// text-sm`), which a press or Enter puts the field to write it over in place of.
+fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    let title = settings.headings.title(heading).to_owned();
+    let id = heading.id.clone();
+    let field = div()
+        .id(SharedString::from(format!("heading-name-{}", heading.id)))
+        .debug_selector({
+            let id = heading.id.clone();
+            move || format!("heading-name-{id}")
+        })
+        .w_full()
+        .min_w_0()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(BACKGROUND))
+        .tw_text_sm()
+        .truncate()
+        .cursor(gpui::CursorStyle::IBeam)
+        .child(title.clone());
+    pressable(
+        field,
+        &settings.stops.get(heading_name_stop(&heading.id), cx),
+        LINK_KEYS,
+        Some(act(cx, move |this, window, cx| {
+            this.start_heading_rename(&id, &title, window, cx)
+        })),
+    )
+}
+
+/// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them
+/// (`HeadingSettingsSection`, `components/heading-settings.tsx`).
 fn heading_list(
     headings: &[WorktreeHeading],
     inputs: &[Entity<TextInput>],
     settings: &Settings,
     cx: &Context<Root>,
 ) -> Div {
-    let busy = settings.headings.pending.is_some();
     let count = headings.len();
-    let typed = |field: usize| {
-        let input = inputs[field].read(cx);
+    let typed = {
+        let input = inputs[HEADING_NEW].read(cx);
         !trim_heading_title(input.text()).is_empty() && !input.is_composing()
     };
     let row = |(i, heading): (usize, &WorktreeHeading)| {
         let editing = settings.renaming.as_deref() == Some(heading.id.as_str());
-        let id = heading.id.clone();
-        let base = div().id(("heading", i)).flex().items_center().gap_2().min_h(px(32.));
-        if editing {
-            let ready = !busy && typed(HEADING_TITLE);
-            return base
-                .child(div().flex_1().min_w_0().child(inputs[HEADING_TITLE].clone()))
-                .child(button(("heading-save", i), "保存", ready).when(ready, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.save_heading_title(cx)))
-                }))
-                .child(
-                    quiet_button(("heading-cancel", i), "やめる", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_heading_rename(cx))),
-                );
-        }
-        let (up, down, rename, remove) = (id.clone(), id.clone(), heading.clone(), id);
-        base.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .tw_text_sm()
-                .child(heading.title.clone()),
-        )
-        .child(
-            quiet_button(("heading-up", i), "上へ", !busy && i > 0).when(!busy && i > 0, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.move_heading(&up, -1, cx)))
-            }),
-        )
-        .child(
-            quiet_button(("heading-down", i), "下へ", !busy && i + 1 < count).when(!busy && i + 1 < count, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.move_heading(&down, 1, cx)))
-            }),
-        )
-        .child(
-            quiet_button(("heading-rename", i), "名前を変える", !busy).when(!busy, |b| {
-                b.on_click(cx.listener(move |this, _, window, cx| this.start_heading_rename(&rename, window, cx)))
-            }),
-        )
-        .child(danger_button(("heading-remove", i), "消す", !busy).when(!busy, |b| {
-            b.on_click(cx.listener(move |this, _, _, cx| this.remove_heading(&remove, cx)))
-        }))
+        let (up, down, remove) = (heading.id.clone(), heading.id.clone(), heading.id.clone());
+        let key = |what: &str| format!("heading-{what}-{}", heading.id);
+        div()
+            .id(("heading", i))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().flex_1().min_w_0().map(|b| {
+                if editing {
+                    b.child(inputs[HEADING_TITLE].clone())
+                } else {
+                    b.child(heading_name(heading, settings, cx))
+                }
+            }))
+            .child(heading_button(
+                ("heading-up", i),
+                "arrow-up",
+                None,
+                Some("上へ"),
+                false,
+                (i > 0).then(|| act(cx, move |this, _, cx| this.move_heading(&up, -1, cx))),
+                key("up"),
+                settings,
+                cx,
+            ))
+            .child(heading_button(
+                ("heading-down", i),
+                "arrow-down",
+                None,
+                Some("下へ"),
+                false,
+                (i + 1 < count).then(|| act(cx, move |this, _, cx| this.move_heading(&down, 1, cx))),
+                key("down"),
+                settings,
+                cx,
+            ))
+            .child(heading_button(
+                ("heading-remove", i),
+                "trash-2",
+                Some("消す"),
+                None,
+                false,
+                Some(act(cx, move |this, _, cx| this.remove_heading(&remove, cx))),
+                key("remove"),
+                settings,
+                cx,
+            ))
     };
-    let ready = !busy && typed(HEADING_NEW);
     div()
         .flex()
         .flex_col()
         .gap_3()
         .child(div().tw_text_xs().leading_relaxed().text_color(rgb(MUTED_FG)).child(concat!(
-            "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
+            "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
             "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
             "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
             "どの端末でも同じです。"
@@ -1121,7 +2007,7 @@ fn heading_list(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(6.))
                 .child(
                     div()
                         .flex_1()
@@ -1129,106 +2015,153 @@ fn heading_list(
                         .debug_selector(|| "heading-new".into())
                         .child(inputs[HEADING_NEW].clone()),
                 )
-                .child(quiet_button("heading-add", "見出しを足す", ready).when(ready, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))
-                })),
+                .child(heading_button(
+                    "heading-add",
+                    "plus",
+                    Some("見出しを足す"),
+                    None,
+                    true,
+                    typed.then(|| act(cx, |this, _, cx| this.add_heading(cx))),
+                    "heading-add".into(),
+                    settings,
+                    cx,
+                )),
         )
-        .children(error(settings.headings.error.as_ref()))
+        .children(
+            settings
+                .headings
+                .error
+                .clone()
+                .map(|e| div().tw_text_xs().text_color(rgb(RED_500)).child(e)),
+        )
 }
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
     error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
 }
 
-fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> Div {
-    let toggle = |id: gpui::ElementId, label: &'static str, on: bool| {
-        if on {
-            button(id, label, true)
-        } else {
-            quiet_button(id, label, true)
-        }
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .children([(false, "オフ"), (true, "オン")].map(|(enabled, label)| {
-                    toggle(
-                        ("notify-enabled", usize::from(enabled)).into(),
-                        label,
-                        notify.enabled == enabled,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_notify(|n| n.enabled = enabled, cx)))
-                })),
-        )
-        .when(notify.enabled, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
-                        let on = notify.kinds.iter().any(|k| k == kind);
-                        kind_row(("notify-kind-row", index), index, "notify-kind", label, note)
-                            .child(switch(("notify-kind", index), on, true))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_notify(
-                                    |n| {
-                                        if on {
-                                            n.kinds.retain(|k| k != kind);
-                                        } else {
-                                            n.kinds.push((*kind).to_owned());
-                                        }
-                                    },
-                                    cx,
-                                )
-                            }))
-                    })),
-            )
-        })
-        .children(error(settings.notify_error.as_ref()))
+/// The switch beside 「この端末に通知する」, which turns this device's notifications on and off folded too
+/// (gasho-web's `actions` of `PushSettingsSection`).
+fn notify_switch(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    let on = notify.enabled;
+    pressable(
+        switch("notify-enabled", on, true)
+            .debug_selector(|| "notify-enabled".into())
+            .tooltip(tooltip::text("この端末に通知する")),
+        &settings.stops.get("notify-enabled", cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.switch_notify(!on, cx))),
+    )
 }
 
-/// The kinds of notification the home shows, each to turn on and off, as gasho-web's settings have them.
-fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
+/// The kinds this device is notified of, each to turn on and off, while it is notified; otherwise what turning it on
+/// offers (gasho-web's `PushSettingsSection`).
+fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> Div {
+    if !notify.enabled {
+        return div()
+            .tw_text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child("オンにすると、通知する種類を選べます。");
+    }
+    kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+        let on = notify.kinds.iter().any(|k| k == kind);
+        kind_row(
+            index,
+            "notify-kind",
+            label,
+            note,
+            on,
+            true,
+            settings,
+            Some(act(cx, move |this, _, cx| {
+                this.set_notify(
+                    |n| {
+                        if on {
+                            n.kinds.retain(|k| k != kind);
+                        } else {
+                            n.kinds.push((*kind).to_owned());
+                        }
+                    },
+                    cx,
+                )
+            })),
+            cx,
+        )
+    }))
+}
+
+/// The kinds of notification the home shows, each to turn on and off while this app is connected, as gasho-web's
+/// settings have them.
+fn home_kinds(kinds: &[String], online: bool, settings: &Settings, cx: &Context<Root>) -> Div {
+    kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+        let on = kinds.iter().any(|k| k == kind);
+        kind_row(
+            index,
+            "home-kind",
+            label,
+            note,
+            on,
+            online,
+            settings,
+            online.then(|| act(cx, move |this, _, cx| this.set_home_kind(kind, !on, cx))),
+            cx,
+        )
+    }))
+}
+
+/// The kinds of notification, one under another in a frame (`divide-y divide-border rounded-xl border border-border
+/// bg-background`).
+fn kind_list(rows: impl Iterator<Item = AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
-            let on = kinds.iter().any(|k| k == kind);
-            let enabled = change.pending.is_none();
-            kind_row(("home-kind-row", index), index, "home-kind", label, note)
-                .child(switch(("home-kind", index), on, enabled))
-                .when(enabled, |row| {
-                    row.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_home_kind(kind, !on, cx)))
-                })
-        }))
-        .children(error(change.error.as_ref()))
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(BACKGROUND))
+        .children(
+            rows.enumerate()
+                .map(|(i, row)| div().when(i != 0, |b| b.border_t_1().border_color(border())).child(row)),
+        )
 }
 
 /// A kind of notification, its name over its note, as a row that turns it on and off with the switch put at its end
-/// (gasho-web's `<label>` around a `Switch`). `list` and `index` name its words for the tests.
+/// (gasho-web's `<label className="flex cursor-pointer items-center justify-between gap-3 p-3">` around a `Switch`),
+/// which the keys come to. `list` and `index` name it for the tests.
+#[allow(clippy::too_many_arguments)]
 fn kind_row(
-    id: impl Into<gpui::ElementId>,
     index: usize,
     list: &'static str,
     label: &'static str,
     note: &'static str,
-) -> Stateful<Div> {
-    div().id(id).flex().items_center().justify_between().gap_3().child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || format!("{list}-{index}"))
-            .child(div().tw_text_sm().child(label))
-            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(note)),
+    on: bool,
+    enabled: bool,
+    settings: &Settings,
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    cx: &App,
+) -> AnyElement {
+    let row = div()
+        .id((list, index))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .p_3()
+        .when(enabled, |row| row.cursor_pointer())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .debug_selector(move || format!("{list}-{index}"))
+                .child(div().tw_text_sm().child(label))
+                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(note)),
+        )
+        .child(switch((list, index), on, enabled).debug_selector(move || format!("{list}-switch-{index}")));
+    pressable(
+        row,
+        &settings.stops.get(format!("{list}-{index}"), cx),
+        BUTTON_KEYS,
+        act,
     )
 }
 
@@ -1907,18 +2840,23 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
     let channel = release_channel::channel_of(live.machines.server.as_ref())?;
     let beta = channel == BETA;
     let enabled = matches!(live.link, Link::Online) && settings.channel.pending.is_none();
-    let action = switch("release-channel", beta, enabled)
-        .when(enabled, |b| {
-            b.on_click(cx.listener(move |this, _, window, cx| {
-                this.switch_release_channel(if beta { STABLE } else { BETA }, window, cx)
-            }))
-        })
-        .into_any_element();
-    let section = accordion(
+    let action = pressable(
+        switch("release-channel", beta, enabled).tooltip(tooltip::text("Beta を有効にする")),
+        &settings.stops.get("release-channel", cx),
+        BUTTON_KEYS,
+        enabled.then(|| {
+            act(cx, move |this, _, cx| {
+                this.switch_release_channel(if beta { STABLE } else { BETA }, cx)
+            })
+        }),
+    );
+    let section = accordion_described(
         settings,
         flat,
         Section::Channel,
+        Section::Channel.heading().2.into(),
         action,
+        notes(error(settings.channel.error.as_ref())),
         || {
             if beta {
                 div()
@@ -1931,8 +2869,7 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
         },
         cx,
     );
-    // Below the body, not in it: the body is not drawn while the section is folded.
-    Some(section.children(error(settings.channel.error.as_ref()).map(|e| div().px_4().pb_4().child(e))))
+    Some(section)
 }
 
 /// Stable's version of gasho-hub and gasho-daemon, and which runs a newer one (it stays until Stable catches up).
@@ -2008,70 +2945,155 @@ fn stable_versions(live: &Live) -> Div {
         .children(latest.error.as_ref().map(note))
 }
 
-/// A switch, on or off, as gasho-web's.
-fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Div {
-    let hub = live.machines.server.as_ref();
-    let rows = [
-        (
-            "Gasho サーバー（gasho-hub）".into(),
-            hub.map(|s| s.version.clone())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "不明".into()),
+/// A version the settings list (gasho-web's `VersionRow`, `lib/versions.ts`): what it is of, the version, what is said
+/// beside it, and a newer one published, with whether it can be updated to from Gasho now.
+#[derive(Debug, PartialEq)]
+struct VersionRow {
+    label: String,
+    value: String,
+    details: Vec<String>,
+    newer: Option<(String, bool)>,
+}
+
+const UNKNOWN: &str = "不明";
+
+/// The versions running now (gasho-web's `versionRows`): the Gasho server with its commit, this app's build, the plugin
+/// API, and each working server's gasho-daemon with its plugin API and whether it is offline. A newer version published
+/// takes its row to the updates of the 端末 screen.
+fn version_rows(live: &Live) -> Vec<VersionRow> {
+    let server = live.machines.server.as_ref();
+    let latest = live.machines.latest.as_ref();
+    let newer = |running: Option<&str>, published: Option<&str>, can: Option<String>| {
+        let (running, published) = (running?, published?);
+        (bulk_update::version_key(published) > bulk_update::version_key(running))
+            .then(|| (published.to_owned(), can.is_some()))
+    };
+    let hub_version = server.map(|s| s.version.as_str()).filter(|v| !v.is_empty());
+    let hub = VersionRow {
+        label: "Gasho サーバー（gasho-hub）".into(),
+        value: hub_version.unwrap_or(UNKNOWN).into(),
+        details: server
+            .and_then(|s| s.commit.as_deref())
+            .map(|commit| format!("commit {commit}"))
+            .into_iter()
+            .collect(),
+        newer: newer(
+            hub_version,
+            latest.and_then(|l| l.hub.as_deref()),
+            bulk_update::hub_update_to(server, latest),
         ),
-        ("gasho-gpui".into(), env!("CARGO_PKG_VERSION").into()),
-    ]
-    .into_iter()
-    .chain(live.machines.list.iter().map(|m| {
-        let version = m.daemon_version.as_deref().unwrap_or("不明");
-        (
-            format!("gasho-daemon（{}）", m.name),
-            if m.connected {
-                version.to_owned()
+    };
+    // gasho-web's 「画面のビルド」 is its own build; this app's is its version.
+    let build = VersionRow {
+        label: "画面のビルド".into(),
+        value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
+        details: vec![],
+        newer: None,
+    };
+    let plugin_api = VersionRow {
+        label: "プラグインの API".into(),
+        value: server
+            .and_then(|s| s.plugin_api.clone())
+            .unwrap_or_else(|| UNKNOWN.into()),
+        details: vec![],
+        newer: None,
+    };
+    [hub, build, plugin_api]
+        .into_iter()
+        .chain(live.machines.list.iter().map(|m| {
+            VersionRow {
+                label: format!("gasho-daemon（{}）", m.name),
+                value: m.daemon_version.clone().unwrap_or_else(|| UNKNOWN.into()),
+                details: m
+                    .plugin_api
+                    .as_ref()
+                    .map(|api| format!("プラグインの API {api}"))
+                    .into_iter()
+                    .chain((!m.connected).then(|| "オフライン".to_owned()))
+                    .collect(),
+                newer: newer(
+                    m.daemon_version.as_deref(),
+                    latest.and_then(|l| l.daemon.as_deref()),
+                    bulk_update::daemon_update_to(m, latest),
+                ),
+            }
+        }))
+        .collect()
+}
+
+/// The rows as text to paste, one per line: "label: version（details）" (gasho-web's `versionsText`).
+fn versions_text(rows: &[VersionRow]) -> String {
+    rows.iter()
+        .map(|row| {
+            let details = if row.details.is_empty() {
+                String::new()
             } else {
-                format!("{version}（オフライン）")
+                format!("（{}）", row.details.join("・"))
+            };
+            format!("{}: {}{details}", row.label, row.value)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 「バージョンをコピー」 (gasho-web's `MorphingButton`): its words and icon change in place to say it copied, by
+/// `springSnappy`, and back after 2 seconds; 「コピーしました」 fades in, and 「バージョンをコピー」 comes down 6px as it
+/// fades in again.
+fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    let button = div()
+        .id("versions-copy")
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .px(px(10.))
+        .py(px(6.))
+        .tw_text_xs()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .cursor_pointer()
+        // `MorphingButton`'s `whileTap={{ scale: 0.97 }}`, by `springSnappy`.
+        .press(0.97, Spring::SNAPPY)
+        .hover_now(|b| b.border_color(border_hover()))
+        .child(div().flex().items_center().with_transition(
+            "versions-copied",
+            if copied { 1. } else { 0. },
+            Spring::SNAPPY,
+            move |label, along| {
+                let (glyph, words, color) = if copied {
+                    ("check", "コピーしました", EMERALD)
+                } else {
+                    ("copy", "バージョンをコピー", FOREGROUND)
+                };
+                let shown = if copied { along } else { 1. - along };
+                label
+                    .relative()
+                    .top(px(if copied { 0. } else { -6. * along }))
+                    .opacity(shown.clamp(0., 1.))
+                    .gap(px(6.))
+                    .text_color(rgb(color))
+                    .child(icon(glyph, 14., rgb(color)))
+                    .child(words)
             },
-        )
-    }))
-    .collect::<Vec<_>>();
-    let copied = settings.copied.is_some();
+        ));
+    pressable(
+        button,
+        &settings.stops.get("versions-copy", cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.copy_versions(text.clone(), cx))),
+    )
+}
+
+/// 「バージョン」: the versions running now, a newer one published taking to the updates of the 端末 screen, and a copy
+/// of them all (gasho-web's `VersionsSection`).
+fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Div {
+    let rows = version_rows(live);
+    let copy = copy_button(versions_text(&rows), settings.copied.is_some(), settings, cx);
     accordion(
         settings,
         flat,
         Section::Versions,
-        {
-            let text = rows
-                .iter()
-                .map(|(name, version)| format!("{name}: {version}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            div()
-                .id("versions-copy")
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .tw_text_xs()
-                .h(px(30.))
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .cursor_pointer()
-                // `MorphingButton`'s `whileTap={{ scale: 0.97 }}`, by `springSnappy`.
-                .press(0.97, Spring::SNAPPY)
-                .hover_now(|b| b.border_color(border_hover()))
-                .child(pressed_icon(icon(
-                    if copied { "check" } else { "copy" },
-                    14.,
-                    rgb(FOREGROUND),
-                )))
-                .child(if copied {
-                    "コピーしました"
-                } else {
-                    "バージョンをコピー"
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.copy_versions(text.clone(), cx)))
-                .into_any_element()
-        },
+        copy,
         || {
             div()
                 .flex()
@@ -2080,22 +3102,65 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .bg(rgb(BACKGROUND))
                 .border_1()
                 .border_color(border())
-                .children(rows.into_iter().enumerate().map(|(i, (name, version))| {
+                .children(rows.into_iter().enumerate().map(|(i, row)| {
                     div()
+                        .debug_selector(move || format!("version-row-{i}"))
                         .p_3()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap_2()
+                        .justify_between()
+                        .gap_x_3()
+                        .gap_y(px(6.))
                         .when(i != 0, |b| b.border_t_1().border_color(border()))
-                        .child(div().tw_text_sm().child(name))
                         .child(
                             div()
-                                .font_family(MONO)
-                                .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
-                                .child(version),
+                                .min_w_0()
+                                .flex()
+                                .flex_wrap()
+                                .items_baseline()
+                                .gap_x_2()
+                                .tw_text_sm()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(row.label))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .tw_text_xs()
+                                        .text_color(rgba(0xfafafacc))
+                                        .child(mono_text(row.value)),
+                                )
+                                .children(
+                                    row.details
+                                        .into_iter()
+                                        .map(|d| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
+                                ),
                         )
+                        .children(row.newer.map(|(version, updatable)| {
+                            let (tone, words) = if updatable {
+                                (Tone::Success, format!("{version} に更新できます"))
+                            } else {
+                                (Tone::Neutral, format!("{version} が公開されています"))
+                            };
+                            pressable(
+                                div()
+                                    .id(("version-newer", i))
+                                    .debug_selector(move || format!("version-newer-{i}"))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .tooltip(tooltip::text("端末の画面の、更新の欄を開きます"))
+                                    .child(badge(
+                                        ("version-newer-badge", i),
+                                        tone,
+                                        Some(Ping::Still),
+                                        words.into(),
+                                        None,
+                                    )),
+                                &settings.stops.get(format!("version-newer-{i}"), cx),
+                                BUTTON_KEYS,
+                                Some(act(cx, |this, _, cx| this.open_updates(cx))),
+                            )
+                        }))
                 }))
         },
         cx,
@@ -2168,9 +3233,9 @@ mod tests {
                 };
                 let next = |root: &mut Root, cx: &mut Context<Root>| {
                     let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    assert!(root.settings.headings.pending.is_some());
+                    assert_eq!(root.settings.headings.pending.len(), 1);
                     root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-                    assert!(root.settings.headings.pending.is_none());
+                    assert!(root.settings.headings.pending.is_empty());
                     wire
                 };
 
@@ -2178,7 +3243,7 @@ mod tests {
                 let title_over_limit = format!("{title_at_limit}あ");
                 root.set_value(HEADING_NEW, &title_over_limit, cx);
                 root.add_heading(cx);
-                assert!(root.settings.headings.pending.is_none());
+                assert!(root.settings.headings.pending.is_empty());
                 assert_eq!(
                     root.settings.headings.error.as_ref().map(SharedString::as_str),
                     Some("見出しの名前は 80 文字までです。")
@@ -2198,12 +3263,12 @@ mod tests {
                 root.settings.renaming = Some("h1".into());
                 root.set_value(HEADING_TITLE, "進行中", cx);
                 root.save_heading_title(cx);
-                assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_none());
+                assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_empty());
                 root.settings.renaming = Some("h1".into());
                 root.set_value(HEADING_TITLE, &title_over_limit, cx);
                 root.save_heading_title(cx);
                 assert_eq!(root.settings.renaming.as_deref(), Some("h1"));
-                assert!(root.settings.headings.pending.is_none());
+                assert!(root.settings.headings.pending.is_empty());
                 root.set_value(HEADING_TITLE, " 作業中 ", cx);
                 root.save_heading_title(cx);
                 let wire = next(root, cx);
@@ -2255,11 +3320,15 @@ mod tests {
                 let mut socket = tungstenite::accept(stream).unwrap();
                 let watch: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(watch["type"], "transcript.watch");
-                let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-                sent_tx.send(wire.clone()).unwrap();
+                let mut read = || -> Value { serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap() };
+                // Both changes come before either answer: the second is not held back for the first's.
+                let (first, second) = (read(), read());
+                sent_tx.send(first.clone()).unwrap();
+                sent_tx.send(second.clone()).unwrap();
                 for reply in [
-                    json!({"type": "server", "server": {"homeNotificationKinds": wire["kinds"]}}),
-                    json!({"type": "server.result", "requestId": wire["requestId"], "result": {"ok": true}}),
+                    json!({"type": "server.result", "requestId": second["requestId"], "result": {"ok": false, "error": "断りました。"}}),
+                    json!({"type": "server", "server": {"homeNotificationKinds": first["kinds"]}}),
+                    json!({"type": "server.result", "requestId": first["requestId"], "result": {"ok": true}}),
                     json!({"type": "server", "server": {"homeNotificationKinds": ["permission", "idle"]}}),
                 ] {
                     socket
@@ -2300,6 +3369,13 @@ mod tests {
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 live.sync_watch();
                 let desktop = root.notify.clone();
+                let shown = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    let told = live.machines.server.as_ref().unwrap().home_notification_kinds.as_deref().unwrap();
+                    root.settings.home_kinds.shown(told).to_vec()
+                };
                 let check_home = |root: &Root, expected: &[&str]| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
@@ -2309,34 +3385,52 @@ mod tests {
                     assert_eq!(live.machines.unread(), expected.len());
                 };
 
+                // Shown at once, and the next change is made from what is shown.
                 root.set_home_kind("permission", true, cx);
-                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(shown(root), ["done", "permission", "error"]);
+                root.set_home_kind("done", false, cx);
+                assert_eq!(shown(root), ["permission", "error"]);
+                let first: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let second: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
-                    (&wire["type"], &wire["kinds"]),
+                    (&first["type"], &first["kinds"], &second["kinds"]),
                     (
                         &"homeNotificationKinds.set".into(),
-                        &json!(["done", "permission", "error"])
+                        &json!(["done", "permission", "error"]),
+                        &json!(["permission", "error"])
                     )
                 );
-                // A second change waits for the answer to the first.
-                root.set_home_kind("done", false, cx);
+                assert_eq!(root.settings.home_kinds.pending.len(), 2);
+
+                // The second refused: gasho-hub's list shows again, and why is said.
+                root.ws_event(next_event(), cx);
+                assert_eq!(shown(root), ["done", "error"]);
                 assert_eq!(
-                    root.settings.home.pending.as_ref().map(|p| p.request_id.as_str()),
-                    wire["requestId"].as_str()
+                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some("設定を変更できませんでした: 断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
-                assert!(root.settings.home.pending.is_some());
                 root.ws_event(next_event(), cx);
-                assert!(root.settings.home.pending.is_none());
+                assert!(root.settings.home_kinds.pending.is_empty());
 
                 // The Hub sends an update from another client without a result for this client.
                 root.ws_event(next_event(), cx);
                 check_home(root, &["permission", "idle"]);
+                assert_eq!(shown(root), ["permission", "idle"]);
                 root.set_home_kind("error", true, cx);
+                assert_eq!(root.settings.home_kinds.error, None);
                 let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["kinds"], json!(["permission", "idle", "error"]));
                 assert_eq!(root.notify, desktop);
+
+                // Offline, its switches cannot be turned; a change waiting for its answer goes back.
+                root.settings.connection_lost();
+                assert_eq!(shown(root), ["permission", "idle"]);
+                assert_eq!(
+                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some("設定の変更中に接続が切れました。")
+                );
 
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()
@@ -2469,7 +3563,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn beta_is_turned_off_only_once_off_is_chosen_in_the_dialog() {
+    fn beta_is_turned_off_only_once_off_is_chosen_in_a_dialog_of_the_app() {
         use std::{net::TcpListener, sync::mpsc, thread};
 
         use gasho_gpui::ws;
@@ -2513,42 +3607,73 @@ mod tests {
                     serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": BETA})).unwrap(),
                 );
             });
-            cx.spawn(async move |cx| {
-                let confirm = |answer: Result<usize, ()>, cx: &mut gpui::AsyncApp| {
-                    root.update(cx, |root, cx| root.stable_once_confirmed(async move { answer }, cx))
+            root.update(cx, |root, cx| {
+                let dialog = |root: &Root| match &root.screen {
+                    Screen::Connected(live) => match &live.dialog {
+                        Some(super::super::dialogs::Dialog::StableConfirm(d)) => {
+                            Some((d.busy.clone(), d.error.clone()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
                 };
-                // 「キャンセル」, and the dialog closed unanswered: nothing is sent.
-                for answer in [Ok(1), Err(())] {
-                    confirm(answer, cx).await;
-                    root.read_with(cx, |root, _| {
-                        assert!(root.settings.channel.pending.is_none(), "{answer:?}")
-                    });
-                }
-                // 「Off にする」: Stable.
-                confirm(Ok(0), cx).await;
-                let request_id = root
-                    .read_with(cx, |root, _| {
-                        root.settings.channel.pending.as_ref().map(|p| p.request_id.clone())
-                    })
-                    .expect("Stable is sent once Off is chosen");
+                // Turning Beta off asks first, in a dialog of the app; 「キャンセル」 closes it, sending nothing.
+                root.switch_release_channel(STABLE, cx);
+                assert_eq!(dialog(root), Some((None, None)));
+                root.close_modal(cx);
+                assert_eq!(dialog(root), None);
+
+                // 「Off にする」 says it is switching, and the dialog stays until gasho-hub answers: it cannot be closed.
+                root.switch_release_channel(STABLE, cx);
+                root.confirm_stable(cx);
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
-                    (&wire["type"], &wire["channel"], &wire["requestId"]),
-                    (&"server.channel.set".into(), &"stable".into(), &request_id.into())
+                    (&wire["type"], &wire["channel"]),
+                    (&"server.channel.set".into(), &"stable".into())
                 );
+                let id = wire["requestId"].as_str().unwrap().to_owned();
+                assert_eq!(dialog(root), Some((Some(id.clone()), None)));
+                root.close_modal(cx);
+                assert!(dialog(root).is_some());
 
-                root.update(cx, |root, _| {
-                    if let Screen::Connected(live) = &mut root.screen
-                        && let Some((client, _)) = live.ws.take()
-                    {
-                        client.join();
-                    }
-                });
-                server.join().unwrap();
-                assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
+                // Refused, it says why in the dialog, and can be tried again; once gasho-hub agrees, it closes.
+                let refused = CommandResult {
+                    ok: false,
+                    error: Some("チャネルを変えられません。".into()),
+                    ..Default::default()
+                };
+                root.dialog_result(&id, &refused, cx);
+                assert_eq!(dialog(root), Some((None, Some("チャネルを変えられません。".into()))));
+                root.confirm_stable(cx);
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                root.dialog_result(wire["requestId"].as_str().unwrap(), &ok, cx);
+                assert_eq!(dialog(root), None);
+
+                // Beta is turned on at once.
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.server = Some(
+                        serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": STABLE}))
+                            .unwrap(),
+                    );
+                }
+                root.switch_release_channel(BETA, cx);
+                assert_eq!(dialog(root), None);
+                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(wire["channel"], "beta");
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -3139,6 +4264,60 @@ mod screen_tests {
         assert!(settings.open[Section::Model as usize]);
     }
 
+    // gasho-web's `plugin:<id>`: a plugin's section left open is kept with the others, and opened as it is shown.
+    #[test]
+    fn a_plugins_section_left_open_is_kept_with_the_others() {
+        let keys = [
+            "default-model".to_owned(),
+            "plugin:just-chat".to_owned(),
+            "plugin:github".to_owned(),
+        ];
+        let mut settings = Settings::opened(&keys);
+        assert!(settings.open[Section::Model as usize]);
+        assert!(settings.plugin_open.contains("github") && settings.plugin_drawn.contains("just-chat"));
+        assert_eq!(
+            settings.open_keys(),
+            ["default-model", "plugin:github", "plugin:just-chat"]
+        );
+        settings.reset();
+        assert_eq!(
+            settings.open_keys(),
+            ["default-model", "plugin:github", "plugin:just-chat"]
+        );
+        settings.show_plugin("theme");
+        assert!(settings.plugin_open.contains("theme"));
+        assert_eq!(settings.to_plugin.borrow().as_deref(), Some("theme"));
+    }
+
+    // gasho-web's `versionRows` and `versionsText`.
+    #[gpui::test]
+    fn the_versions_are_listed_and_copied_as_gasho_web_s(app: &mut TestAppContext) {
+        let server = json!({"version": "1.82.0", "commit": "abc1234", "pluginApi": "1.30"});
+        let machines = json!([
+            {"id": "m1", "name": "作業用", "connected": true, "daemonVersion": "1.81.0", "pluginApi": "1.30"},
+            {"id": "m2", "name": "予備", "connected": false}
+        ]);
+        let (root, cx) = screen(app, server, machines[0].clone());
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(machines).unwrap();
+            let rows = version_rows(live);
+            assert_eq!(
+                versions_text(&rows),
+                format!(
+                    "Gasho サーバー（gasho-hub）: 1.82.0（commit abc1234）\n画面のビルド: gasho-gpui {}\n\
+                     プラグインの API: 1.30\ngasho-daemon（作業用）: 1.81.0（プラグインの API 1.30）\n\
+                     gasho-daemon（予備）: 不明（オフライン）",
+                    env!("CARGO_PKG_VERSION")
+                )
+            );
+            // Nothing newer is known of.
+            assert!(rows.iter().all(|row| row.newer.is_none()));
+        });
+    }
+
     // `views/settings.tsx`: 文字の大きさ → 既定のエージェント → モデル → Effort → Codex → Antigravity → worktree の見出し →
     // ホームに出す通知 → この端末に通知する → Beta を有効にする → バージョン.
     #[gpui::test]
@@ -3259,10 +4438,19 @@ mod screen_tests {
         to_field(&root, cx, SETTINGS_QUERY);
         assert_eq!(
             tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
-            Some("chat-text-smaller"),
-            "the sidebar's search, then the page's first control"
+            Some("settings-category-0"),
+            "the sidebar's search, then its categories, as gasho-web's buttons"
         );
-        cx.simulate_keystrokes("shift-tab");
+        // Enter opens the category the keys are on.
+        cx.simulate_keystrokes("tab enter");
+        redraw(&root, cx);
+        assert_eq!(focused_stop(&root, cx).as_deref(), Some("settings-category-1"));
+        assert!(matches!(
+            &root.read_with(cx, |root, _| root.settings.nav.category),
+            Some(nav::Category::Notify)
+        ));
+        to_field(&root, cx, SETTINGS_QUERY);
+        cx.simulate_keystrokes("tab shift-tab");
         redraw(&root, cx);
         assert!(in_field(&root, cx, SETTINGS_QUERY));
     }

@@ -130,10 +130,11 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient,
-    KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
-    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
+    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -1915,6 +1916,8 @@ struct AfterEvents {
     restore: bool,
     sync_notification_reads: bool,
     machines_changed: bool,
+    /// The plugins changed: the settings' fields of theirs are made again for them.
+    plugins_changed: bool,
     /// What the open session's images depended on as the messages taken since an event of another kind began: `None`
     /// once they are seen to.
     media_was: Option<MediaState>,
@@ -2175,8 +2178,8 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx).max_chars(60)),
@@ -2190,6 +2193,10 @@ impl Root {
             })
             .detach();
         }
+        // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
+        let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
+        cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
+            .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.window_activation_changed(window.is_window_active(), cx);
         })
@@ -2568,6 +2575,9 @@ impl Root {
         if !after.any {
             return;
         }
+        if after.plugins_changed {
+            self.plugin_fields(cx);
+        }
         if after.machines_changed {
             self.remember_worktrees();
             self.forget_stop_said();
@@ -2716,14 +2726,13 @@ impl Root {
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
+                    && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
-                    let viewing = live.route.session_key()
-                        == Some((notification.machine.as_str(), notification.session_id.as_str()));
-                    if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
-                        notify::show(notification.title.clone());
-                    }
+                    let clicked = Self::on_notification_clicked(notification, cx);
+                    notify::show(notification.title.clone(), clicked);
                 }
                 let beta = matches!(message, HubToClient::Beta { .. });
+                after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
@@ -3215,7 +3224,7 @@ impl Root {
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
-                HEADING_TITLE => self.save_heading_title(cx),
+                HEADING_TITLE => self.submit_heading_title(window, cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -5085,6 +5094,33 @@ impl Root {
         self.mark_read(vec![id.to_owned()], cx);
         self.open_session(machine, session_id, cx);
     }
+
+    /// What a click on the desktop notification of `notification` does, called on the notification's thread: brings
+    /// the app to the front and opens the session it is of (gasho-web's `gasho.open`).
+    fn on_notification_clicked(
+        notification: &GashoNotification,
+        cx: &mut Context<Self>,
+    ) -> impl FnOnce() + Send + 'static {
+        let (clicked, click) = async_channel::bounded::<()>(1);
+        let (id, machine, session_id) = (
+            notification.id.clone(),
+            notification.machine.clone(),
+            notification.session_id.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            if click.recv().await.is_ok() {
+                this.update(cx, |this, cx| {
+                    cx.activate(true);
+                    this.open_notification(&id, &machine, &session_id, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+        move || {
+            clicked.send_blocking(()).ok();
+        }
+    }
 }
 
 /// What the sidebar's rows and the palette's commands are worked out from: [`Lists`] is worked out again once any of
@@ -5540,6 +5576,8 @@ impl Root {
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
+            width: self.room(),
+            plugins: &self.plugins,
         }
     }
 
@@ -5610,8 +5648,12 @@ impl Root {
             self.dismissed = None;
         }
         let (devices, plugins) = (live.route == Route::Devices, live.route == Route::Plugins);
+        let settings = live.route == Route::Settings;
         if devices {
             self.devices_reload(cx);
+        }
+        if settings {
+            self.plugin_fields(cx);
         }
         if plugins {
             self.request_catalog(false, cx);
@@ -6039,7 +6081,7 @@ impl Root {
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.cancel_heading_rename(cx)
+                self.revert_heading_title(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
             "escape"
