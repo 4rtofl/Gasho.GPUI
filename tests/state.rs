@@ -3248,9 +3248,47 @@ fn notifications_of_a_session_with_a_profile_are_left_out_and_the_others_kept() 
     let machines = with_chat();
     let ids: Vec<_> = machines.listed_notifications().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["n-plain", "n-gone"]);
-    assert_eq!(machines.unread(), 2);
     assert!(!machines.notification_is_listed(&notification("x", "chat", false)));
     assert!(machines.notification_is_listed(&notification("x", "plain", false)));
+}
+
+#[test]
+fn the_home_lists_the_notifications_of_the_sessions_gasho_started_and_of_those_it_does_not_know() {
+    // gasho-web's `notificationShown`: a session started elsewhere than Gasho is left out, a chat Gasho started is
+    // not, and one not known (ended, or of a working server no longer registered) is kept.
+    let mut desk = machine("m1", "desk");
+    desk.sessions = vec![
+        SessionInfo {
+            session_id: "chat".into(),
+            profile: Some(SessionProfile::Chat),
+            managed: true,
+            ..session("/chats/a")
+        },
+        session_of("outside", "/work"),
+        SessionInfo {
+            managed: true,
+            ..session_of("started", "/work")
+        },
+    ];
+    let mut machines = Machines::default();
+    let mut message = snapshot(vec![desk]);
+    if let HubToClient::Snapshot { notifications, .. } = &mut message {
+        *notifications = vec![
+            notification("n-chat", "chat", false),
+            notification("n-outside", "outside", false),
+            notification("n-started", "started", false),
+            notification("n-gone", "ended", false),
+            gasho_gpui::state::GashoNotification {
+                machine: "m9".into(),
+                ..notification("n-unregistered", "s9", false)
+            },
+            notification("n-read", "started", true),
+        ];
+    }
+    machines.apply(message);
+    let home: Vec<_> = machines.home_notifications().map(|n| n.id.as_str()).collect();
+    assert_eq!(home, ["n-chat", "n-started", "n-gone", "n-unregistered", "n-read"]);
+    assert_eq!(machines.unread(), 4);
 }
 
 #[test]

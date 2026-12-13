@@ -9072,10 +9072,11 @@ mod tests {
                         "type": "snapshot",
                         "machines": [
                             {"id": "m1", "name": "box", "connected": true, "sessions": [
-                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "previousSessionIds": ["old-s1"]}
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true,
+                                 "previousSessionIds": ["old-s1"]}
                             ]},
                             {"id": "m2", "name": "box2", "connected": true, "sessions": [
-                                {"sessionId": "s1", "cwd": "/repo", "status": "idle"}
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}
                             ]}
                         ],
                         "notifications": [
