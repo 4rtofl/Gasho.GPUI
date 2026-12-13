@@ -878,6 +878,8 @@ mod tests {
                         after: 1,
                         while_working: false,
                         sent_at: None,
+                        page: false,
+                        at: 0.,
                     });
             }));
             let busy = hub_event(serde_json::json!({

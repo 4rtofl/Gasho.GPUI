@@ -370,6 +370,14 @@ pub fn listed(turns: &[TranscriptTurn], query: &str) -> Vec<usize> {
         .collect()
 }
 
+/// The commands that, sent to a stopped session, begin no turn of their own (gasho-web's `NO_TURN`).
+const NO_TURN: [&str; 5] = ["/model", "/effort", "/rename", "/name", "/clear"];
+
+/// Whether a message sent to a stopped session begins a turn of its own.
+pub fn begins_turn(text: &str) -> bool {
+    !NO_TURN.contains(&text.split_whitespace().next().unwrap_or(""))
+}
+
 /// At most this many ticks: the older ones are in the list.
 pub const MAX_TICKS: usize = 100;
 
@@ -410,6 +418,25 @@ pub fn pause_text(ms: f64) -> String {
 mod tests {
     use super::*;
     use crate::state::TurnTitle;
+
+    // gasho-web's `beginsTurn`: a command that only changes the session begins no page of its own.
+    #[test]
+    fn a_message_begins_a_turn_but_a_command_that_only_changes_the_session() {
+        for text in [
+            "直して",
+            "  /model opus",
+            "/effort high",
+            "/rename 名前",
+            "/name x",
+            "/clear",
+        ] {
+            assert_eq!(begins_turn(text), !text.trim().starts_with('/'), "{text}");
+        }
+        assert!(begins_turn("/review"));
+        assert!(begins_turn("/models"));
+        assert!(begins_turn("!ls"));
+        assert!(begins_turn(""));
+    }
 
     fn turn(index: u64, uuid: &str, prompt: &str) -> TranscriptTurn {
         TranscriptTurn {

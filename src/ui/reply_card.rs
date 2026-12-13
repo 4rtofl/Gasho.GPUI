@@ -30,6 +30,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
+use gasho_gpui::usage::now_ms;
 use gpui::{
     Animation, AnyElement, App, Bounds, BoxShadow, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder,
     Pixels, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
@@ -1162,6 +1163,8 @@ impl Root {
         };
         let session = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        // On the pages, it begins a turn, shown at once as the newest page (gasho-web's `onRegenerate(text, true)`).
+        let page = live.shown_turns().is_some();
         if detail
             .reply_cards
             .states
@@ -1208,6 +1211,8 @@ impl Root {
             after,
             while_working: false,
             sent_at: None,
+            page,
+            at: now_ms(),
         });
         // `sendCommand`'s timeout: no answer by then, and the card says so.
         cx.spawn(async move |this, cx| {
@@ -1735,6 +1740,8 @@ mod window_tests {
                     after: 4,
                     while_working: false,
                     sent_at: None,
+                    page: false,
+                    at: 0.,
                 }],
             );
         });

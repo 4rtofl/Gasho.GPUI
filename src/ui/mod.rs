@@ -94,6 +94,8 @@ use gasho_gpui::state::{
     TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
+use gasho_gpui::turns;
+use gasho_gpui::usage::now_ms;
 use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
@@ -766,6 +768,11 @@ pub struct Pending {
     /// When it was typed into the session: a text Claude Code records otherwise (a slash command that only changes the
     /// session) goes after a while, as on gasho-web.
     sent_at: Option<Instant>,
+    /// Sent from the pages while the session was stopped: it begins a turn, and the pages show it as the newest page
+    /// until that turn comes ([`session_pages`]'s sent page).
+    page: bool,
+    /// When its state last changed, in ms since the epoch: the time its page shows.
+    at: f64,
 }
 
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
@@ -827,9 +834,11 @@ impl Pending {
             self.sent_at = None;
         } else {
             self.state = PendingState::Sent;
-            self.while_working = !shell && session_busy;
+            // One sent while the session was stopped is what it works on, should it work already.
+            self.while_working = !shell && !self.page && session_busy;
             self.sent_at = (!(shell || self.while_working) || !session_busy).then_some(now);
         }
+        self.at = now_ms();
     }
 }
 
@@ -3362,6 +3371,8 @@ impl Root {
         let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
+        let page = live.sends_new_page() && turns::begins_turn(&text);
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
         let input_request = request_id.clone();
         // Up to 10 MB of files, encoded where the screen does not wait for them.
@@ -3383,7 +3394,6 @@ impl Root {
                 Ok(()) => {
                     detail.error = None;
                     detail.scroll_to_bottom();
-                    detail.paging.show_latest();
                 }
                 Err(e) => {
                     detail.error = Some(format!("送信できませんでした: {e}").into());
@@ -3400,6 +3410,8 @@ impl Root {
             after,
             while_working: false,
             sent_at: None,
+            page,
+            at: now_ms(),
         });
         let browse_gen = self.prompt_histories.get(&key).map_or(0, PromptHistory::browse_gen);
         self.sending_inputs.insert(
@@ -3505,10 +3517,12 @@ impl Root {
             }
             let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
+            let mut page = false;
             if let Some(list) = self.pending_inputs.get_mut(&key)
                 && let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id)
             {
                 pending.settle(result.queued, shell, session_busy, Instant::now());
+                page = pending.page;
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
@@ -3529,6 +3543,10 @@ impl Root {
                     });
                 }
                 self.settle_open_pending();
+                // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
+                if !page {
+                    self.go_page(usize::MAX, cx);
+                }
             } else if let Some(draft) = self.drafts.get_mut(&key) {
                 draft.attachments.remove_ids(&sending.attachment_ids);
                 for id in &sending.attachment_ids {
@@ -4168,6 +4186,7 @@ impl Render for Root {
         self.parts.root_drawn();
         self.release_images(cx);
         self.working = self.sync_working(cx);
+        self.sync_sent_page();
         self.sync_dialog_focus(cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
@@ -7908,7 +7927,10 @@ mod tests {
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 2);
 
                 // Sent an instruction, the latest page is shown, and follows what comes.
-                live.detail.as_mut().unwrap().paging.show_latest();
+                root.go_page(usize::MAX, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(4), 3);
                 assert_eq!(live.detail.as_ref().unwrap().paging.current(5), 4);
                 if let Some((client, _)) = live.ws.take() {
@@ -8160,6 +8182,8 @@ mod tests {
                     after: 4,
                     while_working: true,
                     sent_at: None,
+                    page: false,
+                    at: 0.,
                 };
                 let rows = composer::waiting_rows(std::slice::from_ref(&typed), session.queued_inputs.as_deref(), 3);
                 let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
@@ -8890,6 +8914,8 @@ mod tests {
                 after: 3,
                 while_working: true,
                 sent_at: Some(now),
+                page: false,
+                at: 0.,
             };
             pending.settle(queued, shell, busy, now);
             (pending.state, pending.while_working, pending.sent_at.is_some())
@@ -8903,6 +8929,21 @@ mod tests {
         // Typed in while it works: a message waits in Claude Code, and a shell command runs, as long as it works.
         assert_eq!(settled(false, false, true), (PendingState::Sent, true, false));
         assert_eq!(settled(false, true, true), (PendingState::Sent, false, false));
+        // Sent as the newest page while the session was stopped, it is the work going on, should it work already.
+        let mut page = Pending {
+            text: "直して".into(),
+            files: vec![],
+            state: PendingState::Sending,
+            request_id: "r2".into(),
+            after: 3,
+            while_working: false,
+            sent_at: None,
+            page: true,
+            at: 0.,
+        };
+        page.settle(false, false, true, now);
+        assert_eq!((page.state, page.while_working), (PendingState::Sent, false));
+        assert!(page.at > 0., "the time it was typed in");
     }
 
     #[test]

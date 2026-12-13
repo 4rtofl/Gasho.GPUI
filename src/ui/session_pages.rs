@@ -11,12 +11,14 @@ use gasho_gpui::state::{
     CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus, SkillInfo,
     TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
+use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
-use gasho_gpui::usage::{now_ms, parse_iso};
+use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, HoverListenerMode,
     Pixels, ScrollHandle, SharedString, StyleRefinement, Window, deferred, div, point, prelude::*, px, rgb, rgba,
 };
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -30,7 +32,7 @@ use super::input::TextInput;
 use super::markdown_view::Look;
 use super::reply_card::{self, CardsOf};
 use super::theme::*;
-use super::{Detail, INPUT, Live, PAGE_QUERY, Root, Route, Screen};
+use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -53,8 +55,8 @@ pub(super) struct Paging {
     hover: Option<usize>,
     /// Which way the pages were last turned (gasho-web's `dir`): none until they are.
     turned: Option<PageTurn>,
-    /// The turn whose page was drawn last, and when it was first drawn.
-    drawn: RefCell<Option<(String, Instant)>>,
+    /// The place of the page drawn last, and when it was first drawn there.
+    drawn: RefCell<Option<(usize, Instant)>>,
     scroll: ScrollHandle,
     list_scroll: ScrollHandle,
     /// When it last moved to the latest page.
@@ -63,6 +65,69 @@ pub(super) struct Paging {
     writing_for: Option<String>,
     /// The request whose card took the keys as it showed (its first option has had the focus).
     keyed: Option<String>,
+    /// The page of an instruction just sent, until its turn comes ([`Root::sync_sent_page`]).
+    sent: Option<SentPage>,
+    /// The request whose page was shown last as it came (gasho-web's `shownSent`).
+    shown_sent: Option<String>,
+}
+
+/// The page of an instruction just sent from the pages while Claude was stopped: the newest page, until the turn it
+/// begins comes and takes its place (gasho-web's `SentPage`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SentPage {
+    /// The turn it begins, as the ticks and the list show it (gasho-web's `sentTurn`).
+    turn: TranscriptTurn,
+    text: String,
+    files: Vec<String>,
+    /// The working server has not answered yet.
+    sending: bool,
+}
+
+/// The page of the instruction just sent among `pending` that begins a turn not among `turns` yet (gasho-web's
+/// `sentPage`): one waiting on the working server begins none yet.
+fn sent_page(pending: &[Pending], turns: &[TranscriptTurn]) -> Option<SentPage> {
+    let p = pending
+        .iter()
+        .find(|p| p.page && p.state != PendingState::Queued && !turns.iter().any(|t| t.index >= p.after))?;
+    Some(SentPage {
+        turn: TranscriptTurn {
+            index: p.after,
+            uuid: p.request_id.clone(),
+            ts: Some(iso_time(p.at)),
+            prompt: if p.text.is_empty() {
+                p.files.join("、")
+            } else {
+                p.text.clone()
+            },
+            end_ts: None,
+            answer: None,
+            title: None,
+        },
+        text: p.text.clone(),
+        files: p.files.clone(),
+        sending: p.state == PendingState::Sending,
+    })
+}
+
+/// The turns the pages show: those gasho-daemon listed, then the page of an instruction just sent.
+pub(super) struct Pages<'a> {
+    pub(super) turns: Cow<'a, [TranscriptTurn]>,
+    sent: Option<&'a SentPage>,
+}
+
+impl Pages<'_> {
+    /// The turns' states, while the session is `status`: an instruction just sent is at work from the start.
+    fn states(&self, status: SessionStatus) -> Vec<TurnState> {
+        let last = self.turns.len().saturating_sub(1);
+        self.turns
+            .iter()
+            .enumerate()
+            .map(|(i, turn)| match self.sent {
+                Some(_) if i == last => TurnState::Work,
+                _ => turns::turn_state(turn, i == last, status),
+            })
+            .collect()
+    }
 }
 
 impl Paging {
@@ -72,12 +137,20 @@ impl Paging {
         self.at.map_or(last, |at| at.min(last))
     }
 
-    /// An instruction was sent: the latest page is shown.
-    pub(super) fn show_latest(&mut self) {
-        self.at = None;
-        self.list_open = false;
-        self.steps_open = false;
-        self.away = None;
+    /// The page of an instruction just sent, or none: as it comes, it is shown from its top as the next page is.
+    fn take_sent(&mut self, sent: Option<SentPage>) {
+        if let Some(page) = &sent
+            && self.shown_sent.as_deref() != Some(page.turn.uuid.as_str())
+        {
+            self.shown_sent = Some(page.turn.uuid.clone());
+            self.at = None;
+            self.turned = Some(PageTurn::Forward);
+            self.steps_open = false;
+            self.list_open = false;
+            self.moved_at = Some(Instant::now());
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.sent = sent;
     }
 
     /// 指示を書く on `permission_id`'s card.
@@ -89,13 +162,13 @@ impl Paging {
         self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
     }
 
-    /// When the page of turn `uuid` was first drawn: `now`, unless it was the page drawn last.
-    fn drawn_since(&self, uuid: &str, now: Instant) -> Instant {
+    /// When the page at `place` was first drawn: `now`, unless it was the page drawn last.
+    fn drawn_since(&self, place: usize, now: Instant) -> Instant {
         let mut drawn = self.drawn.borrow_mut();
-        match &*drawn {
-            Some((last, since)) if last == uuid => *since,
+        match *drawn {
+            Some((last, since)) if last == place => since,
             _ => {
-                *drawn = Some((uuid.to_owned(), now));
+                *drawn = Some((place, now));
                 now
             }
         }
@@ -143,15 +216,6 @@ fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
     }
 }
 
-fn states(turns: &[TranscriptTurn], status: SessionStatus) -> Vec<TurnState> {
-    let last = turns.len().saturating_sub(1);
-    turns
-        .iter()
-        .enumerate()
-        .map(|(i, turn)| turns::turn_state(turn, i == last, status))
-        .collect()
-}
-
 impl Live {
     /// The turns of the open conversation while the screen shows it a turn at a time: the Beta feature is enabled,
     /// the session is Claude Code's, and gasho-daemon listed its turns.
@@ -166,12 +230,36 @@ impl Live {
         self.detail.as_ref()?.transcript.turns.as_deref()
     }
 
+    /// The turns the pages show, with the page of an instruction just sent until its turn comes.
+    pub(super) fn pages(&self) -> Option<Pages<'_>> {
+        let turns = self.shown_turns()?;
+        let sent = self.sent_page(turns);
+        Some(Pages {
+            turns: match sent {
+                Some(sent) => turns.iter().chain([&sent.turn]).cloned().collect(),
+                None => Cow::Borrowed(turns),
+            },
+            sent,
+        })
+    }
+
+    /// The page of an instruction just sent among `turns`, the turns shown: none once its turn is among them, as it
+    /// comes, before it is drawn again.
+    fn sent_page(&self, turns: &[TranscriptTurn]) -> Option<&SentPage> {
+        let sent = self.detail.as_ref()?.paging.sent.as_ref()?;
+        (!turns.iter().any(|t| t.index >= sent.turn.index)).then_some(sent)
+    }
+
     /// Whether the page shown is the latest turn's, its answer in a card (or what Claude does on it) where the Beta
     /// feature ai-response-cards has them: not a slash or shell command's, its entries loaded.
     pub(super) fn latest_page_in_card(&self) -> bool {
         let (Some(turns), Some(detail)) = (self.shown_turns(), self.detail.as_ref()) else {
             return false;
         };
+        // The page of an instruction just sent is the latest, as it is (gasho-web's `SentPage`).
+        if self.sent_page(turns).is_some() {
+            return false;
+        }
         let Some(i) = turns
             .len()
             .checked_sub(1)
@@ -193,13 +281,12 @@ impl Live {
 
     /// What the message box shows for the pages: on the pages of a session started from Gasho.
     pub(super) fn composer_pages(&self) -> Option<ComposerPages<'_>> {
-        let turns = self.shown_turns()?;
+        let total = self.pages()?.turns.len();
         let (_, session) = self.open_session()?;
         let detail = self.detail.as_ref()?;
         if !session.managed {
             return None;
         }
-        let total = turns.len();
         let latest = total == 0 || detail.paging.current(total) == total - 1;
         Some(ComposerPages {
             card: session
@@ -221,18 +308,26 @@ impl Live {
         {
             return CHAT_PLACEHOLDER.into();
         }
-        let (Some(turns), Some(detail)) = (self.shown_turns(), &self.detail) else {
+        let (Some(pages), Some(detail)) = (self.pages(), &self.detail) else {
             return PROMPT_PLACEHOLDER.into();
         };
-        let total = turns.len();
+        let total = pages.turns.len();
         let latest = total == 0 || detail.paging.current(total) == total - 1;
-        let working = turns.last().is_some_and(|turn| {
-            matches!(
-                turns::turn_state(turn, true, self.open_status()),
-                TurnState::Work | TurnState::Wait
-            )
-        });
-        page_placeholder(total, latest, working).into()
+        page_placeholder(total, latest, self.latest_works(&pages)).into()
+    }
+
+    /// Whether the latest turn works or waits (gasho-web's `working`): a message sent then goes to it.
+    fn latest_works(&self, pages: &Pages<'_>) -> bool {
+        matches!(
+            pages.states(self.open_status()).last(),
+            Some(TurnState::Work | TurnState::Wait)
+        )
+    }
+
+    /// Whether a message sent now begins a turn shown as the newest page at once (gasho-web's `newPage`): on the pages,
+    /// while the latest turn neither works nor waits.
+    pub(super) fn sends_new_page(&self) -> bool {
+        self.pages().is_some_and(|pages| !self.latest_works(&pages))
     }
 
     /// The request whose card takes the place of the message box, and the keys.
@@ -246,7 +341,7 @@ impl Live {
 
     /// Reads back to the page shown when its entries are not loaded yet.
     pub(super) fn load_for_page(&mut self) {
-        let Some(turns) = self.shown_turns() else {
+        let Some(Pages { turns, .. }) = self.pages() else {
             return;
         };
         let Some(detail) = &self.detail else {
@@ -283,9 +378,10 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
-        let turns = live.shown_turns()?;
-        let count = turns.len();
-        let states = states(turns, live.open_status());
+        let pages = live.pages()?;
+        let count = pages.turns.len();
+        let states = pages.states(live.open_status());
+        drop(pages);
         (count > 0).then_some((live, count, states))
     }
 
@@ -295,7 +391,7 @@ impl Root {
             return;
         };
         let last = count - 1;
-        let latest_uuid = live.shown_turns().and_then(|t| t.last()).map(|t| t.uuid.clone());
+        let latest_uuid = live.pages().and_then(|p| p.turns.last().map(|t| t.uuid.clone()));
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -344,6 +440,24 @@ impl Root {
         }
     }
 
+    /// Takes the page of an instruction just sent among the open session's messages, until its turn comes.
+    pub(super) fn sync_sent_page(&mut self) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
+        let sent = detail
+            .transcript
+            .turns
+            .as_deref()
+            .and_then(|turns| sent_page(pending, turns));
+        detail.paging.take_sent(sent);
+    }
+
     /// The message box says what sending does on the page shown.
     pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen {
@@ -383,8 +497,8 @@ impl Root {
             return false;
         };
         let Some(first) = live
-            .shown_turns()
-            .and_then(|t| turns::listed(t, &query).first().copied())
+            .pages()
+            .and_then(|p| turns::listed(&p.turns, &query).first().copied())
         else {
             return false;
         };
@@ -540,7 +654,7 @@ impl Root {
 pub(super) fn render(
     live: &Live,
     detail: &Detail,
-    turns: &[TranscriptTurn],
+    pages: &Pages<'_>,
     files: detail::Files,
     cards: Option<&CardsOf>,
     wide: bool,
@@ -549,9 +663,8 @@ pub(super) fn render(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let session = live.open_session().map(|(_, s)| s);
-    let status = session.map_or(SessionStatus::Unknown, |s| s.status);
-    let states = states(turns, status);
+    let turns = &*pages.turns;
+    let states = pages.states(live.open_status());
     let paging = &detail.paging;
     let cur = paging.current(turns.len());
     let last = turns.len().saturating_sub(1);
@@ -577,8 +690,11 @@ pub(super) fn render(
             scale,
             clock,
         };
-        let page = page_view(detail, turns, cur, &states, skills, &shown, cx);
-        page_turn(page, paging, &turns[cur].uuid, cx.background_executor().now())
+        let page = match pages.sent.filter(|_| latest) {
+            Some(sent) => sent_page_view(cur + 1, sent, layer, scale, clock),
+            None => page_view(detail, turns, cur, &states, skills, &shown, cx),
+        };
+        page_turn(page, paging, cur, cx.background_executor().now())
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()
@@ -636,19 +752,31 @@ pub(super) fn page_controls(
     layer: &Slots,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let turns = live.shown_turns().filter(|turns| !turns.is_empty())?;
-    let states = states(turns, live.open_status());
+    let pages = live.pages().filter(|pages| !pages.turns.is_empty())?;
+    let states = pages.states(live.open_status());
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
-    Some(controls(turns, &states, &detail.paging, query, narrow, Some(layer), &clock, cx).into_any_element())
+    Some(
+        controls(
+            &pages.turns,
+            &states,
+            &detail.paging,
+            query,
+            narrow,
+            Some(layer),
+            &clock,
+            cx,
+        )
+        .into_any_element(),
+    )
 }
 
-/// The page of turn `uuid`, coming in from the side it was turned to as it is first drawn ([`turning`]).
-fn page_turn(page: AnyElement, paging: &Paging, uuid: &str, now: Instant) -> AnyElement {
+/// The page at `place`, coming in from the side it was turned to as it is first drawn ([`turning`]).
+fn page_turn(page: AnyElement, paging: &Paging, place: usize, now: Instant) -> AnyElement {
     // The same id with or without the animation, for the page's own elements to keep theirs.
-    let id = ElementId::from(SharedString::from(format!("page-{uuid}")));
+    let id = ElementId::from(("page", place));
     let column = div().flex().flex_col().child(page);
-    match turning(paging, uuid, now) {
+    match turning(paging, place, now) {
         Some(turned) => {
             let from = turned.side_x();
             column
@@ -662,11 +790,12 @@ fn page_turn(page: AnyElement, paging: &Paging, uuid: &str, now: Instant) -> Any
     }
 }
 
-/// Which way the page of turn `uuid` comes in, drawn at `now`: gasho-web's page is keyed by its turn, and comes in
-/// each time that changes (a page turned to, or a turn that came while the latest page shows) from the way the pages
-/// were last turned, if they were. Drawn again later, after the session was left, it stays where it is.
-fn turning(paging: &Paging, uuid: &str, now: Instant) -> Option<PageTurn> {
-    let since = paging.drawn_since(uuid, now);
+/// Which way the page at `place` comes in, drawn at `now`: gasho-web's page is keyed by its place, and comes in each
+/// time that changes (a page turned to, or a turn that came while the latest page shows) from the way the pages were
+/// last turned, if they were; the page of an instruction just sent turns into its turn's where it is. Drawn again
+/// later, after the session was left, it stays where it is.
+fn turning(paging: &Paging, place: usize, now: Instant) -> Option<PageTurn> {
+    let since = paging.drawn_since(place, now);
     paging.turned.filter(|_| now - since < Tween::PAGE_TURN.duration)
 }
 
@@ -674,6 +803,72 @@ fn turning(paging: &Paging, uuid: &str, now: Instant) -> Option<PageTurn> {
 /// [`Tween::PAGE_TURN`] (eased): how far to the side, and how opaque.
 fn page_turned(from: f32, delta: f32) -> (f32, f32) {
     (from * (1. - delta), delta)
+}
+
+/// The page of an instruction just sent, the `n`th (gasho-web's `SentPage`): what was sent, and how far it is.
+fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, clock: &Clock) -> AnyElement {
+    div()
+        .debug_selector(|| "sent-page".into())
+        .flex()
+        .flex_col()
+        .text_size(chat_px(16., scale))
+        .line_height(gpui::relative(1.8))
+        .text_color(rgba(0xfafafae6))
+        .child(
+            div()
+                .mb_1()
+                .text_size(chat_px(13., scale))
+                .text_color(rgb(MUTED_FG))
+                .child(match timestamp(sent.turn.ts.as_deref(), clock) {
+                    Some(at) => format!("{n} 件目 · あなた · {at}"),
+                    None => format!("{n} 件目 · あなた"),
+                }),
+        )
+        .child(
+            div()
+                .mb_6()
+                .flex()
+                .flex_col()
+                .text_size(chat_px(15., scale))
+                .text_color(rgba(0xfafafab3))
+                .when(!sent.text.is_empty(), |b| b.child(sent.text.clone()))
+                .when(!sent.files.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .text_size(chat_px(13., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(sent.files.join("、")),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .debug_selector(|| "sent-page-status".into())
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(chat_px(14., scale))
+                .text_color(rgb(MUTED_FG))
+                .child(detail::place(
+                    anim::spinner("sent-page-spinner", "loader-circle", 16., rgb(MUTED_FG)),
+                    layer,
+                ))
+                .child(sent.status()),
+        )
+        .into_any_element()
+}
+
+impl SentPage {
+    /// How far it is, under it.
+    fn status(&self) -> &'static str {
+        if self.sending {
+            "送っています…"
+        } else if is_shell_input(&self.text) {
+            "実行中…"
+        } else {
+            "作業を始めています…"
+        }
+    }
 }
 
 /// The time of day of `ts` (gasho-web's `clockTime`).
@@ -1911,21 +2106,23 @@ mod tests {
         let mut paging = Paging::default();
         let start = Instant::now();
         // The first page drawn, before any page was turned to, stays where it is.
-        assert_eq!(turning(&paging, "first", start), None);
+        assert_eq!(turning(&paging, 5, start), None);
 
         // Turned back: the earlier page comes in from the left over the 200ms of the turn, and stays then.
         paging.turned = Some(PageTurn::Back);
         let turned = start + 1000 * MS;
-        assert_eq!(turning(&paging, "earlier", turned), Some(PageTurn::Back));
-        assert_eq!(turning(&paging, "earlier", turned + 199 * MS), Some(PageTurn::Back));
-        assert_eq!(turning(&paging, "earlier", turned + 200 * MS), None);
+        assert_eq!(turning(&paging, 2, turned), Some(PageTurn::Back));
+        assert_eq!(turning(&paging, 2, turned + 199 * MS), Some(PageTurn::Back));
+        assert_eq!(turning(&paging, 2, turned + 200 * MS), None);
         // Drawn again after the session was left, it does not come in again.
-        assert_eq!(turning(&paging, "earlier", turned + 10_000 * MS), None);
+        assert_eq!(turning(&paging, 2, turned + 10_000 * MS), None);
 
         // A turn that came while the latest page shows comes in as the pages were last turned.
         paging.turned = Some(PageTurn::Forward);
         let came = start + 20_000 * MS;
-        assert_eq!(turning(&paging, "latest", came), Some(PageTurn::Forward));
+        assert_eq!(turning(&paging, 6, came), Some(PageTurn::Forward));
+        // The page of an instruction just sent turns into its turn's where it is: by its place, not its turn.
+        assert_eq!(turning(&paging, 6, came + 1000 * MS), None);
 
         assert_eq!((PageTurn::Back.side_x(), PageTurn::Forward.side_x()), (-24., 24.));
         assert_eq!(page_turned(24., 0.), (24., 0.));
@@ -2154,6 +2351,146 @@ mod layer_tests {
         // gasho-daemon lists no turns: the conversation is not in pages.
         root.update(cx, |root, _| root.detail_mut().unwrap().transcript.turns = None);
         assert_eq!(placeholder(&root, cx), PROMPT_PLACEHOLDER);
+    }
+
+    /// A message sent to s1 by `request_id` with `text`, as [`Root::send_input`] keeps it while the working server has
+    /// not answered: `page`, sent as the newest page.
+    fn send(root: &Entity<Root>, cx: &mut VisualTestContext, request_id: &str, text: &str, page: bool) {
+        root.update(cx, |root, cx| {
+            let transcript = &root.detail_ref().unwrap().transcript;
+            let after = transcript.start + transcript.entries.len() as u64;
+            root.pending_inputs
+                .entry(("m1".into(), "s1".into()))
+                .or_default()
+                .push(Pending {
+                    text: text.into(),
+                    files: Vec::new(),
+                    state: PendingState::Sending,
+                    request_id: request_id.into(),
+                    after,
+                    while_working: false,
+                    sent_at: None,
+                    page,
+                    at: 0.,
+                });
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// What the pages of s1 show: how many there are, the one shown, and which way they were last turned.
+    fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize, Option<PageTurn>) {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            let count = live.pages().unwrap().turns.len();
+            let paging = &live.detail.as_ref().unwrap().paging;
+            (count, paging.current(count), paging.turned)
+        })
+    }
+
+    // gasho-web's `SentPage`: sent while Claude is stopped, an instruction is the newest page at once, from any page,
+    // with a tick of its own; its turn takes its place there as it comes.
+    #[test]
+    fn an_instruction_sent_while_claude_is_stopped_is_the_newest_page_until_its_turn_comes() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged_with(&mut cx, json!({"status": "idle"}));
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        let sends_new_page = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.sends_new_page(),
+                _ => unreachable!(),
+            })
+        };
+        assert!(sends_new_page(&root, cx));
+
+        send(&root, cx, "r1", "直して", true);
+        assert_eq!(shown(&root, cx), (3, 2, Some(PageTurn::Forward)));
+        assert!(cx.debug_bounds("sent-page").is_some());
+        assert!(cx.debug_bounds("tick-2").is_some(), "its tick");
+        let status = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let sent = root.detail_ref().unwrap().paging.sent.clone();
+                sent.map(|sent| sent.status())
+            })
+        };
+        assert_eq!(status(&root, cx), Some("送っています…"));
+        // It is the work going on: what is sent now goes to it.
+        assert!(!sends_new_page(&root, cx));
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned()),
+            "割り込んで指示する"
+        );
+        // Not among what waits, as it shows as its page.
+        root.read_with(cx, |root, _| {
+            let pending = &root.pending_inputs[&("m1".to_owned(), "s1".to_owned())];
+            assert!(super::super::composer::waiting_rows(pending, None, 4).is_empty());
+        });
+
+        // Typed into the session: Claude is to work on it.
+        root.update(cx, |root, cx| {
+            root.pending_inputs
+                .get_mut(&("m1".to_owned(), "s1".to_owned()))
+                .unwrap()[0]
+                .state = PendingState::Sent;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(status(&root, cx), Some("作業を始めています…"));
+        let drawn = root.read_with(cx, |root, _| *root.detail_ref().unwrap().paging.drawn.borrow());
+
+        // Its turn came: its page is in the place of the one sent, which does not come in again.
+        root.update(cx, |root, cx| {
+            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            turns.push(serde_json::from_value(json!({"index": 110, "uuid": "e110", "prompt": "直して"})).unwrap());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(status(&root, cx), None);
+        assert!(cx.debug_bounds("sent-page").is_none());
+        assert_eq!(shown(&root, cx), (3, 2, Some(PageTurn::Forward)));
+        assert_eq!(
+            root.read_with(cx, |root, _| *root.detail_ref().unwrap().paging.drawn.borrow()),
+            drawn
+        );
+    }
+
+    // gasho-web's `onSent`: sent from an earlier page while Claude works, a message goes to the work, and the latest
+    // page shows once the working server has it; a shell command's page says it runs.
+    #[test]
+    fn a_message_sent_while_claude_works_shows_the_latest_page_once_it_is_sent() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            root.sending_inputs.insert(
+                ("m1".into(), "s1".into()),
+                super::super::Sending {
+                    request_id: "r1".into(),
+                    text: "それと".into(),
+                    attachment_ids: Vec::new(),
+                    picks: super::super::Picks::default(),
+                    browse_gen: 0,
+                },
+            );
+        });
+        send(&root, cx, "r1", "それと", false);
+        assert_eq!(shown(&root, cx), (2, 0, Some(PageTurn::Back)));
+        let ok: gasho_gpui::state::CommandResult = serde_json::from_value(json!({"ok": true})).unwrap();
+        root.update(cx, |root, cx| root.handle_input_result("r1", &ok, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&root, cx), (2, 1, Some(PageTurn::Forward)));
+
+        let shell = SentPage {
+            turn: serde_json::from_value(json!({"index": 0, "uuid": "r2"})).unwrap(),
+            text: "!ls".into(),
+            files: Vec::new(),
+            sending: false,
+        };
+        assert_eq!(shell.status(), "実行中…");
     }
 
     // gasho-web's 前の N 件 opens the list (`onList(true)`); 一覧 opens and closes it.
