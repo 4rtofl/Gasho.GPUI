@@ -542,7 +542,10 @@ impl Root {
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
-            files: Files::of(live),
+            files: Files {
+                narrow: self.sidebar.narrow,
+                ..Files::of(live)
+            },
             working: self
                 .shown_working()
                 .map(|work| (work.started_at.is_some() || work.tokens.is_some(), work.tool.is_some())),
@@ -601,6 +604,7 @@ fn draw_conversation(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) ->
             .map(|work| (work, root.parts.working_slot.clone())),
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         narrow: root.sidebar.narrow,
+        window_height: gpui::px(root.sidebar.window_height),
         layer: Some(&root.parts.conversation_motion),
     };
     let clock = Clock::new(now_ms());
@@ -678,6 +682,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         )
     });
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
+    let window_size = window.viewport_size();
     let viewer = live
         .detail
         .as_ref()
@@ -685,7 +690,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
-                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, cx).into_any_element())
+                Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
             }
             (None, None) => None,
         });
@@ -829,9 +834,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.toggle_fold("0-0", cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 let media = &mut root.detail_mut().unwrap().media;
-                media
-                    .make_mut()
-                    .insert("/a.png".into(), MediaEntry::Failed("壊れています".into()));
+                media.make_mut().insert("/a.png".into(), MediaEntry::Failed);
             }));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));

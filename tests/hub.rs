@@ -512,6 +512,32 @@ fn refuses_media_whose_body_is_over_the_limit() {
     assert_eq!(media.bytes, b"12345");
 }
 
+// As a browser loads gasho-web's `ReplyImage` (`referrerPolicy="no-referrer"`): from its address alone, with nothing of
+// gasho-hub's.
+#[test]
+fn fetches_an_image_on_the_web_with_neither_the_device_cookie_nor_a_referrer() {
+    let server = Server::start(|_| image(200, "image/png; x=1", "PNGDATA"));
+    let url = format!("{}/shots/a.png?v=2", server.url);
+    let media = hub::fetch_web_image(&hub::agent(), &url).unwrap();
+    assert_eq!(
+        media,
+        Media {
+            mime: "image/png".into(),
+            bytes: b"PNGDATA".to_vec()
+        }
+    );
+    let requests = server.requests();
+    assert_eq!(requests[0].route(), "GET /shots/a.png?v=2");
+    assert_eq!(requests[0].header("cookie"), None);
+    assert_eq!(requests[0].header("referer"), None);
+
+    let server = Server::start(|_| image(404, "text/html", "<p>not found</p>"));
+    match hub::fetch_web_image(&hub::agent(), &format!("{}/a.png", server.url)) {
+        Err(Error::Other(message)) => assert!(message.contains("404"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn downloads_a_sent_file_with_cookie_and_download_query() {
     let server = Server::start(|_| image(200, "application/octet-stream", "hello,csv\n1,2\n"));

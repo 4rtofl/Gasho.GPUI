@@ -29,6 +29,7 @@ pub mod prompt_history;
 pub mod question;
 pub mod reduced_motion;
 pub mod release_channel;
+pub mod reply_image;
 pub mod reply_visual;
 pub mod session;
 pub mod slash;

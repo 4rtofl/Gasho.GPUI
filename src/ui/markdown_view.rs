@@ -4,21 +4,24 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, div,
-    prelude::*, px, relative, rgb,
+    InspectorElementId, LayoutId, Pixels, RenderImage, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
+    Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
-use super::detail::render_visual;
+use super::anim::{self, Slots};
+use super::detail::{place, render_visual};
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, rich_text, runs_of};
 use super::theme::*;
-use super::{Detail, Root};
+use super::{Detail, MediaEntry, Root};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -35,7 +38,30 @@ pub(super) struct Md<'a> {
     pub(super) scale: f32,
     /// An agent's reply, whose `gasho-ui` blocks are figures while the Beta feature reply-visuals is on.
     pub(super) reply: bool,
+    /// Claude's reply in the conversation while the Beta feature reply-images is on: its images are pictures.
+    pub(super) pictures: Option<Pictures<'a>>,
     pub(super) cx: &'a Context<'a, Root>,
+}
+
+/// Where Claude's images are drawn as pictures (gasho-web's `ReplyImage`).
+#[derive(Clone, Copy)]
+pub(super) struct Pictures<'a> {
+    /// The session's working server is connected: the images on it can be read. Those on the web are read without it.
+    pub(super) online: bool,
+    /// A picture is at most 70 % of it high (`max-h-[70vh]`).
+    pub(super) window_height: Pixels,
+    /// Where the box that stands for a picture read from the session's folder pulses, as [`place`] takes it.
+    pub(super) layer: Option<&'a Slots>,
+}
+
+/// What an image of Claude's Markdown shows as a picture, for now.
+struct Picture {
+    /// Once read.
+    image: Option<Arc<RenderImage>>,
+    /// It is read from the session's folder, as the files panel reads it: a pulsing box stands for it meanwhile.
+    folder: bool,
+    /// It was not asked for yet: it is, once drawn, as gasho-web reads it once on the page.
+    ask: Option<String>,
 }
 
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
@@ -232,8 +258,114 @@ impl Md<'_> {
         }
     }
 
-    fn text(&self, key: &str, spans: &[Inline]) -> impl IntoElement + use<> {
-        rich_text(SharedString::from(format!("{key}-text")), Rc::new(inlines(spans)))
+    /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
+    /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
+    fn text(&self, key: &str, spans: &[Inline]) -> AnyElement {
+        let id = |i: usize| {
+            SharedString::from(if i == 0 {
+                format!("{key}-text")
+            } else {
+                format!("{key}-text-{i}")
+            })
+        };
+        let Some(pictures) = self.pictures else {
+            return rich_text(id(0), Rc::new(inlines(spans))).into_any_element();
+        };
+        let mut cuts = cut_at_pictures(spans, &|url| self.picture(url, pictures.online).is_some());
+        if let [Cut::Text(_)] = cuts.as_slice()
+            && let Some(Cut::Text(text)) = cuts.pop()
+        {
+            return rich_text(id(0), Rc::new(text)).into_any_element();
+        }
+        let mut column = div().min_w_0().flex().flex_col();
+        let mut row: Option<Div> = None;
+        for (i, cut) in cuts.into_iter().enumerate() {
+            match cut {
+                Cut::Text(text) => {
+                    column = column.children(row.take()).child(rich_text(id(i), Rc::new(text)));
+                }
+                Cut::Break => column = column.children(row.take()),
+                Cut::Picture(url) => {
+                    let picture = self
+                        .picture(&url, pictures.online)
+                        .map(|p| self.draw_picture(format!("{key}-picture-{i}"), &url, p, pictures));
+                    // Side by side, with a space's room between them, as far as the line goes.
+                    let line = row
+                        .take()
+                        .unwrap_or_else(|| div().flex().flex_wrap().items_center().gap(px(4.)));
+                    row = Some(line.children(picture));
+                }
+            }
+        }
+        column.children(row).into_any_element()
+    }
+
+    /// What the image at `src` shows as a picture, or none where it is its link: neither on the web nor an image on the
+    /// working server, one on the working server while it is not connected, or one that could not be read or shown.
+    fn picture(&self, src: &str, online: bool) -> Option<Picture> {
+        let at = reply_image(src, self.detail.cwd.as_deref())?;
+        let folder = matches!(at, ReplyImage::Local { rel: Some(_), .. });
+        if matches!(at, ReplyImage::Local { .. }) && !online {
+            return None;
+        }
+        let (image, ask) = match self.detail.media.get(at.key()) {
+            None => (None, Some(src.to_owned())),
+            Some(MediaEntry::Loading(_)) => (None, None),
+            Some(MediaEntry::Loaded(image)) => (Some(image.clone()), None),
+            Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+        };
+        Some(Picture { image, folder, ask })
+    }
+
+    /// A picture as large as it is, at most as wide as the text and 70 % of the window high, its corners rounded
+    /// (`IMG`). While it is read, nothing, as a browser draws an image not loaded yet; or, for one from the session's
+    /// folder, a pulsing box (`h-24 w-40`), so that what is under it moves less once it comes.
+    fn draw_picture(&self, id: String, src: &str, picture: Picture, pictures: Pictures) -> AnyElement {
+        let ask = picture.ask.map(|src| {
+            let root = self.cx.entity().downgrade();
+            canvas(
+                move |_, _, cx| {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| this.read_reply_image(&src, cx));
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        });
+        let shown = match picture.image {
+            Some(image) => {
+                let natural = image.size(0);
+                let (width, height) = (natural.width.0 as f32, natural.height.0 as f32);
+                let widest = width.min(width * f32::from(pictures.window_height) * 0.7 / height);
+                let src = src.to_owned();
+                div()
+                    .debug_selector(move || format!("reply-image:{src}"))
+                    .w_full()
+                    .max_w(px(widest))
+                    .aspect_ratio(width / height)
+                    .child(img(image).size_full().rounded(px(RADIUS_MD)))
+                    .into_any_element()
+            }
+            None if picture.folder => place(
+                anim::pulse(SharedString::from(format!("{id}-pulse")), 1., || {
+                    div().w(px(160.)).h(px(96.)).rounded(px(RADIUS_MD)).bg(rgba(0xfafafa0d))
+                }),
+                pictures.layer,
+            ),
+            None => div().into_any_element(),
+        };
+        let src = src.to_owned();
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || format!("reply-picture:{src}"))
+            .relative()
+            .w_full()
+            .flex()
+            .child(shown)
+            .children(ask)
+            .into_any_element()
     }
 
     /// `CodeBlock`: its language and a copy button over it, its lines never wrapped.
@@ -642,28 +774,74 @@ fn expand_tabs(code: &str) -> String {
 pub(super) fn inlines(spans: &[Inline]) -> Inlines {
     let mut built = Built::default();
     built.add(spans, HighlightStyle::default());
-    Inlines {
-        text: built.text.into(),
-        pieces: built.pieces,
-        grounds: built.grounds,
-        links: built.links,
-        dotted: built.dotted,
-    }
+    built.take()
+}
+
+/// A part of a text, as [`cut_at_pictures`] cuts it.
+#[derive(Debug)]
+pub(super) enum Cut {
+    Text(Inlines),
+    /// An image drawn as a picture, by its address as written.
+    Picture(String),
+    /// A line break right after a picture: what follows starts a line of its own.
+    Break,
+}
+
+/// `spans` cut where an image is a picture, as `picture` says by its address: the texts around them, without the line
+/// breaks before a picture nor the spaces between two pictures. An image in a link stays its link.
+pub(super) fn cut_at_pictures(spans: &[Inline], picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
+    let mut built = Built {
+        picture: Some(picture),
+        ..Built::default()
+    };
+    built.add(spans, HighlightStyle::default());
+    built.cut();
+    built.cuts
 }
 
 #[derive(Default)]
-struct Built {
+struct Built<'p> {
     text: String,
     pieces: Vec<Piece>,
     grounds: Vec<Range<usize>>,
     links: Vec<Link>,
     dotted: Vec<Range<usize>>,
+    /// Whether an image is a picture, cut out of the text, rather than its link.
+    picture: Option<&'p dyn Fn(&str) -> bool>,
+    cuts: Vec<Cut>,
+    in_link: bool,
+    /// The text ends with a line break, and nothing after it: a picture next takes a line of its own without it.
+    broken: bool,
 }
 
-impl Built {
+impl Built<'_> {
+    fn take(&mut self) -> Inlines {
+        Inlines {
+            text: std::mem::take(&mut self.text).into(),
+            pieces: std::mem::take(&mut self.pieces),
+            grounds: std::mem::take(&mut self.grounds),
+            links: std::mem::take(&mut self.links),
+            dotted: std::mem::take(&mut self.dotted),
+        }
+    }
+
+    /// Ends the text before a picture, or at the end.
+    fn cut(&mut self) {
+        if std::mem::take(&mut self.broken) {
+            self.text.pop();
+        }
+        if self.text.trim().is_empty() {
+            self.take();
+        } else {
+            let text = self.take();
+            self.cuts.push(Cut::Text(text));
+        }
+    }
+
     fn push(&mut self, text: &str, style: HighlightStyle, mono: bool) {
         let start = self.text.len();
         self.text.push_str(text);
+        self.broken &= text.is_empty();
         if !text.is_empty() && (mono || style != HighlightStyle::default()) {
             self.pieces.push(Piece {
                 range: start..self.text.len(),
@@ -678,7 +856,13 @@ impl Built {
             let start = self.text.len();
             match span {
                 Inline::Text(text) => self.push(text, style, false),
-                Inline::Break => self.text.push('\n'),
+                Inline::Break if self.text.is_empty() && matches!(self.cuts.last(), Some(Cut::Picture(_))) => {
+                    self.cuts.push(Cut::Break);
+                }
+                Inline::Break => {
+                    self.text.push('\n');
+                    self.broken = true;
+                }
                 Inline::Code(code) => {
                     self.push(CODE_ROOM, style, false);
                     let code_style = HighlightStyle {
@@ -714,18 +898,28 @@ impl Built {
                         ..style
                     },
                 ),
-                Inline::Link { label, url } => match markdown::safe_href(url) {
-                    Some(href) => {
-                        self.add(label, underlined(style, Some(rgb(SUBTLE_FG).into())));
-                        self.link(start, &href, true);
-                    }
-                    None => {
-                        self.add(label, style);
-                        if self.text.len() > start {
-                            self.dotted.push(start..self.text.len());
+                Inline::Link { label, url } => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
+                    match markdown::safe_href(url) {
+                        Some(href) => {
+                            self.add(label, underlined(style, Some(rgb(SUBTLE_FG).into())));
+                            self.link(start, &href, true);
+                        }
+                        None => {
+                            self.add(label, style);
+                            if self.text.len() > start {
+                                self.dotted.push(start..self.text.len());
+                            }
                         }
                     }
-                },
+                    self.in_link = in_link;
+                    // The link ends where the text does, a line break in it included.
+                    self.broken = false;
+                }
+                Inline::Image { url, .. } if !self.in_link && self.picture.is_some_and(|picture| picture(url)) => {
+                    self.cut();
+                    self.cuts.push(Cut::Picture(url.clone()));
+                }
                 // `ImageLink`: underlined in the text's color.
                 Inline::Image { alt, url } => {
                     let label = markdown::image_label(alt, url);
@@ -935,6 +1129,50 @@ mod tests {
     #[test]
     fn a_copy_button_says_it_copied_for_1_8_seconds() {
         assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+
+    /// What `text` is cut into where each image is a picture: the texts as written, and the pictures' addresses.
+    fn cut(text: &str) -> Vec<String> {
+        cut_at_pictures(&spans_of(text), &|url| !url.ends_with(".md"))
+            .into_iter()
+            .map(|cut| match cut {
+                Cut::Text(text) => text.text.to_string(),
+                Cut::Picture(url) => format!("<{url}>"),
+                Cut::Break => "↵".into(),
+            })
+            .collect()
+    }
+
+    // gasho-web's pictures are in the line of text; here each starts a line, beside the pictures right before it. A line
+    // break parts them as it does there.
+    #[test]
+    fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
+        assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
+        assert_eq!(
+            cut("![a](1.png) ![b](2.png)\n![c](3.png)"),
+            ["<1.png>", "<2.png>", "↵", "<3.png>"]
+        );
+        assert_eq!(cut("見て ![a](1.png) ここ"), ["見て ", "<1.png>", " ここ"]);
+        assert_eq!(
+            cut("[リンク](https://example.test)\n![a](1.png)"),
+            ["リンク", "<1.png>"]
+        );
+        // Not a picture, or in a link: its link, as before.
+        assert_eq!(cut("前 ![メモ](notes.md) 後"), ["前 画像：メモ 後"]);
+        assert_eq!(cut("[![a](1.png)](https://example.test)"), ["画像：a"]);
+    }
+
+    #[test]
+    fn the_text_after_a_picture_keeps_how_it_is_drawn_from_its_own_start() {
+        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), &|_| true);
+        let [Cut::Text(before), Cut::Picture(_), Cut::Text(after)] = cuts.as_slice() else {
+            panic!("{cuts:?}");
+        };
+        assert_eq!(before.text.as_ref(), "太");
+        assert_eq!(after.text.as_ref(), "字");
+        assert_eq!(after.pieces.len(), 1);
+        assert_eq!(after.pieces[0].range, 0.."字".len());
+        assert_eq!(after.pieces[0].style.font_weight, Some(FontWeight::SEMIBOLD));
     }
 }
 

@@ -113,9 +113,10 @@ pub fn movable(view: View, image: Size, stage: Size) -> bool {
 pub const WHEEL_LINE: f32 = 100. / 3.;
 
 /// How much a turn of the wheel zooms, by `up`: how far it turned toward the top, in pixels. A notch of a mouse's
-/// wheel (about 100 px) zooms by about 13 %; one event zooms at most twice or half.
-pub fn wheel_factor(up: f32) -> f32 {
-    2f32.powf((up * 0.002).clamp(-1., 1.))
+/// wheel (about 100 px) zooms by about 13 %. With Ctrl (`pinch`), as a browser gives a trackpad's pinch in steps of a
+/// few pixels, it zooms five times as much for each pixel. One event zooms at most twice or half.
+pub fn wheel_factor(up: f32, pinch: bool) -> f32 {
+    2f32.powf((up * if pinch { 0.01 } else { 0.002 }).clamp(-1., 1.))
 }
 
 /// Whether the file panel shows the file at `path` as an image to be zoomed.
@@ -287,11 +288,18 @@ mod tests {
 
     #[test]
     fn a_notch_of_the_wheel_zooms_a_little_and_a_flick_at_most_twice() {
-        let notch = wheel_factor(3. * WHEEL_LINE);
+        let notch = wheel_factor(3. * WHEEL_LINE, false);
         assert!((notch - 1.149).abs() < 0.001, "{notch}");
-        assert!((wheel_factor(-3. * WHEEL_LINE) * notch - 1.).abs() < 1e-5);
-        assert_eq!(wheel_factor(10_000.), 2.);
-        assert_eq!(wheel_factor(-10_000.), 0.5);
+        assert!((wheel_factor(-3. * WHEEL_LINE, false) * notch - 1.).abs() < 1e-5);
+        assert_eq!(wheel_factor(10_000., false), 2.);
+        assert_eq!(wheel_factor(-10_000., false), 0.5);
+    }
+
+    // As gasho-web's `wheelFactor` with ctrlKey, which a browser gives for a trackpad's pinch.
+    #[test]
+    fn with_ctrl_the_wheel_zooms_five_times_as_much_for_each_pixel() {
+        assert!((wheel_factor(10., true) - wheel_factor(50., false)).abs() < 1e-6);
+        assert_eq!(wheel_factor(100., true), 2.);
     }
 
     #[test]

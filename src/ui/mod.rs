@@ -66,6 +66,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
 use gasho_gpui::emoji;
+use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
@@ -77,6 +78,7 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
@@ -91,7 +93,7 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, Pixels,
     ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
@@ -806,6 +808,10 @@ pub enum PendingState {
 pub struct Viewer {
     paths: Vec<String>,
     index: usize,
+    /// The image is shown at its own size, to scroll around in, rather than fit to the window.
+    actual: bool,
+    /// Where the image is shown, as last laid out: what it fits in.
+    stage: Option<Bounds<Pixels>>,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -864,8 +870,14 @@ struct Detail {
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
-    /// The images Claude sent in this session, by their path on the working server.
+    /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
+    /// pictures (the Beta feature reply-images), by that path or their address on the web.
     media: Versioned<HashMap<String, MediaEntry>>,
+    /// The images of Claude's replies asked for with `file.get`, by their path from the session's folder: where they are
+    /// kept in `media`, and the generation they were asked with.
+    asked_files: HashMap<String, (String, u64)>,
+    /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
+    cwd: Option<String>,
     picks: Picks,
     history: History,
     /// What its Claude Code takes after "/", once read.
@@ -919,7 +931,9 @@ enum MediaEntry {
     Loaded(Arc<gpui::RenderImage>),
     /// Read, in a type GPUI does not draw.
     Unsupported(String),
-    Failed(String),
+    /// Not read, or not decoded. Why is written to the standard error, as a browser writes it to its console: the
+    /// screen says only that it cannot be shown (gasho-web's `Unavailable`).
+    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -964,6 +978,8 @@ impl Detail {
             composer_height: px(0.),
             toggled: Versioned::default(),
             media: Versioned::default(),
+            asked_files: HashMap::new(),
+            cwd: None,
             picks: Picks::default(),
             history: History::default(),
             skills: None,
@@ -1225,10 +1241,14 @@ impl Live {
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
     /// is listed, and closes it once it is gone while its removal waits for an answer.
     fn follow_open_session(&mut self) {
-        let listed = self.open_session().is_some();
+        let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
+        let listed = cwd.is_some();
         let Some(detail) = &mut self.detail else {
             return;
         };
+        if listed && detail.cwd != cwd {
+            detail.cwd = cwd;
+        }
         if listed && detail.awaiting {
             detail.awaiting = false;
             self.load(Loading::Last);
@@ -1595,6 +1615,27 @@ impl MediaState {
             thumbnails: files.thumbnails,
         }
     }
+}
+
+/// An image's data as `file.get` gives it: an image in base64, an SVG as its text.
+enum Picture {
+    Base64(String),
+    Text(String),
+}
+
+/// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
+fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
+    let entry = match gpui::ImageFormat::from_mime_type(mime) {
+        None => MediaEntry::Unsupported(mime.to_owned()),
+        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
+            Ok(image) => MediaEntry::Loaded(image),
+            Err(e) => {
+                eprintln!("画像をデコードできませんでした（{key}）: {e}");
+                MediaEntry::Failed
+            }
+        },
+    };
+    (key.to_owned(), entry)
 }
 
 enum Link {
@@ -2182,7 +2223,10 @@ impl Root {
             Screen::Connected(live) => MediaState::of(live),
             _ => MediaState::default(),
         };
-        if std::mem::take(&mut after.media) || media_now != media_was {
+        let asked = std::mem::take(&mut after.media);
+        if media_now.online && !media_was.online {
+            self.read_failed_media_again(cx);
+        } else if asked || media_now != media_was {
             self.fetch_media(cx);
         }
         self.sync_terminal(cx);
@@ -2227,6 +2271,7 @@ impl Root {
                 live.watching.forget();
                 live.sync_watch();
                 self.clear_inflight_inputs();
+                self.read_failed_media_again(cx);
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
@@ -2248,6 +2293,7 @@ impl Root {
                     message,
                     HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
                 ) {
+                    self.reply_file_received(&message, cx);
                     self.panel_message(message, cx);
                     return;
                 }
@@ -2794,6 +2840,7 @@ impl Root {
         live.launcher = None;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
+        opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
@@ -2855,8 +2902,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Reads the images of the open transcript not asked for yet, each once: those Claude sent, and those the user sent
-    /// while they are small pictures and the working server is connected.
+    /// Reads the images of the open transcript not asked for yet, each once, while the working server is connected: those
+    /// Claude sent, and those the user sent while they are small pictures.
     fn fetch_media(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -2865,13 +2912,13 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
+        if !files.online {
+            return;
+        }
         let mut asked = HashSet::new();
         let mut wanted = Vec::new();
         for entry in &detail.transcript.entries {
-            let attached = (files.thumbnails && files.online)
-                .then(|| attached_images(entry))
-                .into_iter()
-                .flatten();
+            let attached = files.thumbnails.then(|| attached_images(entry)).into_iter().flatten();
             for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
                 if !detail.media.contains_key(path) && asked.insert(path) {
                     wanted.push(path.to_owned());
@@ -2883,56 +2930,181 @@ impl Root {
         }
     }
 
-    /// Reads an image that could not be read again.
-    fn retry_media(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// Reads again the images that could not be read, once gasho-hub or the working server is connected again: they may
+    /// have failed only because it was away (gasho-web reads its pictures again as it connects).
+    /// The images of Claude's replies asked for with `file.get` are asked for again too, as they are drawn: the answer may
+    /// not come over the lost connection.
+    fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            let asked = std::mem::take(&mut detail.asked_files);
+            if !asked.is_empty() || detail.media.values().any(|entry| matches!(entry, MediaEntry::Failed)) {
+                let media = detail.media.make_mut();
+                media.retain(|key, entry| {
+                    !matches!(entry, MediaEntry::Failed) && !asked.values().any(|(path, _)| path == key)
+                });
+            }
+        }
+        self.fetch_media(cx);
+    }
+
+    /// Reads the image `src` of a reply of Claude's, drawn as a picture (the Beta feature reply-images), unless it was
+    /// asked for already: from the web; from the session's folder with `file.get`, as the files panel reads its files;
+    /// else by its absolute path, as the files Claude sent are read.
+    fn read_reply_image(&mut self, src: &str, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        if matches!(detail.media.get(path), Some(MediaEntry::Loading(_))) {
+        let Some(at) = reply_image(src, detail.cwd.as_deref()) else {
+            return;
+        };
+        if detail.media.contains_key(at.key()) {
             return;
         }
-        self.spawn_media(path.to_owned(), cx);
-        cx.notify();
+        match at {
+            ReplyImage::Web(url) => {
+                let agent = self.agent.clone();
+                self.spawn_image(url.clone(), move || hub::fetch_web_image(&agent, &url), cx);
+            }
+            ReplyImage::Local { abs, rel: None } => self.spawn_media(abs, cx),
+            ReplyImage::Local { abs, rel: Some(rel) } => self.ask_reply_file(abs, rel, cx),
+        }
     }
 
-    /// Asks for the image at `path` of the open session, marked as asked for first, so that the same path is asked for
-    /// once. The answer is decoded off the window's thread, so that a broken image is said as one.
-    fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
+    /// Asks gasho-hub for the file `rel` of the open session's folder, an image of Claude's reply kept as `abs`.
+    fn ask_reply_file(&mut self, abs: String, rel: String, cx: &mut Context<Self>) {
         self.next_media += 1;
         let generation = self.next_media;
-        let agent = self.agent.clone();
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let Some(detail) = &live.detail else {
+            return;
+        };
+        let message = ClientToHub::FileGet {
+            machine: detail.transcript.machine.clone(),
+            session_id: detail.transcript.session_id.clone(),
+            path: rel.clone(),
+        };
+        let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {
+            return;
+        };
+        if sent {
+            detail.asked_files.insert(rel, (abs.clone(), generation));
+        }
+        let entry = if sent {
+            MediaEntry::Loading(generation)
+        } else {
+            MediaEntry::Failed
+        };
+        detail.media.make_mut().insert(abs, entry);
+        cx.notify();
+    }
+
+    /// Takes a file of the open session's folder asked for as an image of Claude's reply: its picture, decoded off the
+    /// window's thread, or that it cannot be shown, which shows its link.
+    fn reply_file_received(&mut self, message: &HubToClient, cx: &mut Context<Self>) {
+        let HubToClient::File {
+            machine,
+            session_id,
+            path,
+            file,
+            ..
+        } = message
+        else {
+            return;
+        };
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if !detail.transcript.is_for(machine, session_id) {
+            return;
+        }
+        let Some((abs, generation)) = detail.asked_files.remove(path) else {
+            return;
+        };
+        let picture = file.as_ref().and_then(|file| match &file.image {
+            Some(image) => Some((image.mime.clone(), Picture::Base64(image.data.clone()))),
+            None => file
+                .text
+                .as_deref()
+                .filter(|_| is_svg(path))
+                .map(|text| ("image/svg+xml".to_owned(), Picture::Text(text.to_owned()))),
+        });
+        let Some((mime, picture)) = picture else {
+            self.media_done(&abs, generation, MediaEntry::Failed, cx);
+            return;
+        };
+        let svg_renderer = cx.svg_renderer();
+        let work = cx.background_executor().spawn(async move {
+            let bytes = match picture {
+                Picture::Base64(data) => decode_base64(&data),
+                Picture::Text(text) => Some(text.strip_prefix('\u{feff}').unwrap_or(&text).as_bytes().to_vec()),
+            };
+            match bytes {
+                Some(bytes) => decoded(&abs, &mime, bytes, svg_renderer),
+                None => (abs, MediaEntry::Failed),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (path, entry) = work.await;
+            this.update(cx, |this, cx| this.media_done(&path, generation, entry, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for the image at `path` of the open session, through gasho-hub's `/media/`.
+    fn spawn_media(&mut self, path: String, cx: &mut Context<Self>) {
+        let agent = self.agent.clone();
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(detail) = &live.detail else {
+            return;
+        };
+        let server = live.connected.server.clone();
+        let device = live.connected.device.clone();
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        let at = path.clone();
+        self.spawn_image(
+            path,
+            move || hub::fetch_media(&agent, &server, &device, &machine, &session_id, &at),
+            cx,
+        );
+    }
+
+    /// Reads an image with `read`, kept in the open session's `media` as `key`, marked as asked for first so that it is
+    /// asked for once. The answer is decoded off the window's thread, so that a broken image is said as one.
+    fn spawn_image(
+        &mut self,
+        key: String,
+        read: impl FnOnce() -> Result<hub::Media, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.next_media += 1;
+        let generation = self.next_media;
+        let Some(detail) = self.detail_mut() else {
             return;
         };
         detail
             .media
             .make_mut()
-            .insert(path.clone(), MediaEntry::Loading(generation));
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
+            .insert(key.clone(), MediaEntry::Loading(generation));
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
-            let media = match hub::fetch_media(&agent, &server, &device, &machine, &session_id, &path) {
-                Ok(media) => media,
-                Err(e) => return (path, MediaEntry::Failed(e.to_string())),
-            };
-            let entry = match gpui::ImageFormat::from_mime_type(&media.mime) {
-                None => MediaEntry::Unsupported(media.mime),
-                Some(format) => match gpui::Image::from_bytes(format, media.bytes).to_image_data(svg_renderer) {
-                    Ok(image) => MediaEntry::Loaded(image),
-                    Err(e) => MediaEntry::Failed(format!("画像をデコードできませんでした: {e}")),
-                },
-            };
-            (path, entry)
+            match read() {
+                Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
+                Err(e) => {
+                    eprintln!("画像を読めませんでした（{key}）: {e}");
+                    (key, MediaEntry::Failed)
+                }
+            }
         });
         cx.spawn(async move |this, cx| {
-            let (path, entry) = work.await;
-            this.update(cx, |this, cx| this.media_done(&path, generation, entry, cx))
+            let (key, entry) = work.await;
+            this.update(cx, |this, cx| this.media_done(&key, generation, entry, cx))
                 .ok();
         })
         .detach();
@@ -6450,8 +6622,14 @@ impl Root {
 
     fn open_viewer(&mut self, paths: Vec<String>, index: usize, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.viewer = Some(Viewer { paths, index });
+            detail.viewer = Some(Viewer {
+                paths,
+                index,
+                actual: false,
+                stage: None,
+            });
         }
+        self.read_viewed_image(cx);
         cx.notify();
     }
 
@@ -6459,8 +6637,46 @@ impl Root {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
             viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            viewer.actual = false;
+        }
+        self.read_viewed_image(cx);
+        cx.notify();
+    }
+
+    /// Reads the image the viewer shows, when it is not read yet: one Claude offered as a file is read only once opened.
+    fn read_viewed_image(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let online = detail::Files::of(live).online;
+        let Some(path) = live.detail.as_ref().and_then(|d| {
+            d.viewer
+                .as_ref()
+                .and_then(|v| v.paths.get(v.index))
+                .filter(|p| !d.media.contains_key(*p))
+        }) else {
+            return;
+        };
+        if online {
+            self.spawn_media(path.clone(), cx);
+        }
+    }
+
+    /// Shows the viewer's image at its own size, or fit to the window again.
+    fn toggle_viewer_size(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
+            viewer.actual = !viewer.actual;
         }
         cx.notify();
+    }
+
+    fn measure_viewer_stage(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut())
+            && viewer.stage != Some(bounds)
+        {
+            viewer.stage = Some(bounds);
+            cx.notify();
+        }
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
@@ -7224,6 +7440,81 @@ mod tests {
             window_active: false,
             parts: parts::Parts::new(cx),
         }
+    }
+
+    // As gasho-web's `FolderImage` (`loadFile`): an image of Claude's in the session's folder is asked for with file.get,
+    // by its path from the folder, once; and again once connected again, as the answer may not come over the connection
+    // lost.
+    #[test]
+    fn an_image_of_claude_s_in_the_session_s_folder_is_asked_for_with_file_get_once() {
+        use serde_json::{Value, json};
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui_platform::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                while let Ok(tungstenite::Message::Text(text)) = socket.read() {
+                    sent_tx.send(serde_json::from_str::<Value>(&text).unwrap()).unwrap();
+                }
+            });
+
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                live.detail.as_mut().unwrap().cwd = Some("/repo".into());
+
+                root.read_reply_image("./docs/a.png", cx);
+                root.read_reply_image("docs/a.png", cx);
+                assert_eq!(
+                    sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                    json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "docs/a.png"})
+                );
+                assert!(
+                    sent_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+                    "asked for once"
+                );
+                let detail = root.detail_ref().unwrap();
+                assert!(matches!(
+                    detail.media.get("/repo/docs/a.png"),
+                    Some(MediaEntry::Loading(_))
+                ));
+
+                root.read_failed_media_again(cx);
+                let detail = root.detail_ref().unwrap();
+                assert!(detail.media.get("/repo/docs/a.png").is_none());
+                assert!(detail.asked_files.is_empty());
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                if let Some((client, _)) = live.ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     #[test]
@@ -9461,13 +9752,48 @@ mod tests {
                 root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_event(s1_status(2, "busy"), cx);
                 assert!(media_asked(root).is_empty());
-                // The working server away and back does.
+                // While the working server is away, nothing is read (gasho-web shows no picture then); back, it is.
                 root.ws_events(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
+                assert!(media_asked(root).is_empty());
+                root.ws_event(numbered_snapshot(true), cx);
                 assert_eq!(media_asked(root), ["/a.png"]);
 
                 root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // As gasho-web's `Picture`, which reads again once connected: it may have failed only because a server was away.
+    #[test]
+    fn an_image_that_could_not_be_read_is_read_again_once_gasho_hub_or_the_working_server_is_back() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let failed = |root: &mut Root| {
+                    let media = root.detail_mut().unwrap().media.make_mut();
+                    media.insert("/a.png".into(), MediaEntry::Failed);
+                };
+                let state = |root: &Root| match root.detail_ref().unwrap().media.get("/a.png") {
+                    Some(MediaEntry::Failed) => "failed",
+                    Some(MediaEntry::Loading(_)) => "reading",
+                    _ => "other",
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(sent_image("a", "/a.png"), cx);
+                failed(root);
+                root.ws_event(s1_status(2, "busy"), cx);
+                assert_eq!(state(root), "failed", "not at each message");
+                root.ws_event(ws::Event::Connected, cx);
+                assert_eq!(state(root), "reading", "gasho-hub connected again");
+
+                failed(root);
+                root.ws_event(numbered_snapshot(false), cx);
+                assert_eq!(state(root), "failed");
+                root.ws_event(numbered_snapshot(true), cx);
+                assert_eq!(state(root), "reading", "the working server connected again");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
