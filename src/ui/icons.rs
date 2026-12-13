@@ -476,6 +476,11 @@ const ICONS: &[(&str, &str)] = &[
     // draw them.
     ("code-copy", r#"<path d="M9 9h10v10H9zM5 15V5h10" stroke-width="1.7"/>"#),
     ("code-check", r#"<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.2"/>"#),
+    // The same's retry, by which a reply card sends its message again.
+    (
+        "reply-retry",
+        r#"<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" stroke-width="1.7"/>"#,
+    ),
     // Not Lucide's: the agents' marks of gasho-web's `components/agent-mark.tsx` (`ICON`), filled: the Claude mark from
     // simple-icons (CC0), the Codex mark from @lobehub/icons (MIT), and Antigravity's stand-in (a rounded square, with
     // its "A" drawn over it in white).
