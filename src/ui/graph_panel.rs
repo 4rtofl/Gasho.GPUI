@@ -286,7 +286,10 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .cursor_pointer()
                 .hover_now(|button| button.text_color(rgb(FOREGROUND)))
                 .child(path.clone())
-                .on_click(cx.listener(move |this, _, _, cx| this.open_graph(Some(path.clone()), cx)))
+                // As gasho-web's: another repository replaces the place.
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.replacing(cx, |this, cx| this.open_graph(Some(path.clone()), cx))
+                }))
         }))
 }
 

@@ -368,7 +368,7 @@ impl Root {
             self.forget_worktree(&key);
         }
         if shows {
-            self.go(Route::Home, cx);
+            self.replacing(cx, |this, cx| this.go(Route::Home, cx));
         }
         self.send_next_removal();
         cx.notify();
