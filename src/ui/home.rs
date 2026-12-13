@@ -15,28 +15,28 @@ use gasho_gpui::dashboard::{
     usage_total, waiting_text,
 };
 use gasho_gpui::launch::ago;
+use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
 use gasho_gpui::worktree::basename;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div, point,
-    prelude::*, px, relative, rgb, rgba,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
+    px, relative, rgb, rgba,
 };
 
-use super::anim::{Slots, Transition, TransitionExt};
+use super::anim::{self, Slots, Transition, TransitionExt};
 use super::badge;
 use super::icons::icon;
 use super::scrollbar::ScrollbarsExt;
+use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
-    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
+    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL,
+    RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
-/// The accent of a single series (`CHART_BLUE`).
-pub const CHART_BLUE: u32 = 0x3987e5;
 const NEUTRAL_500: u32 = 0x737373;
 const NEUTRAL_600: u32 = 0x525252;
 const NEUTRAL_800: u32 = 0x262626;
@@ -79,27 +79,59 @@ const TILE_IDS: [&str; 12] = [
     "memory",
 ];
 
+/// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend.
+const FOCUSED_TILES: [&str; 2] = ["sent", "tokens"];
+
 pub(super) struct TileOrder {
     ids: Vec<&'static str>,
     focus: HashMap<&'static str, ScrollFocus>,
+    /// Of the tiles of [`FOCUSED_TILES`].
+    cards: HashMap<&'static str, ScrollFocus>,
+    /// The step scrubbed to of each number tile's trend.
+    scrub: HashMap<&'static str, usize>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
     /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
+    /// A trend is let go as its tile loses the focus.
+    _blurs: Vec<Subscription>,
 }
 
 impl TileOrder {
     pub(super) fn new(saved: &[String], cx: &App) -> Self {
+        let focus = || ScrollFocus::new(cx.focus_handle());
         Self {
             ids: arrange_tiles(&TILE_IDS, saved),
-            focus: TILE_IDS
-                .iter()
-                .map(|&id| (id, ScrollFocus::new(cx.focus_handle())))
-                .collect(),
-            reset: ScrollFocus::new(cx.focus_handle()),
+            focus: TILE_IDS.iter().map(|&id| (id, focus())).collect(),
+            cards: FOCUSED_TILES.iter().map(|&id| (id, focus())).collect(),
+            scrub: HashMap::new(),
+            reset: focus(),
             follow: Cell::new(None),
             totals: RefCell::default(),
+            _blurs: Vec::new(),
         }
+    }
+
+    /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.reset.handle.is_focused(window)
+            || self
+                .focus
+                .values()
+                .chain(self.cards.values())
+                .any(|focus| focus.handle.is_focused(window))
+    }
+
+    /// Lets each trend go as its tile loses the focus (`onBlur`).
+    pub(super) fn let_go_on_blur(&mut self, window: &mut Window, cx: &mut Context<Root>) {
+        self._blurs = FOCUSED_TILES
+            .iter()
+            .map(|&id| {
+                cx.on_blur(&self.cards[id].handle, window, move |this, _, cx| {
+                    this.scrub_stat(id, None, cx)
+                })
+            })
+            .collect();
     }
 }
 
@@ -278,6 +310,11 @@ impl Render for TileDrag {
     }
 }
 
+/// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
+fn local_hour(at: f64, offset: i64) -> i64 {
+    ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60) / 60
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -428,17 +465,52 @@ pub fn render_home(
                 }),
         );
 
+    let wide = window.viewport_size().width >= px(stat_card::NARROW);
+    let reduced = anim::motion_reduced(cx);
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
-        stat_card(StatCard {
-            label,
-            icon: name,
-            value: count.count.to_string(),
-            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
-            period: count.names.clone(),
-            meter: Some((count.count, summary.online, color)),
-            trend: None,
-        })
+        stat_card(
+            StatCard {
+                label,
+                icon: name,
+                value: count.count as u64,
+                format: stat_card::tenths,
+                value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
+                period: count.names.clone().into(),
+                meter: Some((summary.online, color)),
+                trend: None,
+            },
+            wide,
+            reduced,
+        )
     };
+    let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| {
+        let scrub = cx.listener(move |this, to: &Option<usize>, _, cx| this.scrub_stat(id, *to, cx));
+        CardTrend {
+            steps,
+            labels,
+            previous,
+            previous_label: "前の24時間と比べて",
+            focus: root.home_tiles.cards[id].clone(),
+            active: root.home_tiles.scrub.get(id).copied(),
+            on_scrub: Rc::new(move |to, window, cx| scrub(&to, window, cx)),
+        }
+    };
+    // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
+    let sent_from = now - 24. * HOUR;
+    let sent_labels = (0..sent.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_time::clock_time(sent_from + i as f64 * 2. * HOUR, offset);
+            format!("{}〜{}", at(i), at(i + 1))
+        })
+        .collect();
+    let tokens_from = (now / HOUR).floor() * HOUR - 23. * HOUR;
+    let token_labels = (0..tokens.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_hour(tokens_from + i as f64 * 2. * HOUR, offset);
+            format!("{}時〜{}時", at(i), at(i + 1))
+        })
+        .collect();
     let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
         (
             Size::Stat,
@@ -462,15 +534,20 @@ pub fn render_home(
             Size::Stat,
             false,
             "sent",
-            stat_card(StatCard {
-                label: "送った指示",
-                icon: "send",
-                value: sent.total.to_string(),
-                value_color: None,
-                period: "過去24時間".into(),
-                meter: None,
-                trend: Some(&sent),
-            }),
+            stat_card(
+                StatCard {
+                    label: "送った指示",
+                    icon: "send",
+                    value: sent.total,
+                    format: stat_card::tenths,
+                    value_color: None,
+                    period: "過去24時間".into(),
+                    meter: None,
+                    trend: Some(card_trend("sent", sent.steps.clone(), sent_labels, sent.previous)),
+                },
+                wide,
+                reduced,
+            ),
         ),
     ];
     tiles.push((
@@ -503,24 +580,29 @@ pub fn render_home(
             ))
             .into_any_element(),
     ));
-    let token_steps = Trend {
-        total: tokens.total,
-        steps: tokens.steps.clone(),
-        previous: tokens.previous,
-    };
     tiles.push((
         Size::Small,
         false,
         "tokens",
-        stat_card(StatCard {
-            label: "トークン",
-            icon: "cpu",
-            value: compact(tokens.total),
-            value_color: None,
-            period: "過去24時間（サブエージェントを含む）".into(),
-            meter: None,
-            trend: Some(&token_steps),
-        }),
+        stat_card(
+            StatCard {
+                label: "トークン",
+                icon: "cpu",
+                value: tokens.total,
+                format: stat_card::tokens,
+                value_color: None,
+                period: "過去24時間（サブエージェントを含む）".into(),
+                meter: None,
+                trend: Some(card_trend(
+                    "tokens",
+                    tokens.steps.clone(),
+                    token_labels,
+                    tokens.previous,
+                )),
+            },
+            wide,
+            reduced,
+        ),
     ));
     tiles.push((
         Size::Medium,
@@ -667,21 +749,6 @@ pub fn render_home(
         .handle(&root.home_scroll)
 }
 
-/// The surface of every tile: as the page's ground, with a shadow only.
-fn tile_surface() -> gpui::Div {
-    div()
-        // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
-        .w_full()
-        .flex_grow(1.)
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(rgb(BACKGROUND))
-        .text_color(rgb(0xd4d4d4))
-        .shadow_sm()
-}
-
 /// A tile under its title, if it has one.
 fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
     tile_surface().p_4().when_some(title, |b, (name, title)| {
@@ -700,121 +767,8 @@ fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
     })
 }
 
-struct StatCard<'a> {
-    label: &'static str,
-    icon: &'static str,
-    value: String,
-    value_color: Option<u32>,
-    period: String,
-    /// Without a trend: `value` out of a total, in a color.
-    meter: Option<(usize, usize, u32)>,
-    trend: Option<&'a Trend>,
-}
-
-/// A number tile (EasyUI's Stat Card): its label, the number, what it counts, and a meter or the trend's sparkline.
-fn stat_card(card: StatCard) -> AnyElement {
-    let spark = card.trend.filter(|t| t.steps.len() > 1).cloned();
-    tile_surface()
-        .overflow_hidden()
-        .pt_4()
-        .when(spark.is_none(), |b| b.pb_4())
-        .child(
-            div()
-                .px_4()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.5))
-                .text_color(rgb(NEUTRAL_500))
-                .child(icon(card.icon, 14., rgb(NEUTRAL_500)))
-                .child(card.label),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .text_size(px(28.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(card.value_color.unwrap_or(0xfafafa)))
-                .child(card.value),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(card.period),
-        )
-        .when_some(card.meter.filter(|_| spark.is_none()), |b, (value, total, color)| {
-            let share = if total > 0 { value as f32 / total as f32 } else { 0. };
-            b.child(
-                div().mt_auto().px_4().pt_3().child(
-                    div()
-                        .h(px(6.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(alpha(color, 0x29))
-                        .child(meter_fill(
-                            SharedString::from(format!("meter-{}", card.label)),
-                            share,
-                            color,
-                        )),
-                ),
-            )
-        })
-        .when_some(spark, |b, trend| {
-            b.child(div().mt_auto().pt_3().h(px(64.)).child(sparkline(trend.steps)))
-        })
-        .into_any_element()
-}
-
-/// The trend as a line from a common baseline, with its latest point: 52 high, as wide as the tile.
-fn sparkline(steps: Vec<u64>) -> impl IntoElement {
-    const H: f32 = 52.;
-    const TOP: f32 = 8.;
-    const BOTTOM: f32 = 6.;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let n = steps.len();
-            let min = steps.iter().copied().min().unwrap_or(0) as f32;
-            let span = (steps.iter().copied().max().unwrap_or(1) as f32 - min).max(1.);
-            let width = f32::from(bounds.size.width);
-            let step = width / (n - 1) as f32;
-            let at = |i: usize| {
-                let y = TOP + (1. - (steps[i] as f32 - min) / span) * (H - TOP - BOTTOM);
-                point(bounds.origin.x + px(i as f32 * step), bounds.origin.y + px(y))
-            };
-            let mut line = PathBuilder::stroke(px(2.));
-            line.move_to(at(0));
-            for i in 1..n {
-                line.line_to(at(i));
-            }
-            if let Ok(path) = line.build() {
-                window.paint_path(path, rgb(CHART_BLUE));
-            }
-            // The latest point, ringed in the ground.
-            let last = at(n - 1);
-            for (r, color) in [(6., BACKGROUND), (4., CHART_BLUE)] {
-                let mut dot = PathBuilder::fill();
-                dot.move_to(point(last.x - px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x + px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x - px(r), last.y));
-                if let Ok(path) = dot.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            }
-        },
-    )
-    .w_full()
-    .h(px(H))
-}
-
 /// The fill of a meter, `share` of its track, which moves as the share changes.
-fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
+pub(super) fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
     div()
         .debug_selector(|| id.to_string())
         .h_full()
@@ -1129,7 +1083,13 @@ impl Root {
         let stops: Vec<_> = (self.home_tiles.ids != TILE_IDS)
             .then_some(&self.home_tiles.reset)
             .into_iter()
-            .chain(self.home_tiles.ids.iter().map(|id| &self.home_tiles.focus[id]))
+            .chain(self.home_tiles.ids.iter().flat_map(|id| {
+                self.home_tiles
+                    .cards
+                    .get(id)
+                    .into_iter()
+                    .chain([&self.home_tiles.focus[id]])
+            }))
             .collect();
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
@@ -1172,6 +1132,19 @@ impl Root {
             self.home_tiles.follow.set(Some(id));
         }
         cx.stop_propagation();
+    }
+
+    /// Puts the cursor of the number tile `id`'s trend on the step `to`, or takes it away.
+    fn scrub_stat(&mut self, id: &'static str, to: Option<usize>, cx: &mut Context<Self>) {
+        let scrub = &mut self.home_tiles.scrub;
+        if scrub.get(id).copied() == to {
+            return;
+        }
+        match to {
+            Some(to) => scrub.insert(id, to),
+            None => scrub.remove(id),
+        };
+        cx.notify();
     }
 
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
@@ -2657,5 +2630,247 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod stat_card_tests {
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::stat_card::tests::{counted_up, entered, frame, number, sub};
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const SENT: &str = "送った指示";
+
+    /// The home in a window: 4 instructions sent in the last 24 hours (1 in their first 2 hours, 3 in their last 2), 2
+    /// in the 24 before; with less motion where `reduced`.
+    fn home(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        app.update(|cx| anim::set_motion_reduced(cx, reduced));
+        let now = now();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list =
+                vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
+            live.machines.sent = Some([40., 30., 23.5, 1., 0.5, 0.1].map(|hours| now - hours * HOUR).to_vec());
+            live.route = Route::Home;
+            live.detail = None;
+            root
+        });
+        root.update_in(cx, |root, window, cx| root.home_tiles.let_go_on_blur(window, cx));
+        // gpui tells a blur in an active window only.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+        cx.debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("{selector} is not drawn"))
+    }
+
+    fn scrubbed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get("sent").copied())
+    }
+
+    fn near(a: f32, b: f32, by: f32) -> bool {
+        (a - b).abs() <= by
+    }
+
+    /// The number as it counts, which is written to a tenth.
+    fn counted(label: &str) -> f32 {
+        number(label).replace(',', "").parse().unwrap()
+    }
+
+    #[test]
+    fn the_number_counts_up_and_the_line_draws_itself_as_the_card_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 400, 500, 600] {
+            sleep(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = frame(SENT);
+            assert_eq!((drawn.drawn, drawn.area), entered(drawn.since), "{:?}", drawn.since);
+            // The number is laid out a moment before the line, in the same frame.
+            let count = counted_up(4., drawn.since);
+            assert!(
+                near(counted(SENT), count, 0.2),
+                "{} for {count} at {:?}",
+                number(SENT),
+                drawn.since
+            );
+            seen.push((drawn.drawn, drawn.area));
+        }
+        // Drawing, then filling, then done: the number at rest is the count itself.
+        assert!(seen[1].0 > 0. && seen[1].0 < 1. && seen[1].1 == 0., "{seen:?}");
+        assert!(seen[2].1 > 0. && seen[2].1 < 1., "{seen:?}");
+        assert_eq!(seen[3], (1., 1.));
+        assert_eq!(number(SENT), "4");
+        assert_eq!(frame(SENT).dot, 1.);
+        assert_eq!(frame(SENT).cursor.1, 0.);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_card_is_drawn_whole_at_once() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.drawn, drawn.area), (1., 1.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pill_of_the_change_takes_its_room_above_the_number() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        // 4 from 2: the pill shows; the tokens were none before, and the counts of states have no period before.
+        let card = bounds(cx, format!("stat-card-{SENT}"));
+        let pill = bounds(cx, format!("stat-change-{SENT}"));
+        assert!(cx.debug_bounds("stat-change-トークン").is_none());
+        assert!(cx.debug_bounds("stat-change-作業中").is_none());
+        // pt-4; the pill (11.5px, 1.5 high, py-0.5) is taller than the label (12.5px, 1.5 high); mt-1.5; 30 high. Within
+        // half a pixel, which gpui lays out to.
+        assert!(near(f32::from(pill.size.height), 11.5 * 1.5 + 4., 0.5), "{pill:?}");
+        let value = bounds(cx, format!("stat-value-{SENT}"));
+        assert!(
+            near(f32::from(value.top() - card.top()), 16. + 11.5 * 1.5 + 4. + 6., 0.5),
+            "{value:?} in {card:?}"
+        );
+        assert_eq!(value.size.height, px(30.));
+        let busy = bounds(cx, "stat-card-作業中".into());
+        let busy_value = bounds(cx, "stat-value-作業中".into());
+        assert!(
+            near(f32::from(busy_value.top() - busy.top()), 16. + 12.5 * 1.5 + 6., 0.5),
+            "{busy_value:?}"
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_scrubs_the_trend_with_a_cursor_that_jumps_on_then_springs_along() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        sleep(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        let at = |x: Pixels| point(card.left() + x, card.bottom() - px(10.));
+
+        // Over the last step: it is the one, and the cursor is on it at once.
+        cx.simulate_mouse_move(at(card.size.width - px(2.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        let drawn = frame(SENT);
+        assert_eq!(drawn.cursor.0, drawn.point(11));
+        assert!(
+            sub(SENT).contains('〜') && sub(SENT).len() == "00:00〜00:00".len(),
+            "{}",
+            sub(SENT)
+        );
+        sleep(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (0., 1.));
+        assert_eq!(number(SENT), "3");
+
+        // To the first: the cursor springs there.
+        cx.simulate_mouse_move(at(px(3.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        let drawn = frame(SENT);
+        assert!(drawn.cursor.0.0 > drawn.point(0).0 + 100., "{:?}", drawn.cursor);
+        sleep(Duration::from_millis(500));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert!(near(drawn.cursor.0.0, drawn.point(0).0, 0.5), "{:?}", drawn.cursor);
+        assert_eq!(number(SENT), "1");
+
+        // Away, it lets go: the latest point is back, and the number and the line under it.
+        cx.simulate_mouse_move(
+            point(card.left() - px(20.), card.top() - px(20.)),
+            None,
+            Modifiers::none(),
+        );
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), None);
+        assert_eq!(sub(SENT), "過去24時間");
+        sleep(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (1., 0.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_scrub_the_focused_trend_and_esc_or_leaving_lets_it_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, card: bool| {
+            root.update_in(cx, |root, window, cx| {
+                let tiles = if card {
+                    &root.home_tiles.cards
+                } else {
+                    &root.home_tiles.focus
+                };
+                window.focus(&tiles[id].handle, cx);
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, "sent", true);
+        // From none, either key takes the latest.
+        cx.simulate_keystrokes("right");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("right left left");
+        assert_eq!(scrubbed(&root, cx), Some(9));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        for _ in 0..12 {
+            cx.simulate_keystrokes("left");
+        }
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        focus(&root, cx, "busy", false);
+        assert_eq!(scrubbed(&root, cx), None);
+
+        // Tab comes to the card before its handle.
+        focus(&root, cx, "idle", false);
+        cx.simulate_keystrokes("tab");
+        let focused = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, _| {
+                (
+                    root.home_tiles.cards[id].handle.is_focused(window),
+                    root.home_tiles.focus[id].handle.is_focused(window),
+                )
+            })
+        };
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        // In white at 40% (`dark:focus-visible:ring-white/40`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x66)))
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx, "sent"), (false, true));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        cx.update(|_, cx| cx.quit());
     }
 }

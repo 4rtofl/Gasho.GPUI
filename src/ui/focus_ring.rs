@@ -12,7 +12,7 @@
 
 use gpui::{
     AbsoluteLength, AnyElement, App, Bounds, Corners, CornersRefinement, Element, ElementId, FocusHandle, Global,
-    GlobalElementId, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
     Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, px, quad, transparent_black,
 };
 
@@ -67,6 +67,7 @@ fn ring(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> (Bounds<Pixels>, Corn
 pub(super) struct Ringed<E> {
     element: Option<E>,
     focus: Option<FocusHandle>,
+    color: Hsla,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -77,6 +78,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
         Ringed {
             element: Some(self),
             focus: focus.cloned(),
+            color: alpha(RING, 0x80).into(),
         }
     }
 }
@@ -84,6 +86,12 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
 impl<E: Styled + IntoElement> FocusRingExt for E {}
 
 impl<E> Ringed<E> {
+    /// The ring in `color`, of a control that is not gasho-web's `ring-ring/50`.
+    pub(super) fn ring_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.color = color.into();
+        self
+    }
+
     fn element(&mut self) -> &mut E {
         self.element
             .as_mut()
@@ -173,34 +181,42 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
             .to_pixels(window.rem_size());
             let (outer, corners) = ring(bounds, radii);
             #[cfg(test)]
-            drawn::count();
+            drawn::count(self.color);
             window.paint_quad(quad(
                 outer,
                 corners,
                 transparent_black(),
                 px(RING_WIDTH),
-                alpha(RING, 0x80),
+                self.color,
                 gpui::BorderStyle::Solid,
             ));
         }
     }
 }
 
-/// How many rings were drawn: the tests' measure of them.
+/// How many rings were drawn, and in what color the last: the tests' measure of them.
 #[cfg(test)]
 pub(super) mod drawn {
     use std::cell::Cell;
 
+    use gpui::Hsla;
+
     thread_local! {
         static TIMES: Cell<usize> = const { Cell::new(0) };
+        static LAST: Cell<Option<Hsla>> = const { Cell::new(None) };
     }
 
-    pub(super) fn count() {
+    pub(super) fn count(color: Hsla) {
         TIMES.set(TIMES.get() + 1);
+        LAST.set(Some(color));
     }
 
     pub(super) fn times() -> usize {
         TIMES.get()
+    }
+
+    pub(in crate::ui) fn last() -> Option<Hsla> {
+        LAST.get()
     }
 }
 

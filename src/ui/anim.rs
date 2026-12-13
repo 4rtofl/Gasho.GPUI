@@ -557,6 +557,7 @@ pub(super) trait TransitionExt: IntoElement + Sized + 'static {
             id: id.into(),
             to,
             timing,
+            entering: None,
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -570,15 +571,28 @@ pub(super) struct Transition<E, const N: usize = 1> {
     id: ElementId,
     to: [f32; N],
     timing: [Timing; N],
+    /// Where the values set off from as the element is first drawn, and how they go from there.
+    entering: Option<([f32; N], [Timing; N])>,
     element: Option<E>,
     animator: Box<dyn Fn(E, [f32; N]) -> E>,
 }
 
 impl<E, const N: usize> Transition<E, N> {
-    /// Its values' courses at `now`: each set to go to its `to` from where `courses` had it, or there at first.
+    /// The values drawn first at `from`, going from there to their `to` by `timing` (framer-motion's `initial`).
+    pub(super) fn entering(mut self, from: [f32; N], timing: [Timing; N]) -> Self {
+        self.entering = Some((from, timing));
+        self
+    }
+
+    /// Its values' courses at `now`: each set to go to its `to` from where `courses` had it, or, at first, from where
+    /// they enter or there.
     fn courses(&self, courses: Option<[Course; N]>, now: Instant) -> [Course; N] {
-        let mut courses = courses.unwrap_or_else(|| self.to.map(Course::at));
-        for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(self.timing) {
+        let (mut courses, timing) = match (courses, self.entering) {
+            (Some(courses), _) => (courses, self.timing),
+            (None, Some((from, timing))) => (from.map(Course::at), timing),
+            (None, None) => (self.to.map(Course::at), self.timing),
+        };
+        for ((course, to), timing) in courses.iter_mut().zip(self.to).zip(timing) {
             course.set(to, timing, now);
         }
         courses
