@@ -28,16 +28,16 @@ use super::{
     icons::icon,
     input::TextInput,
     theme::{
-        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_2XL, RADIUS_MD,
-        RADIUS_XL, SUBTLE_FG, border, border_hover, button, button_marked, command_line, danger_button, edge, soft,
-        spinning,
+        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, EMERALD_400, FOREGROUND, MONO, MUTED_FG, NEUTRAL_300,
+        NEUTRAL_400, NEUTRAL_800, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SUBTLE_FG, border, border_hover,
+        button, button_marked, command_line, edge, soft, spinning,
     },
 };
 
 const DAEMON_INSTALL: &str = "curl -fsSL https://gasho.4rtofl.org/daemon/install.sh | sh";
 const HUB_INSTALL: &str = "npx @4rtofl/gasho-hub@latest service install";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sort {
     Name,
     Kind,
@@ -51,6 +51,8 @@ pub struct DeviceDialog {
     /// Its name when the dialog opened, which the dialog says.
     pub name: String,
     pub kind: String,
+    /// It is this device: revoking it takes this one back to the pairing screen.
+    pub current: bool,
     /// The request was sent and its answer is still to come.
     pub busy: bool,
     /// Why gasho-hub did not do it: the dialog stays open to try again.
@@ -63,6 +65,7 @@ impl DeviceDialog {
             id: device.id.clone(),
             name: device.name.clone(),
             kind: device.kind.clone(),
+            current: device.current,
             busy: false,
             error: None,
         }
@@ -104,7 +107,8 @@ pub(super) struct Devices {
     clock: Option<Task<()>>,
     /// When a time the screen shows, as last drawn, first reads otherwise: the clock draws it again only then.
     redraw_at: Cell<f64>,
-    sort: Sort,
+    /// The column the rows are sorted by (none: as gasho-hub listed them), and whether the other way.
+    sort: Option<Sort>,
     reverse: bool,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
@@ -125,7 +129,7 @@ impl Devices {
             reload: false,
             clock: None,
             redraw_at: Cell::new(0.),
-            sort: Sort::Created,
+            sort: Some(Sort::Created),
             reverse: false,
             pending: HashMap::new(),
             started: HashMap::new(),
@@ -153,15 +157,24 @@ impl Devices {
         std::iter::once(&self.search)
     }
 
+    /// A heading pressed: sorted by it, then the other way, then as listed (gasho-web's `DataTable`).
     fn change_sort(&mut self, sort: Sort) {
-        self.reverse = self.sort == sort && !self.reverse;
-        self.sort = sort;
+        (self.sort, self.reverse) = next_sort(self.sort, self.reverse, sort);
     }
 
     fn update_pending(&self, machine: Option<&str>) -> bool {
         self.pending
             .values()
             .any(|(target, _)| target.machine.as_deref() == machine)
+    }
+}
+
+/// The order once the heading of `by` is pressed: by it, then the other way, then as listed.
+fn next_sort(sort: Option<Sort>, reverse: bool, by: Sort) -> (Option<Sort>, bool) {
+    match (sort == Some(by), reverse) {
+        (false, _) => (Some(by), false),
+        (true, false) => (Some(by), true),
+        (true, true) => (None, false),
     }
 }
 
@@ -293,7 +306,7 @@ impl Root {
     }
 
     /// The device dialog open over the screen.
-    fn device_dialog(&mut self) -> Option<&mut DeviceDialog> {
+    pub(super) fn device_dialog(&mut self) -> Option<&mut DeviceDialog> {
         match &mut self.screen {
             Screen::Connected(live) => match &mut live.dialog {
                 Some(Dialog::DeviceRename(d) | Dialog::DeviceRevoke(d)) => Some(d),
@@ -317,6 +330,8 @@ impl Root {
             return false;
         }
         self.set_value(DEVICE_NAME, &device.name, cx);
+        // The whole name selected, to be typed over (gasho-web's `input.select()`).
+        self.inputs[DEVICE_NAME].update(cx, |input, cx| input.select_all(cx));
         self.open_dialog(Dialog::DeviceRename(DeviceDialog::new(device)), cx);
         true
     }
@@ -357,6 +372,17 @@ impl Root {
         if d.busy {
             return;
         }
+        if d.current {
+            // This one's own registration: taken back by signing out, which shows the pairing screen.
+            if self.task.is_none()
+                && let Some(d) = self.device_dialog()
+            {
+                d.busy = true;
+                d.error = None;
+                self.logout(true, cx);
+            }
+            return;
+        }
         let id = d.id.clone();
         self.send_from_device_dialog(DeviceRequest::Revoke(id), cx);
     }
@@ -381,11 +407,6 @@ impl Root {
 
     fn confirm_device_action(&mut self, action: Confirm, window: &mut Window, cx: &mut Context<Self>) {
         let (title, detail, label) = match &action {
-            Confirm::Logout => (
-                "この端末からログアウトしますか？".into(),
-                "この端末の登録を取り消し、登録コードの入力に戻ります。".to_owned(),
-                "ログアウト",
-            ),
             Confirm::UpdateAll(targets) => {
                 let Screen::Connected(live) = &self.screen else {
                     return;
@@ -429,7 +450,6 @@ impl Root {
                         return;
                     }
                     match action {
-                        Confirm::Logout => this.logout(cx),
                         Confirm::Update(target) => this.start_device_update(target, cx),
                         Confirm::UpdateAll(targets) => this.start_update_all(targets, cx),
                     }
@@ -565,7 +585,6 @@ impl Root {
 }
 
 enum Confirm {
-    Logout,
     Update(UpdateTarget),
     UpdateAll(Vec<UpdateTarget>),
 }
@@ -643,22 +662,7 @@ pub(super) fn render(
                 .when_some(devices.error.clone(), |b, error| {
                     b.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
                 })
-                .child(device_table(live, devices, enabled, width < 700., clock, cx))
-                .child(
-                    div().flex().justify_end().child(
-                        danger_button("devices-logout", "この端末からログアウト", enabled)
-                            .h_7()
-                            .tw_text_xs()
-                            .border_1()
-                            .border_color(edge(DESTRUCTIVE))
-                            .child(icon("log-out", 14., rgb(DESTRUCTIVE)))
-                            .when(enabled, |b| {
-                                b.on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_device_action(Confirm::Logout, window, cx)
-                                }))
-                            }),
-                    ),
-                ),
+                .child(device_table(live, devices, enabled, width < 700., clock, cx)),
         )
         .scrollbars();
     devices.redraw_at.set(clock.changes.get());
@@ -685,18 +689,10 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                 .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
                 .child(if d.kind == "machine" {
-                    "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
+                    "端末の一覧とサイドバーに出る名前を変えます。どのブラウザにも同じ名前が出ます。"
                 } else {
-                    "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
+                    "端末の一覧に出る名前を変えます。どのブラウザにも同じ名前が出ます。"
                 }),
-        )
-        .child(
-            div()
-                .mt_3()
-                .truncate()
-                .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
-                .child(target_label(d)),
         )
         .child(
             div()
@@ -748,7 +744,14 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                 .mt_2()
                 .tw_text_sm()
                 .text_color(rgb(MUTED_FG))
-                .child("取り消すと、もう一度登録するまで使えません。"),
+                .child(if d.current {
+                    format!(
+                        "いま開いているこのブラウザ（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
+                        d.name
+                    )
+                } else {
+                    "取り消すと、もう一度登録するまで使えません。".into()
+                }),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
@@ -788,7 +791,11 @@ fn target_label(d: &DeviceDialog) -> String {
 }
 
 fn revoke_title(d: &DeviceDialog) -> String {
-    format!("{}の登録を取り消しますか？", target_label(d))
+    if d.current {
+        "このブラウザの登録を取り消しますか？".into()
+    } else {
+        format!("{}の登録を取り消しますか？", target_label(d))
+    }
 }
 
 pub(super) fn row() -> Div {
@@ -1332,20 +1339,26 @@ fn time_label(at: Option<f64>, clock: &Clock) -> String {
         .map_or_else(|| "—".into(), |at| clock.relative(at))
 }
 
-fn badge(label: &'static str, with_dot: bool) -> Div {
+/// gasho-web's `Badge` (soft): `success` in emerald, else `neutral` (`bg-neutral-800 text-neutral-300`, its dot
+/// `bg-neutral-400`).
+fn badge(label: &'static str, with_dot: bool, success: bool) -> Div {
+    let (ground, text, dot) = if success {
+        (soft(EMERALD), rgb(EMERALD_400), rgb(EMERALD))
+    } else {
+        (rgb(NEUTRAL_800).into(), rgb(NEUTRAL_300), rgb(NEUTRAL_400))
+    };
     row()
         .flex_none()
         .whitespace_nowrap()
-        .gap_1()
-        .px_3()
-        .py_1()
+        .gap(px(6.))
+        .h_6()
+        .px(px(10.))
         .rounded_full()
-        .bg(soft(EMERALD))
-        .text_color(rgb(EMERALD))
+        .bg(ground)
+        .text_color(text)
         .tw_text_xs()
-        .when(with_dot, |b| {
-            b.child(div().size(px(6.)).rounded_full().bg(rgb(EMERALD)))
-        })
+        .font_weight(FontWeight::MEDIUM)
+        .when(with_dot, |b| b.child(div().size(px(6.)).rounded_full().bg(dot)))
         .child(label)
 }
 
@@ -1372,7 +1385,10 @@ fn device_table(
         })
         .collect();
     rows.sort_by(|a, b| {
-        let order = match devices.sort {
+        let Some(sort) = devices.sort else {
+            return std::cmp::Ordering::Equal;
+        };
+        let order = match sort {
             Sort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             Sort::Kind => kind_label(&a.kind).cmp(kind_label(&b.kind)),
             Sort::Created => a.created_at.total_cmp(&b.created_at),
@@ -1396,7 +1412,7 @@ fn device_table(
         ROW_SLIDE.into()
     };
     let sort_header = |sort, label, width: Option<f32>| {
-        let active = devices.sort == sort;
+        let active = devices.sort == Some(sort);
         row()
             .id(label)
             .gap_1()
@@ -1519,13 +1535,20 @@ fn device_row(
                 .font_weight(FontWeight::MEDIUM)
                 .child(device.name.clone()),
         )
-        .when(device.current, |b| b.child(badge("この端末", false)));
+        .when(device.current, |b| b.child(badge("この端末", false, true)));
     let kind = row()
         .flex_none()
         .whitespace_nowrap()
         .when(!narrow, |b| b.w(px(140.)))
-        .when(online, |b| b.child(badge("接続中", true)))
-        .when(!online, |b| b.child(note(kind_label(&device.kind).to_owned())));
+        // A working server is connected or not; a browser says only what it is (`text-xs text-neutral-400`).
+        .when(machine, |b| {
+            b.child(if online {
+                badge("接続中", true, true)
+            } else {
+                badge("未接続", true, false)
+            })
+        })
+        .when(!machine, |b| b.child(note("ブラウザ")));
     let time = |label, at| {
         div()
             .text_right()
@@ -1557,13 +1580,7 @@ fn device_row(
         .child(
             small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
                 let device = device.clone();
-                b.on_click(cx.listener(move |this, _, window, cx| {
-                    if device.current {
-                        this.confirm_device_action(Confirm::Logout, window, cx);
-                    } else {
-                        this.open_device_revoke(&device, cx);
-                    }
-                }))
+                b.on_click(cx.listener(move |this, _, _, cx| this.open_device_revoke(&device, cx)))
             }),
         );
     let id = device.id.clone();
@@ -1600,6 +1617,19 @@ fn device_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_heading_pressed_three_times_sorts_by_it_the_other_way_and_then_not() {
+        let mut sort = (Some(Sort::Created), false);
+        let mut press = |by| {
+            sort = next_sort(sort.0, sort.1, by);
+            sort
+        };
+        assert_eq!(press(Sort::Name), (Some(Sort::Name), false));
+        assert_eq!(press(Sort::Name), (Some(Sort::Name), true));
+        assert_eq!(press(Sort::Name), (None, false));
+        assert_eq!(press(Sort::Seen), (Some(Sort::Seen), false));
+    }
 
     #[test]
     fn device_actions_can_supersede_a_list_but_cannot_be_superseded() {
@@ -1925,6 +1955,21 @@ mod dialog_tests {
                 answer(root, Ok(DeviceReply::Revoked("dev2".into())), cx);
                 assert!(dialog(root).is_none());
                 assert_eq!(names(root), ["この Mac"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn this_device_is_revoked_in_the_same_dialog_that_says_it_is_this_one() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let this = device("dev", "この Mac", "browser", true);
+                root.open_device_revoke(&this, cx);
+                let d = open_revoke(root);
+                assert!(d.current);
+                assert_eq!(revoke_title(d), "このブラウザの登録を取り消しますか？");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

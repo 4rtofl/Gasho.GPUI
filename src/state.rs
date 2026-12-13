@@ -504,7 +504,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
 /// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
 /// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
-/// [`JUST_CHAT_PICKERS`], and the button reading every notification on the home with [`NOTIFICATION_READ_ALL`].
+/// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], and the
+/// usage of each account in the account list with [`ACCOUNT_USAGE`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -520,6 +521,7 @@ pub const BETA_FEATURES: &[&str] = &[
     JUST_CHAT_PICKERS,
     BETA_SCREEN_COLUMNS,
     NOTIFICATION_READ_ALL,
+    ACCOUNT_USAGE,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -567,6 +569,10 @@ pub const BETA_SCREEN_COLUMNS: &str = "beta-screen-columns";
 
 /// 「すべて既読」 in the heading of the home's notifications, which reads every notification the home lists at once.
 pub const NOTIFICATION_READ_ALL: &str = "notification-read-all";
+
+/// The usage of each logged-in account's plan under it in the account list, where gasho-daemon reads it
+/// (4rtofl/Gasho.Epic#500).
+pub const ACCOUNT_USAGE: &str = "account-usage";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
