@@ -35,6 +35,7 @@ mod launcher;
 mod layout_mark;
 mod lazy_rows;
 mod markdown_view;
+mod md_input;
 mod pages;
 mod palette;
 mod parts;
@@ -161,6 +162,12 @@ pub const MAX_INPUT: usize = 20_000;
 /// How long a chat says under its box that its input was not taken (gasho-web's `PromptInput`, `flashError`).
 const SEND_FAILED_FOR: Duration = Duration::from_secs(5);
 
+/// How long an input is, as its counter shows it: in UTF-16 units, as gasho-web's `text.length` counts it (an emoji
+/// such as 😀 is 2).
+pub fn input_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 /// How long a card whose answer was taken keeps its buttons disabled (gasho-web's `useAnswer`): its request leaves the
 /// session's list meanwhile, and the card with it.
 const ANSWERED_FOR: Duration = Duration::from_secs(15);
@@ -190,9 +197,9 @@ enum Answer {
     Failed(SharedString),
 }
 
-/// Whether the message box holds more than can be sent: counted as written, as its counter shows it.
+/// Whether the message box holds more than can be sent: counted as its counter shows it.
 pub fn over_limit(text: &str) -> bool {
-    text.chars().count() > MAX_INPUT
+    input_len(text) > MAX_INPUT
 }
 
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
@@ -7229,7 +7236,12 @@ impl Root {
         }
         self.sync_emoji(cx);
         let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
-        self.inputs[INPUT].update(cx, |input, _| input.set_intercept(listing));
+        // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
+        let shell = self.shell_input_open(cx);
+        self.inputs[INPUT].update(cx, |input, cx| {
+            input.set_intercept(listing);
+            input.set_markdown(!shell, cx);
+        });
     }
 
     /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
@@ -7248,9 +7260,11 @@ impl Root {
     /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
     /// until it is written), and read again once it has.
     fn sync_emoji(&mut self, cx: &mut Context<Self>) {
+        // A shell command is not prose (gasho-web's `!shellMode`).
+        let shell = self.shell_input_open(cx);
         let input = self.inputs[INPUT].read(cx);
         let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
-        let found = (!composing && at.is_empty())
+        let found = (!composing && !shell && at.is_empty())
             .then(|| emoji::query(&text[..at.start]))
             .flatten();
         let changed = text != self.emoji_seen.0 || self.emoji_seen.1 && !composing;
@@ -7312,7 +7326,8 @@ impl Root {
             return;
         };
         self.history_edited();
-        self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+        // As typed: Ctrl+Z takes the emoji back to its name (gasho-web's `putEmoji`).
+        self.inputs[INPUT].update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
         cx.notify();
     }
 
@@ -8866,10 +8881,11 @@ mod tests {
     }
 
     #[test]
-    fn the_colon_list_shows_picks_and_closes_in_prose_and_in_a_shell_command() {
+    fn the_colon_list_shows_picks_and_closes() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
+                // No session open runs shell commands: "!" is prose as any other text.
                 for before in ["見て ", "!echo "] {
                     // Shown for the name typed, the first row picked.
                     let text = format!("{before}:sm");
@@ -8918,6 +8934,40 @@ mod tests {
                     assert_eq!(prompt_text(root, cx), format!("{before}🎉"));
                     assert_eq!(emoji_names(root), None);
                 }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `prompt-input.tsx`: the ":" list is shown only while `!shellMode`.
+    #[test]
+    fn the_colon_list_is_not_shown_in_a_shell_command() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list = vec![MachineInfo {
+                        id: "m1".into(),
+                        connected: true,
+                        sessions: vec![SessionInfo {
+                            session_id: "s1".into(),
+                            managed: true,
+                            status: SessionStatus::Idle,
+                            ..SessionInfo::default()
+                        }],
+                        ..MachineInfo::default()
+                    }]
+                    .into();
+                }
+                root
+            });
+            root.update(cx, |root, cx| {
+                for text in ["!echo :sm", "  !echo :tada"] {
+                    type_into_prompt(root, text, text.len(), cx);
+                    assert_eq!(emoji_names(root), None, "{text}");
+                }
+                type_into_prompt(root, "echo :sm", "echo :sm".len(), cx);
+                assert_eq!(emoji_names(root).unwrap()[..3], ["smile", "smirk", "smiley"]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

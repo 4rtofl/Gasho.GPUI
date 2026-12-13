@@ -38,7 +38,7 @@ use super::session_pages::{self, ComposerPages};
 use super::theme::*;
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
-    over_limit,
+    input_len, over_limit,
 };
 
 mod motion;
@@ -1930,7 +1930,7 @@ fn render_prompt(
         .or_else(|| session.model.clone());
     let session_buttons = matches!(toolbar.buttons, Buttons::Session);
     // A chat's box has no hints under it: it says how long the text is beside its send button once near the limit.
-    let count = text.chars().count();
+    let count = input_len(&text);
     let near_limit = !session_buttons && count > MAX_INPUT * 85 / 100;
     let offers_model = session_buttons && claude && machine.can_do(agent, "model");
     let offers_effort = session_buttons && claude && machine.can_do(agent, "effort");
@@ -2035,8 +2035,10 @@ fn render_prompt(
                 fit_height(
                     "prompt-height",
                     DurationSpring::COMPOSER_HEIGHT,
+                    // gasho-web's `shellMode && "font-mono"`.
                     div()
                         .min_h(px(40.))
+                        .when(shell, |b| b.font_family(MONO))
                         .capture_key_down(cx.listener(Root::flip_from_box))
                         .child(input),
                 )
@@ -2754,7 +2756,7 @@ fn render_hints(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text();
-    let count = text.chars().count();
+    let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
@@ -2829,13 +2831,8 @@ fn render_hints(
                 div()
                     .flex_none()
                     .tabular_nums()
-                    .text_color(rgb(if count > MAX_INPUT {
-                        ROSE_500
-                    } else if count > MAX_INPUT * 85 / 100 {
-                        AMBER_400
-                    } else {
-                        NEUTRAL_500
-                    }))
+                    // gasho-web's `over && "text-rose-500"`: red only past the limit.
+                    .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
         })
