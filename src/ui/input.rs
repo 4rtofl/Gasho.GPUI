@@ -24,6 +24,10 @@ pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
         .collect()
 }
 
+/// How tall the message box grows, its room above and below the text in it (gasho-web's `PromptInput`, `maxHeight`:
+/// the height of CodeMirror's content, which has the room in it).
+const PROMPT_MAX_HEIGHT: f32 = 224.;
+
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
     /// Enter (in a field that sends with a modifier: Ctrl+Enter, ⌘+Enter on macOS), the IME not composing.
@@ -1085,7 +1089,7 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline, |b| {
-                b.max_h(px(if self.prompt { 200. } else { 160. }))
+                b.max_h(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
             })
