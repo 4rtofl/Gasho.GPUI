@@ -5525,10 +5525,10 @@ impl Root {
                     && !viewing
                     && !self.panel_alone()
                     && self.card_key(keystroke.key.as_str(), window, cx) => {}
+            // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
             "left" | "right"
                 if !m.modified()
-                    && self.palette.is_none()
-                    && !self.modal_open()
+                    && !self.keys_owned()
                     && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
             "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
@@ -7875,8 +7875,8 @@ mod tests {
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
                     json!({"type": "transcript.get", "machine": "m1", "sessionId": "s1", "limit": PAGE, "turns": true})
                 );
-                // Without its turns (as gasho-daemon sends another agent's), the conversation scrolls as a whole.
-                assert!(live.shown_turns().is_none());
+                // While it is read with its turns, the pages say so (gasho-web's `SessionPages`).
+                assert_eq!(live.shown_turns().map(<[_]>::len), Some(0));
 
                 let page: HubToClient = serde_json::from_value(json!({
                     "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 100, "total": 110,
