@@ -413,9 +413,9 @@ struct Live {
     worktree_history: History,
     /// The active launch form shares the same input entities in both placements.
     launcher: Option<Launcher>,
-    /// The `requestId` and `(machine, session_id)` of the `session.remove` not answered yet, kept after its session
-    /// is closed, for a failure that comes after the list no longer has the session (and to drop its draft on success).
-    removing: Option<(String, String, String)>,
+    /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
+    /// the list no longer has the session (and to drop its draft on success).
+    removing: Vec<dialogs::Removal>,
     /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
     tab_launch: Option<(String, String, String)>,
     /// The session a category's 「＋」 started, until its answer comes.
@@ -842,10 +842,6 @@ struct Detail {
     editing_name: bool,
     /// The `requestId` of the `session.rename` not answered yet.
     renaming: Option<String>,
-    /// Whether the header asks to confirm the removal.
-    confirm_remove: bool,
-    /// The `requestId` of the `session.remove` not answered yet.
-    removing: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
     awaiting: bool,
     /// What became of the last input or answer.
@@ -962,8 +958,6 @@ impl Detail {
             interrupting: None,
             editing_name: false,
             renaming: None,
-            confirm_remove: false,
-            removing: None,
             awaiting,
             notice: None,
             error: None,
@@ -1084,7 +1078,6 @@ impl Detail {
             || !self.answering.is_empty()
             || self.interrupting.is_some()
             || self.renaming.is_some()
-            || self.removing.is_some()
             || self.forking.is_some()
             || self.stopping.is_some()
             || self.waking.is_some()
@@ -1094,7 +1087,6 @@ impl Detail {
         self.answering.clear();
         self.interrupting = None;
         self.renaming = None;
-        self.removing = None;
         self.forking = None;
         self.stopping = None;
         self.waking = None;
@@ -1223,7 +1215,7 @@ impl Live {
     }
 
     fn connection_lost(&mut self, had_inflight_send: bool) {
-        self.removing = None;
+        self.removing.clear();
         self.tab_launch = None;
         self.heading_launch = None;
         self.worktree_history.connection_lost();
@@ -1239,7 +1231,7 @@ impl Live {
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
-    /// is listed, and closes it once it is gone while its removal waits for an answer.
+    /// is listed.
     fn follow_open_session(&mut self) {
         let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
         let listed = cwd.is_some();
@@ -1253,8 +1245,6 @@ impl Live {
             detail.awaiting = false;
             self.load(Loading::Last);
             self.read_extras(USAGE_MAX_AGE_MS);
-        } else if !listed && !detail.awaiting && detail.removing.is_some() {
-            self.detail = None;
         }
     }
 
@@ -1565,13 +1555,6 @@ impl Live {
                     detail.result(&result, "");
                     if result.ok {
                         detail.editing_name = false;
-                    }
-                } else if detail.removing.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if result.ok {
-                        self.detail = None;
-                    } else {
-                        detail.confirm_remove = false;
                     }
                 }
             }
@@ -2118,7 +2101,7 @@ impl Root {
             detail: None,
             worktree_history: History::default(),
             launcher: None,
-            removing: None,
+            removing: Vec::new(),
             tab_launch: None,
             heading_launch: None,
             tab_launch_error: None,
@@ -2389,20 +2372,19 @@ impl Root {
                     }
                     _ => None,
                 };
-                // A removal that failed once its session was closed: said here, as no detail is left to say it.
+                // A removal answered: the session's draft goes, and the page that shows it goes to the tab after it. One
+                // a tab's "×" removed at once that failed is told at the top of the screen.
                 let mut remove_failed = None;
                 let mut removed_session = None;
-                if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, rm_machine, rm_session)) = live.removing.take_if(|(r, _, _)| r == request_id)
-                {
-                    if result.ok {
-                        removed_session = Some((rm_machine, rm_session));
-                    } else if live
-                        .detail
-                        .as_ref()
-                        .is_none_or(|d| d.removing.as_ref() != Some(request_id))
-                    {
-                        remove_failed = Some(failed("セッションを削除できませんでした", result));
+                let mut leave_to = None;
+                if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message {
+                    match live.removal_answered(request_id, result) {
+                        Some(dialogs::RemovalAnswer::Removed { key, after }) => {
+                            removed_session = Some(key);
+                            leave_to = after;
+                        }
+                        Some(dialogs::RemovalAnswer::Failed(notice)) => remove_failed = notice,
+                        None => {}
                     }
                 }
                 // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
@@ -2426,8 +2408,12 @@ impl Root {
                 }
                 let transcript_changed = message.is_some_and(|m| live.message_for_detail(m));
                 live.follow_open_session();
+                let leave_to = leave_to.or_else(|| live.route_from_removed());
                 live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
+                if let Some(route) = leave_to {
+                    self.go(route, cx);
+                }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.pending_inputs.remove(&key);
@@ -5981,7 +5967,6 @@ impl Root {
             return;
         };
         detail.editing_name = true;
-        detail.confirm_remove = false;
         self.set_value(RENAME, &name, cx);
         window.focus(&self.focus(RENAME, cx), cx);
         cx.notify();
@@ -6021,66 +6006,20 @@ impl Root {
         }
     }
 
+    /// Ctrl+Alt+W and the palette's 「セッションを削除」: the dialog asks whether to remove the open session.
     fn ask_remove_open(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(machine) = live.removable_session_machine() else {
+        if live.removable_session_machine().is_none() {
+            return;
+        }
+        let Some((machine, session)) = live.open_session().map(|(m, s)| (m.id.clone(), s.session_id.clone())) else {
             return;
         };
         self.palette = None;
-        if let Some(reason) = dialogs::session_actions_unavailable(machine) {
-            self.notice = Some(reason.into());
-            cx.notify();
-            return;
-        }
-        self.menu = None;
         self.popover = None;
-        self.header_open = true;
-        self.ask_remove(cx);
-    }
-
-    fn ask_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.confirm_remove = true;
-            detail.editing_name = false;
-        }
-        cx.notify();
-    }
-
-    fn cancel_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.removing.is_none()
-        {
-            detail.confirm_remove = false;
-        }
-        cx.notify();
-    }
-
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        if self
-            .detail_mut()
-            .is_none_or(|d| !d.confirm_remove || d.removing.is_some())
-        {
-            return;
-        }
-        let sent = self.send_for_session(
-            "削除できませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionRemove {
-                request_id,
-                machine,
-                session_id,
-            },
-            cx,
-        );
-        if let (Some(request_id), Screen::Connected(live)) = (sent, &mut self.screen)
-            && let Some(detail) = &mut live.detail
-        {
-            let m = detail.transcript.machine.clone();
-            let s = detail.transcript.session_id.clone();
-            detail.removing = Some(request_id.clone());
-            live.removing = Some((request_id, m, s));
-        }
+        self.ask_remove(&machine, &session, cx);
     }
 
     /// Keeps a form for each permission request of the open session that asks questions or a plan, and none for
@@ -6453,6 +6392,12 @@ impl Root {
 
     /// Starts a session in the open session's worktree at once, as the tabs' "+" does.
     fn launch_in_worktree(&mut self, cx: &mut Context<Self>) {
+        self.launch_in_worktree_as(None, None, cx);
+    }
+
+    /// The tabs' "+": starts a session in the open worktree, with the agent and account picked from its menu, or the
+    /// default ones.
+    fn launch_in_worktree_as(&mut self, agent: Option<&'static str>, account: Option<String>, cx: &mut Context<Self>) {
         let Some((machine, cwd)) = self.open_worktree_folder() else {
             return;
         };
@@ -6463,57 +6408,27 @@ impl Root {
         if live.tab_launch.is_some() {
             return;
         }
+        let picked = agent.zip(live.machines.list.iter().find(|m| m.id == machine));
+        let (agent, account) = match picked {
+            Some((agent, m)) => {
+                let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
+                let agent = launch_agent(m, Some(agent), default);
+                (Some(agent.to_owned()), launch_account(m, agent, account.as_deref()))
+            }
+            None => (None, None),
+        };
         live.tab_launch_error = None;
         let message = Launch {
             machine: machine.clone(),
             cwd: cwd.clone(),
             name: None,
-            agent: None,
-            account: None,
+            agent,
+            account,
         }
         .message(&request_id, false);
         match live.send(&message) {
             Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
-        }
-        cx.notify();
-    }
-
-    /// The "×" of a tab: the open session asks first in its header; another is removed at once, unless it is working
-    /// or waiting for an answer, which it is opened to ask.
-    fn close_tab(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let open = live
-            .detail
-            .as_ref()
-            .is_some_and(|d| d.transcript.is_for(machine, session_id));
-        let asks = live
-            .machines
-            .session(machine, session_id)
-            .is_some_and(|(_, s)| worktree::removal_asks(s));
-        if open || asks {
-            if !open {
-                self.open_session(machine, session_id, cx);
-            }
-            self.header_open = true;
-            self.ask_remove(cx);
-            return;
-        }
-        if live.removing.is_some() {
-            return;
-        }
-        self.next_request += 1;
-        let request_id = format!("gpui-{}", self.next_request);
-        let message = ClientToHub::SessionRemove {
-            request_id: request_id.clone(),
-            machine: machine.to_owned(),
-            session_id: session_id.to_owned(),
-        };
-        match live.send(&message) {
-            Ok(()) => live.removing = Some((request_id, machine.to_owned(), session_id.to_owned())),
-            Err(e) => self.notice = Some(format!("セッションを削除できませんでした: {e}").into()),
         }
         cx.notify();
     }
@@ -7377,7 +7292,7 @@ mod tests {
             detail: Some(Detail::new(open_machine, open_session, false)),
             worktree_history: History::default(),
             launcher: None,
-            removing: None,
+            removing: Vec::new(),
             tab_launch: None,
             heading_launch: None,
             tab_launch_error: None,
@@ -8615,7 +8530,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_command_opens_the_existing_confirmation_and_cancel_keeps_the_session() {
+    fn remove_command_asks_in_the_dialog_and_cancel_keeps_the_session() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
@@ -8668,26 +8583,28 @@ mod tests {
                     assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, reason.is_none())]);
 
                     root.notice = None;
-                    root.header_open = false;
+                    if let Screen::Connected(live) = &mut root.screen {
+                        live.dialog = None;
+                    }
                     root.ask_remove_open(cx);
                     assert_eq!(
                         root.notice.as_ref().map(|notice| notice.as_ref()),
                         if managed { reason } else { None }
                     );
-                    assert_eq!(root.header_open, reason.is_none());
-                    assert_eq!(root.detail_ref().unwrap().confirm_remove, reason.is_none());
+                    let asks = matches!(&root.screen, Screen::Connected(live)
+                        if matches!(live.dialog, Some(dialogs::Dialog::SessionRemove(_))));
+                    assert_eq!(asks, reason.is_none());
                     assert_eq!(root.next_request, 0);
                 }
 
-                root.cancel_remove(cx);
-                let detail = root.detail_ref().unwrap();
-                assert!(detail.transcript.is_for("m1", "s1"));
-                assert!(!detail.confirm_remove);
-                root.remove(cx);
+                root.close_modal(cx);
+                assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+                assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                root.remove_asked(cx);
                 assert_eq!(root.next_request, 0);
 
                 root.ask_remove_open(cx);
-                root.remove(cx);
+                root.remove_asked(cx);
                 assert_eq!(root.next_request, 1);
 
                 let Screen::Connected(live) = &mut root.screen else {

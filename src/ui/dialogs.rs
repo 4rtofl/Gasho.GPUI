@@ -39,8 +39,10 @@ use super::{
 
 mod bulk_remove;
 mod repo_unregister;
+mod session_remove;
 use bulk_remove::BulkRemove;
 pub use repo_unregister::RepoUnregister;
+pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -72,6 +74,7 @@ pub enum Dialog {
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
     RepoUnregister(RepoUnregister),
+    SessionRemove(SessionRemove),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -299,6 +302,7 @@ impl Dialog {
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
             Self::RepoUnregister(d) => d.busy.is_some(),
+            Self::SessionRemove(d) => d.busy.is_some(),
         }
     }
 
@@ -352,6 +356,7 @@ impl Dialog {
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
             Self::RepoUnregister(d) => d.connection_lost(),
+            Self::SessionRemove(d) => d.connection_lost(),
         }
     }
 }
@@ -516,6 +521,7 @@ impl Dialog {
                 | Self::EndOutside(_)
                 | Self::DeviceRevoke(_)
                 | Self::RepoUnregister(_)
+                | Self::SessionRemove(_)
         )
     }
 
@@ -600,6 +606,11 @@ impl Dialog {
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
             }
+            Self::SessionRemove(d) => {
+                let free = d.busy.is_none();
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(Control::Confirm, free));
+            }
             _ => return None,
         }
         Some(stops)
@@ -616,6 +627,8 @@ pub enum Menu {
     Session { machine: String, session_id: String },
     /// The 「＋」 of a category of the worktrees, which starts a session in the worktree of this key.
     Launch(String),
+    /// The 「＋」 of the tabs, which starts a session in the open worktree, of this key.
+    TabLaunch(String),
     /// The heading of a category that stands for the repository at `path` on `machine`.
     Repo {
         machine: String,
@@ -647,7 +660,9 @@ impl Menu {
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
-            Self::Launch(key) => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
+            Self::Launch(key) | Self::TabLaunch(key) => {
+                live.machines.list.worktrees().iter().any(|entry| entry.key == *key)
+            }
             Self::Repo { machine, .. } => live.machines.list.iter().any(|m| m.id == *machine),
         }
     }
@@ -999,6 +1014,13 @@ pub fn render(
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, focus, cx), None, cx),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
+        Dialog::SessionRemove(d) => modal(
+            "session-remove",
+            448.,
+            session_remove::render(live, d, focus, cx),
+            None,
+            cx,
+        ),
     }
 }
 
@@ -2120,7 +2142,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     )
                 })
         }
-        Menu::Launch(key) => {
+        Menu::Launch(key) | Menu::TabLaunch(key) => {
+            let tabs = matches!(open.menu, Menu::TabLaunch(_));
             let entries = live.machines.list.worktrees();
             let Some(machine) = entries
                 .iter()
@@ -2152,7 +2175,11 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     text_item(("menu-launch", i), label, enabled).when(enabled, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
                             this.menu = None;
-                            this.launch_in(&key, Some(agent), account.clone(), cx);
+                            if tabs {
+                                this.launch_in_worktree_as(Some(agent), account.clone(), cx);
+                            } else {
+                                this.launch_in(&key, Some(agent), account.clone(), cx);
+                            }
                         }))
                     })
                 }))
@@ -3178,7 +3205,8 @@ impl Root {
         cx.notify();
     }
 
-    /// A session tab's menu: the session opens, and its header renames, forks or asks to remove it.
+    /// A session tab's menu: the session opens, and its header renames or forks it; the dialog asks whether to remove
+    /// it, over the page open.
     fn session_action(
         &mut self,
         machine: &str,
@@ -3187,6 +3215,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action == SessionAction::Remove {
+            self.ask_remove(machine, session_id, cx);
+            return;
+        }
         self.open_session(machine, session_id, cx);
         match action {
             SessionAction::Rename => {
@@ -3194,10 +3226,7 @@ impl Root {
                 self.start_rename(window, cx);
             }
             SessionAction::Fork => self.fork(cx),
-            SessionAction::Remove => {
-                self.header_open = true;
-                self.ask_remove(cx);
-            }
+            SessionAction::Remove => {}
         }
     }
 
@@ -3403,6 +3432,11 @@ impl Root {
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
+            Dialog::SessionRemove(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
                 Some(false) => {}

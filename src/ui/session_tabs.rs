@@ -2,11 +2,13 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use gasho_gpui::hub;
+use gasho_gpui::launch::{launch_menu, launch_title};
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
 };
@@ -14,11 +16,11 @@ use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
-    Stateful, Window, deferred, div, prelude::*, px, rgb, rgba,
+    Stateful, Window, deferred, div, prelude::*, px, rgb,
 };
 
 use super::accounts::account_name;
-use super::anim::{self, HoverColorsExt, Hovered, Slots};
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, mix_oklab};
 use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
@@ -27,7 +29,7 @@ use super::input::TextInput;
 use super::parts::RootLayers;
 use super::sortable::{Mode, Sorter, previewed};
 use super::theme::*;
-use super::{Detail, History, Live, OutsideBanner, Popover, Root, Screen};
+use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
 /// each worktree's were left in.
@@ -37,6 +39,9 @@ pub(super) struct TabSort {
     order: BTreeMap<String, Vec<String>>,
     /// What the tabs scroll in, sideways.
     scroll: ScrollHandle,
+    /// The session whose tab was last scrolled into view. gasho-web makes the tabs anew for each session opened, and
+    /// scrolls its tab into view from the start of the row (`scrollIntoView` with `inline: "nearest"`).
+    scrolled_to: RefCell<Option<(String, String)>>,
 }
 
 impl TabSort {
@@ -44,7 +49,12 @@ impl TabSort {
         let sort = Sorter::new(Mode::Row);
         let scroll = ScrollHandle::new();
         sort.scroll_in(&scroll);
-        Self { sort, order, scroll }
+        Self {
+            sort,
+            order,
+            scroll,
+            scrolled_to: RefCell::default(),
+        }
     }
 
     /// The order kept for the worktree `key`.
@@ -56,13 +66,20 @@ impl TabSort {
 /// The open session's worktree: its key, its machine, and the sessions Gasho shows in it in the order they started.
 fn worktree_tabs(live: &Live) -> Option<(String, &MachineInfo, Vec<&SessionInfo>)> {
     let (machine, open) = live.open_session()?;
-    let folder = open.worktree.as_ref().map_or(&open.cwd, |w| &w.path);
+    let (folder, tabs) = worktree_sessions(machine, open);
+    Some((worktree::key(&machine.id, folder), machine, tabs))
+}
+
+/// The folder of the worktree `session` is in, and the sessions Gasho shows in it (`session` too) in the order they
+/// started.
+fn worktree_sessions<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> (&'a String, Vec<&'a SessionInfo>) {
+    let folder = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
     let mut tabs: Vec<&SessionInfo> = machine
         .sessions
         .iter()
         .filter(|s| {
             s.is_listed()
-                && (s.managed || s.session_id == open.session_id)
+                && (s.managed || s.session_id == session.session_id)
                 && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
         })
         .collect();
@@ -72,7 +89,27 @@ fn worktree_tabs(live: &Live) -> Option<(String, &MachineInfo, Vec<&SessionInfo>
             .total_cmp(&b.started_at.unwrap_or(0.))
             .then_with(|| a.session_id.cmp(&b.session_id))
     });
-    Some((worktree::key(&machine.id, folder), machine, tabs))
+    (folder, tabs)
+}
+
+/// Where the page of `session` goes once it is removed, as gasho-web's `tabAfterRemoval`: to the tab after it in the
+/// order they started, else to the one before it, else to its worktree.
+pub(super) fn route_after_removal(machine: &MachineInfo, session: &SessionInfo) -> Route {
+    let (folder, tabs) = worktree_sessions(machine, session);
+    let next = tabs
+        .iter()
+        .position(|s| s.session_id == session.session_id)
+        .and_then(|i| tabs.get(i + 1).or_else(|| tabs.get(i.checked_sub(1)?)));
+    match next {
+        Some(s) => Route::Session {
+            machine: machine.id.clone(),
+            session_id: s.session_id.clone(),
+        },
+        None => Route::Worktree {
+            machine: machine.id.clone(),
+            path: folder.clone(),
+        },
+    }
 }
 
 impl Root {
@@ -334,7 +371,8 @@ pub fn render_tabs(
 ) -> impl IntoElement + use<> {
     let machine = live.open_session().map(|(m, _)| m);
     let unread = Unread::of(&live.machines);
-    let tabs = worktree_tabs(live).map(|(key, machine, tabs)| {
+    let worktree = worktree_tabs(live).map(|(key, _, _)| key);
+    let sessions = worktree_tabs(live).map_or_else(Vec::new, |(key, machine, tabs)| {
         // In the order kept for the worktree, or while one is dragged, the order it is dragged into.
         let tabs = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
         let tabs = match sort.sort.order(&key) {
@@ -352,6 +390,15 @@ pub fn render_tabs(
             s.session_id.hash(&mut hasher);
         }
         let generation = hasher.finish();
+        let open = (machine.id.clone(), detail.transcript.session_id.clone());
+        if sort.scrolled_to.borrow().as_ref() != Some(&open)
+            && let Some(i) = tabs.iter().position(|s| s.session_id == open.1)
+        {
+            sort.scroll.set_offset(Point::default());
+            // After the past conversations' button.
+            sort.scroll.scroll_to_item(i + 1);
+            *sort.scrolled_to.borrow_mut() = Some(open);
+        }
         tabs.into_iter()
             .map(|s| {
                 let id = s.session_id.clone();
@@ -388,40 +435,71 @@ pub fn render_tabs(
             })
             .collect::<Vec<_>>()
     });
-    let sessions = div()
-        .id("tabs")
-        .min_w_0()
-        .h_full()
-        .flex()
-        .items_center()
-        .gap_1()
-        .overflow_x_scroll()
-        .track_scroll(&sort.scroll)
-        .children(tabs.into_iter().flatten());
     tab_bar(
         live,
         machine,
+        worktree,
         &detail.history,
         popover,
-        Some(sessions.into_any_element()),
+        sessions,
+        Some(&sort.scroll),
         layers,
         cx,
     )
-    .child(
-        div().mr_2().child(
-            icon_box("tabs-header", 32.)
-                .child(anim::morphing_icon(
-                    "icon",
-                    ["panel-top-close", "panel-top-open"],
-                    !header_open,
-                    16.,
-                    rgb(MUTED_FG),
-                    cx,
-                ))
-                .rounded(px(RADIUS_LG))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx))),
-        ),
-    )
+    // Outside the tabs, so it stays in view however far they scroll.
+    .child(div().mr_2().child(header_toggle(header_open, cx)))
+}
+
+/// The button that hides or shows the header (gasho-web's `SessionHeaderToggle`: `size-8 rounded-lg
+/// text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground`). Its icon turns as the header
+/// goes; under the pointer, the bright one shows over the muted one as the ground comes.
+fn header_toggle(header_open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let label = if header_open {
+        "ヘッダーを隠す"
+    } else {
+        "ヘッダーを表示"
+    };
+    let icon = |id: &'static str, color: u32| {
+        anim::morphing_icon(
+            id,
+            ["panel-top-close", "panel-top-open"],
+            !header_open,
+            16.,
+            rgb(color),
+            cx,
+        )
+    };
+    let (rest, lit) = (icon("icon", MUTED_FG), icon("icon-lit", FOREGROUND));
+    div()
+        .id("tabs-header")
+        .relative()
+        .flex_none()
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .cursor_pointer()
+        .tooltip(super::tooltip::text(label))
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx)))
+        .hover_along(move |b, along| {
+            b.bg(mix_oklab(
+                alpha(SURFACE_RAISED, 0).into(),
+                rgb(SURFACE_RAISED).into(),
+                along,
+            ))
+            .child(rest)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(along)
+                    .child(lit),
+            )
+        })
 }
 
 pub(super) fn render_worktree_tabs(
@@ -431,15 +509,34 @@ pub(super) fn render_worktree_tabs(
     layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    tab_bar(live, Some(machine), &live.worktree_history, popover, None, layers, cx)
+    let worktree = match &live.route {
+        Route::Worktree { machine, path } => Some(worktree::key(machine, path)),
+        _ => None,
+    };
+    tab_bar(
+        live,
+        Some(machine),
+        worktree,
+        &live.worktree_history,
+        popover,
+        Vec::new(),
+        None,
+        layers,
+        cx,
+    )
 }
 
+/// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, `sessions`' tabs and "+", which scroll
+/// together sideways in `scroll`.
+#[allow(clippy::too_many_arguments)]
 fn tab_bar(
     live: &Live,
     machine: Option<&MachineInfo>,
+    worktree: Option<String>,
     history: &History,
     popover: Option<Popover>,
-    sessions: Option<AnyElement>,
+    sessions: Vec<AnyElement>,
+    scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     cx: &Context<Root>,
 ) -> gpui::Div {
@@ -447,6 +544,75 @@ fn tab_bar(
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
     let marks = live.machines.shows_agents();
+    let history_open = popover == Some(Popover::History);
+    let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
+    let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
+    // The menu of agents and accounts to start with, on a right-click, where there is a choice.
+    let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
+    let launch = if launching {
+        let spinner = loader("tabs-launching", 16., MUTED_FG, 0.4, layers.root);
+        row_button("tabs-launch", false, false, move |_| spinner)
+    } else {
+        row_button("tabs-launch", can_launch, false, |color| {
+            icon("plus", 16., color).into_any_element()
+        })
+    }
+    .debug_selector(|| "tabs-launch".into())
+    .when(can_launch, |b| {
+        b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
+            .when_some(launch_title, |b, title| b.tooltip(super::tooltip::text(title)))
+    })
+    .when_some(menu, |b, key| {
+        b.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
+            }),
+        )
+    });
+    let tabs = div()
+        .id("tabs")
+        .debug_selector(|| "tabs".into())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_4()
+        .overflow_x_scroll()
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    row_button("tabs-history", can_resume, history_open, |color| {
+                        icon("history", 16., color).into_any_element()
+                    })
+                    .when(can_resume, |b| {
+                        b.tooltip(super::tooltip::text("過去の会話を開き直す"))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
+                    }),
+                )
+                .when(history_open, |b| {
+                    b.child(render_history(history, marks, layers.popovers, cx))
+                }),
+        )
+        .children(sessions)
+        .child(launch)
+        .when_some(live.tab_launch_error.clone(), |b, error| {
+            b.child(
+                div()
+                    .id("tabs-launch-error")
+                    .min_w_0()
+                    .truncate()
+                    .tw_text_xs()
+                    .text_color(rgb(DESTRUCTIVE))
+                    .debug_selector(|| "tabs-launch-error".into())
+                    .tooltip(super::tooltip::text(error.clone()))
+                    .child(error),
+            )
+        });
     div()
         .flex_none()
         .h(px(37.))
@@ -454,56 +620,42 @@ fn tab_bar(
         .items_center()
         .border_b_1()
         .border_color(border())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_4()
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            icon_button("tabs-history", "history", 36., 16.)
-                                .when(!can_resume, |b| b.opacity(0.4))
-                                .when(can_resume, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
-                                }),
-                        )
-                        .when(popover == Some(Popover::History), |b| {
-                            b.child(render_history(history, marks, layers.popovers, cx))
-                        }),
-                )
-                .children(sessions)
-                .child(
-                    icon_box("tabs-launch", 36.)
-                        .debug_selector(|| "tabs-launch".into())
-                        .child(if launching {
-                            loader("tabs-launching", 16., MUTED_FG, 0.4, layers.root)
-                        } else {
-                            icon("plus", 16., rgb(MUTED_FG)).into_any_element()
-                        })
-                        .when(!can_launch, |b| b.opacity(0.4))
-                        .when(can_launch, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
-                        }),
-                )
-                .when_some(live.tab_launch_error.clone(), |b, error| {
-                    b.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .tw_text_xs()
-                            .text_color(rgb(DESTRUCTIVE))
-                            .debug_selector(|| "tabs-launch-error".into())
-                            .child(error),
-                    )
-                }),
-        )
+        .child(match scroll {
+            Some(scroll) => tabs.track_scroll(scroll),
+            None => tabs,
+        })
+}
+
+/// A button of the tabs' row with only an icon (`size-9 rounded-md text-muted-foreground transition-colors
+/// hover:text-foreground`): the icon brightens under the pointer, on no ground, and stays bright while what it opens is
+/// open (`data-[state=open]:text-foreground`). One that cannot be used is dimmed (`disabled:opacity-40`). `face` draws
+/// what it holds in the color it has.
+fn row_button(
+    id: &'static str,
+    enabled: bool,
+    open: bool,
+    face: impl FnOnce(gpui::Hsla) -> AnyElement + 'static,
+) -> Hovered<Stateful<gpui::Div>> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD))
+        .when(enabled, |b| b.cursor_pointer())
+        .when(!enabled, |b| b.opacity(0.4))
+        .hover_along(move |b, along| {
+            let along = if open {
+                1.
+            } else if enabled {
+                along
+            } else {
+                0.
+            };
+            b.child(face(mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along)))
+        })
 }
 
 fn render_tab(
@@ -518,14 +670,32 @@ fn render_tab(
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
-    let closing = live.removing.is_some();
-    // Removed at once, it spins until it is gone, as bright as it was.
-    let removing = live
-        .removing
-        .as_ref()
-        .is_some_and(|(_, m, s)| *m == machine.id && *s == session.session_id);
-    let can_close = session.managed && machine.connected && !closing;
+    // Removed at once, it spins until it is gone, as bright as it was. Another tab's removal does not wait for it.
+    let removing = live.tab_removing(&machine.id, &session.session_id);
+    let unavailable = super::dialogs::session_actions_unavailable(machine);
+    let can_close = session.managed && unavailable.is_none() && !removing;
     let close_opacity = if can_close || removing { 0.6 } else { 0.25 };
+    let close_title = unavailable.unwrap_or_else(|| {
+        if removing {
+            "削除しています…"
+        } else if worktree::removal_asks(session) {
+            "削除…"
+        } else {
+            "削除"
+        }
+        .to_owned()
+    });
+    // The account it runs with, when it is not its agent's default.
+    let account = machine
+        .session_account(session)
+        .filter(|_| machine.can_pick(session.agent()))
+        .map(account_name);
+    let label = display_name(session);
+    let title = match account {
+        Some(account) => format!("{label}（{account}）"),
+        None => label.clone(),
+    };
+    let background = session.background.len();
     let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
@@ -538,7 +708,7 @@ fn render_tab(
         .items_center()
         .tw_text_xs()
         .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
-        .hover_now(move |b| if !active { b.text_color(rgb(FOREGROUND)) } else { b })
+        .hover_colors(HoverColors::default().text(rgb(if active { FOREGROUND } else { MUTED_FG }), rgb(FOREGROUND)))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -563,6 +733,7 @@ fn render_tab(
                 .pl(px(10.))
                 .pr_1()
                 .cursor_pointer()
+                .tooltip(super::tooltip::text(title))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // Not the click that ends a drag.
                     if !active && !this.tab_sort.sort.swallows_click() {
@@ -578,19 +749,35 @@ fn render_tab(
                 .children(
                     live.machines
                         .shows_agents()
-                        .then(|| agent_mark(session.agent()))
+                        .then(|| agent_mark("agent", session.agent()))
                         .flatten(),
                 )
-                .child(div().min_w_0().truncate().child(display_name(session)))
+                .children(account.map(|account| {
+                    div()
+                        .id("account")
+                        .debug_selector(|| format!("tab-account-{id}"))
+                        .flex_none()
+                        .child(icon("circle-user-round", 14., rgb(MUTED_FG)))
+                        .tooltip(super::tooltip::text(format!("アカウント：{account}")))
+                }))
+                .child(div().min_w_0().truncate().child(label))
                 // Work Claude started that runs on in the background: sky-400.
-                .when(machine.connected && !session.background.is_empty(), |b| {
-                    b.child(loader(
-                        SharedString::from(format!("tab-background-{id}")),
-                        12.,
-                        SKY_400,
-                        1.,
-                        over,
-                    ))
+                .when(machine.connected && background > 0, |b| {
+                    b.child(
+                        div()
+                            .id("background")
+                            .flex_none()
+                            .child(loader(
+                                SharedString::from(format!("tab-background-{id}")),
+                                12.,
+                                SKY_400,
+                                1.,
+                                over,
+                            ))
+                            .tooltip(super::tooltip::text(format!(
+                                "バックグラウンドで {background} 件実行中"
+                            ))),
+                    )
                 }),
         )
         .child(
@@ -603,21 +790,7 @@ fn render_tab(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .opacity(close_opacity)
-                .hover_now(move |b| {
-                    if can_close {
-                        b.opacity(1.).bg(rgba(0xffffff26))
-                    } else {
-                        b
-                    }
-                })
-                .hover_now(move |b| {
-                    if can_close {
-                        b.opacity(1.).bg(rgba(0xffffff26))
-                    } else {
-                        b
-                    }
-                })
+                .tooltip(super::tooltip::text(close_title))
                 .when(can_close, |b| {
                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                         if !this.tab_sort.sort.swallows_click() {
@@ -635,6 +808,12 @@ fn render_tab(
                     )
                 } else {
                     icon("x", 12., rgb(FOREGROUND)).into_any_element()
+                })
+                // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
+                .hover_along(move |b, along| {
+                    let along = if can_close { along } else { 0. };
+                    b.opacity(close_opacity + (1. - close_opacity) * along)
+                        .bg(gpui::hsla(0., 0., 1., 0.15 * along))
                 }),
         )
         .when(active, |b| {
@@ -651,34 +830,43 @@ fn render_tab(
         })
 }
 
-/// The worktree's past conversations, under the history button.
-/// The mark of the agent that runs a session or kept a conversation: its name in its color.
-pub(super) fn agent_mark(agent: &str) -> Option<gpui::Div> {
-    let color = agent_color(agent)?;
+/// The mark of the agent that runs a session or kept a conversation, as gasho-web's `AgentMark`: the agent's icon in
+/// its color, named on hover; none for an agent this app has no icon for (one a newer gasho-daemon runs).
+pub(super) fn agent_mark(id: impl Into<gpui::ElementId>, agent: &str) -> Option<Stateful<gpui::Div>> {
+    let (name, color) = agent_icon(agent)?;
     Some(
         div()
+            .id(id)
+            .relative()
             .flex_none()
-            .px_1()
-            .rounded(px(RADIUS_SM))
-            .bg(rgba((color << 8) | 0x26))
-            .text_size(px(10.))
-            .line_height(px(14.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(color))
-            .child(agent_name(agent).to_owned()),
+            .size(px(AGENT_MARK))
+            .child(icon(name, AGENT_MARK, rgb(color)))
+            .when(agent == ANTIGRAVITY, |b| {
+                b.child(
+                    icon("agent-antigravity-a", AGENT_MARK, rgb(0xffffff))
+                        .absolute()
+                        .top_0()
+                        .left_0(),
+                )
+            })
+            .tooltip(super::tooltip::text(agent_name(agent))),
     )
 }
 
-/// The color of an agent's mark, as the Web's: none for an agent this app does not know.
-fn agent_color(agent: &str) -> Option<u32> {
+/// `size-3.5`.
+const AGENT_MARK: f32 = 14.;
+
+/// The icon of an agent's mark and its color, as the Web's (`ICON`).
+fn agent_icon(agent: &str) -> Option<(&'static str, u32)> {
     match agent {
-        CLAUDE => Some(0xd97757),
-        CODEX => Some(0x7a9dff),
-        ANTIGRAVITY => Some(0x9b7bf7),
+        CLAUDE => Some(("agent-claude", 0xd97757)),
+        CODEX => Some(("agent-codex", 0x7a9dff)),
+        ANTIGRAVITY => Some(("agent-antigravity", 0x9b7bf7)),
         _ => None,
     }
 }
 
+/// The worktree's past conversations, under the history button.
 fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
     let resuming = history.resuming.as_ref().map(|(_, session_id)| session_id.as_str());
     let body = if history.reading.is_some() {
@@ -729,7 +917,11 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .children(marks.then(|| agent_mark(agent_of(c.agent.as_deref()))).flatten())
+                                    .children(
+                                        marks
+                                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
+                                            .flatten(),
+                                    )
                                     .child(
                                         div()
                                             .min_w_0()
@@ -822,7 +1014,7 @@ pub fn render_header(
     };
     let mark = open
         .filter(|_| live.machines.shows_agents())
-        .and_then(|(_, s)| agent_mark(s.agent()));
+        .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
     let account = open
         .and_then(|(m, s)| m.session_account(s))
         .map(|a| account_name(a).to_owned());
@@ -895,7 +1087,7 @@ pub fn render_header(
                             .flex()
                             .items_center()
                             .gap_1()
-                            .when(session.managed && !detail.editing_name && !detail.confirm_remove, |b| {
+                            .when(session.managed && !detail.editing_name, |b| {
                                 b.child(render_actions(machine, session, detail, cx))
                             })
                             .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
@@ -910,7 +1102,6 @@ pub fn render_header(
         .when_some(open, |b, (_, session)| b.child(render_meta(session, cx)))
         .when(open.is_some_and(|(_, s)| s.managed), |b| {
             b.when(detail.editing_name, |b| b.child(render_rename(detail, rename, cx)))
-                .when(detail.confirm_remove, |b| b.child(render_remove(detail, cx)))
         })
 }
 
@@ -938,6 +1129,7 @@ fn render_actions(
 ) -> impl IntoElement + use<> {
     let online = machine.connected;
     let can_fork = machine.can_do(session.agent(), "fork");
+    let (remove_m, remove_s) = (machine.id.clone(), session.session_id.clone());
     let forking = detail.forking.is_some();
     div()
         .flex()
@@ -955,7 +1147,7 @@ fn render_actions(
         }))
         .child(
             icon_button("header-remove", "trash-2", 28., 14.)
-                .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.ask_remove(&remove_m, &remove_s, cx))),
         )
 }
 
@@ -1093,36 +1285,6 @@ fn render_rename(detail: &Detail, field: Entity<TextInput>, cx: &Context<Root>) 
         )
 }
 
-fn render_remove(detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let removing = detail.removing.is_some();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .tw_text_xs()
-                .text_color(rgb(DESTRUCTIVE))
-                .child("このセッションを終了して一覧から削除します。よろしいですか？"),
-        )
-        .child(
-            button(
-                "remove-confirm",
-                if removing { "削除中…" } else { "本当に削除" },
-                !removing,
-            )
-            .bg(rgb(DESTRUCTIVE))
-            .when(!removing, |b| b.on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
-        )
-        .child(
-            quiet_button("remove-cancel", "キャンセル", !removing).when(!removing, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.cancel_remove(cx)))
-            }),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -1244,12 +1406,16 @@ mod tests {
     }
 
     #[test]
-    fn each_agent_has_a_mark_of_its_own_color() {
-        let colors = [CLAUDE, CODEX, ANTIGRAVITY].map(|agent| agent_color(agent).unwrap());
-        assert_ne!(colors[0], colors[1]);
-        assert_ne!(colors[0], colors[2]);
-        assert_ne!(colors[1], colors[2]);
-        assert_eq!(agent_color("gemini"), None);
+    fn each_agent_has_a_mark_of_its_own_icon_and_color() {
+        use gpui::AssetSource;
+
+        let marks = [CLAUDE, CODEX, ANTIGRAVITY].map(|agent| agent_icon(agent).unwrap());
+        for (i, (name, color)) in marks.iter().enumerate() {
+            assert!(!marks[..i].iter().any(|(n, c)| n == name || c == color), "{name}");
+            let svg = super::super::icons::Icons.load(&format!("icons/{name}.svg")).unwrap();
+            assert!(svg.is_some(), "{name} is drawn");
+        }
+        assert_eq!(agent_icon("gemini"), None);
     }
 }
 
@@ -1366,6 +1532,27 @@ mod dragging {
     }
 
     #[test]
+    fn the_row_s_buttons_and_a_tab_s_x_light_under_the_pointer() {
+        use super::super::anim::hover_seen;
+
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let seen = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            hover_seen::get(id).unwrap_or_else(|| panic!("{id} lights under the pointer"))
+        };
+        for id in ["tabs-history", "tab-close-s2", "tabs-launch", "tabs-header"] {
+            let (lit, at) = seen(&root, cx, id);
+            assert!(!lit, "{id}");
+            cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+            assert!(seen(&root, cx, id).0, "{id}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn the_last_tab_dragged_to_the_front_follows_the_mouse_sideways_and_stays_there_once_opened_again() {
         let path = config_file(BTreeMap::new());
         let none = Modifiers::none();
@@ -1452,20 +1639,97 @@ mod dragging {
     }
 
     #[test]
+    fn the_tab_of_the_session_opened_is_scrolled_into_view_from_the_start_of_the_row() {
+        let path = config_file(BTreeMap::new());
+        let sessions: Vec<String> = (1..=12).map(|i| format!("s{i}")).collect();
+        let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &sessions, 900.);
+        let row = cx.debug_bounds("tabs").expect("the tabs' row");
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x);
+        assert_eq!(offset(cx), px(0.));
+        assert!(tab(cx, "s12").right() > row.right(), "out of view");
+        let open = |cx: &mut VisualTestContext, id: &str| {
+            root.update(cx, |root, cx| root.open_session("m1", id, cx));
+            cx.run_until_parked();
+        };
+        // The nearest end of the row, as `scrollIntoView({ inline: "nearest" })`.
+        open(cx, "s12");
+        assert!(offset(cx) < px(0.));
+        let last = tab(cx, "s12");
+        assert!((last.right() - row.right()).abs() < px(1.), "{last:?} in {row:?}");
+        // Another, in view already: scrolled from the start of the row again, as gasho-web's tabs are made anew, it
+        // comes to the end of the row rather than staying where it showed.
+        open(cx, "s11");
+        let eleventh = tab(cx, "s11");
+        assert!(
+            (eleventh.right() - row.right()).abs() < px(1.),
+            "{eleventh:?} in {row:?}"
+        );
+        open(cx, "s1");
+        assert_eq!(offset(cx), px(0.));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_tab_running_with_an_account_besides_its_agent_s_default_has_its_mark() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 900.);
+        let marked = |cx: &mut VisualTestContext| {
+            S.iter()
+                .filter(|id| cx.debug_bounds(format!("tab-account-{id}").leak()).is_some())
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(marked(cx), [] as [&str; 0]);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "canPickAccount": true,
+                    "accounts": {"claude": {"accounts": [
+                        {"id": "home", "status": "available", "default": true},
+                        {"id": "a1", "status": "available", "default": false, "email": "work@example.com"}
+                    ]}},
+                    "sessions": [
+                        {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 0},
+                        {"sessionId": "s2", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 1,
+                            "account": "a1"},
+                        {"sessionId": "s3", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 2,
+                            "account": "home"}
+                    ]
+                }))
+                .unwrap(),
+            ]
+            .into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(marked(cx), ["s2"]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn a_tab_dragged_near_an_end_of_the_tabs_scrolls_them_sideways() {
         let path = config_file(BTreeMap::new());
         let sessions: Vec<String> = (1..=12).map(|i| format!("s{i}")).collect();
         let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &path, &sessions, 900.);
-        let tabs = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        let row = cx.debug_bounds("tabs").expect("the tabs' row");
         let first = tab(cx, "s1");
-        assert!(tab(cx, "s12").right() > tabs.left(), "more tabs than the row shows");
+        assert!(tab(cx, "s12").right() > row.right(), "more tabs than the row shows");
+        // The "+" comes after the tabs, out of view with them.
+        let launch = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        assert!(launch.left() > tab(cx, "s12").right());
         let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.tab_sort.scroll.offset());
         assert_eq!(offset(cx), point(px(0.), px(0.)));
         let held = Some(MouseButton::Left);
         cx.simulate_mouse_down(first.center(), MouseButton::Left, Modifiers::none());
-        let edge = point(tabs.left() - px(4.), first.center().y);
+        let edge = point(row.right() - px(4.), first.center().y);
         cx.simulate_mouse_move(edge, held, Modifiers::none());
         cx.simulate_mouse_move(edge, held, Modifiers::none());
         root.update(cx, |_, cx| cx.notify());

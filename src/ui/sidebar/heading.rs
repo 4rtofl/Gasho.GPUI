@@ -439,11 +439,11 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use gasho_gpui::state::{CODEX, CommandResult};
+    use gasho_gpui::state::{CLAUDE, CODEX, CommandResult};
     use gasho_gpui::{worktree, ws};
     use serde_json::{Value, json};
 
-    use super::super::super::dialogs::Dialog;
+    use super::super::super::dialogs::{Dialog, OpenMenu};
     use super::super::super::tests::root_for_test;
     use super::super::super::{FOLDER, Route, Screen};
     use super::*;
@@ -546,6 +546,47 @@ mod tests {
             );
             assert!(live(root).heading_launch.is_none());
             assert!(matches!(&live(root).route, Route::Session { machine, session_id } if machine == "m1" && session_id == "new"));
+        });
+    }
+
+    #[test]
+    fn the_tabs_plus_has_the_same_menu_and_starts_in_the_open_worktree_with_what_was_picked() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let sent = connect(root, "session.launch", cx);
+            let key = worktree::key("m1", "/app-wt");
+            root.open_menu(Menu::TabLaunch(key.clone()), gpui::point(px(10.), px(10.)), cx);
+            assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::TabLaunch(k), .. }) if *k == key));
+            assert_eq!(
+                launch_menu_items(&machine(), &key)
+                    .1
+                    .iter()
+                    .map(|i| (i.agent, i.account.clone()))
+                    .collect::<Vec<_>>(),
+                [(CLAUDE, None), (CLAUDE, Some("a1".into())), (CODEX, None)]
+            );
+
+            root.launch_in_worktree_as(Some(CODEX), None, cx);
+            let wire = sent().expect("session.launch");
+            assert_eq!(
+                (&wire["cwd"], &wire["agent"], wire.get("account")),
+                (&json!("/app-wt"), &json!("codex"), None)
+            );
+            live(root).tab_launch = None;
+            root.launch_in_worktree_as(Some(CLAUDE), Some("a1".into()), cx);
+            let wire = sent().expect("session.launch");
+            assert_eq!(
+                (wire.get("agent"), &wire["account"]),
+                (None, &json!("a1")),
+                "Claude Code, with a1"
+            );
+            // A click, with no pick: the default agent, as before.
+            live(root).tab_launch = None;
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            assert_eq!((wire.get("agent"), wire.get("account")), (None, None));
         });
     }
 

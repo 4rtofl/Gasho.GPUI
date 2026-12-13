@@ -768,7 +768,9 @@ fn render_past(
     marks: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let mark = marks.then(|| agent_mark(agent_of(past.agent.as_deref()))).flatten();
+    let mark = marks
+        .then(|| agent_mark(("past-agent", index), agent_of(past.agent.as_deref())))
+        .flatten();
     let title: SharedString = past
         .title
         .as_deref()
