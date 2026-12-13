@@ -6,7 +6,10 @@ use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
-use super::{Dialog, LOST, Root, Route, changes_text, danger, icon, secondary, shows_removed_worktree, with_warning};
+use super::{
+    Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, pressable_button, secondary,
+    shows_removed_worktree, with_warning,
+};
 
 pub struct BulkRemove {
     targets: Vec<Target>,
@@ -134,7 +137,21 @@ impl BulkRemove {
     }
 }
 
-pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
+/// What Tab goes through in the dialog, as [`Dialog::stops`]: its checkbox, its cancel, and its button removing them
+/// while it shows.
+pub(super) fn stops(d: &BulkRemove, stops: &mut Vec<(Stop, bool)>) {
+    let busy = d.busy();
+    let count = d.candidates().count();
+    if d.candidates().any(|(_, t)| t.entry.branch.is_some()) {
+        stops.push((Stop::Control(Control::DeleteBranch), !busy));
+    }
+    stops.push((Stop::Control(Control::Cancel), !busy));
+    if count > 0 || busy {
+        stops.push((Stop::Control(Control::Confirm), !busy && count > 0));
+    }
+}
+
+pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy();
     let showing_results = d.started && !busy;
     let count = d.candidates().count();
@@ -223,33 +240,30 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
             b.child(heading("削除しない worktree")).child(rows("bulk-remove-excluded", true))
         })
         .when(d.candidates().any(|(_, t)| t.entry.branch.is_some()), |b| {
-            b.child(
-                div()
-                    .id("bulk-remove-branch")
-                    .mt_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(!busy, |b| {
-                        b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(d) = this.bulk_remove_mut().filter(|d| !d.busy()) {
-                                d.delete_branch = !d.delete_branch;
-                            }
-                            cx.notify();
-                        }))
-                    })
-                    .child(
-                        div().flex_none().size(px(16.)).flex().items_center().justify_center()
-                            .rounded(px(4.)).border_1().border_color(border_hover())
-                            .when(d.delete_branch, |b| b.bg(rgb(FOREGROUND)).child(icon("check", 12., rgb(BACKGROUND)))),
-                    )
-                    .child("それぞれのローカルのブランチも消す"),
-            )
+            b.child(checkbox(
+                "bulk-remove-branch",
+                d.delete_branch,
+                !busy,
+                focus.get(&Control::DeleteBranch),
+                "それぞれのローカルのブランチも消す",
+                cx,
+                |this, cx| {
+                    if let Some(d) = this.bulk_remove_mut().filter(|d| !d.busy()) {
+                        d.delete_branch = !d.delete_branch;
+                    }
+                    cx.notify();
+                },
+            ))
         })
         .child(
             div().mt_5().flex().justify_end().gap_2()
-                .child(secondary("bulk-remove-close", if d.started { "閉じる" } else { "キャンセル" }, !busy)
-                    .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))))
+                .child(pressable_button(
+                    secondary("bulk-remove-close", if d.started { "閉じる" } else { "キャンセル" }, !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
                 .when(count > 0 || busy, |b| {
                     let label = if busy {
                         "削除しています…".to_owned()
@@ -260,9 +274,13 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                     } else {
                         format!("{count} 件を削除する")
                     };
-                    b.child(danger("bulk-remove-run", label, ready).when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.confirm_bulk_remove(cx)))
-                    }))
+                    b.child(pressable_button(
+                        danger("bulk-remove-run", label, ready),
+                        focus.get(&Control::Confirm),
+                        ready,
+                        cx,
+                        |this, _, cx| this.confirm_bulk_remove(cx),
+                    ))
                 }),
         )
 }
