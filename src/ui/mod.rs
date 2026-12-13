@@ -32,6 +32,7 @@ mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
+mod layout_mark;
 mod lazy_rows;
 mod markdown_view;
 mod pages;
@@ -60,7 +61,10 @@ mod sheet;
 mod sidebar;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
+    expect(
+        dead_code,
+        reason = "clone-palette（4rtofl/Gasho.Epic#335）が使う。Beta 機能の画面は、一覧を受け取ってから開くので使わない"
+    )
 )]
 mod skeleton;
 mod sortable;
@@ -76,10 +80,6 @@ mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#384 の Beta 機能の画面が使う")
-)]
 mod stretch_switch;
 mod tabs;
 mod terminal;
@@ -1792,6 +1792,8 @@ const DEVICE_NAME: usize = 17;
 const PAGE_QUERY: usize = 18;
 /// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
 const SETTINGS_QUERY: usize = 19;
+/// 「名前や ID で探す」, on the 「Beta 機能」 screen of the Beta feature beta-screen-columns.
+const BETA_QUERY: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -1809,8 +1811,8 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`] and [`SETTINGS_QUERY`].
-    inputs: [Entity<TextInput>; 20],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`] and [`BETA_QUERY`].
+    inputs: [Entity<TextInput>; 21],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     sidebar: SidebarState,
@@ -1906,6 +1908,7 @@ pub struct Root {
     files: files_panel::Files,
     devices: devices::Devices,
     plugins: plugins::Plugins,
+    beta_page: beta::Page,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     chat_text_size: u16,
@@ -1956,6 +1959,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
+            cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2031,6 +2035,7 @@ impl Root {
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
+            beta_page: beta::Page::new(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             chat_text_size,
@@ -2716,6 +2721,13 @@ impl Root {
                 if matches!(live.route, Route::Settings) && live.machines.beta_enabled(SETTINGS_SIDEBAR) {
                     return self.settings_fields(live);
                 }
+                if live.route == Route::Beta {
+                    return if self.beta_page.searching(live, self.sidebar.narrow) {
+                        &[BETA_QUERY]
+                    } else {
+                        &[]
+                    };
+                }
                 if matches!(live.route, Route::Settings) && headings(live).is_some() {
                     return if self.settings.renaming.is_some() {
                         &[HEADING_TITLE, HEADING_NEW]
@@ -2873,12 +2885,21 @@ impl Root {
             InputEvent::Edited if index == INPUT => self.history_edited(),
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
+            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
+                    return;
+                }
+                // Among the controls of the 「Beta 機能」 screen, as a browser's.
+                if index == BETA_QUERY {
+                    if *back {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
                     return;
                 }
                 let next = if *back {
@@ -2917,6 +2938,7 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 SETTINGS_QUERY => self.open_found_setting(cx),
+                BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.save_heading_title(cx),
                 RENAME => self.save_rename(cx),
@@ -4295,6 +4317,7 @@ impl Render for Root {
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
+            && !self.beta_page.focused(window)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
@@ -4303,7 +4326,8 @@ impl Render for Root {
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+            let settings =
+                matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings | Route::Beta));
             match visible.first() {
                 Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
                 // No field: the window's keys come here, for the shortcuts.
@@ -4389,7 +4413,14 @@ impl Render for Root {
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, &self.parts.root_motion, cx).into_any_element()
             }
-            (Route::Beta, _, _) => beta::render(live, cx).into_any_element(),
+            (Route::Beta, _, _) => beta::render(
+                live,
+                &self.beta_page,
+                &self.inputs[BETA_QUERY],
+                self.sidebar.narrow,
+                window.viewport_size().width >= px(640.),
+                cx,
+            ),
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
@@ -5088,6 +5119,15 @@ impl Root {
         // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
         // there before is let go.
         let entering_settings = route == Route::Settings && live.route != Route::Settings;
+        // The 「Beta 機能」 screen opens at its list, and forgets what failed there before as it is opened from another.
+        let entering_beta = route == Route::Beta && live.route != Route::Beta;
+        if route == Route::Beta {
+            self.beta_page.open();
+        }
+        if entering_beta {
+            live.beta_changes
+                .retain(|_, change| matches!(change, beta::Change::Pending { .. }));
+        }
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
         }
@@ -5107,6 +5147,9 @@ impl Root {
         }
         if entering_settings {
             self.set_value(SETTINGS_QUERY, "", cx);
+        }
+        if entering_beta {
+            self.set_value(BETA_QUERY, "", cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -5517,15 +5560,24 @@ impl Root {
                 self.cancel_heading_rename(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
-                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+            "escape"
+                if [SETTINGS_QUERY, BETA_QUERY]
+                    .iter()
+                    .any(|&i| self.focus(i, cx).is_focused(window)) =>
+            {
+                let query = if self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+                    SETTINGS_QUERY
+                } else {
+                    BETA_QUERY
+                };
+                if self.inputs[query].read(cx).text().is_empty() {
                     window.focus(&self.focus, cx);
                 } else {
-                    self.set_value(SETTINGS_QUERY, "", cx);
+                    self.set_value(query, "", cx);
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_beta(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"
                 if {
                     let typing = self
@@ -7593,6 +7645,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -7693,6 +7746,7 @@ mod tests {
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
+            beta_page: beta::Page::new(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
