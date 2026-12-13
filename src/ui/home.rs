@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,24 +22,28 @@ use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, tar
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
-    px, relative, rgb, rgba,
+    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div,
+    prelude::*, px, relative, rgb, rgba,
 };
 
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt, mix_oklab};
 use super::badge;
+use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
 use super::scrollbar::ScrollbarsExt;
+use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL,
-    RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
+    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
+    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
 };
+use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
 const NEUTRAL_500: u32 = 0x737373;
+const NEUTRAL_200: u32 = 0xe5e5e5;
 const NEUTRAL_600: u32 = 0x525252;
 const NEUTRAL_800: u32 = 0x262626;
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
@@ -92,6 +97,8 @@ pub(super) struct TileOrder {
     scrub: HashMap<&'static str, usize>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
+    /// The tiles dragged by their handles (gasho-web's `useSortable` in "grid" mode).
+    sort: Sorter<()>,
     /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
     /// A trend is let go as its tile loses the focus.
@@ -108,6 +115,7 @@ impl TileOrder {
             scrub: HashMap::new(),
             reset: focus(),
             follow: Cell::new(None),
+            sort: Sorter::new(Mode::Grid),
             totals: RefCell::default(),
             _blurs: Vec::new(),
         }
@@ -284,23 +292,6 @@ fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
         }
     }
     order
-}
-
-#[derive(Clone, Copy)]
-struct TileDrag(&'static str);
-
-impl Render for TileDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(20.))
-            .w(px(40.))
-            .pt(px(2.))
-            .flex()
-            .justify_center()
-            .rounded_b(px(RADIUS_LG))
-            .bg(rgb(SURFACE))
-            .child(icon("grip-horizontal", 16., rgb(FOREGROUND)))
-    }
 }
 
 /// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
@@ -656,7 +647,19 @@ pub fn render_home(
             .into_any_element(),
     ));
 
-    tiles.sort_by_key(|(_, _, id, _)| root.home_tiles.ids.iter().position(|other| other == id));
+    // While a tile is dragged, in the order it would be dropped in (gasho-web's `preview`).
+    let sort = &root.home_tiles.sort;
+    sort.scroll_in(&root.home_scroll);
+    let shown = match sort.order(&()) {
+        Some(order) => arrange_tiles(&TILE_IDS, order),
+        None => root.home_tiles.ids.clone(),
+    };
+    tiles.sort_by_key(|(_, _, id, _)| shown.iter().position(|other| other == id));
+    let generation = {
+        let mut hasher = DefaultHasher::new();
+        shown.hash(&mut hasher);
+        hasher.finish()
+    };
     let grid = div()
         .when_some(root.home_tiles.follow.take(), |grid, id| {
             let focus = root.home_tiles.focus[id].clone();
@@ -677,10 +680,82 @@ pub fn render_home(
         .grid()
         .grid_cols(columns)
         .gap(px(GAP))
-        .children(tiles.into_iter().enumerate().map(|(index, (size, tall, id, content))| {
+        .children(tiles.into_iter().map(|(size, tall, id, content)| {
             let focus = &root.home_tiles.focus[id];
+            let lifted = sort.lifted(&(), id);
+            let shown = lifted || focus_ring::focus_visible(&focus.handle, window, cx);
+            let grip = div()
+                .id("move")
+                .track_focus(&focus.handle)
+                .track_scroll(&focus.layout)
+                .h(px(20.))
+                .w(px(40.))
+                .pt(px(2.))
+                .flex()
+                .justify_center()
+                .rounded_b(px(RADIUS_LG))
+                .cursor(CursorStyle::OpenHand)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.notifications.focused = None;
+                        this.press_home_tile(id, event.position);
+                        cx.notify();
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    this.home_tile_key(id, &event.keystroke, cx);
+                }))
+                .tooltip(tooltip::text("ドラッグして移動（矢印キーでも動かせます）"))
+                // `dark:hover:bg-white/[0.06] dark:hover:text-neutral-200`, over `transition-[color,background-color]`.
+                .hover_along(|grip, along| {
+                    let color = mix_oklab(rgb(NEUTRAL_500).into(), rgb(NEUTRAL_200).into(), along);
+                    grip.bg(mix_oklab(
+                        alpha(0xffffff, 0).into(),
+                        alpha(0xffffff, 0x0f).into(),
+                        along,
+                    ))
+                    .child(icon("grip-horizontal", 16., color))
+                })
+                // `dark:focus-visible:ring-white/40`.
+                .focus_ring(Some(&focus.handle))
+                .ring_color(alpha(0xffffff, 0x66));
+            // gasho-web's BentoItem: the tile, which moves while dragged, with its handle at the middle of its top
+            // edge, shown while the pointer is over the tile (`group-hover/tile:opacity-100`) and while it is dragged.
+            let body = div()
+                .id(SharedString::from(format!("home-tile-{id}")))
+                .debug_selector(move || format!("home-tile-{id}"))
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .rounded(px(RADIUS_2XL))
+                // `shadow-2xl ring-1 shadow-black/50 dark:ring-white/20`.
+                .when(lifted, |b| {
+                    b.shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), alpha(0xffffff, 0x33).into()).spread_radius(px(1.)),
+                        BoxShadow::new(px(0.), px(25.), alpha(0x000000, 0x80).into())
+                            .blur_radius(px(50.))
+                            .spread_radius(px(-12.)),
+                    ])
+                })
+                .hover_along(move |body, along| {
+                    body.child(content).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .opacity(if shown { 1. } else { along })
+                            .child(grip),
+                    )
+                });
             div()
                 .id(id)
+                .debug_selector(move || format!("home-slot-{id}"))
                 .relative()
                 // GPUI shapes truncated text during measurement, so give each tile its track width upfront.
                 .w(px(tile_width(size)))
@@ -689,52 +764,20 @@ pub fn render_home(
                 .min_w_0()
                 .col_span(span(size, columns))
                 .when(tall, |b| b.row_span(2))
-                .drag_over::<TileDrag>(
-                    move |style, dragged, _, _| {
-                        if dragged.0 != id { style.opacity(0.75) } else { style }
-                    },
-                )
-                .on_drop::<TileDrag>(cx.listener(move |this, dragged: &TileDrag, _, cx| {
-                    this.move_home_tile(dragged.0, index, cx);
-                }))
-                .child(content)
-                .child(
-                    // The handle the tiles are moved by on gasho-web, at the middle of the top edge.
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .id("move")
-                                .track_focus(&focus.handle)
-                                .track_scroll(&focus.layout)
-                                .h(px(20.))
-                                .w(px(40.))
-                                .pt(px(2.))
-                                .flex()
-                                .justify_center()
-                                .rounded_b(px(RADIUS_LG))
-                                .cursor(CursorStyle::OpenHand)
-                                .hover_now(|b| b.bg(rgb(SURFACE)))
-                                .focus(|b| b.border_1().border_color(rgb(RING)))
-                                .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.notifications.focused = None;
-                                        cx.notify();
-                                    }),
-                                )
-                                .on_drag(TileDrag(id), |dragged, _, _, cx| cx.new(|_| *dragged))
-                                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                                    this.home_tile_key(id, &event.keystroke, cx);
-                                })),
-                        ),
-                )
+                // Where it will be dropped, which stays as the tile moves (`border-dashed dark:border-white/20`).
+                .when(lifted, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "home-tile-place".into())
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(RADIUS_2XL))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(alpha(0xffffff, 0x33)),
+                    )
+                })
+                .child(sort.item((), id, generation, body))
         }));
     div()
         .id("home")
@@ -1155,6 +1198,48 @@ impl Root {
             None => scrub.remove(id),
         };
         cx.notify();
+    }
+
+    /// The mouse pressed the handle of the tile `id` at `at`: the tile is dragged once the pointer moves.
+    fn press_home_tile(&mut self, id: &'static str, at: Point<Pixels>) {
+        let order = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+        self.home_tiles.sort.press((), id, order, 0, at);
+    }
+
+    /// The pointer moved to `at`, the button held.
+    pub(super) fn drag_home_tile(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.home_tiles.sort.pointer(at) {
+            cx.notify();
+        }
+    }
+
+    /// The button was let go: the tiles are kept in the order they were dragged into.
+    pub(super) fn release_home_tile(&mut self, cx: &mut Context<Self>) {
+        if let Some(dropped) = self.home_tiles.sort.release() {
+            let ids: Vec<String> = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+            if let Some(next) = dropped.next(&ids) {
+                self.set_home_tile_order(arrange_tiles(&TILE_IDS, &next), cx);
+            }
+            cx.notify();
+        }
+        self.home_tiles.sort.clicked();
+    }
+
+    /// Esc while a tile is dragged: the order goes back. Whether one was, as Esc then does nothing else.
+    pub(super) fn cancel_home_tile_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let cancelled = self.home_tiles.sort.cancel();
+        if cancelled {
+            cx.notify();
+        }
+        cancelled
+    }
+
+    /// Before the home is drawn: the tile dragged follows the pointer again.
+    pub(super) fn home_sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        if self.home_tiles.sort.frame(cx.background_executor().now()) {
+            window.request_animation_frame();
+        }
+        self.home_tiles.sort.drawing();
     }
 
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
@@ -3130,5 +3215,189 @@ mod stat_card_tests {
             "{best:?} {grid:?}"
         );
         cx.update(|_, cx| cx.quit());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tile_sort_tests {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use gasho_gpui::config::{self, Config};
+    use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::temp_dir;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    fn config_file() -> PathBuf {
+        let path = temp_dir("home-tile-order").join("gpui.json");
+        let config = Config {
+            server: "http://127.0.0.1:7742".into(),
+            device: None,
+            chat_text_size: None,
+            notify: None,
+            sidebar: Default::default(),
+            home_tile_order: Vec::new(),
+            tab_order: Default::default(),
+            panel_width: None,
+        };
+        config::save(&path, &config).unwrap();
+        path
+    }
+
+    /// The home in a window 1400 wide, keeping the tiles' order in `path`.
+    fn home<'a>(app: &'a mut TestAppContext, path: &Path) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.path = Ok(path.to_owned());
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.route = Route::Home;
+            live.detail = None;
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    /// Where the tile `id` is drawn.
+    fn tile(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
+        // gpui looks up only a `&'static str`.
+        cx.debug_bounds(format!("home-tile-{id}").leak())
+            .unwrap_or_else(|| panic!("{id} is not drawn"))
+    }
+
+    /// The middle of the handle of a tile drawn at `tile` (`h-5` at the middle of its top edge).
+    fn handle(tile: Bounds<Pixels>) -> Point<Pixels> {
+        point(tile.center().x, tile.top() + px(10.))
+    }
+
+    fn saved(path: &Path) -> Vec<String> {
+        config::load(path).unwrap().unwrap().home_tile_order
+    }
+
+    fn kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        root.read_with(cx, |root, _| root.home_tiles.ids.clone())
+    }
+
+    fn dragging(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| root.home_tiles.sort.dragging())
+    }
+
+    /// The order the tiles show in while one is dragged.
+    fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+        root.read_with(cx, |root, _| root.home_tiles.sort.order(&()).map(<[String]>::to_vec))
+    }
+
+    /// The tiles in their first order, with `id` moved to `to`.
+    fn with(id: &str, to: usize) -> Vec<String> {
+        let mut ids: Vec<String> = TILE_IDS
+            .iter()
+            .filter(|&&tile| tile != id)
+            .map(|&tile| tile.to_owned())
+            .collect();
+        ids.insert(to, id.to_owned());
+        ids
+    }
+
+    /// The order changes at most once every 60ms (gasho-web's `MOVE_INTERVAL`).
+    fn after_a_move(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(60));
+    }
+
+    #[test]
+    fn a_tile_dragged_by_its_handle_follows_the_pointer_while_the_others_make_room_and_stays_where_it_is_let_go() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, &path);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let [busy, waiting, idle] = ["busy", "waiting", "idle"].map(|id| tile(cx, id));
+        assert_eq!((busy.top(), busy.size), (idle.top(), idle.size));
+        // Each tile fills its place in the grid, the wide and the tall as well.
+        for id in TILE_IDS {
+            assert_eq!(
+                Some(tile(cx, id)),
+                cx.debug_bounds(format!("home-slot-{id}").leak()),
+                "{id}"
+            );
+        }
+        assert!(cx.debug_bounds("home-tile-place").is_none());
+        let grab = handle(busy);
+        // Its `title` (ドラッグして移動) shows once the pointer has rested on it (gpui's 500ms).
+        cx.simulate_mouse_move(grab, None, none);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_some());
+        cx.simulate_mouse_down(grab, MouseButton::Left, none);
+        // Not yet 4 pixels away: not dragged.
+        cx.simulate_mouse_move(grab + point(px(3.), px(0.)), held, none);
+        assert!(!dragging(&root, cx));
+
+        // Over the right half of idle, and lower: it follows the pointer both ways, and goes after idle at once. On
+        // whole pixels, which gpui draws it on.
+        let to = point(idle.right() - px(10.), idle.center().y).map(|p| p.round());
+        cx.simulate_mouse_move(to, held, none);
+        assert!(dragging(&root, cx));
+        assert_eq!(tile(cx, "busy").origin, busy.origin + (to - grab));
+        assert_eq!(shown(&root, cx), Some(with("busy", 2)));
+        // The others make room: waiting is laid out where busy was; the place busy will be dropped in, outlined, is
+        // where idle was.
+        let laid = root.read_with(cx, |root, _| root.home_tiles.sort.laid(&(), "waiting"));
+        assert_eq!(laid, Some(busy));
+        assert_eq!(cx.debug_bounds("home-tile-place"), Some(idle));
+
+        // Let go: it is kept there, and springs from under the pointer into its place.
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert!(!dragging(&root, cx));
+        assert_eq!(saved(&path), with("busy", 2));
+        assert_eq!(kept(&root, cx), with("busy", 2));
+        cx.executor().advance_clock(Duration::from_millis(1000));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(tile(cx, "busy"), idle);
+        assert_eq!(tile(cx, "waiting"), busy);
+        assert_eq!(tile(cx, "idle"), waiting);
+        assert!(cx.debug_bounds("home-tile-place").is_none());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_order_follows_where_the_tiles_were_when_one_was_lifted_and_esc_puts_it_back() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, &path);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let [busy, waiting, idle] = ["busy", "waiting", "idle"].map(|id| tile(cx, id));
+        cx.simulate_mouse_down(handle(busy), MouseButton::Left, none);
+        let over_waiting = point(waiting.right() - px(10.), waiting.center().y);
+        cx.simulate_mouse_move(over_waiting, held, none);
+        assert_eq!(shown(&root, cx), Some(with("busy", 1)));
+        // Over the gap between idle and the next: nothing new.
+        after_a_move(cx);
+        let gap = point(idle.right() + px(8.), idle.center().y);
+        cx.simulate_mouse_move(gap, held, none);
+        assert_eq!(shown(&root, cx), Some(with("busy", 1)));
+        // Over the right half of where busy was when it was lifted, the right half of waiting as laid out now: back in
+        // its place.
+        after_a_move(cx);
+        let over_its_own = point(busy.right() - px(10.), busy.center().y);
+        cx.simulate_mouse_move(over_its_own, held, none);
+        assert_eq!(shown(&root, cx), Some(with("busy", 0)));
+        // Esc: nothing is dragged, and the button's release keeps nothing.
+        after_a_move(cx);
+        cx.simulate_mouse_move(over_waiting, held, none);
+        assert_eq!(shown(&root, cx), Some(with("busy", 1)));
+        cx.simulate_keystrokes("escape");
+        assert!(!dragging(&root, cx));
+        assert_eq!(shown(&root, cx), None);
+        cx.simulate_mouse_up(over_waiting, MouseButton::Left, none);
+        assert_eq!(saved(&path), Vec::<String>::new());
+        assert_eq!(kept(&root, cx), TILE_IDS);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
