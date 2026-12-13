@@ -1535,6 +1535,7 @@ mod dragging {
             home_tile_order: Vec::new(),
             tab_order,
             panel_width: None,
+            settings_open: Vec::new(),
         };
         config::save(&path, &config).unwrap();
         path

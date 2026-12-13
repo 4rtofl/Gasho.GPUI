@@ -46,11 +46,13 @@ mod parts;
 mod peek_card;
 mod pickers;
 mod plugins;
+mod range;
 mod reply_card;
 mod resize_edge;
 mod rich_text;
 mod scrollbar;
 mod search_bar;
+mod select;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -82,12 +84,14 @@ mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod stretch_switch;
+mod tab_stops;
 mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
 mod theme;
+mod toolbar_keys;
 mod tooltip;
 mod trail;
 #[cfg_attr(
@@ -806,6 +810,46 @@ pub struct Picks {
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
+}
+
+impl Picks {
+    /// What the session now runs with is no longer picked: the buttons follow the session again (gasho-web's effects
+    /// in `Composer`, `views/session.tsx`).
+    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo) {
+        let current = model::current(&machine.models, session.model.as_deref());
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| current == Some(model::Current::Model(m.clone())))
+        {
+            self.model = None;
+        }
+        if self.effort.is_some() && self.effort == session.effort {
+            self.effort = None;
+        }
+        if self.ultracode == Some(session.ultracode) {
+            self.ultracode = None;
+        }
+        if self.agent_model.is_some() && self.agent_model == session.model {
+            self.agent_model = None;
+        }
+        if self.agent_effort.is_some() && self.agent_effort == session.agent_effort {
+            self.agent_effort = None;
+        }
+    }
+
+    /// What `sent` asked to switch and the working server could not (`unapplied`) stays as the session has it: the
+    /// pick is dropped, unless another was picked since, for the next message.
+    fn unapplied(&mut self, sent: &Picks, fields: &[String]) {
+        for field in fields {
+            match field.as_str() {
+                "model" if self.model == sent.model => self.model = None,
+                "effort" if self.effort == sent.effort => self.effort = None,
+                "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
+                _ => {}
+            }
+        }
+    }
 }
 
 /// The past conversations of the open session's worktree, read for the tabs' history.
@@ -1947,6 +1991,10 @@ pub struct Root {
     inputs: [Entity<TextInput>; 21],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
+    /// The buttons of the message box's toolbar that take the focus.
+    toolbar_focus: toolbar_keys::ToolbarFocus,
+    /// The open model list's or effort menu's row lit, and the letters typed in it.
+    list_keys: toolbar_keys::ListKeys,
     sidebar: SidebarState,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
@@ -2004,6 +2052,9 @@ pub struct Root {
     emoji_seen: (String, bool),
     /// What was written (and attached) in the message box of each session (machine, session) left with it.
     drafts: HashMap<(String, String), Draft>,
+    /// What was picked in the message box of each session (machine, session) left with it, kept while Gasho is open
+    /// (gasho-web's `usePicks`, `lib/drafts.ts`).
+    kept_picks: HashMap<(String, String), Picks>,
     /// In-flight `session.input` requests, surviving tab switches: several may be for one session.
     sending_inputs: Vec<Sending>,
     /// The inputs of each session `(machine, session_id)` whose results were lost with the connection, oldest first.
@@ -2061,6 +2112,7 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2086,13 +2138,13 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
-            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search()),
+            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
         ];
         for (index, input) in inputs.iter().enumerate() {
@@ -2115,6 +2167,8 @@ impl Root {
             screen: Screen::Connecting,
             inputs,
             focus: cx.focus_handle(),
+            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
+            list_keys: toolbar_keys::ListKeys::default(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
             palette: None,
@@ -2146,6 +2200,7 @@ impl Root {
             emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
+            kept_picks: HashMap::new(),
             sending_inputs: Vec::new(),
             unsent: HashMap::new(),
             pending_inputs: HashMap::new(),
@@ -2171,7 +2226,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
-            settings: settings::Settings::default(),
+            settings,
             accounts: accounts::Accounts::default(),
             chat_text_size,
             notify,
@@ -2358,6 +2413,7 @@ impl Root {
                 this.palette = None;
                 this.notice = None;
                 this.drafts.clear();
+                this.kept_picks.clear();
                 this.sending_inputs.clear();
                 this.unsent.clear();
                 this.pending_inputs.clear();
@@ -2382,7 +2438,7 @@ impl Root {
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
         self.plugins_reset(cx);
-        self.settings = settings::Settings::default();
+        self.settings.reset();
         self.accounts = accounts::Accounts::default();
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
@@ -2470,6 +2526,7 @@ impl Root {
         if after.machines_changed {
             self.remember_worktrees();
             self.forget_stop_said();
+            self.settle_picks();
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -2727,6 +2784,7 @@ impl Root {
                 }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
+                    self.kept_picks.remove(&key);
                     self.pending_inputs.remove(&key);
                     self.sending_inputs.retain(|s| s.key != key);
                     self.unsent.remove(&key);
@@ -2819,6 +2877,7 @@ impl Root {
                 self.palette = None;
                 self.notice = None;
                 self.drafts.clear();
+                self.kept_picks.clear();
                 self.sending_inputs.clear();
                 self.unsent.clear();
                 self.pending_inputs.clear();
@@ -3035,8 +3094,12 @@ impl Root {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
                 }
-                // Among the controls of the 「Beta 機能」 screen, as a browser's.
-                if index == BETA_QUERY {
+                // From the message box, to the buttons under it (gasho-web's order).
+                if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
+                    return;
+                }
+                // Among the controls of the 「Beta 機能」 and settings screens, as a browser's.
+                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE) {
                     if *back {
                         window.focus_prev(cx);
                     } else {
@@ -3052,6 +3115,16 @@ impl Root {
                 window.focus(&self.focus(visible[next], cx), cx);
             }
         }
+    }
+
+    /// Tab from the last button under the message box: to the field after the box, as Tab from the box went.
+    fn tab_past_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_fields(cx);
+        let Some(at) = visible.iter().position(|&i| i == INPUT) else {
+            window.focus(&self.focus(INPUT, cx), cx);
+            return;
+        };
+        window.focus(&self.focus(visible[(at + 1) % visible.len()], cx), cx);
     }
 
     fn submit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -3098,15 +3171,21 @@ impl Root {
     /// Opens the session on the right and asks for the last entries of its transcript.
     /// Keeps what is written and attached in the message box with the open session, for when it opens again.
     fn keep_draft(&mut self, cx: &App) {
-        let Some((key, attachments, thumbs)) = self.detail_mut().map(|d| {
+        let Some((key, attachments, thumbs, picks)) = self.detail_mut().map(|d| {
             (
                 (d.transcript.machine.clone(), d.transcript.session_id.clone()),
                 std::mem::take(&mut d.attachments),
                 std::mem::take(&mut d.attachment_thumbs),
+                std::mem::take(&mut d.picks),
             )
         }) else {
             return;
         };
+        if picks == Picks::default() {
+            self.kept_picks.remove(&key);
+        } else {
+            self.kept_picks.insert(key.clone(), picks);
+        }
         let text = self.inputs[INPUT].read(cx).text().to_owned();
         if text.trim().is_empty() && attachments.is_empty() {
             self.drafts.remove(&key);
@@ -3194,9 +3273,14 @@ impl Root {
             Some(d) => (d.text, d.attachments, d.thumbs),
             None => (String::new(), AttachmentQueue::default(), HashMap::new()),
         };
+        let picks = self
+            .kept_picks
+            .remove(&(machine.to_owned(), session_id.to_owned()))
+            .unwrap_or_default();
         if let Some(detail) = self.detail_mut() {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
+            detail.picks = picks;
         }
         self.set_value(INPUT, &draft_text, cx);
         if ordinary {
@@ -3228,7 +3312,13 @@ impl Root {
 
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
+        // On the settings, the folds are the sample conversation's.
+        let sample = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+        if let Some(detail) = if sample {
+            self.settings.sample_mut()
+        } else {
+            self.detail_mut()
+        } {
             let toggled = detail.toggled.make_mut();
             if !toggled.remove(key) {
                 toggled.insert(key.to_owned());
@@ -3752,6 +3842,26 @@ impl Root {
             .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
     }
 
+    /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
+    fn settle_picks(&mut self) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Some(detail) = &mut live.detail
+            && let Some((machine, session)) = live
+                .machines
+                .session(&detail.transcript.machine, &detail.transcript.session_id)
+        {
+            detail.picks.settle(machine, session);
+        }
+        self.kept_picks.retain(|(machine, session_id), picks| {
+            if let Some((machine, session)) = live.machines.session(machine, session_id) {
+                picks.settle(machine, session);
+            }
+            *picks != Picks::default()
+        });
+    }
+
     fn settle_open_pending(&mut self) {
         if self.pending_inputs.is_empty() {
             return;
@@ -3831,14 +3941,13 @@ impl Root {
                 pending.settle(result.queued, shell, session_busy, Instant::now());
                 page = pending.page;
             }
+            if !is_open && let Some(picks) = self.kept_picks.get_mut(&key) {
+                picks.unapplied(&sending.picks, &result.unapplied);
+            }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
                     detail.result(result, "");
-                    // What could not be switched, or was switched, follows the session again; a pick changed while
-                    // this was being sent is for the next message, and stays.
-                    if detail.picks == sending.picks {
-                        detail.picks = Picks::default();
-                    }
+                    detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 self.settle_open_pending();
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
@@ -4556,11 +4665,16 @@ impl Render for Root {
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
             && !self.beta_page.focused(window)
+            && !self.settings.focused(window)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
-            // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
-            && !(matches!(self.popover, Some(Popover::SentPrompts | Popover::EffortSlider))
-                && self.focus.is_focused(window))
+            // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
+            // from the field as it opened.
+            && !(matches!(
+                self.popover,
+                Some(Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort)
+            ) && self.focus.is_focused(window))
+            && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
@@ -4649,6 +4763,8 @@ impl Render for Root {
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
                     tall: window.viewport_size().height,
+                    toolbar: &self.toolbar_focus,
+                    list_active: self.list_keys.active,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -5807,6 +5923,8 @@ impl Root {
                     && !self.modal_open()
                     && self.panel_image_focused(window)
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
+            // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
+            _ if self.toolbar_key(keystroke, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
                 if !m.modified()
@@ -5841,7 +5959,7 @@ impl Root {
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_beta(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
             "tab" | "enter" | "space" | "escape"
                 if {
                     let typing = self
@@ -7791,6 +7909,7 @@ mod tests {
                             home_tile_order: Vec::new(),
                             tab_order: Default::default(),
                             panel_width: None,
+                            settings_open: Vec::new(),
                         },
                     )
                     .unwrap();
@@ -7975,13 +8094,13 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
         ];
         let connected = Connected {
@@ -8029,6 +8148,8 @@ mod tests {
             screen: Screen::Connected(Box::new(live)),
             inputs,
             focus: cx.focus_handle(),
+            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
+            list_keys: toolbar_keys::ListKeys::default(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
             palette: None,
@@ -8060,6 +8181,7 @@ mod tests {
             emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
+            kept_picks: HashMap::new(),
             sending_inputs: Vec::new(),
             unsent: HashMap::new(),
             pending_inputs: HashMap::new(),

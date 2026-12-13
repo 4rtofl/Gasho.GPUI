@@ -431,6 +431,10 @@ pub struct View<'a> {
     pub wide: bool,
     /// The window's height (`100vh`).
     pub tall: Pixels,
+    /// The buttons of the message box's toolbar that take the focus.
+    pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
+    /// The row of the open model list or effort menu that is lit.
+    pub(super) list_active: Option<usize>,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does

@@ -44,6 +44,10 @@ pub struct Config {
     /// `gasho.panelWidth`); absent, 40% of the window. Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_width: Option<u16>,
+    /// The sections of the settings screen left open, by gasho-web's keys (`gasho.settingsOpen`); all are folded at
+    /// first. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings_open: Vec<String>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

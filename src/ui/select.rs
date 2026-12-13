@@ -1,0 +1,434 @@
+//! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
+//! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
+//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
+//! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
+//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    rgb,
+};
+
+use super::icons::icon;
+use super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+};
+
+/// What is done with the option picked, by its index.
+pub(super) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// An option of a [`Select`]: its name, and whether it can be picked.
+pub(super) struct SelectOption {
+    pub(super) label: SharedString,
+    pub(super) enabled: bool,
+}
+
+impl SelectOption {
+    pub(super) fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            enabled: true,
+        }
+    }
+
+    /// Shown, but not picked (`<option disabled>`).
+    pub(super) fn disabled(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+}
+
+/// The field: `selected` of `options` shown in it, the keys coming to it by `focus`, and `pick` picking another (none
+/// while it cannot be changed, `disabled:opacity-60`).
+#[derive(IntoElement)]
+pub(super) struct Select {
+    /// Its element's id, and what its parts are found by in a test (`{id}-field`, `{id}-list`, `{id}-option-{i}`).
+    id: SharedString,
+    focus: FocusHandle,
+    options: Vec<SelectOption>,
+    selected: Option<usize>,
+    pick: Option<OnPick>,
+}
+
+/// Whether its list is open, and the option the list highlights.
+#[derive(Default)]
+struct Open {
+    open: bool,
+    highlight: usize,
+}
+
+impl Select {
+    pub(super) fn new(
+        id: impl Into<SharedString>,
+        focus: FocusHandle,
+        options: Vec<SelectOption>,
+        selected: Option<usize>,
+        pick: Option<OnPick>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            focus,
+            options,
+            selected,
+            pick,
+        }
+    }
+}
+
+/// The enabled option `delta` from `from` (−1 before it, 1 after it), or the first or last one past the ends: none
+/// where there is no enabled one that way.
+fn step(enabled: &[bool], from: Option<usize>, delta: isize) -> Option<usize> {
+    let mut at = from.map_or(if delta > 0 { -1 } else { enabled.len() as isize }, |at| at as isize);
+    loop {
+        at += delta;
+        let index = usize::try_from(at).ok().filter(|&i| i < enabled.len())?;
+        if enabled[index] {
+            return Some(index);
+        }
+    }
+}
+
+/// The first enabled option (Home), or the last (End).
+fn end(enabled: &[bool], last: bool) -> Option<usize> {
+    if last {
+        step(enabled, None, -1)
+    } else {
+        step(enabled, None, 1)
+    }
+}
+
+impl RenderOnce for Select {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
+        let Open { open, highlight } = *state.read(cx);
+        let open = open && self.pick.is_some();
+        let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
+        let selected = self.selected;
+        let label = selected
+            .and_then(|i| self.options.get(i))
+            .map(|option| option.label.clone())
+            .unwrap_or_default();
+        let id = self.id.clone();
+        let focused = self.focus.is_focused(window);
+        let opening = {
+            let state = state.clone();
+            let enabled = enabled.clone();
+            move |cx: &mut App| {
+                state.update(cx, |state, cx| {
+                    state.open = true;
+                    state.highlight = selected
+                        .filter(|&i| enabled[i])
+                        .or_else(|| end(&enabled, false))
+                        .unwrap_or(0);
+                    cx.notify();
+                })
+            }
+        };
+        let closing = {
+            let state = state.clone();
+            move |cx: &mut App| {
+                state.update(cx, |state, cx| {
+                    state.open = false;
+                    cx.notify();
+                })
+            }
+        };
+        let field = div()
+            .id("field")
+            .debug_selector({
+                let id = id.clone();
+                move || format!("{id}-field")
+            })
+            .track_focus(&self.focus)
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(if focused || open { border_hover() } else { border() })
+            .bg(rgb(BACKGROUND))
+            .px_3()
+            .py_2()
+            .tw_text_sm()
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(icon("chevron-down", 16., rgb(MUTED_FG)))
+            .map(|field| match self.pick.clone() {
+                None => field.opacity(0.6),
+                Some(pick) => {
+                    let (opening, closing) = (opening.clone(), closing.clone());
+                    let focus = self.focus.clone();
+                    let keys = {
+                        let (state, enabled, pick) = (state.clone(), enabled.clone(), pick.clone());
+                        let (opening, closing) = (opening.clone(), closing.clone());
+                        move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                            let key = event.keystroke.key.as_str();
+                            let m = event.keystroke.modifiers;
+                            if m.control || m.platform || m.shift {
+                                return;
+                            }
+                            let Open { open, highlight } = *state.read(cx);
+                            let moved = match key {
+                                "up" if !m.alt => step(&enabled, if open { Some(highlight) } else { selected }, -1),
+                                "down" if m.alt && !open => {
+                                    opening(cx);
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "down" => {
+                                    let from = if open { Some(highlight) } else { selected };
+                                    step(&enabled, from, 1)
+                                }
+                                "home" => end(&enabled, false),
+                                "end" => end(&enabled, true),
+                                "enter" | "space" if !event.is_held => {
+                                    if open {
+                                        closing(cx);
+                                        if Some(highlight) != selected && enabled.get(highlight) == Some(&true) {
+                                            pick(highlight, window, cx);
+                                        }
+                                    } else {
+                                        opening(cx);
+                                    }
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "escape" if open => {
+                                    closing(cx);
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                "tab" if open => {
+                                    closing(cx);
+                                    return;
+                                }
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            let Some(to) = moved else { return };
+                            if open {
+                                state.update(cx, |state, cx| {
+                                    state.highlight = to;
+                                    cx.notify();
+                                });
+                            } else if Some(to) != selected {
+                                pick(to, window, cx);
+                            }
+                        }
+                    };
+                    field
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            window.focus(&focus, cx);
+                            if open { closing(cx) } else { opening(cx) }
+                        })
+                        .on_key_down(keys)
+                }
+            });
+        let list = open.then(|| {
+            let pick = self.pick.clone().expect("open only while it can be picked");
+            let options = self.options.into_iter().enumerate().map(|(i, option)| {
+                let row = div()
+                    .id(("option", i))
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("{id}-option-{i}")
+                    })
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .when(i == highlight && option.enabled, |row| row.bg(rgb(SURFACE_RAISED)))
+                    .text_color(rgb(if option.enabled { FOREGROUND } else { MUTED_FG }))
+                    .child(option.label);
+                if !option.enabled {
+                    return row;
+                }
+                let (state, closing, pick) = (state.clone(), closing.clone(), pick.clone());
+                row.cursor_pointer()
+                    .on_mouse_move(move |_, _, cx| {
+                        if state.read(cx).highlight != i {
+                            state.update(cx, |state, cx| {
+                                state.highlight = i;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .on_click(move |_, window, cx| {
+                        closing(cx);
+                        if Some(i) != selected {
+                            pick(i, window, cx);
+                        }
+                    })
+            });
+            deferred(
+                div()
+                    .id("list")
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("{id}-list")
+                    })
+                    .occlude()
+                    .absolute()
+                    .top_full()
+                    .left_0()
+                    .w_full()
+                    .mt_1()
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgb(BACKGROUND))
+                    .shadow(TwShadow::Lg.layers())
+                    .tw_text_sm()
+                    .on_mouse_down_out({
+                        let closing = closing.clone();
+                        move |_, _, cx| closing(cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(options),
+            )
+            .with_priority(1)
+        });
+        div().id(self.id).relative().w_full().child(field).children(list)
+    }
+}
+
+/// [`Select`] as an element of a list of children.
+pub(super) fn select(
+    id: impl Into<SharedString>,
+    focus: FocusHandle,
+    options: Vec<SelectOption>,
+    selected: Option<usize>,
+    pick: Option<OnPick>,
+) -> AnyElement {
+    Select::new(id, focus, options, selected, pick).into_any_element()
+}
+
+/// gasho-web's `<label className="block max-w-sm space-y-1.5">`: `name` in `text-xs text-muted-foreground` over `field`.
+pub(super) fn labelled(name: impl Into<SharedString>, field: impl IntoElement) -> Div {
+    div()
+        .max_w(px(384.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(name.into()))
+        .child(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Entity, Modifiers, TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    /// A field of a, b (not enabled), c and d, a picked at first; what is picked is kept, and becomes the one shown.
+    struct Field {
+        focus: FocusHandle,
+        selected: Option<usize>,
+        picked: Vec<usize>,
+    }
+
+    impl Render for Field {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let this = cx.entity().downgrade();
+            let pick: OnPick = Rc::new(move |i, _, cx| {
+                this.update(cx, |field, cx| {
+                    field.picked.push(i);
+                    field.selected = Some(i);
+                    cx.notify();
+                })
+                .ok();
+            });
+            let options = vec![
+                SelectOption::new("a"),
+                SelectOption::new("b").disabled(),
+                SelectOption::new("c"),
+                SelectOption::new("d"),
+            ];
+            div()
+                .size_full()
+                .p_4()
+                .child(select("s", self.focus.clone(), options, self.selected, Some(pick)))
+        }
+    }
+
+    fn field(app: &mut TestAppContext) -> (Entity<Field>, &mut VisualTestContext) {
+        let (field, cx) = app.add_window_view(|_, cx| Field {
+            focus: cx.focus_handle(),
+            selected: Some(0),
+            picked: Vec::new(),
+        });
+        cx.update(|window, cx| window.focus(&field.read(cx).focus.clone(), cx));
+        cx.run_until_parked();
+        (field, cx)
+    }
+
+    fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &str) -> (Vec<usize>, bool) {
+        cx.simulate_keystrokes(keys);
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let picked = field.read_with(cx, |field, _| field.picked.clone());
+        (picked, cx.debug_bounds("s-list").is_some())
+    }
+
+    // A browser's `<select>`: closed, ↑/↓ and Home/End pick at once, past the option not enabled; Space, Enter and
+    // Alt+↓ open the list at the one picked, where ↑/↓ move the highlight and Enter or Space picks it; Esc and Tab
+    // close it as it was.
+    #[gpui::test]
+    fn the_keys_pick_at_once_or_through_the_list(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        for (keys, want) in [
+            ("down", (vec![2], false)),
+            ("up", (vec![2, 0], false)),
+            ("end", (vec![2, 0, 3], false)),
+            ("home", (vec![2, 0, 3, 0], false)),
+            ("up", (vec![2, 0, 3, 0], false)),
+            ("space", (vec![2, 0, 3, 0], true)),
+            ("down down down", (vec![2, 0, 3, 0], true)),
+            ("enter", (vec![2, 0, 3, 0, 3], false)),
+            ("alt-down up", (vec![2, 0, 3, 0, 3], true)),
+            ("escape", (vec![2, 0, 3, 0, 3], false)),
+            ("enter up up", (vec![2, 0, 3, 0, 3], true)),
+            ("space", (vec![2, 0, 3, 0, 3, 0], false)),
+            ("enter down", (vec![2, 0, 3, 0, 3, 0], true)),
+            ("tab", (vec![2, 0, 3, 0, 3, 0], false)),
+        ] {
+            assert_eq!(press(&field, cx, keys), want, "{keys}");
+        }
+    }
+
+    // Pressed, the field opens its list under it; an option not enabled is not picked, and a press outside closes it.
+    #[gpui::test]
+    fn a_press_opens_the_list_under_it_and_picks_an_option_in_it(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let click = |cx: &mut VisualTestContext, selector: &'static str| {
+            let at = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is not drawn"));
+            cx.simulate_click(at.center(), Modifiers::none());
+            field.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        click(cx, "s-field");
+        let (shown, list) = (cx.debug_bounds("s-field").unwrap(), cx.debug_bounds("s-list").unwrap());
+        assert!(
+            list.top() > shown.bottom() && list.left() == shown.left(),
+            "{list:?} under {shown:?}"
+        );
+        click(cx, "s-option-1");
+        assert!(cx.debug_bounds("s-list").is_some(), "kept open");
+        click(cx, "s-option-2");
+        assert_eq!(field.read_with(cx, |field, _| field.picked.clone()), [2]);
+        assert!(cx.debug_bounds("s-list").is_none());
+        click(cx, "s-field");
+        cx.simulate_click(gpui::point(px(1.), px(1.)), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("s-list").is_none(), "closed by a press outside");
+    }
+}

@@ -1,5 +1,6 @@
 use gasho_gpui::model::{
-    Choice, Current, KEEP, Next, OwnSwitch, adjusts_effort, claude_choices, current, next_model, own_choices, switches,
+    Choice, Current, KEEP, Next, OwnSwitch, adjusts_effort, claude_choices, current, next_model, own_choices,
+    session_choices, switches,
 };
 use gasho_gpui::state::{AgentModel, ModelOption, SessionInfo};
 
@@ -197,4 +198,94 @@ fn switching_antigravity_s_model_leaves_an_effort_level_it_has_not_to_gasho_daem
     );
     assert!(adjusts_effort("antigravity"));
     assert!(!adjusts_effort("codex"));
+}
+
+const HOUR: f64 = 3_600_000.;
+
+/// The names of `choices`, the one marked as used now with a "*".
+fn names(choices: &[Choice]) -> Vec<String> {
+    choices
+        .iter()
+        .map(|c| if c.now { format!("{}*", c.name) } else { c.name.clone() })
+        .collect()
+}
+
+#[test]
+fn the_session_screen_lists_the_picker_s_models_in_its_order_with_what_each_is_for() {
+    // gasho-web's `modelOptions`: the default first, then the others the working server read, in MODELS' order.
+    let m = models();
+    let now = 100. * HOUR;
+    let current = current(&m, Some("Opus 5.5"));
+    let choices = session_choices(
+        &m,
+        Some(now - 1000.),
+        now,
+        current.as_ref(),
+        Some("Opus 5.5"),
+        true,
+        None,
+    );
+    assert_eq!(names(&choices), ["既定（Sonnet 5.5）", "Opus 5.5*", "Sonnet 5.5"]);
+    assert_eq!(
+        choices[1].description.as_deref(),
+        Some("複雑な作業にも、普段の作業にも")
+    );
+    assert_eq!(
+        choices[0].description.as_deref(),
+        Some("Claude Code の既定（おすすめ）のモデル")
+    );
+    // While the working server has read none, all five, named by the family.
+    let choices = session_choices(&[], None, now, None, None, true, None);
+    assert_eq!(names(&choices), ["既定", "Opus", "Fable", "Sonnet", "Haiku"]);
+    // On Pro, no Fable.
+    let choices = session_choices(&[], None, now, None, None, false, None);
+    assert_eq!(names(&choices), ["既定", "Opus", "Sonnet", "Haiku"]);
+}
+
+#[test]
+fn the_default_is_named_by_the_session_s_own_name_or_by_the_picker_s_while_it_is_fresh() {
+    let m = models();
+    let now = 100. * HOUR;
+    // The session's own name for the default ("Haiku 4.5 (default)") is the surest.
+    let label = Some("Haiku 4.5 (default)");
+    let current = current(&m, label);
+    let choices = session_choices(&m, Some(now - 30. * HOUR), now, current.as_ref(), label, true, None);
+    assert_eq!(choices[0].name, "既定（Haiku 4.5）");
+    assert!(choices[0].now);
+    // The picker's, read 2 hours ago, says when.
+    let choices = session_choices(&m, Some(now - 2. * HOUR), now, None, None, true, None);
+    assert_eq!(choices[0].name, "既定（Sonnet 5.5）");
+    assert_eq!(
+        choices[0].description.as_deref(),
+        Some("Claude Code の既定（おすすめ）のモデル（2 時間前に確認）")
+    );
+    // Read more than a day ago: only "既定".
+    let choices = session_choices(&m, Some(now - 25. * HOUR), now, None, None, true, None);
+    assert_eq!(choices[0].name, "既定");
+    // Never said when: only "既定".
+    let choices = session_choices(&m, None, now, None, None, true, None);
+    assert_eq!(choices[0].name, "既定");
+}
+
+#[test]
+fn a_model_the_picker_does_not_list_comes_first_and_the_one_picked_or_used_is_always_listed() {
+    let m = models();
+    let now = 100. * HOUR;
+    let current = current(&m, Some("Opus 4.6"));
+    let choices = session_choices(&m, Some(now), now, current.as_ref(), Some("Opus 4.6"), true, None);
+    assert_eq!(
+        names(&choices),
+        ["Opus 4.6*", "既定（Sonnet 5.5）", "Opus 5.5", "Sonnet 5.5"]
+    );
+    assert_eq!(choices[0].id, KEEP);
+    assert_eq!(
+        choices[0].description.as_deref(),
+        Some("このセッションがいま使っているモデル")
+    );
+    // Haiku is not among those read, but is picked.
+    let choices = session_choices(&m, Some(now), now, None, None, true, Some("haiku"));
+    assert_eq!(
+        names(&choices),
+        ["既定（Sonnet 5.5）", "Opus 5.5", "Sonnet 5.5", "Haiku"]
+    );
 }
