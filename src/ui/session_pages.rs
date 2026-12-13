@@ -3787,16 +3787,8 @@ mod layer_tests {
         root.update(cx, |root, cx| root.go_page(0, cx));
         cx.run_until_parked();
         root.update(cx, |root, _| {
-            root.sending_inputs.insert(
-                ("m1".into(), "s1".into()),
-                super::super::Sending {
-                    request_id: "r1".into(),
-                    text: "それと".into(),
-                    attachment_ids: Vec::new(),
-                    picks: super::super::Picks::default(),
-                    browse_gen: 0,
-                },
-            );
+            root.sending_inputs
+                .push(super::super::Sending::for_test(("m1", "s1"), "r1", "それと"));
         });
         send(&root, cx, "r1", "それと", false);
         assert_eq!(shown(&root, cx), (2, 0, Some(PageTurn::Back)));

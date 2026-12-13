@@ -129,6 +129,7 @@ pub fn render(
                         .when(!chat, |b| {
                             b.child(render_hints(machine, session, detail, input, cx))
                                 .children(render_status(machine, session, detail, pages.is_some()))
+                                .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
                         })
                     }
                 })
@@ -208,49 +209,6 @@ fn said(
     } else {
         (note?.into(), MUTED_FG)
     })
-}
-
-/// What gasho-web's session screen says under its message box of the session (`status`), in its order: the working
-/// server offline, nothing while it hibernates or comes back (said over the box), what waits to be sent (unless the
-/// pages list it), and how to answer what it waits on that did not reach Gasho. Only the last is said yet: the others
-/// are left to the message box's work.
-fn status(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<SharedString> {
-    if !machine.connected
-        || session.hibernation.as_deref().is_some_and(|h| !h.is_empty())
-        || (session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()))
-    {
-        return None;
-    }
-    (session.status == SessionStatus::Waiting && session.permission_requests.is_empty()).then(|| {
-        if session.waiting_for.as_deref() == Some("input needed") {
-            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".into()
-        } else {
-            "確認を待っています。端末か公式アプリで答えてください。".into()
-        }
-    })
-}
-
-/// [`status`] on its line under the hints (`mt-1.5 px-3 text-xs text-muted-foreground`), unless the hints' line says
-/// what went wrong, which gasho-web says in its place (`error ?? warning ?? status`).
-fn render_status(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    paged: bool,
-) -> Option<impl IntoElement + use<>> {
-    if detail.error.is_some() || detail.notice.is_some() {
-        return None;
-    }
-    let text = status(machine, session, paged)?;
-    Some(
-        div()
-            .debug_selector(|| "session-status".into())
-            .mt(px(6.))
-            .px_3()
-            .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
-            .child(text),
-    )
 }
 
 /// The line of [`said`], `mt-1.5 px-3 text-xs`.
@@ -2113,7 +2071,6 @@ fn render_prompt(
     let agent = session.agent();
     let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
-    let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
     let attachments_len = detail.attachments.len();
     let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
@@ -2121,7 +2078,6 @@ fn render_prompt(
     let streaming = managed && busy;
     let allow_attachments = attachment::allows_attachments(machine, session);
     let ready = managed
-        && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
         && attachment::can_send(&text, attachments_len, over_limit(&text));
@@ -2152,13 +2108,15 @@ fn render_prompt(
         ),
         _ => Vec::new(),
     };
-    let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
+    // gasho-web's `disabled={offline}`: nothing is picked while the working server is offline.
+    let online = machine.connected;
+    let can_model = managed && online && !machine.models.is_empty() && switches(machine, "model");
     let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
     let effort_name = effort_now
         .as_deref()
         .and_then(|e| EFFORTS.iter().find(|(id, ..)| *id == e))
         .map(|(_, name, _)| *name);
-    let can_effort = managed && switches(machine, "effort");
+    let can_effort = managed && online && switches(machine, "effort");
     let model_pending = picks.model.is_some();
     let effort_pending = picks
         .effort
@@ -2202,7 +2160,7 @@ fn render_prompt(
     };
     let on = Listeners::of(cx);
     let slash = view.slash.clone().map(|skills| SlashList {
-        active: detail.slash_active.min(skills.len().saturating_sub(1)),
+        active: detail.slash_active.map(|at| at.min(skills.len().saturating_sub(1))),
         loading: detail.skills.is_none(),
         skills,
     });
@@ -2234,7 +2192,8 @@ fn render_prompt(
                 css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
                 css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
             ])
-            .when(!managed, |b| b.opacity(0.6))
+            // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
+            .when(!managed || !online, |b| b.opacity(0.6))
             .children(toolbar.top.map(|top| top_edge(top).mb_1()))
             .child(render_slash(slash, detail.slash_scroll.clone(), &on))
             .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
@@ -2543,7 +2502,8 @@ const SUGGESTION_PAD: f32 = 6.;
 #[derive(Clone, Debug, PartialEq)]
 struct SlashList {
     skills: Vec<SkillInfo>,
-    active: usize,
+    /// The row chosen by ↑↓ or the pointer: none until then.
+    active: Option<usize>,
     /// The skills are yet to be read.
     loading: bool,
 }
@@ -2610,13 +2570,7 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                 })
                 .collect()
         };
-        suggestions(
-            "slash-list",
-            &scroll,
-            look,
-            (!list.loading).then_some(list.active),
-            rows,
-        )
+        suggestions("slash-list", &scroll, look, list.active.filter(|_| !list.loading), rows)
     })
 }
 
@@ -2956,6 +2910,111 @@ fn render_efforts(
 }
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
+/// What the session screen says under its message box (`views/session.tsx`, `error ?? warning ?? status`): what became
+/// of the last input or stop, else the session's state.
+fn status(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, paged: bool) -> Option<(SharedString, u32)> {
+    if let Some(error) = &detail.error {
+        return Some((error.clone(), DESTRUCTIVE));
+    }
+    if let Some(notice) = &detail.notice {
+        return Some((notice.clone(), AMBER_400));
+    }
+    let text = if !machine.connected {
+        "working server がオフラインです。".to_owned()
+    } else if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
+        // Coming back, or why it could not, is said above the box.
+        return None;
+    } else if session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()) {
+        format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs)
+    } else if session.status == SessionStatus::Waiting && session.permission_requests.is_empty() {
+        if session.waiting_for.as_deref() == Some("input needed") {
+            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".to_owned()
+        } else {
+            "確認を待っています。端末か公式アプリで答えてください。".to_owned()
+        }
+    } else {
+        return None;
+    };
+    Some((text.into(), MUTED_FG))
+}
+
+/// The line of [`status`], `mt-1.5 px-3 text-xs`. Only for a session Gasho started: the other's box says why it takes
+/// nothing.
+fn render_status(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    paged: bool,
+) -> Option<impl IntoElement + use<>> {
+    if !session.managed {
+        return None;
+    }
+    let (text, color) = status(machine, session, detail, paged)?;
+    Some(
+        div()
+            .debug_selector(|| "session-status".into())
+            .mt(px(6.))
+            .px_3()
+            .tw_text_xs()
+            .text_color(rgb(color))
+            .child(text),
+    )
+}
+
+/// What the session screen says of the inputs that may not have been sent (`views/session.tsx`): the note in amber, and
+/// after it on its line 入力欄に戻す and 閉じる (`ml-1.5`, `ml-3`), underlined (`font-medium underline
+/// decoration-amber-400/50`). One paragraph, as gasho-web's `<p>`, so that the buttons follow the note's last line.
+fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let put_back = if unsent.count > 1 {
+        format!("入力欄に戻す（残り {} 件）", unsent.count)
+    } else {
+        "入力欄に戻す".to_owned()
+    };
+    let note = super::unknown_sent(unsent.unread);
+    // Two spaces and four, about the 6px and 12px of the buttons' margins at `text-xs`.
+    let put_back_at = note.len() + 2;
+    let dismiss_at = put_back_at + put_back.len() + 4;
+    let text = format!("{note}  {put_back}    閉じる");
+    let link = |enabled: bool| HighlightStyle {
+        font_weight: Some(FontWeight::MEDIUM),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(alpha(AMBER_400, 0x80).into()),
+            wavy: false,
+        }),
+        fade_out: (!enabled).then_some(0.5),
+        ..HighlightStyle::default()
+    };
+    let put_back_range = put_back_at..put_back_at + put_back.len();
+    let dismiss_range = dismiss_at..text.len();
+    let styled = StyledText::new(text).with_highlights([
+        (put_back_range.clone(), link(unsent.can_put_back)),
+        (dismiss_range.clone(), link(true)),
+    ]);
+    // Where the paragraph was laid out, to find which button a click is on: the paragraph's own click, which a quick
+    // press and release does not miss (gpui's `InteractiveText` waits for a frame between them).
+    let layout = styled.layout().clone();
+    let can_put_back = unsent.can_put_back;
+    div()
+        .id("composer-unsent")
+        .debug_selector(|| "composer-unsent".into())
+        .mt(px(6.))
+        .px_3()
+        .tw_text_xs()
+        .text_color(rgb(AMBER_400))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            let Ok(at) = layout.index_for_position(event.position()) else {
+                return;
+            };
+            if can_put_back && put_back_range.contains(&at) {
+                this.put_back_unsent(window, cx);
+            } else if dismiss_range.contains(&at) {
+                this.dismiss_unsent(cx);
+            }
+        }))
+        .child(styled)
+}
+
 fn render_hints(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -2966,7 +3025,6 @@ fn render_hints(
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
-    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
             .flex_none()
@@ -2983,21 +3041,16 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if let Some(error) = detail.error.clone() {
+    // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
+    // ([`render_status`]).
+    let left = if detail.send_failed.is_some() {
         div()
+            .debug_selector(|| "send-failed".into())
             .flex_1()
             .min_w_0()
             .truncate()
             .text_color(rgb(ROSE_500))
-            .child(error)
-            .into_any_element()
-    } else if let Some(notice) = detail.notice.clone() {
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(rgb(AMBER_400))
-            .child(notice)
+            .child("送れませんでした。入力は欄に戻しました。")
             .into_any_element()
     } else if session.managed {
         div()
@@ -3005,14 +3058,19 @@ fn render_hints(
             .min_w_0()
             .flex()
             .items_center()
+            // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
+            // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
-            .child(key(modifier))
             .child(key("↵"))
-            .child(div().flex_1().min_w_0().truncate().child(if shell {
+            .child(div().flex_none().whitespace_nowrap().child(if shell {
                 "でシェルのコマンドを実行"
             } else {
                 "で送信"
             }))
+            .child(div().flex_none().ml_2())
+            .child(key("⇧"))
+            .child(key("↵"))
+            .child(div().min_w_0().truncate().child("で改行"))
             .into_any_element()
     } else {
         div()
@@ -3372,10 +3430,11 @@ mod chat_box_tests {
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
+    use super::super::input::Nav;
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, Picks, SEND_FAILED_FOR, Screen, Sending};
+    use super::super::{INPUT, SEND_FAILED_FOR, Screen, Sending};
     use super::*;
 
     /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
@@ -3466,16 +3525,7 @@ mod chat_box_tests {
         let failed: CommandResult =
             serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
         root.update(cx, |root, cx| {
-            root.sending_inputs.insert(
-                ("m1".into(), "s1".into()),
-                Sending {
-                    request_id: "r1".into(),
-                    text: "hi".into(),
-                    attachment_ids: vec![],
-                    picks: Picks::default(),
-                    browse_gen: 0,
-                },
-            );
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
             root.handle_input_result("r1", &failed, cx);
         });
         let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
@@ -3497,34 +3547,238 @@ mod chat_box_tests {
         assert!(cx.debug_bounds("chat-said").is_some());
     }
 
+    // gasho-web's `submit`: what was sent comes back into the empty box, `PromptInput` says so in place of its hint for
+    // 5 seconds, and the session screen says the error as the working server gave it on the line under that.
     #[test]
-    fn the_session_screen_says_an_input_not_taken_on_its_line_of_hints_as_before() {
+    fn the_session_screen_puts_an_input_not_taken_back_and_says_so() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         let failed: CommandResult =
             serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
         root.update(cx, |root, cx| {
-            root.sending_inputs.insert(
-                ("m1".into(), "s1".into()),
-                Sending {
-                    request_id: "r1".into(),
-                    text: "hi".into(),
-                    attachment_ids: vec![],
-                    picks: Picks::default(),
-                    browse_gen: 0,
-                },
-            );
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
             root.handle_input_result("r1", &failed, cx);
         });
-        assert!(bounds(&root, "send-failed", cx).is_none());
-        root.read_with(cx, |root, _| {
+        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
+        let flash = cx.debug_bounds("send-failed").expect("said in place of the hint");
+        assert!(hints.contains(&flash.center()));
+        let status = cx
+            .debug_bounds("session-status")
+            .expect("the error is said under the hints");
+        assert_eq!(status.top(), hints.bottom() + px(6.));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
             let detail = root.detail_ref().expect("the session is open");
-            assert_eq!(
-                detail.error.as_deref(),
-                Some("gasho-hub が受け付けませんでした: セッションが見つかりません。")
-            );
-            assert_eq!(detail.send_failed, None);
+            assert_eq!(detail.error.as_deref(), Some("セッションが見つかりません。"));
         });
+        cx.executor().advance_clock(SEND_FAILED_FOR + Duration::from_millis(10));
+        cx.run_until_parked();
+        assert!(
+            bounds(&root, "send-failed", cx).is_none(),
+            "5 seconds on, the hint again"
+        );
+    }
+
+    // gasho-web's `unsent`: the amber note under the box, with 入力欄に戻す（残り N 件） and 閉じる; 入力欄に戻す puts the
+    // oldest back in the box.
+    #[test]
+    fn inputs_whose_results_were_lost_are_put_back_from_under_the_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        assert!(cx.debug_bounds("composer-unsent").is_none());
+        root.update(cx, |root, cx| {
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
+            root.sending_inputs
+                .push(Sending::for_test(("m1", "s1"), "r2", "second"));
+            root.clear_inflight_inputs();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
+        let unsent = cx.debug_bounds("composer-unsent").expect("the note is drawn");
+        assert_eq!(unsent.top(), hints.bottom() + px(6.));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "first");
+            assert_eq!(root.unsent[&("m1".to_owned(), "s1".to_owned())].len(), 1);
+        });
+        root.update(cx, |root, cx| root.dismiss_unsent(cx));
+        assert!(bounds(&root, "composer-unsent", cx).is_none());
+    }
+
+    // gasho-web's `submit`: the box is emptied and the text is in the history as it is sent, and another can be sent
+    // while the first one's result is awaited.
+    #[test]
+    fn the_box_is_emptied_as_it_sends_and_another_can_be_sent_meanwhile() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        type_in(&root, "one", cx);
+        root.update(cx, |root, cx| root.send_input(cx));
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "one");
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            let key = ("m1".to_owned(), "s1".to_owned());
+            assert_eq!(root.prompt_histories[&key].entries(), ["one".to_owned()]);
+        });
+        type_in(&root, "two", cx);
+        let send = bounds(&root, "send", cx).expect("the send button is drawn");
+        cx.simulate_click(send.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "two", "sent while the first one's result is awaited");
+        root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
+    }
+
+    // `views/session.tsx`'s `status`: the error, else the warning, else the working server offline, the messages
+    // waiting, or what the session waits for.
+    #[test]
+    fn the_line_under_the_box_says_the_session_s_state_as_gasho_web_s() {
+        let machine = |connected: bool| -> MachineInfo {
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine")
+        };
+        let session = |extra: Value| -> SessionInfo {
+            let mut info = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+            info.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(info).expect("a session")
+        };
+        let mut detail = Detail::new("m1", "s1", false);
+        let said = |m: &MachineInfo, s: &SessionInfo, d: &Detail, paged: bool| {
+            status(m, s, d, paged).map(|(text, color)| (text.to_string(), color))
+        };
+        assert_eq!(said(&machine(true), &session(json!({})), &detail, false), None);
+        assert_eq!(
+            said(&machine(false), &session(json!({"pendingInputs": 2})), &detail, false),
+            Some(("working server がオフラインです。".into(), MUTED_FG))
+        );
+        assert_eq!(
+            said(
+                &machine(true),
+                &session(json!({"status": "busy", "pendingInputs": 2})),
+                &detail,
+                false
+            ),
+            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG))
+        );
+        let queued = session(json!({"pendingInputs": 1, "queuedInputs": [{"id": "q1", "text": "それと"}]}));
+        assert_eq!(
+            said(&machine(true), &queued, &detail, true),
+            None,
+            "the pages list what waits"
+        );
+        assert_eq!(
+            said(&machine(true), &session(json!({"status": "waiting"})), &detail, false),
+            Some((
+                "確認を待っています。端末か公式アプリで答えてください。".into(),
+                MUTED_FG
+            ))
+        );
+        let lost = session(json!({"status": "waiting", "waitingFor": "input needed"}));
+        assert!(
+            said(&machine(true), &lost, &detail, false)
+                .unwrap()
+                .0
+                .starts_with("この質問は Gasho に届いていないため")
+        );
+        detail.notice = Some("警告".into());
+        assert_eq!(
+            said(&machine(false), &lost, &detail, false),
+            Some(("警告".into(), AMBER_400))
+        );
+        detail.error = Some("止められませんでした。".into());
+        assert_eq!(
+            said(&machine(false), &lost, &detail, false),
+            Some(("止められませんでした。".into(), DESTRUCTIVE))
+        );
+    }
+
+    // gasho-web's `disabled={offline}`: while the working server is offline, the box is faded, takes nothing typed,
+    // shows no "/" list and picks no model or effort.
+    #[test]
+    fn the_box_takes_nothing_while_the_working_server_is_offline() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            if let Some(detail) = root.detail_mut() {
+                detail.skills = Some(vec![serde_json::from_value(json!({"name": "review"})).unwrap()]);
+            }
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/re", cx));
+        });
+        assert!(root.read_with(cx, |root, cx| root.slash_matches(cx).is_some()));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let mut machines = live.machines.list.to_vec();
+            machines[0].connected = false;
+            live.machines.list = machines.into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            assert!(root.inputs[INPUT].read(cx).is_read_only());
+            assert!(root.slash_matches(cx).is_none());
+            assert!(root.emoji_matches().is_none());
+        });
+        assert!(cx.debug_bounds("session-status").is_some(), "says it is offline");
+        let model = cx.debug_bounds("pick-model");
+        if let Some(model) = model {
+            cx.simulate_click(model.center(), Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(root.read_with(cx, |root, _| root.popover), None);
+        }
+    }
+
+    // `prompt-input.tsx`: no row of the "/" list is chosen until ↑↓ choose one; Enter then sends what was typed, and
+    // Tab puts the chosen row, or the first.
+    #[test]
+    fn the_slash_list_chooses_no_row_until_the_arrows_do() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            if let Some(detail) = root.detail_mut() {
+                detail.skills = Some(vec![
+                    serde_json::from_value(json!({"name": "review"})).unwrap(),
+                    serde_json::from_value(json!({"name": "release"})).unwrap(),
+                ]);
+            }
+        });
+        let typed = |root: &Entity<Root>, text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.sync_slash(cx);
+            });
+        };
+        let chosen = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_active)
+        };
+        let text = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+        };
+        typed(&root, "/re", cx);
+        assert_eq!(chosen(&root, cx), None);
+        let first = root.read_with(cx, |root, cx| format!("/{} ", root.slash_matches(cx).unwrap()[0].name));
+        root.update(cx, |root, cx| root.slash_nav(Nav::Up, cx));
+        assert_eq!(chosen(&root, cx), Some(1), "↑ chooses the last");
+        root.update(cx, |root, cx| root.slash_nav(Nav::Down, cx));
+        assert_eq!(chosen(&root, cx), Some(0));
+        root.update(cx, |root, cx| root.slash_nav(Nav::Enter, cx));
+        assert_eq!(text(&root, cx), first);
+
+        typed(&root, "/rel", cx);
+        typed(&root, "/re", cx);
+        assert_eq!(chosen(&root, cx), None, "a change of what was typed drops the choice");
+        root.update(cx, |root, cx| root.slash_nav(Nav::Tab, cx));
+        assert_eq!(text(&root, cx), first, "Tab puts the first");
+
+        typed(&root, "/re", cx);
+        root.update(cx, |root, cx| root.slash_nav(Nav::Enter, cx));
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "/re", "Enter sends what was typed");
     }
 
     // gasho-web's MessageInput takes no `shell`: "!ls" is a message, which gasho-daemon types so that the chat's
@@ -4279,10 +4533,10 @@ mod says_tests {
             .unwrap()
             .extend(session.as_object().unwrap().clone());
         let session: SessionInfo = serde_json::from_value(fields).expect("a session");
-        status(&machine, &session, paged).map(String::from)
+        status(&machine, &session, &Detail::new("m1", "s1", false), paged).map(|(text, _)| String::from(text))
     }
 
-    // gasho-web's `status`, in its order: what comes before the hint is left to the message box's work.
+    // gasho-web's `status`, in its order.
     #[test]
     fn the_line_under_the_box_says_how_to_answer_what_did_not_reach_gasho() {
         let not_here = "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）";
@@ -4305,15 +4559,19 @@ mod says_tests {
         assert_eq!(said(json!({"status": "idle"})), None);
         assert_eq!(said(json!({"status": "busy"})), None);
 
-        assert_eq!(status_of(false, json!({"status": "waiting"}), false), None, "offline");
+        assert_eq!(
+            status_of(false, json!({"status": "waiting"}), false).as_deref(),
+            Some("working server がオフラインです。"),
+            "offline"
+        );
         assert_eq!(
             said(json!({"status": "waiting", "hibernation": "resuming"})),
             None,
             "said over the box"
         );
         assert_eq!(
-            said(json!({"status": "waiting", "pendingInputs": 1})),
-            None,
+            said(json!({"status": "waiting", "pendingInputs": 1})).as_deref(),
+            Some("送信待ち 1 件。作業が終わったら順に送ります。"),
             "what waits to be sent"
         );
         assert_eq!(
