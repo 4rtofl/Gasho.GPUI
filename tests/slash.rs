@@ -27,8 +27,9 @@ fn the_query_is_the_name_after_the_slash_until_a_space_or_a_line_break() {
     assert_eq!(query(""), None);
 }
 
+// gasho-web's `matchSlash`: a name that has it only in the middle of a word ("preview") is not listed.
 #[test]
-fn names_that_start_with_it_come_before_parts_that_do_and_those_before_the_rest() {
+fn names_that_start_with_it_come_before_parts_that_do_and_no_other_is_listed() {
     let all = skills(&[
         "impl-review",
         "review-pr",
@@ -38,12 +39,13 @@ fn names_that_start_with_it_come_before_parts_that_do_and_those_before_the_rest(
     ]);
     assert_eq!(
         names(&all, "review"),
-        ["review-pr", "impl-review", "anthropic-skills:review", "preview"]
+        ["review-pr", "impl-review", "anthropic-skills:review"]
     );
     let m = matches(&all, "review");
+    assert_eq!(m[0].at, 0);
     assert_eq!(m[1].at, "impl-".len());
     assert_eq!(m[2].at, "anthropic-skills:".len());
-    assert_eq!(m[3].at, 1);
+    assert!(names(&skills(&["review"]), "view").is_empty());
 }
 
 #[test]
@@ -56,7 +58,10 @@ fn a_separator_may_be_an_underscore() {
 
 #[test]
 fn case_is_ignored() {
-    assert_eq!(names(&skills(&["Deploy", "redeploy"]), "DEP"), ["Deploy", "redeploy"]);
+    assert_eq!(
+        names(&skills(&["Deploy", "auto-DEPLOY"]), "dep"),
+        ["Deploy", "auto-DEPLOY"]
+    );
 }
 
 #[test]

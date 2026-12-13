@@ -16,7 +16,9 @@ type Draw = Box<dyn FnOnce(bool, f32) -> AnyElement>;
 /// What is drawn as `focus` is had ([`focus_along`]).
 pub(in crate::ui) struct FocusAlong {
     id: ElementId,
-    focus: FocusHandle,
+    /// Had with the focus of this, or, without it, as `lit` says.
+    focus: Option<FocusHandle>,
+    lit: bool,
     tween: Tween,
     draw: Option<Draw>,
 }
@@ -31,7 +33,24 @@ pub(in crate::ui) fn focus_along(
 ) -> FocusAlong {
     FocusAlong {
         id: id.into(),
-        focus,
+        focus: Some(focus),
+        lit: false,
+        tween,
+        draw: Some(Box::new(draw)),
+    }
+}
+
+/// As [`focus_along`], what is had being `lit` in place of a field's focus.
+pub(in crate::ui) fn lit_along(
+    id: impl Into<ElementId>,
+    lit: bool,
+    tween: Tween,
+    draw: impl FnOnce(bool, f32) -> AnyElement + 'static,
+) -> FocusAlong {
+    FocusAlong {
+        id: id.into(),
+        focus: None,
+        lit,
         tween,
         draw: Some(Box::new(draw)),
     }
@@ -58,7 +77,7 @@ impl Element for FocusAlong {
     ) -> (LayoutId, AnyElement) {
         let now = cx.background_executor().now();
         let id = id.expect("what changes with the focus has an id");
-        let focused = self.focus.is_focused(window);
+        let focused = self.focus.as_ref().map_or(self.lit, |focus| focus.is_focused(window));
         let tween = self.tween;
         let (along, moving) = window.with_element_state(id, |course: Option<Course>, _| {
             let mut course = course.unwrap_or(Course::at(if focused { 1. } else { 0. }));
