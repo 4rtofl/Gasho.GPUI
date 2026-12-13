@@ -113,6 +113,12 @@ pub enum ClientToHub {
         effort: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         ultracode: Option<bool>,
+        /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
+        /// that model's `efforts`, for this reply and the next ones.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_effort: Option<String>,
         /// Files sent with it, which gasho-daemon saves and names in the input.
         #[serde(skip_serializing_if = "Option::is_none")]
         files: Option<Vec<InputFile>>,
@@ -495,8 +501,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
 /// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
 /// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], the images of the replies as pictures with
-/// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], and what the agent does while
-/// it works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`].
+/// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
+/// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], and the buttons of the model and the
+/// effort level in a chat's message box with [`JUST_CHAT_PICKERS`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -508,6 +515,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REPLY_IMAGES,
     AI_RESPONSE_CARDS,
     ACTIVITY_WHILE_WORKING,
+    JUST_CHAT_PICKERS,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -540,6 +548,10 @@ pub const AI_RESPONSE_CARDS: &str = "ai-response-cards";
 /// ([`SessionInfo::awaiting`]), only what it does shows, in the conversation itself; once the turn is done, only the card
 /// of its answer, with the work that runs on (4rtofl/Gasho.Epic#548).
 pub const ACTIVITY_WHILE_WORKING: &str = "activity-while-working";
+
+/// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
+/// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).
+pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -986,11 +998,17 @@ pub struct AgentInfo {
     pub models: Vec<AgentModel>,
 }
 
+/// A model of an agent's list ([`AgentInfo::models`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentModel {
     pub id: String,
     pub name: String,
+    /// The effort levels it can be switched to, as the agent names them, lowest first.
     pub efforts: Vec<String>,
+    /// The one it takes when none is given.
+    #[serde(default)]
+    pub default_effort: Option<String>,
 }
 
 /// Claude Code's name for the agent of a session that names none.
@@ -1812,6 +1830,10 @@ pub struct SessionInfo {
     pub effort: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub ultracode: bool,
+    /// A session of an agent that lists its models ([`AgentInfo::models`]): the effort level it uses, as the agent
+    /// names it. Its `model` is then the model's id.
+    #[serde(default)]
+    pub agent_effort: Option<String>,
     #[serde(default, rename = "costUSD")]
     pub cost_usd: Option<f64>,
     #[serde(default)]

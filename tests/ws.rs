@@ -476,6 +476,8 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         model: None,
         effort: None,
         ultracode: None,
+        agent_model: None,
+        agent_effort: None,
         files: None,
     }
 }
@@ -888,6 +890,8 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             model: Some("sonnet".into()),
             effort: Some("high".into()),
             ultracode: Some(false),
+            agent_model: None,
+            agent_effort: None,
             files: Some(vec![InputFile {
                 name: "log.txt".into(),
                 data: "eA==".into(),

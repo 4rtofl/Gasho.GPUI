@@ -413,6 +413,8 @@ pub struct View<'a> {
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
     pub(super) tabs: &'a session_tabs::TabSort,
+    /// The window is at least 640px wide (Tailwind's `sm:`).
+    pub wide: bool,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
