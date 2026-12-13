@@ -3,17 +3,25 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
+use gasho_gpui::md_looks::{self, LineStyle, Look};
 use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, GlobalElementId,
-    Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
+    GlobalElementId, Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use super::fonts::cjk_in_sans;
-use super::theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
+use super::md_input::{self, DisplayLine};
+use super::theme::{
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED, TwText, border, border_hover,
+    input_border,
+};
+
+/// A link's underline (gasho-web's `textDecorationColor: var(--color-neutral-500)`).
+const NEUTRAL_500: u32 = 0x737373;
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -98,12 +106,19 @@ pub struct TextInput {
     question: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
+    /// The message box shows its Markdown formatted (gasho-web's `markdownLooks`), but for a shell command.
+    markdown: bool,
+    /// Whether the field had the focus as it was last drawn: away from it, every mark of the Markdown is hidden.
+    focused: bool,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
 /// headless tests (where GPUI cannot open a platform window without a display server).
 enum LayoutLine {
     Painted(Box<WrappedLine>),
+    /// A line of the message box with its Markdown formatted: what is drawn of it, shaped, and where it is in the
+    /// line's room.
+    Styled(Box<StyledLine>),
     #[cfg(all(test, target_os = "linux"))]
     TestWrapped {
         len: usize,
@@ -114,9 +129,174 @@ enum LayoutLine {
     },
 }
 
+/// A line drawn with its Markdown formatted: its text's marks left out ([`DisplayLine`]), set in by a quote's border
+/// or a code block's room.
+struct StyledLine {
+    inner: LayoutLine,
+    line: DisplayLine,
+    /// From the left of the field to the text, and from the text to its right.
+    left: Pixels,
+    right: Pixels,
+    /// Room above the first row and under the last (a code block's `-first` and `-last`).
+    top: Pixels,
+    bottom: Pixels,
+    /// The line's font size: an empty fence is as tall as it.
+    font_size: Pixels,
+}
+
+impl StyledLine {
+    /// The fence of a code block, its marks hidden, is a sliver (gasho-web's `cm-md-fence`, `lineHeight: 0.25rem`):
+    /// the browser draws the empty line as tall as its font, 12.9px in the code's 0.86em of 15px.
+    fn row_height(&self, line_height: Pixels) -> Pixels {
+        if self.line.style.fence {
+            self.font_size.min(line_height)
+        } else {
+            line_height
+        }
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        point(self.left, self.top)
+    }
+}
+
+/// How each line of a style is set in its room (gasho-web's `editorTheme`).
+fn line_room(style: &LineStyle) -> (Pixels, Pixels, Pixels, Pixels) {
+    let mut left = px(0.);
+    let mut right = px(0.);
+    if style.quote {
+        // `borderLeft: 2px`, `paddingLeft: 0.75rem`.
+        left = px(14.);
+    }
+    if style.code_block {
+        // `padding: 0 0.75rem`, within a quote's border.
+        left = if style.quote { px(14.) } else { px(12.) };
+        right = px(12.);
+    }
+    let top = if style.code_block && style.code_first {
+        px(4.)
+    } else {
+        px(0.)
+    };
+    let bottom = if style.code_block && style.code_last {
+        px(4.)
+    } else {
+        px(0.)
+    };
+    (left, right, top, bottom)
+}
+
+/// gasho-web's `cm-md-h1` (`1.25em`), `cm-md-h2` (`1.125em`) and `cm-md-codeblock` (`0.86em`).
+fn line_font_size(style: &LineStyle, font_size: Pixels) -> Pixels {
+    match style.heading {
+        1 => font_size * 1.25,
+        2 => font_size * 1.125,
+        _ if style.code_block => font_size * 0.86,
+        _ => font_size,
+    }
+}
+
+/// The runs of what is drawn of a line starting at `start` of the text: its line's style and its marks, the selection
+/// on the accent's ground, the IME's text being composed underlined.
+fn line_runs(
+    line: &DisplayLine,
+    font: &Font,
+    start: usize,
+    selected: &Range<usize>,
+    marked: Option<&Range<usize>>,
+) -> Vec<TextRun> {
+    let end = start + line.len;
+    let shown = |r: &Range<usize>| -> Option<Range<usize>> {
+        let (from, to) = (r.start.max(start), r.end.min(end));
+        (from < to).then(|| line.to_shown(from - start)..line.to_shown(to - start))
+    };
+    let selected = shown(selected);
+    let marked = marked.and_then(shown);
+    let mut cuts = vec![0, line.shown.len()];
+    cuts.extend(line.marks.iter().flat_map(|(r, _)| [r.start, r.end]));
+    cuts.extend(selected.iter().chain(marked.iter()).flat_map(|r| [r.start, r.end]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let style = line.style;
+    let mut base = font.clone();
+    if style.heading > 0 {
+        base.weight = FontWeight::SEMIBOLD;
+    }
+    if style.code_block {
+        base.family = MONO.into();
+    }
+    let base_color = if style.quote { MUTED_FG } else { FOREGROUND };
+    let mut runs: Vec<TextRun> = cuts
+        .windows(2)
+        .filter(|cut| cut[0] < cut[1])
+        .map(|cut| {
+            let (from, to) = (cut[0], cut[1]);
+            let marks = line
+                .marks
+                .iter()
+                .find(|(r, _)| r.start <= from && to <= r.end)
+                .map(|(_, m)| *m)
+                .unwrap_or_default();
+            let mut font = base.clone();
+            if marks.strong {
+                font.weight = FontWeight::BOLD;
+            }
+            if marks.emphasis {
+                font.style = FontStyle::Italic;
+            }
+            if marks.code {
+                font.family = MONO.into();
+            }
+            let color = if marks.strikethrough || marks.bullet {
+                MUTED_FG
+            } else {
+                base_color
+            };
+            let mut run = TextRun {
+                len: to - from,
+                font,
+                color: rgb(color).into(),
+                background_color: None,
+                underline: marks.link.then(|| UnderlineStyle {
+                    color: Some(rgb(NEUTRAL_500).into()),
+                    thickness: px(1.),
+                    wavy: false,
+                }),
+                strikethrough: marks.strikethrough.then(|| StrikethroughStyle {
+                    color: Some(rgb(MUTED_FG).into()),
+                    thickness: px(1.),
+                }),
+            };
+            if selected.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
+                run.background_color = Some(rgba(0xffffff33).into());
+            }
+            if marked.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
+                run.underline = Some(UnderlineStyle {
+                    color: Some(rgb(FOREGROUND).into()),
+                    thickness: px(1.),
+                    wavy: false,
+                });
+            }
+            run
+        })
+        .collect();
+    if runs.is_empty() {
+        runs.push(TextRun {
+            len: 0,
+            font: base,
+            color: rgb(base_color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    cjk_in_sans(&line.shown, runs)
+}
+
 impl LayoutLine {
     fn len(&self) -> usize {
         match self {
+            Self::Styled(line) => line.line.len,
             Self::Painted(line) => line.len(),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, .. } => *len,
@@ -125,6 +305,7 @@ impl LayoutLine {
 
     fn row_count(&self) -> usize {
         match self {
+            Self::Styled(line) => line.inner.row_count(),
             Self::Painted(line) => line.wrap_boundaries().len() + 1,
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { boundaries, .. } => boundaries.len() + 1,
@@ -134,6 +315,7 @@ impl LayoutLine {
     /// How wide the line is, unwrapped.
     fn width(&self) -> Pixels {
         match self {
+            Self::Styled(line) => line.inner.width() + line.left + line.right,
             Self::Painted(line) => line.width(),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { stops, .. } => stops.last().map_or(px(0.), |&(_, x)| x),
@@ -142,6 +324,7 @@ impl LayoutLine {
 
     fn painted(&self) -> Option<&WrappedLine> {
         match self {
+            Self::Styled(_) => None,
             Self::Painted(line) => Some(line),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { .. } => None,
@@ -150,6 +333,10 @@ impl LayoutLine {
 
     fn wrap_boundary_offset(&self, boundary_ix: usize) -> Option<usize> {
         match self {
+            Self::Styled(line) => line
+                .inner
+                .wrap_boundary_offset(boundary_ix)
+                .map(|at| line.line.to_text(at)),
             Self::Painted(line) => {
                 let boundary = line.wrap_boundaries().get(boundary_ix)?;
                 let run = line.runs().get(boundary.run_ix)?;
@@ -161,8 +348,45 @@ impl LayoutLine {
         }
     }
 
+    /// How tall the line is drawn, its rows and its room.
+    fn height(&self, line_height: Pixels) -> Pixels {
+        match self {
+            Self::Styled(line) => line.top + line.row_height(line_height) * line.inner.row_count() as f32 + line.bottom,
+            _ => line_height * self.row_count() as f32,
+        }
+    }
+
+    /// Where the row `row` of the line is drawn, from the line's top.
+    fn row_top(&self, row: usize, line_height: Pixels) -> Pixels {
+        match self {
+            Self::Styled(line) => line.top + line.row_height(line_height) * row as f32,
+            _ => line_height * row as f32,
+        }
+    }
+
+    /// The row a point at `y` from the line's top is on.
+    fn row_at(&self, y: Pixels, line_height: Pixels) -> usize {
+        let (y, height) = match self {
+            Self::Styled(line) => (y - line.top, line.row_height(line_height)),
+            _ => (y, line_height),
+        };
+        ((y / height).floor().max(0.) as usize).min(self.row_count() - 1)
+    }
+
+    /// Where the text starts on each row, from the field's left.
+    fn left(&self) -> Pixels {
+        match self {
+            Self::Styled(line) => line.left,
+            _ => px(0.),
+        }
+    }
+
     fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
         match self {
+            Self::Styled(line) => line
+                .inner
+                .position_for_index(line.line.to_shown(index), line.row_height(line_height))
+                .map(|at| at + line.offset()),
             Self::Painted(line) => line.position_for_index(index, line_height),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
@@ -191,6 +415,16 @@ impl LayoutLine {
 
     fn closest_index_for_position(&self, position: Point<Pixels>, line_height: Pixels) -> Result<usize, usize> {
         match self {
+            Self::Styled(line) => {
+                let height = line.row_height(line_height);
+                let mut at = position - line.offset();
+                let rows = height * line.inner.row_count() as f32;
+                at.y = at.y.clamp(px(0.), (rows - px(1.)).max(px(0.)));
+                line.inner
+                    .closest_index_for_position(at, height)
+                    .map(|i| line.line.to_text(i))
+                    .map_err(|i| line.line.to_text(i))
+            }
             Self::Painted(line) => line.closest_index_for_position(position, line_height),
             #[cfg(all(test, target_os = "linux"))]
             Self::TestWrapped { len, stops, boundaries } => {
@@ -277,7 +511,7 @@ struct Layout {
 
 impl Layout {
     fn height(&self, line: &LayoutLine) -> Pixels {
-        self.line_height * line.row_count() as f32
+        line.height(self.line_height)
     }
 
     fn total_visual_lines(&self) -> usize {
@@ -334,11 +568,13 @@ impl Layout {
                 {
                     let sub = pref - base_row;
                     if sub > 0 && Self::wrap_boundary_offset(line, sub - 1) == Some(local) {
-                        return (point(px(0.), y + self.line_height * sub as f32), pref);
+                        return (point(line.left(), y + line.row_top(sub, self.line_height)), pref);
                     }
                 }
-                let at = line.position_for_index(local, self.line_height).unwrap_or_default();
-                let sub = ((at.y / self.line_height).floor().max(0.) as usize).min(rows - 1);
+                let at = line
+                    .position_for_index(local, self.line_height)
+                    .unwrap_or_else(|| point(line.left(), line.row_top(0, self.line_height)));
+                let sub = line.row_at(at.y, self.line_height);
                 return (point(at.x, y + at.y), base_row + sub);
             }
             start = end + 1;
@@ -373,7 +609,7 @@ impl Layout {
                 if local.y >= height {
                     local.y = height - px(1.);
                 }
-                let sub = ((local.y / self.line_height).floor().max(0.) as usize).min(rows - 1);
+                let sub = line.row_at(local.y, self.line_height).min(rows - 1);
                 let index = line
                     .closest_index_for_position(local, self.line_height)
                     .unwrap_or_else(|index| index);
@@ -388,8 +624,28 @@ impl Layout {
 
     fn offset_on_visual_row(&self, x: Pixels, target_row: usize) -> (usize, usize) {
         let clamped = target_row.min(self.total_visual_lines().saturating_sub(1));
-        let y = self.line_height * clamped as f32 + self.line_height * 0.5;
-        self.offset_and_row(point(x, y))
+        self.offset_and_row(point(x, self.row_middle(clamped)))
+    }
+
+    /// The middle of the visual row `row`, from the origin.
+    fn row_middle(&self, row: usize) -> Pixels {
+        let mut base = 0;
+        let mut y = px(0.);
+        for line in self.lines.iter() {
+            let rows = line.row_count();
+            if row < base + rows {
+                let top = line.row_top(row - base, self.line_height);
+                let bottom = if row - base + 1 < rows {
+                    line.row_top(row - base + 1, self.line_height)
+                } else {
+                    self.height(line)
+                };
+                return y + (top + bottom) * 0.5;
+            }
+            base += rows;
+            y += self.height(line);
+        }
+        self.line_height * row as f32 + self.line_height * 0.5
     }
 
     /// The UTF-8 offset closest to a point from the origin.
@@ -401,10 +657,18 @@ impl Layout {
 
 /// What a field's text was shaped from, and the lines shaped at each width it was laid out at: the layout and the
 /// painting of each frame take them as they are while none of it changes.
+/// What the looks of the Markdown come from: the buffer's version and the selection, none away from the field.
+type LooksKey = (u64, Option<Range<usize>>);
+
 #[derive(Default)]
 struct Shapes {
     /// The text as of the buffer's version, copied once for each change rather than each time it is shaped.
     text: Option<(u64, SharedString)>,
+    /// The Markdown of the text as of the buffer's version, parsed.
+    tree: Option<(u64, Option<::markdown::mdast::Node>)>,
+    /// How the Markdown looks for the version and the selection (none away from the field), none when nothing of
+    /// it is drawn otherwise than typed.
+    looks: Option<(LooksKey, Option<Rc<[Look]>>)>,
     from: Option<ShapedFrom>,
     /// By the width they are wrapped to: the layout may measure the field at another width than it is painted at.
     lines: Vec<(Option<Pixels>, Shaped)>,
@@ -418,6 +682,8 @@ struct ShapedFrom {
     marked: Option<Range<usize>>,
     font: Font,
     font_size: Pixels,
+    /// How its Markdown looks, which the cursor moved may change.
+    looks: Option<Rc<[Look]>>,
 }
 
 #[derive(Clone)]
@@ -427,6 +693,21 @@ struct Shaped {
     rows: usize,
     /// The widest line, unwrapped.
     width: Pixels,
+}
+
+impl Shaped {
+    /// How tall the lines are drawn.
+    fn height(&self, line_height: Pixels) -> Pixels {
+        if self.lines.iter().any(|line| matches!(line, LayoutLine::Styled(_))) {
+            return self
+                .lines
+                .iter()
+                .map(|line| line.height(line_height))
+                .sum::<Pixels>()
+                .max(line_height);
+        }
+        line_height * self.rows.max(1) as f32
+    }
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -462,6 +743,8 @@ impl TextInput {
             send_with_modifier: false,
             question: false,
             intercept: false,
+            markdown: false,
+            focused: false,
         }
     }
 
@@ -469,7 +752,18 @@ impl TextInput {
     pub fn prompt(mut self) -> Self {
         self.prompt = true;
         self.send_with_modifier = true;
+        self.markdown = true;
         self
+    }
+
+    /// Whether the message box shows its Markdown formatted: not for a shell command (gasho-web's `shellMode`).
+    pub fn set_markdown(&mut self, on: bool, cx: &mut Context<Self>) {
+        let on = on && self.prompt;
+        if self.markdown != on {
+            self.markdown = on;
+            self.layout = None;
+            cx.notify();
+        }
     }
 
     pub fn question(mut self) -> Self {
@@ -585,7 +879,7 @@ impl TextInput {
 
     fn ensure_layout_with(
         &mut self,
-        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+        shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
         if self.layout.is_some() {
             return;
@@ -613,24 +907,31 @@ impl TextInput {
         font: Font,
         font_size: Pixels,
         wrap_width: Option<Pixels>,
-        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+        mut shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) -> Shaped {
         let selected = self.buffer.selected_range();
+        let mut shapes = self.shapes.borrow_mut();
+        let looks = self.markdown_looks(&mut shapes);
         let from = ShapedFrom {
             version: self.buffer.version(),
             selected: if selected.is_empty() { 0..0 } else { selected },
             marked: self.buffer.marked_range(),
             font,
             font_size,
+            looks,
         };
-        let mut shapes = self.shapes.borrow_mut();
         if shapes.from.as_ref() != Some(&from) {
             shapes.lines.clear();
         } else if let Some((_, shaped)) = shapes.lines.iter().find(|(width, _)| *width == wrap_width) {
             return shaped.clone();
         }
-        let (text, runs, _) = self.runs_with_font(&mut shapes, &from.font);
-        let lines = shape(text, font_size, &runs, wrap_width);
+        let lines = match &from.looks {
+            Some(looks) => self.shape_markdown(looks, &from.font, font_size, wrap_width, &mut shape),
+            None => {
+                let (text, runs, _) = self.runs_with_font(&mut shapes, &from.font);
+                shape(text, font_size, &runs, wrap_width)
+            }
+        };
         let shaped = Shaped {
             rows: lines.iter().map(LayoutLine::row_count).sum(),
             width: lines.iter().map(LayoutLine::width).max().unwrap_or_default(),
@@ -642,6 +943,72 @@ impl TextInput {
         shapes.lines.push((wrap_width, shaped.clone()));
         shapes.from = Some(from);
         shaped
+    }
+
+    /// How the message box's Markdown looks now, or none while it is drawn as typed (gasho-web's `previewLooks`):
+    /// parsed once for each change of the text, and looked at again as the cursor moves or the focus goes.
+    fn markdown_looks(&self, shapes: &mut Shapes) -> Option<Rc<[Look]>> {
+        let text = self.buffer.text();
+        if !self.markdown || text.is_empty() {
+            return None;
+        }
+        let version = self.buffer.version();
+        let selection = self.focused.then(|| self.buffer.selected_range());
+        let key = (version, selection.clone());
+        if let Some((known, looks)) = &shapes.looks
+            && *known == key
+        {
+            return looks.clone();
+        }
+        if shapes.tree.as_ref().is_none_or(|(known, _)| *known != version) {
+            shapes.tree = Some((version, md_looks::parse(text)));
+        }
+        let looks = shapes
+            .tree
+            .as_ref()
+            .and_then(|(_, tree)| tree.as_ref())
+            .map(|tree| md_looks::looks(tree, text, selection.as_ref().map(std::slice::from_ref)))
+            .filter(|looks| !looks.is_empty())
+            .map(Rc::from);
+        shapes.looks = Some((key, looks.clone()));
+        looks
+    }
+
+    /// The lines of the message box with its Markdown formatted: each shaped on its own, in its line's size and room.
+    fn shape_markdown(
+        &self,
+        looks: &[Look],
+        font: &Font,
+        font_size: Pixels,
+        wrap_width: Option<Pixels>,
+        shape: &mut impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+    ) -> Vec<LayoutLine> {
+        let text = self.buffer.text();
+        let selected = self.buffer.selected_range();
+        let marked = self.buffer.marked_range();
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for line in md_input::display_lines(text, looks) {
+            let end = start + line.len;
+            let (left, right, top, bottom) = line_room(&line.style);
+            let size = line_font_size(&line.style, font_size);
+            let runs = line_runs(&line, font, start, &selected, marked.as_ref());
+            let wrap = wrap_width.map(|width| (width - left - right).max(px(1.)));
+            let Some(inner) = shape(line.shown.clone().into(), size, &runs, wrap).into_iter().next() else {
+                return Vec::new();
+            };
+            lines.push(LayoutLine::Styled(Box::new(StyledLine {
+                inner,
+                line,
+                left,
+                right,
+                top,
+                bottom,
+                font_size: size,
+            })));
+            start = end + 1;
+        }
+        lines
     }
 
     fn shaped(&self, window: &mut Window, font: Font, font_size: Pixels, wrap_width: Option<Pixels>) -> Shaped {
@@ -671,7 +1038,7 @@ impl TextInput {
         &mut self,
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
-        shape: impl FnOnce(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
+        shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
         self.ensure_layout_with(shape);
         let keystroke = &event.keystroke;
@@ -1176,6 +1543,8 @@ impl EntityInputHandler for TextInput {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
+        // Away from the field, every mark of its Markdown is hidden (gasho-web's `view.hasFocus`).
+        self.focused = focused;
         let multiline = self.buffer.is_multiline();
         div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
@@ -1279,7 +1648,7 @@ impl Element for TextElement {
             } else {
                 shaped.width + px(2.)
             };
-            size(content_width, line_height * shaped.rows.max(1) as f32)
+            size(content_width, shaped.height(line_height))
         });
         (layout, ())
     }
@@ -1340,6 +1709,19 @@ impl Element for TextElement {
         };
         let view = window.content_mask().bounds;
         for (y, line) in layout.lines_between(bounds.origin.y, view.top(), view.bottom()) {
+            if let LayoutLine::Styled(styled) = line {
+                let height = line.height(line_height);
+                paint_styled(
+                    styled,
+                    point(bounds.origin.x, y),
+                    bounds.size.width,
+                    height,
+                    line_height,
+                    window,
+                    cx,
+                );
+                continue;
+            }
             let Some(line) = line.painted() else {
                 continue;
             };
@@ -1370,6 +1752,80 @@ impl Element for TextElement {
             input.last_paint = Some(metrics);
         });
     }
+}
+
+/// A line with its Markdown formatted: a code block's ground, a quote's border, inline code's grounds, then its text.
+fn paint_styled(
+    line: &StyledLine,
+    origin: Point<Pixels>,
+    width: Pixels,
+    height: Pixels,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let style = line.line.style;
+    // `borderLeft: 2px solid var(--border)`.
+    let border_width = if style.quote { px(2.) } else { px(0.) };
+    if style.code_block {
+        // `backgroundColor: var(--surface-raised)`, rounded `0.5rem` at the block's ends.
+        let radius = |on: bool| if on { px(8.) } else { px(0.) };
+        let (top, bottom) = (radius(style.code_first), radius(style.code_last));
+        window.paint_quad(
+            fill(
+                Bounds::new(origin + point(border_width, px(0.)), size(width - border_width, height)),
+                rgb(SURFACE_RAISED),
+            )
+            .corner_radii(gpui::Corners {
+                top_left: top,
+                top_right: top,
+                bottom_right: bottom,
+                bottom_left: bottom,
+            }),
+        );
+    }
+    if style.quote {
+        window.paint_quad(fill(Bounds::new(origin, size(border_width, height)), border()));
+    }
+    let Some(painted) = line.inner.painted() else {
+        return;
+    };
+    let row_height = line.row_height(line_height);
+    let text_origin = origin + line.offset();
+    // Inline code's ground: `rounded-md` (0.375rem), `py-0.5` inside the row.
+    let text_width = width - line.left - line.right;
+    for ground in &line.line.grounds {
+        let (Some(from), Some(to)) = (
+            painted.position_for_index(ground.start, row_height),
+            painted.position_for_index(ground.end, row_height),
+        ) else {
+            continue;
+        };
+        let mut piece = |from: Point<Pixels>, to_x: Pixels| {
+            if to_x > from.x {
+                let at = text_origin + point(from.x, from.y + px(2.));
+                window.paint_quad(
+                    fill(
+                        Bounds::new(at, size(to_x - from.x, row_height - px(4.))),
+                        rgb(SURFACE_RAISED),
+                    )
+                    .corner_radii(px(6.)),
+                );
+            }
+        };
+        if from.y == to.y {
+            piece(from, to.x);
+        } else {
+            piece(from, text_width);
+            piece(point(px(0.), to.y), to.x);
+        }
+    }
+    painted
+        .paint_background(text_origin, row_height, TextAlign::Left, None, window, cx)
+        .ok();
+    painted
+        .paint(text_origin, row_height, TextAlign::Left, None, window, cx)
+        .ok();
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1579,6 +2035,55 @@ mod tests {
                 field.set_text("", cx);
                 assert!(field.shapes.borrow().text.is_none());
                 assert!(field.shapes.borrow().lines.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `markdownLooks`: away from the field every mark is hidden, a heading is larger; the cursor on a
+    // line shows the marks it touches; a shell command is drawn as typed.
+    #[test]
+    fn the_message_box_draws_its_markdown_formatted() {
+        gpui_platform::headless().run(|cx| {
+            let text = "**太字** と `code`\n# 見出し";
+            let field = cx.new(|cx| TextInput::new(true, text, "", cx).prompt());
+            field.update(cx, |field, cx| {
+                let shape = |field: &TextInput| {
+                    let shaped = RefCell::new(Vec::new());
+                    let lines =
+                        field.shaped_with(gpui::font("monospace"), px(16.), Some(px(400.)), |text, size, _, _| {
+                            shaped.borrow_mut().push((text.to_string(), f32::from(size)));
+                            unwrapped(&text)
+                        });
+                    (shaped.into_inner(), lines)
+                };
+                let room = md_input::CODE_ROOM;
+                field.focused = false;
+                let (shaped, lines) = shape(field);
+                assert_eq!(
+                    shaped,
+                    [(format!("太字 と {room}code{room}"), 16.), ("見出し".into(), 20.)]
+                );
+                let layout = Layout {
+                    lines: lines.lines,
+                    origin: point(px(0.), px(0.)),
+                    line_height: px(24.),
+                    placeholder: false,
+                };
+                // After "**太字**", two characters drawn.
+                assert_eq!(layout.position("**太字**".len()), point(px(20.), px(0.)));
+                assert_eq!(layout.offset(point(px(19.), px(4.))), "**太字".len());
+                assert_eq!(layout.offset(point(px(0.), px(30.))), text.find("見").unwrap());
+
+                field.focused = true;
+                field.set_text_at(text, text.find('#').unwrap(), cx);
+                let (shaped, _) = shape(field);
+                assert_eq!(shaped[1], ("# 見出し".into(), 20.), "the cursor on the heading's line");
+                assert_eq!(shaped[0].0, format!("太字 と {room}code{room}"));
+
+                field.set_markdown(false, cx);
+                let (shaped, _) = shape(field);
+                assert_eq!(shaped, [(text.to_owned(), 16.)]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

@@ -34,6 +34,7 @@ mod just_chat;
 mod launcher;
 mod lazy_rows;
 mod markdown_view;
+mod md_input;
 mod pages;
 mod palette;
 mod parts;
@@ -6978,7 +6979,12 @@ impl Root {
         }
         self.sync_emoji(cx);
         let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
-        self.inputs[INPUT].update(cx, |input, _| input.set_intercept(listing));
+        // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
+        let shell = self.shell_input_open(cx);
+        self.inputs[INPUT].update(cx, |input, cx| {
+            input.set_intercept(listing);
+            input.set_markdown(!shell, cx);
+        });
     }
 
     /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
