@@ -2853,22 +2853,19 @@ impl Root {
             Screen::Connected(live)
                 if self.palette.is_none() && !self.modal_open() && matches!(live.route, Route::Session { .. }) =>
             {
-                live.detail
-                    .as_ref()
-                    .filter(|d| !d.viewing())
-                    .zip(live.open_session().map(|(_, session)| session))
+                live.detail.as_ref().filter(|d| !d.viewing()).zip(live.open_session())
             }
             _ => None,
         };
-        session.into_iter().flat_map(|(detail, session)| {
+        session.into_iter().flat_map(|(detail, (machine, session))| {
             session
                 .permission_requests
                 .iter()
                 .filter_map(|request| {
                     let form = detail.forms.iter().find(|form| form.permission_id == request.id)?;
                     let controls = form.question.as_ref()?;
-                    let ready = form.question_ready(detail, cx);
-                    let stops = !detail.answer_held(&form.permission_id);
+                    let stops = machine.connected && !detail.answer_held(&form.permission_id);
+                    let ready = machine.connected && form.question_ready(detail, cx);
                     // A question that takes one answer is one stop, at its choice (gasho-web's radio buttons, with
                     // その他): the arrows move in it. One that takes several stops at each.
                     let fields = (0..controls.options.len()).flat_map(move |q| {
@@ -4311,11 +4308,13 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
-        if !live.open_session().is_some_and(|(_, session)| {
-            session
-                .permission_requests
-                .iter()
-                .any(|request| request.id == permission_id && request.unanswerable_reason().is_none())
+        // Not while the working server is offline (gasho-web's `disabled`).
+        if !live.open_session().is_some_and(|(machine, session)| {
+            machine.connected
+                && session
+                    .permission_requests
+                    .iter()
+                    .any(|request| request.id == permission_id && request.unanswerable_reason().is_none())
         }) {
             return;
         }
@@ -6582,8 +6581,10 @@ impl Root {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        // `<fieldset disabled>`: while the answer is sent, and once it was taken.
-        let Some(detail) = self.detail_ref().filter(|d| !d.answer_held(permission_id)) else {
+        // `<fieldset disabled>`: while the answer is sent, once it was taken, and while the working server is offline.
+        let connected = matches!(&self.screen, Screen::Connected(live)
+            if live.open_session().is_some_and(|(machine, _)| machine.connected));
+        let Some(detail) = self.detail_ref().filter(|d| connected && !d.answer_held(permission_id)) else {
             return;
         };
         let Some(form) = self.form(permission_id) else {
