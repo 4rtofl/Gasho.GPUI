@@ -409,14 +409,18 @@ fn render_list(
     let block = |rows: &[Row], sorted: Option<SortList>, look: Look| -> AnyElement {
         let key = list.entries[rows[0].index].key.clone();
         let look = look.raised(sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)));
-        let body = div().flex().flex_col().gap(px(2.)).children(rows.iter().map(|r| {
-            let row = render_row(&list, r, look, several, &unread, cx);
-            if list.open == Some(list.entries[r.index].key.as_str()) {
-                state.reveal.at_open_row(row)
-            } else {
-                row
-            }
-        }));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(nest(rows, list.entries, look.collapsed, &mut |r| {
+                let row = render_row(&list, r, look, several, &unread, cx);
+                if list.open == Some(list.entries[r.index].key.as_str()) {
+                    state.reveal.at_open_row(row)
+                } else {
+                    row
+                }
+            }));
         match sorted {
             Some(sorted) => sortable(state, sorted, key, generation, true, body, cx),
             None => body.into_any_element(),
@@ -1344,41 +1348,83 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     if collapsed {
         return button.into_any_element();
     }
+    // gasho-web's mark that folds those nested under it: `absolute -left-1 top-1/2 h-6 w-4 -translate-y-1/2`.
     let fold = row.parent.then(|| {
         let key = entry.key.clone();
         div()
-            .id(SharedString::from(format!("fold-{}", entry.key)))
             .absolute()
             .left(px(-4.))
             .top_0()
             .bottom_0()
-            .w(px(16.))
             .flex()
             .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover_group(FOLD)
-            .child(fold_chevron(row.folded))
-            .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.sidebar.sort.swallows_click() {
-                    this.toggle_fold_worktree(&key, cx);
-                }
-                cx.stop_propagation();
-            }))
+            .child(
+                div()
+                    .id(SharedString::from(format!("fold-{}", entry.key)))
+                    .debug_selector({
+                        let key = entry.key.clone();
+                        move || format!("fold-{key}")
+                    })
+                    .w(px(16.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover_group(FOLD)
+                    .child(fold_chevron(row.folded))
+                    .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.sidebar.sort.swallows_click() {
+                            this.toggle_fold_worktree(&key, cx);
+                        }
+                        cx.stop_propagation();
+                    })),
+            )
     });
-    // A nested row is one step in, with the line that joins it to its parent at its left.
-    div()
-        .relative()
-        .when(row.depth > 0, |b| {
-            b.ml(px(19. + 20. * (row.depth - 1) as f32))
-                .pl_1()
-                .border_l_1()
-                .border_color(rgb(SIDEBAR_BORDER))
-        })
-        .child(button)
-        .children(fold)
-        .into_any_element()
+    div().relative().child(button).children(fold).into_any_element()
+}
+
+/// `rows`, each nested under the last one less deep before it, as gasho-web's items: those nested under one are in a
+/// box one step in under it, joined to it by the box's line (`ml-[19px] mt-0.5 border-l pl-1 space-y-0.5`), which
+/// runs on past the rows nested deeper; folded to icons, the box is only its gaps (`pt-0.5`).
+fn nest(
+    rows: &[Row],
+    entries: &[WorktreeEntry],
+    collapsed: bool,
+    row: &mut impl FnMut(&Row) -> AnyElement,
+) -> Vec<AnyElement> {
+    let mut items = Vec::new();
+    let mut rest = rows;
+    while let Some((first, after)) = rest.split_first() {
+        let under = after.iter().take_while(|r| r.depth > first.depth).count();
+        let item = row(first);
+        items.push(if under == 0 {
+            item
+        } else {
+            let nested = div()
+                .debug_selector({
+                    let key = entries[first.index].key.clone();
+                    move || format!("nested-{key}")
+                })
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .when(!collapsed, |b| {
+                    b.ml(px(19.)).pl_1().border_l_1().border_color(rgb(SIDEBAR_BORDER))
+                })
+                .children(nest(&after[..under], entries, collapsed, row));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(item)
+                .child(nested)
+                .into_any_element()
+        });
+        rest = &after[under..];
+    }
+    items
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -2032,6 +2078,75 @@ pub(super) mod tests {
         assert_eq!(child.left(), first.left() + px(24.));
         assert_eq!(child.right(), first.right());
         assert_eq!(next.top(), child.bottom() + px(2.));
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's items nested under an item: each step in a box `ml-[19px] mt-0.5 border-l pl-1 space-y-0.5` under it,
+    // so a row is 24px further in at each step, and the line of each box runs from under its item past every row in
+    // it, those nested deeper too; the mark that folds them is `h-6 w-4`, `-left-1` of the row, in its middle.
+    #[test]
+    fn rows_nested_deeper_step_in_by_the_boxes_whose_lines_run_past_them_with_the_fold_mark_in_their_middle() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        root.update(cx, |root, cx| {
+            let started = |id: &str, path: &str, from: &str, last: f64| {
+                serde_json::from_value(serde_json::json!({
+                    "sessionId": id, "managed": true, "cwd": path, "status": "idle", "lastActivityAt": last,
+                    "worktree": {"path": path, "repo": "/r1", "branch": id},
+                    "launchedBy": {"sessionId": "s1", "cwd": from},
+                }))
+                .unwrap()
+            };
+            if let Screen::Connected(live) = &mut root.screen {
+                let mut machines = live.machines.list.to_vec();
+                machines[0].sessions.push(started("s4", "/r1-wt2", "/r1-wt", 240.));
+                machines[0].sessions.push(started("s5", "/r1-wt3", "/r1", 230.));
+                live.machines.list = machines.into();
+            }
+            cx.notify();
+        });
+        let key = |path| worktree::key("m1", path);
+        let row = |path| format!("worktree-{}", key(path));
+        laid(&root, cx, row("/r1"));
+        let (top, first) = (laid(&root, cx, row("/r1")), laid(&root, cx, row("/r1-wt")));
+        let (second, back) = (laid(&root, cx, row("/r1-wt2")), laid(&root, cx, row("/r1-wt3")));
+        assert_eq!(first.left(), top.left() + px(24.));
+        assert_eq!(second.left(), top.left() + px(48.), "two steps in");
+        assert_eq!(back.left(), first.left());
+        assert_eq!(second.right(), top.right());
+
+        let bounds = |name: String, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(name.clone().leak())
+                .unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let outer = bounds(format!("nested-{}", key("/r1")), cx);
+        assert_eq!(outer.left(), top.left() + px(19.));
+        assert_eq!(outer.top(), top.bottom() + px(2.));
+        assert_eq!(
+            outer.bottom(),
+            back.bottom(),
+            "past the row nested deeper, to the last in it"
+        );
+        let inner = bounds(format!("nested-{}", key("/r1-wt")), cx);
+        assert_eq!(inner.left(), first.left() + px(19.));
+        assert_eq!(inner.top(), first.bottom() + px(2.));
+        assert_eq!(inner.bottom(), second.bottom());
+
+        for (path, row) in [("/r1", top), ("/r1-wt", first)] {
+            let fold = bounds(format!("fold-{}", key(path)), cx);
+            assert_eq!(fold.size, gpui::size(px(16.), px(24.)), "{path}");
+            assert_eq!(fold.left(), row.left() - px(4.), "{path}");
+            assert_eq!(fold.center().y, row.center().y, "{path}");
+        }
+
+        // Folded to icons: the boxes are only their gaps (`pt-0.5`), and every row lies at the same place across.
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        laid(&root, cx, row("/r1"));
+        let (top, second) = (laid(&root, cx, row("/r1")), laid(&root, cx, row("/r1-wt2")));
+        assert_eq!(second.left(), top.left());
+        assert_eq!(second.size.width, top.size.width);
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
