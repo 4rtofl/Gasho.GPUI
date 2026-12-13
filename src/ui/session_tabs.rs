@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Instant;
 
 use gasho_gpui::hub;
 use gasho_gpui::launch::{launch_menu, launch_title};
@@ -15,8 +14,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
-    Stateful, Window, deferred, div, prelude::*, px, rgb,
+    AnyElement, App, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
+    SharedString, Stateful, Window, deferred, div, prelude::*, px, rgb,
 };
 
 use super::accounts::account_name;
@@ -175,8 +174,8 @@ impl Root {
     }
 
     /// Before the tabs are drawn: the one dragged follows the pointer again.
-    pub(super) fn tab_sorting_frame(&mut self, window: &mut Window) {
-        if self.tab_sort.sort.frame(Instant::now()) {
+    pub(super) fn tab_sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        if self.tab_sort.sort.frame(cx.background_executor().now()) {
             window.request_animation_frame();
         }
         self.tab_sort.sort.drawing();

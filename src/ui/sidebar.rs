@@ -1660,7 +1660,7 @@ mod tests {
         cx.simulate_resize(size(px(700.), px(900.)));
         root.update(cx, |root, cx| root.open_drawer(cx));
         // Once it has slid in.
-        std::thread::sleep(std::time::Duration::from_millis(800));
+        cx.executor().advance_clock(std::time::Duration::from_millis(800));
         root.update(cx, |_, cx| cx.notify());
         let button = at(cx, "repo-filter").expect("the drawer's filter");
         assert!(button.left() > px(0.), "{button:?}");
@@ -2509,7 +2509,7 @@ mod tests {
             if !root.read_with(cx, |root, _| root.sidebar.sort.raised(&SortList::Worktrees, &b)) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            cx.executor().advance_clock(Duration::from_millis(10));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
         }

@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
@@ -1210,7 +1210,7 @@ impl Root {
 
     /// A pressed card stops across where it is, and is followed from there.
     fn press_notification(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let origin = self.notifications.motion.get_mut().hold(id, now).unwrap_or(0.);
         self.notifications.drag = Some(Drag::new(id, (f32::from(at.x), f32::from(at.y)), origin, now));
         cx.notify();
@@ -1249,7 +1249,7 @@ impl Root {
             self.release_notification(cx);
             return;
         }
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         drag.move_to((f32::from(event.position.x), f32::from(event.position.y)), now);
         if drag.started {
             self.notifications.motion.get_mut().drag(&drag.id, drag.offset(), now);
@@ -1268,7 +1268,7 @@ impl Root {
         self.notifications
             .motion
             .get_mut()
-            .throw(&drag.id, velocity, Instant::now());
+            .throw(&drag.id, velocity, cx.background_executor().now());
         if drag.started && drag.dismisses() {
             self.mark_read(vec![drag.id], cx);
         }
@@ -1380,7 +1380,7 @@ fn render_notifications(
             ))
         });
     let shown = notification_stack::shown(total, state.expanded);
-    let frame = Instant::now();
+    let frame = cx.background_executor().now();
     let mut motion = state.motion.borrow_mut();
     motion.update(&unread[..shown], total, state.expanded, &state.heights.borrow(), frame);
     state.heights.borrow_mut().retain(|id, _| motion.card(id).is_some());
@@ -2190,7 +2190,7 @@ mod meter_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use std::{net::TcpListener, sync::mpsc, thread};
 
     use gasho_gpui::notification_stack::DRAG_LIMIT;
@@ -2364,7 +2364,7 @@ mod tests {
                 unreachable!()
             };
             let unread = unread_notifications(live);
-            let long_ago = Instant::now() - Duration::from_secs(3);
+            let long_ago = cx.background_executor().now() - Duration::from_secs(3);
             let mut motion = root.notifications.motion.borrow_mut();
             motion.forget();
             motion.update(&unread, unread.len(), false, &HashMap::new(), long_ago);
@@ -2565,7 +2565,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod stat_card_tests {
-    use std::thread::sleep;
     use std::time::Duration;
 
     use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point};
@@ -2640,7 +2639,7 @@ mod stat_card_tests {
         let (root, cx) = home(&mut app, false);
         let mut seen = Vec::new();
         for wait in [0, 400, 500, 600] {
-            sleep(Duration::from_millis(wait));
+            cx.executor().advance_clock(Duration::from_millis(wait));
             redraw(&root, cx);
             let drawn = frame(SENT);
             assert_eq!((drawn.drawn, drawn.area), entered(drawn.since), "{:?}", drawn.since);
@@ -2705,7 +2704,7 @@ mod stat_card_tests {
     fn the_pointer_scrubs_the_trend_with_a_cursor_that_jumps_on_then_springs_along() {
         let mut app = TestAppContext::single();
         let (root, cx) = home(&mut app, false);
-        sleep(Duration::from_millis(1300));
+        cx.executor().advance_clock(Duration::from_millis(1300));
         redraw(&root, cx);
         let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
         let at = |x: Pixels| point(card.left() + x, card.bottom() - px(10.));
@@ -2721,7 +2720,7 @@ mod stat_card_tests {
             "{}",
             sub(SENT)
         );
-        sleep(Duration::from_millis(300));
+        cx.executor().advance_clock(Duration::from_millis(300));
         redraw(&root, cx);
         let drawn = frame(SENT);
         assert_eq!((drawn.dot, drawn.cursor.1), (0., 1.));
@@ -2733,7 +2732,7 @@ mod stat_card_tests {
         assert_eq!(scrubbed(&root, cx), Some(0));
         let drawn = frame(SENT);
         assert!(drawn.cursor.0.0 > drawn.point(0).0 + 100., "{:?}", drawn.cursor);
-        sleep(Duration::from_millis(500));
+        cx.executor().advance_clock(Duration::from_millis(500));
         redraw(&root, cx);
         let drawn = frame(SENT);
         assert!(near(drawn.cursor.0.0, drawn.point(0).0, 0.5), "{:?}", drawn.cursor);
@@ -2748,7 +2747,7 @@ mod stat_card_tests {
         redraw(&root, cx);
         assert_eq!(scrubbed(&root, cx), None);
         assert_eq!(sub(SENT), "過去24時間");
-        sleep(Duration::from_millis(300));
+        cx.executor().advance_clock(Duration::from_millis(300));
         redraw(&root, cx);
         let drawn = frame(SENT);
         assert_eq!((drawn.dot, drawn.cursor.1), (1., 0.));
@@ -2872,7 +2871,7 @@ mod stat_card_tests {
         let (root, cx) = home(&mut app, false);
         let mut seen = Vec::new();
         for wait in [0, 200, 500, 1000] {
-            sleep(Duration::from_millis(wait));
+            cx.executor().advance_clock(Duration::from_millis(wait));
             redraw(&root, cx);
             let drawn = heat::frame();
             for (i, &grown) in drawn.cells.iter().enumerate() {
@@ -2910,7 +2909,7 @@ mod stat_card_tests {
     fn the_pointer_puts_a_frame_round_the_day_and_a_tooltip_over_it() {
         let mut app = TestAppContext::single();
         let (root, cx) = home(&mut app, false);
-        sleep(Duration::from_millis(1300));
+        cx.executor().advance_clock(Duration::from_millis(1300));
         redraw(&root, cx);
         let cells = Cells::of(&root, cx);
         let (week, day) = (cells.weeks - 2, 3);
@@ -2929,7 +2928,7 @@ mod stat_card_tests {
         // 54 high: two lines of 12px, 1.5 high, 2 apart, in 8 above and under; 112 wide at the least.
         assert_eq!(drawn.tip_size.1, 54.);
         assert!(drawn.tip_size.0 >= 112., "{drawn:?}");
-        sleep(Duration::from_millis(150));
+        cx.executor().advance_clock(Duration::from_millis(150));
         redraw(&root, cx);
         let drawn = heat::frame();
         assert_eq!(drawn.cursor, ((x - 1., y - 1.), 1.));
@@ -2946,7 +2945,7 @@ mod stat_card_tests {
         assert_eq!(to.1, y + 18.);
         assert_eq!(heat::tip(), Some(tip_of(latest.0 * 7)));
         assert!(heat::frame().tip.0 != to, "{:?}", heat::frame());
-        sleep(Duration::from_millis(1000));
+        cx.executor().advance_clock(Duration::from_millis(1000));
         redraw(&root, cx);
         let drawn = heat::frame();
         assert!(
@@ -2960,10 +2959,12 @@ mod stat_card_tests {
         cx.simulate_mouse_move(off, None, Modifiers::none());
         redraw(&root, cx);
         assert_eq!(pointed(&root, cx), None);
+        cx.executor().advance_clock(Duration::from_millis(50));
+        redraw(&root, cx);
         let fading = heat::frame();
         assert!(fading.tip.1 > 0. && fading.tip.1 < 1., "{fading:?}");
         assert_eq!(fading.tip.0, drawn.tip.0);
-        sleep(Duration::from_millis(200));
+        cx.executor().advance_clock(Duration::from_millis(150));
         redraw(&root, cx);
         let drawn = heat::frame();
         assert_eq!((drawn.tip.1, drawn.cursor), (0., ((19., 17.), 0.)));

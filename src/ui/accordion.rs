@@ -235,8 +235,7 @@ pub(super) fn smooth_accordion(
 
 #[cfg(test)]
 mod tests {
-    use std::thread::sleep;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use gpui::{Bounds, Context, Entity, Modifiers, Pixels, Render, TestAppContext, VisualTestContext, point};
 
@@ -363,9 +362,8 @@ mod tests {
     #[gpui::test]
     fn as_it_unfolds_and_folds_what_it_holds_shows_at_the_height_and_place_its_values_have(app: &mut TestAppContext) {
         let (section, cx) = section(app, false);
-        let start = Instant::now();
         toggle(&section, cx);
-        sleep(MS * 40);
+        cx.executor().advance_clock(MS * 40);
         redraw(&section, cx);
         let (fold, content) = (
             bounds(cx, "fold").expect("drawn"),
@@ -373,13 +371,11 @@ mod tests {
         );
         let height = f32::from(fold.size.height);
         assert!(0. < height && height < 200., "part of its height: {height}");
-        // Over half a pixel up only for the first 85ms or so: a slower machine lays it out where it has come to.
-        if start.elapsed() < MS * 80 {
-            let up = f32::from(content.top() - fold.top());
-            assert!((-4. ..0.).contains(&up), "coming down from 4px up: {up}");
-        }
+        let up = f32::from(content.top() - fold.top());
+        assert!((-4. ..0.).contains(&up), "coming down from 4px up: {up}");
 
-        sleep(Spring::GENTLE.set_off(0., 1., 0.).duration());
+        cx.executor()
+            .advance_clock(Spring::GENTLE.set_off(0., 1., 0.).duration());
         redraw(&section, cx);
         let (fold, content) = (
             bounds(cx, "fold").expect("drawn"),
@@ -388,12 +384,13 @@ mod tests {
         assert_eq!((fold.size.height, content.origin), (px(200.), fold.origin));
 
         toggle(&section, cx);
-        sleep(MS * 60);
+        cx.executor().advance_clock(MS * 60);
         redraw(&section, cx);
         let height = bounds(cx, "fold").map(|fold| f32::from(fold.size.height));
         assert!(height.is_some_and(|height| 0. < height && height < 200.), "{height:?}");
         assert!(bounds(cx, "content").is_some(), "drawn as it folds");
-        sleep(Spring::GENTLE.set_off(1., 0., 0.).duration());
+        cx.executor()
+            .advance_clock(Spring::GENTLE.set_off(1., 0., 0.).duration());
         redraw(&section, cx);
         assert_eq!(bounds(cx, "content"), None, "not drawn, folded");
     }

@@ -26,7 +26,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
 
 use gasho_gpui::motion::Tween;
 use gpui::{
@@ -245,7 +244,7 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("an element with hover colors has an id");
         let tween = self.tween;
         let (along, moving, hovered) = window.with_element_state(id, |state: Option<HoverState>, _| {
@@ -600,7 +599,7 @@ pub(in crate::ui) mod frames {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use gpui::{
         AppContext, Context, Empty, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, div, point, px,
@@ -715,16 +714,16 @@ mod tests {
                 frames::times(view) > before,
                 "the pointer coming or going sets its colors moving"
             );
-            // As the window draws the frames asked for, until the colors are where they go.
-            let start = Instant::now();
-            while start.elapsed() < Tween::TRANSITION.duration + Duration::from_millis(50) {
-                std::thread::sleep(Duration::from_millis(16));
+            // As the window draws the frames asked for at 60 hertz, until the colors are where they go and on.
+            let frame = Duration::from_secs(1) / 60;
+            for _ in 0..12 {
+                cx.executor().advance_clock(frame);
                 cx.update(|_, cx| cx.notify(view));
             }
             let still = frames::times(view);
             cx.update(|_, cx| cx.notify(view));
             assert_eq!(frames::times(view), still, "at rest again, it asks for no more");
-            assert!(still - before <= 10, "{} frames", still - before);
+            assert_eq!(still - before, 9, "frames over tailwind's 150ms");
         }
     }
 
@@ -768,17 +767,19 @@ mod tests {
             ] {
                 cx.simulate_mouse_move(at, None, Modifiers::none());
                 cx.update(|_, _| {});
-                let start = Instant::now();
-                while start.elapsed() < Duration::from_millis(60) {
-                    std::thread::sleep(Duration::from_millis(16));
+                let after = |ms: u64, cx: &mut VisualTestContext| {
+                    cx.executor().advance_clock(Duration::from_millis(ms));
                     cx.update(|_, cx| cx.notify(view.entity_id()));
-                }
-                let part = along.get();
-                assert!(part > 0. && part < 1., "on its way after 60ms of {millis}ms: {part}");
-                while start.elapsed() < Duration::from_millis(millis + 50) {
-                    std::thread::sleep(Duration::from_millis(16));
-                    cx.update(|_, cx| cx.notify(view.entity_id()));
-                }
+                };
+                after(60, cx);
+                let part = Tween::TRANSITION.ease.at(60. / millis as f32);
+                let want = if to == 1. { part } else { 1. - part };
+                assert!(
+                    (along.get() - want).abs() < 1e-4,
+                    "on its way after 60ms of {millis}ms: {}, not {want}",
+                    along.get()
+                );
+                after(millis - 60, cx);
                 assert_eq!(along.get(), to, "there after {millis}ms");
             }
         }

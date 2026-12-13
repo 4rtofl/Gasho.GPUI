@@ -1971,23 +1971,17 @@ mod dialog_tests {
         let (root, cx) = table(app);
         let (first, last) = (top(cx, "alpha"), top(cx, "gamma"));
         assert!(first < last);
-        let earliest = Instant::now();
         root.update(cx, |root, _| root.devices.change_sort(Sort::Created));
         redraw(&root, cx);
-        let latest = Instant::now();
         assert_eq!(top(cx, "alpha"), first, "drawn where it was as it sets off");
-        std::thread::sleep(Duration::from_millis(150));
-        let before = Instant::now();
+        cx.executor().advance_clock(Duration::from_millis(150));
         redraw(&root, cx);
-        let after = Instant::now();
         let along = (top(cx, "alpha") - first) / (last - first);
-        let run = ROW_SLIDE.run();
-        let part = |from: Instant, to: Instant| run.at((to - from).as_secs_f32() / 0.55);
+        let want = ROW_SLIDE.run().at(0.15 / 0.55);
         // Within a pixel, as the rows are laid out to whole pixels.
         let pixel = 1. / (last - first);
-        let (least, most) = (part(latest, before) - pixel, part(earliest, after) + pixel);
-        assert!(least <= along && along <= most, "{along} not in {least}..={most}");
-        std::thread::sleep(Duration::from_millis(450));
+        assert!((along - want).abs() <= pixel, "{along}, not {want}");
+        cx.executor().advance_clock(Duration::from_millis(400));
         redraw(&root, cx);
         assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
         assert_eq!(ROW_SLIDE, DurationSpring::new(0.55, 0.04));

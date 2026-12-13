@@ -498,7 +498,7 @@ impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let mut shared = self.shared.borrow_mut();
         let around = shared.around;
         let laid = bounds.origin - around.offset;

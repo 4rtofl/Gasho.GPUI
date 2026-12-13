@@ -123,7 +123,7 @@ impl Element for Height {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, (AnyElement, LayoutId)) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a height that moves has an id");
         let tall = self.tall;
         let height = window.with_element_state(id, |measure: Option<Option<Measure>>, _| {
@@ -156,7 +156,7 @@ impl Element for Height {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a height that moves has an id");
         let tall = self.tall;
         let held = f32::from(window.layout_bounds(*held).size.height);
@@ -288,7 +288,7 @@ impl Element for Slide {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("what slides has an id");
         let (generation, timing) = (self.generation, self.timing);
         let (offset, moving) = window.with_element_state(id, |offset: Option<Offset>, _| {
@@ -410,7 +410,7 @@ mod tests {
             cx.notify();
         });
         assert_eq!(drawn_height(cx), 40., "it moves once it has measured what it holds");
-        std::thread::sleep(DurationSpring::COMPOSER_HEIGHT.duration() + 10 * MS);
+        cx.executor().advance_clock(DurationSpring::COMPOSER_HEIGHT.duration());
         view.update(cx, |_, cx| cx.notify());
         assert_eq!(drawn_height(cx), 64.);
     }

@@ -652,7 +652,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
     if root.sidebar.narrow && matches!(root.screen, Screen::Connected(_)) {
         if drawer_shown {
-            root.sorting_frame(window);
+            root.sorting_frame(window, cx);
         } else {
             root.list_gone();
         }
@@ -1049,10 +1049,9 @@ mod tests {
 
         cx.simulate_mouse_move(cancel.center(), None, gpui::Modifiers::none());
         cx.update(|_, _| {});
-        // The frames asked for, drawn 60 a second until the colors are where they go.
-        let start = std::time::Instant::now();
-        while start.elapsed() < gasho_gpui::motion::Tween::TRANSITION.duration + std::time::Duration::from_millis(50) {
-            std::thread::sleep(std::time::Duration::from_millis(16));
+        // The frames asked for, drawn 60 a second until the colors are where they go and on.
+        for _ in 0..12 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(1) / 60);
             cx.update(|_, cx| cx.notify(view));
         }
         let frames = anim::hover_frames::times(view) - asked;
@@ -1119,7 +1118,7 @@ mod tests {
             if laid_over(cx) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            cx.executor().advance_clock(Duration::from_millis(50));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
         }
@@ -1403,12 +1402,11 @@ mod tests {
                 .insert("m1".into(), MachineMemory { total: 100., used: 80. });
             cx.notify();
         });
-        // Drawn at once, it is at most a few frames of its way from where it was: the bounds leave room for a
-        // machine slowed down by the other tests, as the time is the clock's.
+        // Drawn at once, it sets off from where it was.
         let set_off = fill(cx);
-        assert!(set_off < at_20 * 2., "it sets off from where it was: {set_off:?}");
+        assert_eq!(set_off, at_20, "it sets off from where it was");
 
-        std::thread::sleep(Duration::from_millis(100));
+        cx.executor().advance_clock(Duration::from_millis(100));
         root.update(cx, |_, cx| cx.notify());
         let on_its_way = fill(cx);
         assert!(
@@ -1416,7 +1414,7 @@ mod tests {
             "{on_its_way:?} after 100ms"
         );
 
-        std::thread::sleep(Duration::from_millis(400));
+        cx.executor().advance_clock(Duration::from_millis(400));
         root.update(cx, |_, cx| cx.notify());
         // Four times as wide, but for the half pixels the widths are rounded to.
         let at_80 = fill(cx);
@@ -2190,7 +2188,7 @@ mod tests {
         let came = card(cx);
         let drawn = drawn::times(root.entity_id());
 
-        std::thread::sleep(Duration::from_millis(50));
+        cx.executor().advance_clock(Duration::from_millis(50));
         // The next frame the home asked for, as it tells the view it is drawn in.
         root.update(cx, |_, cx| cx.notify());
         assert_eq!(drawn::times(root.entity_id()), drawn + 1);
