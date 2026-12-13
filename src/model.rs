@@ -127,6 +127,88 @@ pub fn claude_choices(
     choices
 }
 
+/// How long after the working server read the picker the name of the model that the default stands for is shown
+/// ("既定（Sonnet 5.5）"): the default can move to another model, the other names hardly change (gasho-web's
+/// `DEFAULT_NAME_MAX_AGE_MS`).
+const DEFAULT_NAME_MAX_AGE_MS: f64 = 24. * 3_600_000.;
+/// After an hour, the default's row says when its name was read (`DEFAULT_NAME_AGE_NOTE_MS`).
+const DEFAULT_NAME_AGE_NOTE_MS: f64 = 3_600_000.;
+
+/// The model list of the session screen's message box (gasho-web's `modelOptions`, `views/session.tsx`): the picker's
+/// models in its order, with the names the working server read ("既定（Sonnet 5.5）", "Opus 5.5") and what each is
+/// for, Fable only where it can be picked. While it has read none, all five. The session's model and the `picked` one
+/// are always among them, marked いま where it is the session's; a model the picker does not list comes first.
+///
+/// The default is named by the session's own name for it ("Sonnet 5.5 (default)") where it uses it, the surest; else
+/// by the picker's while it was read less than a day before `now` (saying when after an hour), else "既定".
+pub fn session_choices(
+    models: &[ModelOption],
+    models_at: Option<f64>,
+    now: f64,
+    current: Option<&Current>,
+    label: Option<&str>,
+    can_pick_fable: bool,
+    picked: Option<&str>,
+) -> Vec<Choice> {
+    let named = |id: &str| {
+        models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name.as_str())
+            .filter(|name| !name.is_empty())
+    };
+    let is_current = |id: &str| current == Some(&Current::Model(id.into()));
+    let listed =
+        |id: &str| models.is_empty() || models.iter().any(|m| m.id == id) || is_current(id) || picked == Some(id);
+    let own_default = label
+        .filter(|_| is_current("default"))
+        .map(without_default)
+        .filter(|name| !name.is_empty());
+    let fresh = models_at.filter(|at| now - at < DEFAULT_NAME_MAX_AGE_MS);
+    let mut choices: Vec<Choice> = MODELS
+        .iter()
+        .filter(|(id, ..)| (can_pick_fable || *id != "fable") && listed(id))
+        .map(|&(id, name, description)| {
+            let read = named(id);
+            let mut shown = read.unwrap_or(name).to_owned();
+            let mut description = description.to_owned();
+            if id == "default" {
+                let fresh_name = read.zip(fresh);
+                shown = match (own_default, fresh_name) {
+                    (Some(own), _) => format!("既定（{own}）"),
+                    (None, Some((read, _))) => format!("既定（{read}）"),
+                    (None, None) => name.to_owned(),
+                };
+                if let (None, Some((_, at))) = (own_default, fresh_name)
+                    && now - at > DEFAULT_NAME_AGE_NOTE_MS
+                {
+                    description = format!("{description}（{}に確認）", crate::usage::relative_time(at, now));
+                }
+            }
+            Choice {
+                id: id.into(),
+                name: shown,
+                description: Some(description),
+                now: is_current(id),
+            }
+        })
+        .collect();
+    if current == Some(&Current::Keep)
+        && let Some(label) = label.map(str::trim).filter(|l| !l.is_empty())
+    {
+        choices.insert(
+            0,
+            Choice {
+                id: KEEP.into(),
+                name: label.into(),
+                description: Some(NOW.into()),
+                now: true,
+            },
+        );
+    }
+    choices
+}
+
 /// Claude Code's name for its model without the "(default)" it says after the default was picked.
 fn without_default(label: &str) -> &str {
     let label = label.trim();
