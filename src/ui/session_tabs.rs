@@ -1391,6 +1391,22 @@ mod dragging {
     }
 
     #[test]
+    fn a_tab_dragged_while_the_window_goes_to_the_back_is_let_go_where_it_is() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+        let held = Some(MouseButton::Left);
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
+        cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
+        root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn a_tab_dragged_near_an_end_of_the_tabs_scrolls_them_sideways() {
         let path = config_file(BTreeMap::new());
         let sessions: Vec<String> = (1..=12).map(|i| format!("s{i}")).collect();

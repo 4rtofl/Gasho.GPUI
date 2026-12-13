@@ -4152,6 +4152,10 @@ impl Root {
         self.window_active = active;
         if active {
             anim::read_reduced_motion(cx);
+        } else {
+            // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
+            self.release_sorted(cx);
+            self.release_tab(cx);
         }
         self.mark_open_session_read(cx);
     }

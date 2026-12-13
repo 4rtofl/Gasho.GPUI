@@ -2332,6 +2332,18 @@ mod tests {
         cx.simulate_mouse_up(a.center(), MouseButton::Left, none);
         assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
         assert_eq!(saved(&path).order, keys);
+
+        // The window going to the back: let go where it is, as gasho-web's `onBlur`.
+        let c = row(cx, "/c");
+        // Over the middle of the row below (the rows below may be sliding still).
+        let below = c.center() + point(px(0.), c.size.height + px(10.));
+        cx.simulate_mouse_down(c.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(below, held, none);
+        cx.simulate_mouse_move(below, held, none);
+        root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        let keys: Vec<String> = ["/a", "/c", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
+        assert_eq!(saved(&path).order, keys);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
