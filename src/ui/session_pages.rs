@@ -12,17 +12,17 @@ use gasho_gpui::state::{
     TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
-use gasho_gpui::usage::parse_iso;
+use gasho_gpui::usage::{now_ms, parse_iso};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, HoverListenerMode, Pixels,
-    ScrollHandle, SharedString, Window, deferred, div, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, Div, ElementId, Entity, Focusable, FontWeight, HoverListenerMode,
+    Pixels, ScrollHandle, SharedString, StyleRefinement, Window, deferred, div, point, prelude::*, px, rgb, rgba,
 };
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use super::anim::{self, HoverColorsExt, Slots};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::clock::Clock;
-use super::composer::{PermissionCard, permission_card};
+use super::composer::{PROMPT_PLACEHOLDER, PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -132,6 +132,17 @@ pub(super) struct ComposerPages<'a> {
     pub next_number: usize,
 }
 
+/// What the message box says on the pages, among `total` turns: on the latest page or another, while the latest turn
+/// works (or waits) or not.
+fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
+    match (working, latest) {
+        (true, true) => "割り込んで指示する".into(),
+        (true, false) => format!("送ると {total} 件目の作業に届きます"),
+        (false, true) => "続けて指示する".into(),
+        (false, false) => format!("送ると {} 件目になり、最新へ移ります", total + 1),
+    }
+}
+
 fn states(turns: &[TranscriptTurn], status: SessionStatus) -> Vec<TurnState> {
     let last = turns.len().saturating_sub(1);
     turns
@@ -198,6 +209,23 @@ impl Live {
             prefix: (!latest).then_some(total),
             next_number: total + 1,
         })
+    }
+
+    /// What the message box says while it is empty: on the pages, what sending does on the page shown (gasho-web's
+    /// `placeholder`).
+    pub(super) fn prompt_placeholder(&self) -> SharedString {
+        let (Some(turns), Some(detail)) = (self.shown_turns(), &self.detail) else {
+            return PROMPT_PLACEHOLDER.into();
+        };
+        let total = turns.len();
+        let latest = total == 0 || detail.paging.current(total) == total - 1;
+        let working = turns.last().is_some_and(|turn| {
+            matches!(
+                turns::turn_state(turn, true, self.open_status()),
+                TurnState::Work | TurnState::Wait
+            )
+        });
+        page_placeholder(total, latest, working).into()
     }
 
     /// The request whose card takes the place of the message box, and the keys.
@@ -300,6 +328,21 @@ impl Root {
             window.focus(&self.focus(INPUT, cx), cx);
         }
         cx.notify();
+    }
+
+    /// 前の N 件: the list opens, and stays open if it is (gasho-web's `onList(true)`).
+    fn open_turn_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.turn_list_open() {
+            self.toggle_turn_list(window, cx);
+        }
+    }
+
+    /// The message box says what sending does on the page shown.
+    pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &self.screen {
+            let placeholder = live.prompt_placeholder();
+            self.inputs[INPUT].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        }
     }
 
     fn toggle_steps(&mut self, cx: &mut Context<Self>) {
@@ -491,7 +534,6 @@ pub(super) fn render(
     live: &Live,
     detail: &Detail,
     turns: &[TranscriptTurn],
-    query: Entity<TextInput>,
     files: detail::Files,
     cards: Option<&CardsOf>,
     wide: bool,
@@ -500,7 +542,6 @@ pub(super) fn render(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let narrow = files.narrow;
     let session = live.open_session().map(|(_, s)| s);
     let status = session.map_or(SessionStatus::Unknown, |s| s.status);
     let states = states(turns, status);
@@ -547,42 +588,52 @@ pub(super) fn render(
                 .overflow_y_scroll()
                 .child(column(div().pt_6().pb_8().child(body))),
         )
-        .when(!turns.is_empty(), |b| {
+        // Over the message box, which has the ticks at its top.
+        .when_some(pill, |b, pill| {
             b.child(
-                div().flex().flex_col().items_center().px_6().pb_2().child(
-                    div()
-                        .w_full()
-                        .max_w(px(COLUMN))
-                        .flex()
-                        .flex_col()
-                        .when_some(pill, |b, pill| {
-                            b.child(
-                                div().flex().justify_center().mb_2().child(
-                                    div()
-                                        .id("page-latest")
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .h(px(36.))
-                                        .px(px(14.))
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(border())
-                                        .bg(rgb(SURFACE_RAISED))
-                                        .text_size(px(13.))
-                                        .text_color(rgba(0xfafafad9))
-                                        .cursor_pointer()
-                                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                                        .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
-                                        .child(pill)
-                                        .child(icon("chevron-right", 14., rgb(MUTED_FG))),
-                                ),
-                            )
-                        })
-                        .child(controls(turns, &states, paging, query, narrow, layer, clock, cx)),
+                div().flex().flex_col().items_center().px_6().child(
+                    div().w_full().max_w(px(COLUMN)).flex().flex_col().child(
+                        div().flex().justify_center().mb_2().child(
+                            div()
+                                .id("page-latest")
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .h(px(36.))
+                                .px(px(14.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(border())
+                                .bg(rgb(SURFACE_RAISED))
+                                .text_size(px(13.))
+                                .text_color(rgba(0xfafafad9))
+                                .cursor_pointer()
+                                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
+                                .child(pill)
+                                .child(icon("chevron-right", 14., rgb(MUTED_FG))),
+                        ),
+                    ),
                 ),
             )
         })
+}
+
+/// The pages' row at the top of the message box (gasho-web's `PageControls`), with the list over it while it is open:
+/// none while the conversation has no turns. Its moving parts are laid out for `layer`.
+pub(super) fn page_controls(
+    live: &Live,
+    detail: &Detail,
+    query: Entity<TextInput>,
+    narrow: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let turns = live.shown_turns().filter(|turns| !turns.is_empty())?;
+    let states = states(turns, live.open_status());
+    // The list shows the times of day only, which a later time does not change.
+    let clock = Clock::new(now_ms());
+    Some(controls(turns, &states, &detail.paging, query, narrow, Some(layer), &clock, cx).into_any_element())
 }
 
 /// The page of turn `uuid`, coming in from the side it was turned to as it is first drawn ([`turning`]).
@@ -1362,22 +1413,47 @@ fn tick_mark(
     } else {
         ((width - 4.).clamp(2., 6.), if current { 24. } else { 14. })
     };
+    let radius = if round { 6. } else { 2. };
     let mark = move || {
         div()
             .flex_none()
             .w(px(w))
             .h(px(h))
-            .rounded(px(if round { 6. } else { 2. }))
+            .rounded(px(radius))
             .bg(rgb(state.color()))
-            .when(current, |b| b.border_1().border_color(rgb(0xededed)))
     };
-    let opacity = if current { 1. } else { 0.7 };
+    if current {
+        return ringed(mark(), w, h, radius).into_any_element();
+    }
     if tick_pulses(state, current) {
-        detail::place(anim::pulse(id, opacity, mark), layer)
+        detail::place(anim::pulse(id, 0.7, mark), layer)
     } else {
-        mark().opacity(opacity).into_any_element()
+        mark().opacity(0.7).into_any_element()
     }
 }
+
+/// The page shown's tick in its ring (`box-shadow: 0 0 0 2px surface, 0 0 0 3px #ededed`): out of the room it takes,
+/// as a shadow is.
+fn ringed(mark: Div, w: f32, h: f32, radius: f32) -> Div {
+    let around = |by: f32| {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(w + 2. * by))
+            .h(px(h + 2. * by))
+            .rounded(px(radius + by))
+    };
+    around(RING)
+        .debug_selector(|| "tick-ring".into())
+        .m(px(-RING))
+        .bg(rgb(0xededed))
+        .child(around(RING - 1.).bg(rgb(SURFACE)).child(mark))
+}
+
+/// How far the page shown's ring goes out of its tick: the surface's 2px, then the ring's 1px.
+const RING: f32 = 3.;
 
 /// Whether a turn's tick pulses (`animate-pulse`): while the turn works or waits, but for the page shown.
 fn tick_pulses(state: TurnState, current: bool) -> bool {
@@ -1397,8 +1473,15 @@ fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<R
             b.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.go_page(to, cx)))
         })
+        // `hover:text-foreground` with `disabled:opacity-30`: a button that goes nowhere brightens too.
         .when(to.is_none(), |b| b.opacity(0.3))
-        .child(icon(name, 18., rgba(0xfafafabf)))
+        .child(icon(name, 18., rgba(0xfafafabf)).group_hover_now(id, lit))
+        .hover_group(id)
+}
+
+/// `hover:text-foreground`.
+fn lit(style: StyleRefinement) -> StyleRefinement {
+    style.text_color(rgb(FOREGROUND))
 }
 
 /// How far below its place the preview of a tick's turn comes up from (gasho-web's `y: 6`).
@@ -1539,6 +1622,7 @@ fn controls(
                 b.child(
                     div()
                         .id("ticks-more")
+                        .debug_selector(|| "ticks-more".into())
                         .mr_auto()
                         .flex_none()
                         .px(px(6.))
@@ -1546,7 +1630,7 @@ fn controls(
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_turn_list(window, cx)))
                         .child(format!("前の {from} 件")),
                 )
             })
@@ -1579,25 +1663,28 @@ fn controls(
             }))
             .into_any_element()
     };
+    let list_color = if paging.list_open {
+        rgb(FOREGROUND)
+    } else {
+        rgba(0xfafafabf)
+    };
     div()
         .relative()
         .flex()
         .flex_col()
-        .mb_2()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(border())
-        .bg(rgb(SURFACE))
         .children(preview)
         .when(paging.list_open, |b| {
             b.child(turn_list(turns, states, paging, query, layer, clock, cx))
         })
         .child(
             div()
+                .debug_selector(|| "page-controls".into())
                 .flex()
                 .items_center()
                 .gap(px(2.))
                 .px(px(6.))
+                .border_b_1()
+                .border_color(rgba(0xffffff0f))
                 .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), cx))
                 .child(row)
                 .child(
@@ -1628,16 +1715,14 @@ fn controls(
                         .h(px(44.))
                         .px(px(10.))
                         .text_size(px(13.))
-                        .text_color(if paging.list_open {
-                            rgb(FOREGROUND)
-                        } else {
-                            rgba(0xfafafabf)
-                        })
+                        .text_color(list_color)
                         .cursor_pointer()
-                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
-                        .child(icon("list", 16., rgb(MUTED_FG)))
-                        .child("一覧"),
+                        // In the text's color (`currentColor`), as it brightens under the pointer.
+                        .child(icon("list", 16., list_color).group_hover_now("turn-list-toggle", lit))
+                        .child("一覧")
+                        .hover_group("turn-list-toggle")
+                        .hover_now(lit),
                 ),
         )
 }
@@ -1882,14 +1967,23 @@ mod layer_tests {
 
     /// A window on s1 of m1, which Claude works on, with the pages of its 2 turns, on the latest page.
     fn paged(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
-        window_for_test(cx, |cx| {
+        paged_with(cx, json!({}))
+    }
+
+    /// As [`paged`], with what `session` has of s1's state over it.
+    fn paged_with(cx: &mut TestAppContext, session: serde_json::Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let mut s1 = json!({"sessionId": "s1", "cwd": "/repo", "status": "busy", "managed": true});
+        let serde_json::Value::Object(session) = session else {
+            panic!("expected an object of the session's state");
+        };
+        s1.as_object_mut().unwrap().extend(session);
+        window_for_test(cx, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
             live.machines.list = serde_json::from_value(json!([{
-                "id": "m1", "name": "box", "connected": true,
-                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "busy"}]
+                "id": "m1", "name": "box", "connected": true, "sessions": [s1]
             }]))
             .unwrap();
             live.machines.beta = serde_json::from_value(json!({
@@ -1950,14 +2044,27 @@ mod layer_tests {
         assert!(cx.debug_bounds("tick-2").unwrap().contains(&last.center()));
     }
 
+    /// The ids of the moving parts the window laid out over it, but the conversation's.
+    fn over_root(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.over_root.read(cx).laid_out_ids())
+    }
+
     #[test]
     fn the_spinner_and_the_pulsing_tick_of_the_pages_move_over_the_conversation_and_not_in_it() {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
+        let pulsing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            over_root(root, cx)
+                .iter()
+                .filter(|id| id.starts_with("tick-mark"))
+                .count()
+        };
         // The latest page, which Claude works on: its spinner. Its tick, the page shown, does not pulse.
         assert_eq!(laid_out(&root, cx), 1);
+        assert_eq!(pulsing(&root, cx), 0);
 
-        // The first page, whose entries are being read: its spinner, and the tick of the turn Claude works on.
+        // The first page, whose entries are being read: its spinner, and the tick of the turn Claude works on, over
+        // the message box it is in.
         root.update(cx, |root, cx| {
             root.go_page(0, cx);
             // As if the older entries were asked for (there is no gasho-hub to ask here).
@@ -1966,7 +2073,8 @@ mod layer_tests {
             detail.loading = Some(Loading::Older);
         });
         cx.run_until_parked();
-        assert_eq!(laid_out(&root, cx), 2);
+        assert_eq!(laid_out(&root, cx), 1);
+        assert_eq!(pulsing(&root, cx), 1);
         let turned = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.turned);
         assert_eq!(turned, Some(PageTurn::Back));
 
@@ -1975,6 +2083,95 @@ mod layer_tests {
         assert_eq!(laid_out(&root, cx), 1);
         let turned = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.turned);
         assert_eq!(turned, Some(PageTurn::Forward));
+    }
+
+    // gasho-web puts the pages' row in the message box (`PromptInput`'s `top`: `-mx-2 -mt-2 mb-1`), over a line, and
+    // what was sent and waits under it; the page shown's tick has a ring out of the room it takes.
+    #[test]
+    fn the_ticks_and_what_was_sent_are_at_the_top_of_the_message_box() {
+        let mut cx = TestAppContext::single();
+        let (_root, cx) = paged_with(
+            &mut cx,
+            json!({"queuedInputs": [{"id": "q1", "text": "あとで", "next": true}]}),
+        );
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        let row = cx.debug_bounds("page-controls").expect("the pages' row");
+        // In its border of 1px.
+        assert_eq!(row.origin, message_box.origin + point(px(1.), px(1.)));
+        assert_eq!(row.size.width, message_box.size.width - px(2.));
+        assert_eq!(row.size.height, px(45.), "44px, and the line under it");
+        let waiting = cx.debug_bounds("waiting-inputs").expect("what was sent and waits");
+        assert_eq!(waiting.origin, row.bottom_left());
+        assert_eq!(waiting.size.width, row.size.width);
+
+        let tick = cx.debug_bounds("tick-1").expect("the latest turn's tick");
+        let ring = cx.debug_bounds("tick-ring").expect("the page shown's ring");
+        assert_eq!(ring.center(), tick.center());
+        // 400px over 2 ticks, 16px at most: a bar of 16 - 4 = 6px by 24, and 2 + 1px around it.
+        assert_eq!(ring.size, gpui::size(px(12.), px(30.)));
+    }
+
+    // While Claude asks, its card takes the message box's place (`-mx-2 -mt-2 mb-2`), with the row at its top.
+    #[test]
+    fn the_ticks_are_at_the_top_of_the_card_that_takes_the_message_box_s_place() {
+        let mut cx = TestAppContext::single();
+        let (_root, cx) = paged_with(
+            &mut cx,
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
+        );
+        assert!(cx.debug_bounds("message-box").is_none());
+        let card = cx.debug_bounds("carded-box").expect("the card");
+        let row = cx.debug_bounds("page-controls").expect("the pages' row");
+        assert_eq!(row.origin, card.origin + point(px(1.), px(1.)));
+        assert_eq!(row.size.width, card.size.width - px(2.));
+    }
+
+    // gasho-web's `placeholder`: what sending does on the page shown.
+    #[test]
+    fn the_message_box_says_what_sending_does_on_the_page_shown() {
+        assert_eq!(page_placeholder(3, true, true), "割り込んで指示する");
+        assert_eq!(page_placeholder(3, false, true), "送ると 3 件目の作業に届きます");
+        assert_eq!(page_placeholder(3, true, false), "続けて指示する");
+        assert_eq!(page_placeholder(3, false, false), "送ると 4 件目になり、最新へ移ります");
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+        };
+        assert_eq!(placeholder(&root, cx), "割り込んで指示する");
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        assert_eq!(placeholder(&root, cx), "送ると 2 件目の作業に届きます");
+        // gasho-daemon lists no turns: the conversation is not in pages.
+        root.update(cx, |root, _| root.detail_mut().unwrap().transcript.turns = None);
+        assert_eq!(placeholder(&root, cx), PROMPT_PLACEHOLDER);
+    }
+
+    // gasho-web's 前の N 件 opens the list (`onList(true)`); 一覧 opens and closes it.
+    #[test]
+    fn the_turns_before_the_ticks_open_the_list_and_leave_it_open() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        root.update(cx, |root, cx| {
+            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            for i in 0..turns::MAX_TICKS {
+                turns.push(
+                    serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"})).unwrap(),
+                );
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let list_open = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.list_open)
+        };
+        for _ in 0..2 {
+            let more = cx.debug_bounds("ticks-more").expect("前の N 件");
+            cx.simulate_click(more.center(), gpui::Modifiers::none());
+            assert!(list_open(&root, cx));
+        }
     }
 }
 

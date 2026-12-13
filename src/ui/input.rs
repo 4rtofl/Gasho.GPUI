@@ -474,6 +474,21 @@ impl TextInput {
         self.changed(cx);
     }
 
+    /// What the field says while it is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            *self.shapes.get_mut() = Shapes::default();
+            cx.notify();
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
     /// Whether the keys of a list over the field go to the screen.
     pub fn set_intercept(&mut self, on: bool) {
         self.intercept = on;
@@ -1351,6 +1366,32 @@ mod tests {
                 boundaries: Vec::new(),
             })
             .collect()
+    }
+
+    // The pages' message box says what sending does on the page shown: the field paints the new placeholder, not the
+    // one shaped before it, whose text and selection were the same.
+    #[test]
+    fn a_placeholder_set_again_is_shaped_again() {
+        gpui_platform::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "続けて指示する", cx).prompt());
+            field.update(cx, |field, cx| {
+                let shape = |field: &TextInput| {
+                    let shaped = std::cell::RefCell::new(None);
+                    field.shaped_with(gpui::font("monospace"), px(14.), Some(px(200.)), |text, _, _, _| {
+                        *shaped.borrow_mut() = Some(text.to_string());
+                        unwrapped(&text)
+                    });
+                    shaped.into_inner()
+                };
+                assert_eq!(shape(field).as_deref(), Some("続けて指示する"));
+                field.set_placeholder("続けて指示する", cx);
+                assert_eq!(shape(field), None, "the same placeholder, as it was shaped");
+                field.set_placeholder("割り込んで指示する", cx);
+                assert_eq!(shape(field).as_deref(), Some("割り込んで指示する"));
+                assert_eq!(field.placeholder(), "割り込んで指示する");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     #[test]

@@ -1822,7 +1822,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
             cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code()),
-            cx.new(|cx| TextInput::new(true, "", "Agent への指示を入力…", cx).prompt()),
+            cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
             cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
@@ -4152,6 +4152,7 @@ impl Render for Root {
             }
         }
         self.sync_slash(cx);
+        self.sync_placeholder(cx);
         let idle = self.task.is_none();
         let query = self.inputs[PALETTE].read(cx).text();
         if query != self.palette_query {
@@ -4203,6 +4204,7 @@ impl Render for Root {
                     sending,
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
+                    narrow: self.sidebar.narrow,
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),

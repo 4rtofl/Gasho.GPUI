@@ -410,6 +410,8 @@ pub struct View<'a> {
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
     pub page_query: Option<Entity<TextInput>>,
+    /// As [`TranscriptView::narrow`].
+    pub narrow: bool,
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
     pub(super) tabs: &'a session_tabs::TabSort,
@@ -635,11 +637,11 @@ pub(super) fn render_transcript_area(
         ..Files::of(live)
     };
     let scale = chat_scale(view.chat_text_size);
-    match view.page_query.clone().zip(live.shown_turns()) {
-        Some((query, turns)) => {
+    match view.page_query.as_ref().and(live.shown_turns()) {
+        Some(turns) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, turns, query, files, cards, view.wide, view.layer, scale, clock, cx,
+                live, detail, turns, files, cards, view.wide, view.layer, scale, clock, cx,
             )
             .into_any_element()
         }
