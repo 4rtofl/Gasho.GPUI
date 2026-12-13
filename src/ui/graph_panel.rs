@@ -81,6 +81,9 @@ impl Root {
     }
 }
 
+/// The panel's title, as gasho-web's.
+pub(super) const TITLE: &str = "ブランチグラフ";
+
 /// The panel's title, the folder of the repository it shows, and its buttons: GitHub's page of it, and reloading.
 pub(super) fn heading(
     session: &SessionInfo,
@@ -97,40 +100,35 @@ pub(super) fn heading(
     let root = graph
         .map(|graph| graph.root.clone())
         .unwrap_or_else(|| session.cwd.clone());
-    let actions = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .children(graph.and_then(github_url).map(|url| {
-            let url = url.to_owned();
-            header_button("graph-github", true)
-                .child("GitHub")
-                .child(icon("external-link", 14., rgb(MUTED_FG)))
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        }))
-        .child(
-            header_button("graph-reload", can_reload)
-                .child(if panel.loading {
-                    anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
-                        .over(layer)
-                        .into_any_element()
-                } else {
-                    icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
-                })
-                .child(if panel.loading {
-                    "読み込み中…"
-                } else {
-                    "再読み込み"
-                })
-                .when(can_reload, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
-                }),
-        );
+    let github = graph.and_then(github_url).map(|url| {
+        let url = url.to_owned();
+        header_button("graph-github", true)
+            .child("GitHub")
+            .child(icon("external-link", 14., rgb(MUTED_FG)))
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element()
+    });
+    let reload = header_button("graph-reload", can_reload)
+        .child(if panel.loading {
+            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+                .over(layer)
+                .into_any_element()
+        } else {
+            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+        })
+        .child(if panel.loading {
+            "読み込み中…"
+        } else {
+            "再読み込み"
+        })
+        .when(can_reload, |button| {
+            button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
+        })
+        .into_any_element();
     Heading {
-        title: "Git グラフ".into(),
+        title: TITLE.into(),
         subtitle: Some(root.into()),
-        actions: Some(actions.into_any_element()),
+        actions: github.into_iter().chain([reload]).collect(),
     }
 }
 
@@ -154,57 +152,7 @@ pub(super) fn render(
         .flex_col()
         .size_full()
         .min_h_0()
-        .children(heading.map(
-            |Heading {
-                 title,
-                 subtitle,
-                 actions,
-             }| {
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(border())
-                    .px_4()
-                    .pt_3()
-                    .pb_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(icon("git-branch", 16., rgb(FOREGROUND)))
-                                    .child(div().flex_1().min_w_0().truncate().child(title)),
-                            )
-                            .children(
-                                subtitle
-                                    .map(|root| div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(root)),
-                            ),
-                    )
-                    .children(actions)
-                    .child(
-                        div()
-                            .id("graph-close")
-                            .size(px(28.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(RADIUS_MD))
-                            .cursor_pointer()
-                            .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
-                            .child(icon("x", 16., rgb(MUTED_FG)))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                    )
-            },
-        ))
+        .children(heading.map(|heading| heading.beside(cx)))
         .when(session.repos.len() > 1, |panel| {
             panel.child(repo_tabs(session, selected, cx))
         })

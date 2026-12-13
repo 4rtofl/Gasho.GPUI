@@ -3624,7 +3624,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn esc_closes_the_drawer_after_stopping_the_work_and_before_the_panel() {
+    fn esc_closes_the_drawer_after_stopping_the_work_and_leaves_the_panel() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
@@ -3652,11 +3652,10 @@ pub(super) mod tests {
                 assert!(root.escape_last(true, cx));
                 assert!(!root.sidebar.drawer);
                 assert!(root.panel == SidePanel::Graph { repo: None });
-                // Only out of the message box, the next one closes the panel.
+                // The panel in the conversation's place stays, as gasho-web's, whose Esc closes only the one beside it.
                 assert!(!root.escape_last(true, cx));
-                assert!(root.escape_last(false, cx));
-                assert!(root.panel == SidePanel::None);
                 assert!(!root.escape_last(false, cx));
+                assert!(root.panel == SidePanel::Graph { repo: None });
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

@@ -3,12 +3,13 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, AnyView, BoxShadow, Context, FontWeight, Hsla, SharedString, Window, div, point, prelude::*, px, rgb,
+    AnyElement, AnyView, App, BoxShadow, Context, FontWeight, Hsla, SharedString, Window, div, point, prelude::*, px,
+    rgb,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE_RAISED, border};
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwText, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
@@ -79,6 +80,14 @@ impl Root {
     /// a phone). It follows the window's width while open, so widening the window puts it beside the conversation.
     pub(super) fn panel_alone(&self) -> bool {
         self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()
+    }
+
+    /// Whether the keys are pressed in the panel beside the conversation.
+    pub(super) fn in_docked_panel(&self, window: &Window, cx: &App) -> bool {
+        !self.sidebar.narrow
+            && self.panel != SidePanel::None
+            && self.panel_session().is_some()
+            && self.panel_focus.contains_focused(window, cx)
     }
 
     pub(super) fn open_graph(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
@@ -323,19 +332,24 @@ impl Root {
                     )
                     .into_any_element()
                 } else {
+                    let heading = Heading {
+                        title: graph_panel::TITLE.into(),
+                        subtitle: None,
+                        actions: Vec::new(),
+                    };
                     div()
-                        .p_3()
-                        .text_color(rgb(MUTED_FG))
-                        .child("セッションを読み込めませんでした")
-                        .when(!alone, |b| {
-                            b.child(
-                                div()
-                                    .id("close-unavailable-graph")
-                                    .cursor_pointer()
-                                    .child("閉じる ×")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-                            )
-                        })
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .when(!alone, |b| b.child(heading.beside(cx)))
+                        .child(
+                            div()
+                                .px_4()
+                                .py_4()
+                                .tw_text_sm()
+                                .text_color(rgb(MUTED_FG))
+                                .child("セッションを読み込めませんでした"),
+                        )
                         .into_any_element()
                 }
             }
@@ -385,7 +399,15 @@ impl Root {
                 .border_l_1()
                 .border_color(border())
                 .bg(rgb(BACKGROUND))
-                .child(body)
+                .child(
+                    div()
+                        .debug_selector(|| "dock-body".into())
+                        .track_focus(&self.panel_focus)
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(body),
+                )
                 .child(resize_edge::render(resize_edge::Pane::Panel, self, window, cx))
                 .into_any_element(),
         )
@@ -393,14 +415,69 @@ impl Root {
 }
 
 /// What heads a panel (gasho-web's `SidePanel`'s `title`, `subtitle` and `actions`): beside the conversation, atop the
-/// panel; in its place, in the top bar ([`Heading::in_top_bar`]).
+/// panel ([`Heading::beside`]); in its place, in the top bar ([`Heading::in_top_bar`]).
 pub(super) struct Heading {
     pub(super) title: SharedString,
     pub(super) subtitle: Option<SharedString>,
-    pub(super) actions: Option<AnyElement>,
+    /// The buttons, which the heading lines up 6px apart (`gap-1.5`).
+    pub(super) actions: Vec<AnyElement>,
 }
 
 impl Heading {
+    /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
+    /// title over what is said under it, the buttons, and × closing the panel.
+    pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
+        const CLOSE: &str = "閉じる（Esc）";
+        div()
+            .debug_selector(|| "panel-heading".into())
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(border())
+            .child(
+                div().min_w_0().flex_1().child(beside_title(self.title)).children(
+                    self.subtitle
+                        .map(|subtitle| div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle)),
+                ),
+            )
+            .when(!self.actions.is_empty(), |b| {
+                b.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .children(self.actions),
+                )
+            })
+            .child(
+                div()
+                    .id("panel-close")
+                    .debug_selector(|| "panel-close".into())
+                    .flex_none()
+                    .mr(px(-4.))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS_MD))
+                    .cursor_pointer()
+                    .tooltip(tooltip::text(CLOSE))
+                    .hover_group("panel-close")
+                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                    .child(
+                        icon("x", 16., rgb(MUTED_FG))
+                            .group_hover_now("panel-close", |icon| icon.text_color(rgb(FOREGROUND))),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+            )
+            .into_any_element()
+    }
+
     /// The heading in the top bar of a narrow window, as gasho-web's `SidePanel` puts it there (`PanelBarContext`):
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
@@ -456,19 +533,32 @@ impl Heading {
                             .child(subtitle)
                     })),
             )
-            .children(self.actions.map(|actions| {
-                div()
-                    .id("top-bar-actions")
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .overflow_x_scroll()
-                    .whitespace_nowrap()
-                    .child(actions)
-            }))
+            .when(!self.actions.is_empty(), |b| {
+                b.child(
+                    div()
+                        .id("top-bar-actions")
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .overflow_x_scroll()
+                        .whitespace_nowrap()
+                        .children(self.actions),
+                )
+            })
             .into_any_element()
     }
+}
+
+/// The title atop the panel beside the conversation (`truncate text-base font-semibold tracking-tight`): gpui spaces no
+/// letters, so its letters keep the font's spacing.
+fn beside_title(title: SharedString) -> gpui::Div {
+    div()
+        .debug_selector(|| "panel-title".into())
+        .truncate()
+        .tw_text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
 }
 
 impl Root {
@@ -492,9 +582,9 @@ impl Root {
                     cx,
                 ),
                 None => Heading {
-                    title: "Git グラフ".into(),
+                    title: graph_panel::TITLE.into(),
                     subtitle: None,
-                    actions: None,
+                    actions: Vec::new(),
                 },
             },
             SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::heading(self, layer, cx)?,
@@ -512,6 +602,15 @@ mod tests {
         assert_eq!(clamp_panel_width(620., 600.), 460.);
         assert_eq!(clamp_panel_width(620., 800.), 440.);
         assert_eq!(clamp_panel_width(700., 1200.), 620.);
+    }
+
+    // gasho-web's `SidePanel`'s `h2`: `text-base font-semibold`, on text-base's lines of 24px (which its tests measure).
+    #[test]
+    fn the_title_beside_the_conversation_is_semibold_text_base() {
+        let mut title = beside_title("ファイル".into());
+        let text = &title.style().text;
+        assert_eq!(text.font_weight, Some(FontWeight::SEMIBOLD));
+        assert_eq!(text.font_size, Some(gpui::rems(1.).into()));
     }
 
     #[test]
