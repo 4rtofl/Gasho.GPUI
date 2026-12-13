@@ -17,17 +17,18 @@ use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
-    div, prelude::*, px, rgb, rgba,
+    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Subscription, Window,
+    anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::combobox::{ComboOption, combobox_list};
 use super::devices::{self, DeviceDialog};
 use super::enter;
 use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
-use super::input::TextInput;
+use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
@@ -97,6 +98,15 @@ enum RepoAction {
 }
 
 impl Repos {
+    /// The folder `machine` is busy with, whichever way it was asked for: the list's row of it shows the spinner, as
+    /// gasho-web's.
+    fn busy_with(&self, machine: &str) -> Option<&str> {
+        self.busy
+            .as_ref()
+            .filter(|r| r.machine == machine)
+            .map(|r| r.path.as_str())
+    }
+
     /// The folder being registered with `machine`: typed in, or picked from the list.
     fn registering(&self, machine: &str, typed: bool) -> Option<&str> {
         self.busy
@@ -354,8 +364,6 @@ pub enum Control {
     Close,
     /// 「解除」 of a registered repository: the working server and the repository's folder.
     Unregister(String, String),
-    /// A repository offered to register: the working server and its folder.
-    Offer(String, String),
     /// 「一覧に無いフォルダーを登録する…」 of a working server.
     Target(String),
     /// 「登録する」.
@@ -375,13 +383,15 @@ pub enum Control {
 pub enum Stop {
     Field(usize),
     Control(Control),
+    /// The search box of the repositories offered to register with a working server.
+    Search(String),
 }
 
 /// The focus of the controls of the registering and the clone dialog, and what scrolls to show the one Tab goes to.
 pub struct DialogFocus {
     pub(super) controls: HashMap<Control, ScrollFocus>,
     /// The list of the repositories offered to register, by working server.
-    lists: HashMap<String, ScrollHandle>,
+    lists: HashMap<String, OfferList>,
     /// The dialog's panel.
     panel: ScrollHandle,
 }
@@ -400,6 +410,21 @@ impl DialogFocus {
     fn get(&self, control: &Control) -> Option<&ScrollFocus> {
         self.controls.get(control)
     }
+
+    /// The search boxes of the lists of the repositories offered.
+    pub(super) fn searches(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        self.lists.values().map(|list| &list.search)
+    }
+}
+
+/// A working server's list of the repositories offered to register (gasho-web's `ComboboxList`): its search box, its
+/// scrolling, and the option highlighted.
+pub(super) struct OfferList {
+    search: Entity<TextInput>,
+    scroll: ScrollHandle,
+    /// The option highlighted among those found: the first again each time what is typed changes.
+    active: usize,
+    _edited: Subscription,
 }
 
 /// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
@@ -418,11 +443,33 @@ pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Optio
 
 /// The repositories of the folders Claude Code trusts on `m` that are offered to register: those not registered yet.
 fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
-    m.folder_repos
+    let mut offered: Vec<&FolderRepo> = m
+        .folder_repos
         .iter()
         .flatten()
         .filter(|r| !m.repos.iter().any(|taken| taken.path == r.path))
-        .collect()
+        .collect();
+    // The browser's `localeCompare` of such names: letters whatever their case, then a small letter before its capital.
+    let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a));
+    offered.sort_by(|a, b| {
+        by_name(folder_repo_name(&a.path), folder_repo_name(&b.path)).then_with(|| by_name(&a.path, &b.path))
+    });
+    offered
+}
+
+/// Why a working server that tells the repositories of its folders offers none to register.
+fn none_offered(found: &[FolderRepo]) -> &'static str {
+    if found.is_empty() {
+        "Claude Code が信頼しているフォルダーに、git のリポジトリはありません。"
+    } else {
+        "Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。"
+    }
+}
+
+/// The name of a repository offered to register (gasho-web's `folderRepoName`): its folder's, without ".git".
+fn folder_repo_name(path: &str) -> &str {
+    let name = basename(path);
+    name.strip_suffix(".git").unwrap_or(name)
 }
 
 /// Whether 「登録する」 registers the folder typed in.
@@ -471,11 +518,9 @@ impl Dialog {
                     if !m.connected {
                         continue;
                     }
-                    stops.extend(
-                        offered_repos(m)
-                            .into_iter()
-                            .map(|r| control(Control::Offer(m.id.clone(), r.path.clone()), !busy)),
-                    );
+                    if m.folder_repos.is_some() && !offered_repos(m).is_empty() {
+                        stops.push((Stop::Search(m.id.clone()), true));
+                    }
                     if m.id == d.target {
                         stops.push((Stop::Field(REPO_PATH), true));
                         stops.push(control(Control::Register, repos_ready(d, inputs, cx)));
@@ -927,13 +972,23 @@ fn render_repos(
                                     div()
                                         .flex_1()
                                         .min_w_0()
+                                        // On one line, as gasho-web's `<span>` in its `<p>`: a block of gpui's
+                                        // under the name would go to the next.
                                         .child(
-                                            div().truncate().tw_text_sm().child(name).child(
-                                                div()
-                                                    .tw_text_xs()
-                                                    .text_color(rgb(MUTED_FG))
-                                                    .child(format!(" · worktree {}", r.worktrees.len())),
-                                            ),
+                                            div()
+                                                .debug_selector(|| "registered-repo-name".into())
+                                                .flex()
+                                                .items_end()
+                                                .tw_text_sm()
+                                                .child(div().min_w_0().truncate().child(name))
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| "registered-repo-count".into())
+                                                        .flex_none()
+                                                        .tw_text_xs()
+                                                        .text_color(rgb(MUTED_FG))
+                                                        .child(format!(" · worktree {}", r.worktrees.len())),
+                                                ),
                                         )
                                         .child(
                                             div()
@@ -975,84 +1030,82 @@ fn render_repos(
                 return section;
             }
             let offered = offered_repos(m);
-            let candidates = match &m.folder_repos {
-                None => div()
+            let candidates = match (&m.folder_repos, focus.lists.get(&m.id)) {
+                (None, _) => div()
                     .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child("この working server の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。")
                     .into_any_element(),
-                Some(_) if offered.is_empty() => div()
+                (Some(found), _) if offered.is_empty() => div()
                     .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
-                    .child("Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。")
+                    .child(none_offered(found))
                     .into_any_element(),
-                Some(_) => div()
-                    .id(SharedString::from(format!("repo-candidates-{}", m.id)))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .max_h(px(208.))
-                    .overflow_y_scroll()
-                    .when_some(focus.lists.get(&m.id), |b, list| b.track_scroll(list))
-                    .children(offered.into_iter().enumerate().map(|(i, r)| {
-                        let (machine, path) = (m.id.clone(), r.path.clone());
-                        let row = div()
-                            .id(SharedString::from(format!("offer-{}-{}", m.id, r.path)))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_3()
-                            .px_3()
-                            .py_2()
-                            .when(i > 0, |b| b.border_t_1().border_color(border()))
-                            .when(!busy, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))));
-                        // A row of the list has no border of its own to show the focus: its ground does, a step
-                        // brighter than under the pointer.
-                        pressable(
-                            row,
-                            focus.get(&Control::Offer(m.id.clone(), r.path.clone())),
-                            !busy,
-                            cx,
-                            move |this, _, cx| this.register_repo(&machine, &path, false, cx),
-                        )
-                        .focus(|b| b.bg(rgb(SURFACE_HOVER)))
-                            .child(icon("plus", 14., rgb(MUTED_FG)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().tw_text_sm().child(basename(&r.path).to_owned()))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_family(MONO)
-                                            .tw_text_xs()
-                                            .text_color(rgb(MUTED_FG))
-                                            .child(mono_text(r.path.clone())),
-                                    ),
-                            )
-                            .child(if d.registering(&m.id, false) == Some(r.path.as_str()) {
-                                anim::spinner(
-                                    SharedString::from(format!("offer-spin-{}-{}", m.id, r.path)),
+                // Its search box is made as the dialog's focus is kept in step, before it is drawn.
+                (Some(_), None) => div().into_any_element(),
+                (Some(_), Some(list)) => {
+                    let options = offered
+                        .into_iter()
+                        .map(|r| ComboOption {
+                            value: r.path.clone().into(),
+                            label: folder_repo_name(&r.path).into(),
+                            description: Some(r.path.clone().into()),
+                            aside: Some(format!("worktree {}", r.worktree_count).into()),
+                        })
+                        .collect();
+                    let (machine, mover) = (m.id.clone(), m.id.clone());
+                    let root = cx.entity().downgrade();
+                    let picker = root.clone();
+                    let combobox = combobox_list(
+                        SharedString::from(format!("repo-candidates-{}", m.id)),
+                        &list.search,
+                        options,
+                        "一致するリポジトリはありません。",
+                        &list.scroll,
+                        move |i, _, cx| {
+                            root.update(cx, |this, cx| {
+                                if let Some(list) = this.dialog_focus.lists.get_mut(&mover) {
+                                    list.active = i;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        },
+                        move |path, _, cx| {
+                            picker
+                                .update(cx, |this, cx| this.register_repo(&machine, path, false, cx))
+                                .ok();
+                        },
+                    )
+                    .active(list.active);
+                    let combobox = match &d.busy {
+                        Some(_) => combobox
+                            .busy(d.busy_with(&m.id).map(|path| {
+                                let spinner = anim::spinner(
+                                    SharedString::from(format!("offer-spin-{}", m.id)),
                                     "loader-circle",
                                     16.,
                                     rgb(MUTED_FG),
                                 )
                                 .over(layer)
-                                .into_any_element()
-                            } else {
-                                div()
-                                    .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
-                                    .child(format!("worktree {}", r.worktree_count))
-                                    .into_any_element()
-                            })
-                    }))
-                    .scrollbars()
-                    .when_some(focus.lists.get(&m.id), |b, list| b.handle(list))
-                    .into_any_element(),
+                                .into_any_element();
+                                (SharedString::from(path.to_owned()), spinner)
+                            }))
+                            .into_any_element(),
+                        None => combobox.into_any_element(),
+                    };
+                    // Tab goes on through the dialog from the search box, which keeps the keys it is given.
+                    div()
+                        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "tab"
+                                && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
+                            {
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(combobox)
+                        .into_any_element()
+                }
             };
             let id = m.id.clone();
             section
@@ -2250,24 +2303,43 @@ impl Root {
             }
             return;
         };
-        let controls: Vec<Control> = stops
-            .into_iter()
-            .filter_map(|(stop, _)| match stop {
-                Stop::Control(control) => Some(control),
-                Stop::Field(_) => None,
-            })
-            .collect();
-        let lists: HashSet<&String> = controls
-            .iter()
-            .filter_map(|c| match c {
-                Control::Offer(machine, _) => Some(machine),
-                _ => None,
-            })
-            .collect();
+        let (mut controls, mut lists) = (vec![], HashSet::new());
+        for (stop, _) in stops {
+            match stop {
+                Stop::Control(control) => controls.push(control),
+                Stop::Search(machine) => {
+                    lists.insert(machine);
+                }
+                Stop::Field(_) => {}
+            }
+        }
         let focus = &mut self.dialog_focus;
         focus.lists.retain(|machine, _| lists.contains(machine));
         for machine in lists {
-            focus.lists.entry(machine.clone()).or_default();
+            if focus.lists.contains_key(&machine) {
+                continue;
+            }
+            let search = cx.new(|cx| TextInput::new(false, "", "リポジトリの名前やパスで絞り込む", cx).search());
+            let edited = cx.subscribe(&search, {
+                let machine = machine.clone();
+                move |this, _, event, cx| {
+                    if let InputEvent::Edited = event
+                        && let Some(list) = this.dialog_focus.lists.get_mut(&machine)
+                    {
+                        list.active = 0;
+                        cx.notify();
+                    }
+                }
+            });
+            focus.lists.insert(
+                machine,
+                OfferList {
+                    search,
+                    scroll: ScrollHandle::new(),
+                    active: 0,
+                    _edited: edited,
+                },
+            );
         }
         focus.controls.retain(|control, _| controls.contains(control));
         for control in controls {
@@ -2292,20 +2364,28 @@ impl Root {
         let Some(stops) = self.dialog_stops(cx) else {
             return false;
         };
+        let search = |machine: &String| {
+            self.dialog_focus
+                .lists
+                .get(machine)
+                .map(|list| gpui::Focusable::focus_handle(list.search.read(cx), cx))
+        };
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
+            Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
         });
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
         match next_stop(&usable, at, back).map(|next| &stops[next].0) {
             Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx), cx),
             Some(Stop::Control(c)) => {
                 if let Some(focus) = self.dialog_focus.get(c) {
-                    let list = match c {
-                        Control::Offer(machine, _) => self.dialog_focus.lists.get(machine),
-                        _ => None,
-                    };
-                    focus.focus(list, &self.dialog_focus.panel, window, cx);
+                    focus.focus(None, &self.dialog_focus.panel, window, cx);
+                }
+            }
+            Some(Stop::Search(machine)) => {
+                if let Some(focus) = search(machine) {
+                    window.focus(&focus, cx);
                 }
             }
             None => {}
@@ -3270,7 +3350,7 @@ mod tests {
             }),
             ..Repos::default()
         };
-        // Typed in: on 「登録する」, and not on a row of the list with the same folder.
+        // Typed in: on 「登録する」.
         let typed = asked(RepoAction::Register { typed: true });
         assert_eq!(typed.registering("m1", true), Some("/repo"));
         assert_eq!(typed.registering("m1", false), None);
@@ -3286,6 +3366,52 @@ mod tests {
             (None, None)
         );
         assert_eq!(Repos::default().registering("m1", false), None);
+        // The list's row of the folder spins whichever way it was asked for, as gasho-web's.
+        assert_eq!(typed.busy_with("m1"), Some("/repo"));
+        assert_eq!(removed.busy_with("m1"), Some("/repo"));
+        assert_eq!(typed.busy_with("m2"), None, "another working server's");
+        assert_eq!(Repos::default().busy_with("m1"), None);
+    }
+
+    // gasho-web's `repoOptions`: the folder's name without ".git", by `localeCompare` of the names, then of the paths,
+    // those registered left out.
+    #[test]
+    fn the_repositories_offered_are_those_not_registered_by_name() {
+        let m: gasho_gpui::state::MachineInfo = serde_json::from_value(serde_json::json!({
+            "id": "m1", "name": "box", "connected": true,
+            "repos": [{"path": "/r/taken"}],
+            "folderRepos": [
+                {"path": "/a/zeta", "worktreeCount": 1},
+                {"path": "/r/taken", "worktreeCount": 1},
+                {"path": "/r/Alpha", "worktreeCount": 1},
+                {"path": "/r/beta.git", "worktreeCount": 1},
+                {"path": "/r/alpha", "worktreeCount": 1},
+                {"path": "/q/alpha", "worktreeCount": 1}
+            ]
+        }))
+        .unwrap();
+        let offered: Vec<(&str, &str)> = super::offered_repos(&m)
+            .into_iter()
+            .map(|r| (super::folder_repo_name(&r.path), r.path.as_str()))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("alpha", "/q/alpha"),
+                ("alpha", "/r/alpha"),
+                ("Alpha", "/r/Alpha"),
+                ("beta", "/r/beta.git"),
+                ("zeta", "/a/zeta"),
+            ]
+        );
+        assert_eq!(
+            super::none_offered(&[]),
+            "Claude Code が信頼しているフォルダーに、git のリポジトリはありません。"
+        );
+        assert_eq!(
+            super::none_offered(m.folder_repos.as_deref().unwrap()),
+            "Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。"
+        );
     }
 }
 
@@ -3340,7 +3466,8 @@ mod root_tests {
                     vec![
                         control(Control::Close, true),
                         control(Control::Unregister(m("m1"), m("/r1")), true),
-                        control(Control::Offer(m("m1"), m("/r2")), true),
+                        // The repositories offered are found from their search box, which Tab goes to once.
+                        (Stop::Search(m("m1")), true),
                         (Stop::Field(REPO_PATH), true),
                         // Nothing typed yet.
                         control(Control::Register, false),
@@ -3353,22 +3480,101 @@ mod root_tests {
                 let stops = root.dialog_stops(cx).unwrap();
                 assert_eq!(stops[4], control(Control::Register, true));
 
-                // Each control gets its focus, kept while it shows, and each list offered its scrolling.
+                // Each control gets its focus, and each list offered its search box, kept while they show.
                 root.sync_dialog_focus(cx);
-                assert_eq!(root.dialog_focus.controls.len(), 6);
+                assert_eq!(root.dialog_focus.controls.len(), 5);
                 assert_eq!(root.dialog_focus.lists.keys().collect::<Vec<_>>(), [&m("m1")]);
                 let close = root.dialog_focus.controls[&Control::Close].handle.clone();
+                let search = root.dialog_focus.lists[&m("m1")].search.entity_id();
                 root.sync_dialog_focus(cx);
                 assert_eq!(root.dialog_focus.controls[&Control::Close].handle, close);
+                assert_eq!(root.dialog_focus.lists[&m("m1")].search.entity_id(), search);
 
                 // Closed, they go.
                 root.close_modal(cx);
                 root.sync_dialog_focus(cx);
                 assert!(root.dialog_focus.controls.is_empty());
+                assert!(root.dialog_focus.lists.is_empty());
                 assert!(root.dialog_stops(cx).is_none());
             });
             quit(cx);
         });
+    }
+
+    // gasho-web's `ComboboxList` in the registering dialog: Tab comes to its search box and goes on from it, ↓ moves the
+    // highlight, and what is typed finds the options again from the first.
+    #[gpui::test]
+    fn tab_comes_to_the_search_box_of_the_repositories_offered_and_goes_on_from_it(app: &mut gpui::TestAppContext) {
+        use gpui::Focusable;
+
+        let (root, cx) = super::super::parts::window_for_test(app, |cx| root_for_test("m1", "s1", cx));
+        let m = |s: &str| s.to_owned();
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = vec![machine(json!({
+                "id": "m1", "name": "box", "connected": true,
+                "repos": [{"path": "/r1"}],
+                "folderRepos": [{"path": "/r/gasho", "worktreeCount": 1}, {"path": "/r/web", "worktreeCount": 2}]
+            }))]
+            .into();
+            live.dialog = Some(Dialog::Repos(Repos {
+                target: "m1".into(),
+                ..Repos::default()
+            }));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // A repository registered: its name and its count of worktrees on one line (`text-sm` and `text-xs`).
+        let line = cx.debug_bounds("registered-repo-name").expect("drawn");
+        let count = cx.debug_bounds("registered-repo-count").expect("drawn");
+        assert_eq!((line.size.height, count.size.height), (gpui::px(20.), gpui::px(16.)));
+        assert_eq!(count.bottom(), line.bottom());
+        assert!(line.left() < count.left() && count.right() <= line.right());
+        let unregister = root.read_with(cx, |root, _| {
+            root.dialog_focus.controls[&Control::Unregister(m("m1"), m("/r1"))]
+                .handle
+                .clone()
+        });
+        cx.update(|window, cx| window.focus(&unregister, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        let search = root.read_with(cx, |root, cx| root.dialog_focus.lists[&m("m1")].search.focus_handle(cx));
+        assert!(
+            cx.update(|window, _| search.is_focused(window)),
+            "Tab comes to the search box"
+        );
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(
+            root.read_with(cx, |root, _| root.dialog_focus.lists[&m("m1")].active),
+            1
+        );
+        cx.simulate_input("e");
+        cx.run_until_parked();
+        let typed = root.read_with(cx, |root, cx| {
+            let list = &root.dialog_focus.lists[&m("m1")];
+            (list.search.read(cx).text().to_owned(), list.active)
+        });
+        assert_eq!(typed, (m("e"), 0), "typed, it finds them again from the first");
+        assert!(
+            cx.update(|window, _| search.is_focused(window)),
+            "the box keeps the keys"
+        );
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        let path = root.read_with(cx, |root, cx| root.focus(REPO_PATH, cx));
+        assert!(
+            cx.update(|window, _| path.is_focused(window)),
+            "Tab goes on to the field"
+        );
+        // The test's fields have not Root's own handling of Tab: back from the search box instead.
+        cx.update(|window, cx| window.focus(&search, cx));
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| unregister.is_focused(window)), "and back");
     }
 
     #[test]
