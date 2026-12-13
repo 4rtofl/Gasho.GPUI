@@ -3,6 +3,8 @@
 //! down, or left and right in a row: [`Mode`]) within the area the items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into
 //! its place by the same spring. Esc puts the order back. Near an end of the list it is dragged in, the list scrolls.
 //!
+//! The tiles of a grid ([`Mode::Grid`]) follow the pointer every way, and go where [`grid_index`] puts them.
+//!
 //! A [`Sorter`] keeps the drag and the order it shows ([`Sorter::order`]); the view draws each item in a [`Sortable`],
 //! which lays it out where the order puts it and draws it where it is to show: an item laid out elsewhere within the
 //! item around it (or within the list) as `generation` changes slides there from where it was drawn, as framer-motion's
@@ -36,13 +38,15 @@ pub(super) enum Mode {
     List,
     /// Side by side, in what scrolls sideways.
     Row,
+    /// Tiles of any sizes in a grid: the one dragged follows the pointer every way.
+    Grid,
 }
 
 impl Mode {
     /// `p` with the way the items lie as its y: a row's turned to lie as a list's, and back.
     fn along(self, p: Point<Pixels>) -> Point<Pixels> {
         match self {
-            Mode::List => p,
+            Mode::List | Mode::Grid => p,
             Mode::Row => point(p.y, p.x),
         }
     }
@@ -73,6 +77,31 @@ pub(super) fn list_index(rects: &[Bounds<Pixels>], from: usize, top: Pixels) -> 
         to += 1;
     }
     to
+}
+
+/// Where the tile at `from` of a grid laid out at `rects` goes, the pointer at `p` (gasho-web's `gridIndex`): before the
+/// tile the pointer is over while it is on that tile's first half (its left half, or its upper half for a tile as wide
+/// as the grid, `width`), else after it; back to its own place over itself; nowhere new over a gap.
+///
+/// `rects` are where the tiles were when the one dragged was lifted: tiles of different sizes move by different amounts
+/// as the order changes, and judged by where they are now, a tile could keep swapping between two orders while the
+/// pointer is still.
+pub(super) fn grid_index(rects: &[Bounds<Pixels>], from: usize, p: Point<Pixels>, width: Pixels) -> Option<usize> {
+    let over = rects
+        .iter()
+        .position(|r| p.x >= r.left() && p.x < r.right() && p.y >= r.top() && p.y < r.bottom())?;
+    if over == from {
+        return Some(from);
+    }
+    let r = rects[over];
+    let after = if r.size.width >= width - px(1.) {
+        p.y >= r.top() + r.size.height / 2.
+    } else {
+        p.x >= r.left() + r.size.width / 2.
+    };
+    // Its place once the tile dragged is taken out.
+    let at = if over > from { over - 1 } else { over };
+    Some(if after { at + 1 } else { at })
 }
 
 /// `ids` in the order `preview` shows them: one that came meanwhile goes first, and one that went is left out (the
@@ -160,6 +189,18 @@ struct Drag<L> {
     first: usize,
     /// When the order last changed.
     moved: Option<Instant>,
+    /// A grid's tiles when it was lifted.
+    grid: Option<GridPlaces>,
+}
+
+/// A grid's tiles when one was lifted (gasho-web's `d.grid`), which [`grid_index`] judges the order by.
+struct GridPlaces {
+    /// Where each was laid out, in the order `before`.
+    places: Vec<Bounds<Pixels>>,
+    /// How wide the grid they take up is.
+    width: Pixels,
+    /// How far the list was scrolled.
+    scrolled: Point<Pixels>,
 }
 
 /// A drag let go: the order it was pressed in, and the one it was let go in.
@@ -243,6 +284,7 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
             order,
             first,
             moved: None,
+            grid: None,
         });
     }
 
@@ -258,7 +300,27 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
                 return false;
             }
             d.started = true;
-            self.shared.borrow_mut().active = Some((d.list.clone(), d.id.clone()));
+            let mut shared = self.shared.borrow_mut();
+            shared.active = Some((d.list.clone(), d.id.clone()));
+            if self.mode == Mode::Grid {
+                let places: Option<Vec<Bounds<Pixels>>> = d
+                    .before
+                    .iter()
+                    .map(|id| shared.places.get(&(d.list.clone(), id.clone())).copied())
+                    .collect();
+                d.grid = places.map(|places| GridPlaces {
+                    width: places
+                        .iter()
+                        .copied()
+                        .reduce(|area, r| area.union(&r))
+                        .map_or(px(0.), |area| area.size.width),
+                    scrolled: shared
+                        .scroller
+                        .as_ref()
+                        .map_or_else(Point::default, ScrollHandle::offset),
+                    places,
+                });
+            }
         }
         true
     }
@@ -307,10 +369,35 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
         let top = f32::from(mode.along(d.point - d.grab).y)
             .min(lowest)
             .max(f32::from(area.top()));
-        let shown = point(item.origin.x, px(top));
+        // A grid's tile follows the pointer sideways as well, within the area.
+        let left = match mode {
+            Mode::Grid => f32::from(d.point.x - d.grab.x)
+                .min(f32::from(area.right() - item.size.width))
+                .max(f32::from(area.left())),
+            Mode::List | Mode::Row => f32::from(item.origin.x),
+        };
+        let shown = point(px(left), px(top));
         shared.follow = Some(((d.list.clone(), d.id.clone()), mode.along(shown)));
-        let to = list_index(&rects, from, shown.y).max(d.first);
-        let next = moved(&d.order, from, to);
+        let next = match mode {
+            Mode::Grid => {
+                let start = d.before.iter().position(|id| *id == d.id);
+                let (Some(grid), Some(start)) = (&d.grid, start) else {
+                    return again;
+                };
+                // By where the tiles were when it was lifted: the pointer taken back by how far the list has scrolled
+                // since.
+                let scrolled = shared
+                    .scroller
+                    .as_ref()
+                    .map_or_else(Point::default, ScrollHandle::offset)
+                    - grid.scrolled;
+                let Some(to) = grid_index(&grid.places, start, d.point - scrolled, grid.width) else {
+                    return again;
+                };
+                moved(&d.before, start, to)
+            }
+            Mode::List | Mode::Row => moved(&d.order, from, list_index(&rects, from, shown.y).max(d.first)),
+        };
         if next != d.order {
             if d.moved
                 .is_some_and(|t| now.saturating_duration_since(t) < MOVE_INTERVAL)
@@ -697,6 +784,35 @@ mod tests {
         // Its left edge before 50, the middle of the first.
         assert_eq!(list_index(&turned, 2, px(50.)), 1);
         assert_eq!(list_index(&turned, 2, px(49.5)), 0);
+    }
+
+    #[test]
+    fn a_grid_s_tile_goes_before_or_after_the_one_under_the_pointer_by_its_half() {
+        let tile = |x: f32, y: f32, w: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(50.)));
+        // A B C in a row, 10 apart; D as wide as the grid (320) below them; E below D.
+        let rects = [
+            tile(0., 0., 100.),
+            tile(110., 0., 100.),
+            tile(220., 0., 100.),
+            tile(0., 60., 320.),
+            tile(0., 120., 100.),
+        ];
+        let at = |from: usize, x: f32, y: f32| grid_index(&rects, from, point(px(x), px(y)), px(320.));
+        // Over itself, its own place; over a gap or nothing, none new.
+        assert_eq!(at(0, 50., 25.), Some(0));
+        assert_eq!(at(0, 105., 25.), None);
+        assert_eq!(at(0, 50., 300.), None);
+        // A tile narrower than the grid by its left and right halves; counted with A taken out.
+        assert_eq!(at(0, 159.5, 25.), Some(0));
+        assert_eq!(at(0, 160., 25.), Some(1));
+        assert_eq!(at(0, 300., 25.), Some(2));
+        // One as wide as the grid by its upper and lower halves, wherever the pointer is across it.
+        assert_eq!(at(0, 300., 84.5), Some(2));
+        assert_eq!(at(0, 10., 85.), Some(3));
+        // Dragged up from E.
+        assert_eq!(at(4, 10., 25.), Some(0));
+        assert_eq!(at(4, 60., 25.), Some(1));
+        assert_eq!(at(4, 10., 100.), Some(4));
     }
 
     #[test]

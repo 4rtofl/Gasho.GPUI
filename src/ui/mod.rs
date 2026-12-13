@@ -4271,6 +4271,7 @@ impl Render for Root {
             }
         }
         self.tab_sorting_frame(window, cx);
+        self.home_sorting_frame(window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -4477,6 +4478,7 @@ impl Root {
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
             self.release_tab(cx);
+            self.release_home_tile(cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -5418,7 +5420,7 @@ impl Root {
         }
         match keystroke.key.as_str() {
             // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) => {}
+            "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) || self.cancel_home_tile_drag(cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
