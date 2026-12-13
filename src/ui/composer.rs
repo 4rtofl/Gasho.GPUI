@@ -4,6 +4,7 @@
 //! model and effort pickers, and the line of hints under it. A chat's box is gasho-web's `MessageInput`
 //! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gasho_gpui::attachment;
@@ -34,8 +35,10 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pick, Pickers};
 use super::reply_card;
+use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
 use super::theme::*;
+use super::tooltip;
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
     input_len, over_limit,
@@ -97,7 +100,7 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .when(!carded && !session.permission_requests.is_empty(), |b| {
-                    b.child(render_requests(session, detail, "", view.tall, cx).mb_2())
+                    b.child(render_requests(session, detail, "", machine.connected, view.tall, cx).mb_2())
                 })
                 .when(
                     session.managed && detail.background_open && !session.background.is_empty() && background,
@@ -106,7 +109,7 @@ pub fn render(
                 .children(render_hibernation(machine, session, detail, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => {
-                        b.child(render_carded(session, detail, top, pages, view.tall, cx))
+                        b.child(render_carded(machine, session, detail, top, pages, view.tall, cx))
                     }
                     (_, top) => {
                         let toolbar = Toolbar {
@@ -123,7 +126,10 @@ pub fn render(
                             toolbar,
                             cx,
                         ))
-                        .when(!chat, |b| b.child(render_hints(machine, session, detail, input, cx)))
+                        .when(!chat, |b| {
+                            b.child(render_hints(machine, session, detail, input, cx))
+                                .children(render_status(machine, session, detail, pages.is_some()))
+                        })
                     }
                 })
                 .when(chat, |b| {
@@ -202,6 +208,49 @@ fn said(
     } else {
         (note?.into(), MUTED_FG)
     })
+}
+
+/// What gasho-web's session screen says under its message box of the session (`status`), in its order: the working
+/// server offline, nothing while it hibernates or comes back (said over the box), what waits to be sent (unless the
+/// pages list it), and how to answer what it waits on that did not reach Gasho. Only the last is said yet: the others
+/// are left to the message box's work.
+fn status(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<SharedString> {
+    if !machine.connected
+        || session.hibernation.as_deref().is_some_and(|h| !h.is_empty())
+        || (session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()))
+    {
+        return None;
+    }
+    (session.status == SessionStatus::Waiting && session.permission_requests.is_empty()).then(|| {
+        if session.waiting_for.as_deref() == Some("input needed") {
+            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".into()
+        } else {
+            "確認を待っています。端末か公式アプリで答えてください。".into()
+        }
+    })
+}
+
+/// [`status`] on its line under the hints (`mt-1.5 px-3 text-xs text-muted-foreground`), unless the hints' line says
+/// what went wrong, which gasho-web says in its place (`error ?? warning ?? status`).
+fn render_status(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    paged: bool,
+) -> Option<impl IntoElement + use<>> {
+    if detail.error.is_some() || detail.notice.is_some() {
+        return None;
+    }
+    let text = status(machine, session, paged)?;
+    Some(
+        div()
+            .debug_selector(|| "session-status".into())
+            .mt(px(6.))
+            .px_3()
+            .tw_text_xs()
+            .text_color(rgb(MUTED_FG))
+            .child(text),
+    )
 }
 
 /// The line of [`said`], `mt-1.5 px-3 text-xs`.
@@ -285,6 +334,7 @@ fn render_requests(
     session: &SessionInfo,
     detail: &Detail,
     prefix: &str,
+    connected: bool,
     tall: Pixels,
     cx: &Context<Root>,
 ) -> gpui::Stateful<gpui::Div> {
@@ -298,25 +348,30 @@ fn render_requests(
         .gap_2()
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
+            // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
+            // offline.
+            let held = held(detail, request) || !connected;
+            let agent = session.agent();
             match (permission_card(request), form) {
                 (PermissionCard::Terminal(reason), _) => {
-                    render_terminal_answer(i, request, reason, session, prefix).into_any_element()
+                    render_terminal_answer(i, request, reason, session, prefix, tall).into_any_element()
                 }
                 (PermissionCard::Questions(questions), Some(form)) => {
                     let asks = Asks {
                         index: i,
                         request,
                         questions,
-                        agent: session.agent(),
+                        agent,
                         prefix,
                         tall,
+                        held,
                     };
                     render_questions(&asks, form, detail, cx).into_any_element()
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
-                    render_plan(i, request, plan, form, detail, session.agent(), prefix, cx).into_any_element()
+                    render_plan(i, request, plan, form, detail, agent, prefix, held, cx).into_any_element()
                 }
-                _ => render_permission(i, request, detail, prefix, cx).into_any_element(),
+                _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
 }
@@ -507,6 +562,7 @@ pub(super) fn waiting_rows(
 /// The pages' message box while Claude asks: the first request's card takes its place, until 指示を書く, as on
 /// gasho-web.
 fn render_carded(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     top: AnyElement,
@@ -541,7 +597,7 @@ fn render_carded(
                 .bg(rgb(SURFACE))
                 // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
                 .child(top_edge(top).mb_2())
-                .child(render_requests(session, detail, &prefix, tall, cx))
+                .child(render_requests(session, detail, &prefix, machine.connected, tall, cx))
                 .child(
                     div()
                         .flex()
@@ -710,12 +766,15 @@ pub(super) fn permission_card(request: &PermissionRequestInfo) -> PermissionCard
     }
 }
 
+/// A question to answer in the session's terminal (gasho-web's `TerminalAnswerCard`): why, what it asks, read only, and
+/// how to open the terminal (the command that attaches to it on the working server) or the official app.
 fn render_terminal_answer(
     index: usize,
     request: &PermissionRequestInfo,
     reason: &str,
     session: &SessionInfo,
     prefix: &str,
+    tall: Pixels,
 ) -> impl IntoElement + use<> {
     let reason = match reason {
         "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
@@ -734,26 +793,46 @@ fn render_terminal_answer(
         ),
     };
     let questions = request.questions.as_deref().unwrap_or_default();
+    let heading = terminal_heading(request, session.agent());
     card(AMBER)
-        .child(card_title(
-            "message-circle-question",
-            AMBER_400,
-            AMBER_300,
-            format!("{prefix}{} からの質問（端末で答える）", agent_speaker(session.agent())),
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt(px(10.))
+                .tw_text_xs()
+                .text_color(rgb(AMBER_300))
+                .child(icon("message-circle-question", 16., rgb(AMBER_400)))
+                .child(format!("{prefix}{heading}"))
+                .child(
+                    div()
+                        .debug_selector(|| "terminal-badge".into())
+                        .flex_none()
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(RADIUS_MD))
+                        .bg(alpha(AMBER, 0x26))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("端末で答える"),
+                ),
+        )
         .child(div().px_3().pt_1().tw_text_xs().child(reason))
         .when(!questions.is_empty(), |b| {
             b.child(
                 div()
                     .id(("terminal-questions", index))
+                    .debug_selector(|| "terminal-questions".into())
                     .mx_3()
                     .mt_2()
-                    .max_h(px(240.))
+                    .max_h(tall * 0.3)
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
                     .bg(rgba(0x00000033))
@@ -761,67 +840,172 @@ fn render_terminal_answer(
                     .py_2()
                     .children(questions.iter().map(|question| {
                         div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .items_start()
                             .when_some(question.header.clone(), |b, header| {
-                                b.child(div().tw_text_xs().text_color(rgb(SKY_300)).child(header))
+                                b.child(
+                                    div()
+                                        .mb_1()
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .rounded(px(RADIUS_MD))
+                                        .bg(alpha(SKY, 0x26))
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(SKY_300))
+                                        .child(header),
+                                )
                             })
-                            .child(div().font_weight(FontWeight::MEDIUM).child(question.question.clone()))
-                            .children(question.options.iter().map(|option| {
+                            .child(
                                 div()
-                                    .pl_2()
-                                    .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
-                                    .child(format!("• {}", option.label))
-                            }))
+                                    .w_full()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(FOREGROUND))
+                                    .child(question.question.clone()),
+                            )
+                            // `list-disc pl-5`: each option after its disc, in the room on the left.
+                            .when(!question.options.is_empty(), |b| {
+                                b.child(
+                                    div()
+                                        .w_full()
+                                        .mt_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .tw_text_xs()
+                                        .text_color(rgb(MUTED_FG))
+                                        .children(question.options.iter().map(|option| {
+                                            div()
+                                                .flex()
+                                                .child(
+                                                    div().flex_none().w(px(20.)).flex().justify_end().pr_1().child("•"),
+                                                )
+                                                .child(div().flex_1().min_w_0().child(option.label.clone()))
+                                        })),
+                                )
+                            })
                     })),
             )
-        })
-        .when_some(request.summary.as_ref().filter(|_| questions.is_empty()), |b, summary| {
-            b.child(div().px_3().pt_2().font_weight(FontWeight::MEDIUM).child(summary.clone()))
         })
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .items_start()
                 .px_3()
                 .py(px(10.))
                 .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
-                .child(instructions)
-                .child(command_line(("copy-attach", index), command))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon("square-terminal", 14., rgb(MUTED_FG)))
+                        .child(div().flex_1().min_w_0().child(instructions)),
+                )
+                .child(
+                    command_line(("copy-attach", index), command)
+                        .mt(px(6.))
+                        .tooltip(tooltip::text("コピー")),
+                )
                 .when(terminal.is_none(), |b| {
-                    b.child(format!(
-                        "一覧からこのセッションのフォルダー（{}）の名前を選び、gasho-daemon attach <名前> で開いてください（Ctrl+] で抜けます）。",
-                        session.cwd
-                    ))
-                })
-                .when_some(session.bridge_session_id.as_ref().filter(|id| !id.is_empty()), |b, id| {
-                    let url = format!("https://claude.ai/code/{id}");
+                    let before = format!("一覧からこのセッションのフォルダー（{}）の名前を選び、", session.cwd);
+                    let attach = "gasho-daemon attach <名前>";
+                    let inlines = Inlines {
+                        text: format!("{before}{attach} で開いてください（Ctrl+] で抜けます）。").into(),
+                        pieces: vec![Piece {
+                            range: before.len()..before.len() + attach.len(),
+                            style: HighlightStyle::default(),
+                            mono: true,
+                        }],
+                        ..Inlines::default()
+                    };
                     b.child(
                         div()
-                            .id(("open-official-app", index))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .cursor_pointer()
-                            .text_color(rgb(FOREGROUND))
-                            .hover_now(|b| b.underline())
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(icon("external-link", 14., rgb(FOREGROUND)))
-                            .child("公式アプリで開く"),
+                            .mt(px(6.))
+                            .child(rich_text(("terminal-pick", index), Rc::new(inlines))),
                     )
-                }),
+                })
+                .when_some(
+                    session.bridge_session_id.as_ref().filter(|id| !id.is_empty()),
+                    |b, id| {
+                        let url = format!("https://claude.ai/code/{id}");
+                        b.child(
+                            div()
+                                .id(("open-official-app", index))
+                                .mt_2()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .text_color(rgb(FOREGROUND))
+                                .hover_now(|b| b.underline())
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                                .child(icon("external-link", 14., rgb(FOREGROUND)))
+                                .child("公式アプリで開く"),
+                        )
+                    },
+                ),
         )
 }
 
+/// What the cards' buttons say of themselves under the pointer (gasho-web's `title`).
+const ANSWER_ALL: &str = "すべての質問に答えてください";
+const EDIT_BY_EDIT: &str = "ファイルの編集のたびに、権限の確認を出します";
+const STOP_PLAN: &str = "計画を承認せずに、Claude の作業を止めます。Claude は次の指示を待ちます";
+
+/// A permission's card's heading, by its tool (gasho-web's `PermissionCard`).
+fn permission_heading(request: &PermissionRequestInfo, agent: &str) -> String {
+    match request.tool_name.as_str() {
+        "AskUserQuestion" => format!("{} からの質問", agent_speaker(agent)),
+        "ExitPlanMode" => "計画の承認".into(),
+        _ => "権限の確認".into(),
+    }
+}
+
+/// A question to answer in the terminal's heading: what asks, a tool's name otherwise (gasho-web's
+/// `TerminalAnswerCard`).
+fn terminal_heading(request: &PermissionRequestInfo, agent: &str) -> String {
+    if request.tool_name == "AskUserQuestion" || request.questions.is_some() {
+        format!("{} からの質問", agent_speaker(agent))
+    } else {
+        request.tool_name.clone()
+    }
+}
+
+/// A permission's 拒否, by the agent that asks.
+fn deny_title(agent: &str) -> String {
+    if agent == CLAUDE {
+        "Claude は作業を止めて、次の指示を待ちます".into()
+    } else {
+        let speaker = agent_speaker(agent);
+        format!("{speaker} に拒否を伝えます。{speaker} は、拒否されたことを受けて応答します")
+    }
+}
+
+/// A card of questions' 答えずに止める, by the agent that asks.
+fn stop_questions_title(agent: &str) -> String {
+    if agent == CLAUDE {
+        "質問に答えずに、Claude の作業を止めます。Claude は次の指示を待ちます".into()
+    } else {
+        format!("質問に答えずに、{} に返します", agent_speaker(agent))
+    }
+}
+
+/// A permission's card (gasho-web's `PermissionCard`): which tool asks, its input to unfold, and the answers.
 fn render_permission(
     index: usize,
     request: &PermissionRequestInfo,
     detail: &Detail,
     prefix: &str,
+    agent: &str,
+    held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let idle = !held(detail, request);
+    let idle = !held;
     // An older daemon can show these tools without the data needed to answer them.
     let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
     let answer = |id: &'static str, label: String, decision: PermissionDecision, pressed: Pressed, look: Look| {
@@ -831,9 +1015,11 @@ fn render_permission(
             b.on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
         })
     };
+    let heading = format!("{prefix}{}", permission_heading(request, agent));
     let input_key = format!("perm-input-{}", request.id);
     let input_open = detail.toggled.contains(&input_key);
     card(AMBER)
+        .debug_selector(|| "permission-card".into())
         .child(
             div()
                 .flex()
@@ -853,7 +1039,7 @@ fn render_permission(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().tw_text_xs().text_color(rgb(AMBER_300)).child(format!("{prefix}権限の確認")))
+                        .child(div().tw_text_xs().text_color(rgb(AMBER_300)).child(heading))
                         .child(
                             div()
                                 .mt(px(2.))
@@ -862,11 +1048,16 @@ fn render_permission(
                                 .items_baseline()
                                 .gap_2()
                                 .font_family(MONO)
+                                // A long name (an MCP tool's) is cut, with all of it under the pointer.
                                 .child(
                                     div()
-                                        .flex_none()
+                                        .id(("perm-tool", index))
+                                        .debug_selector(|| "perm-tool".into())
+                                        .min_w_0()
+                                        .truncate()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(FOREGROUND))
+                                        .tooltip(tooltip::text(request.tool_name.clone()))
                                         .child(request.tool_name.clone()),
                                 )
                                 .when_some(request.summary.clone(), |b, summary| {
@@ -956,13 +1147,19 @@ fn render_permission(
                     ))
                 })
                 .when_some(request.always.as_ref().filter(|_| !needs_response), |b, always| {
-                    b.child(answer(
-                        "always",
-                        format!("今後も許可（{}）", clip(always, 60)),
-                        PermissionDecision::Always,
-                        Pressed::Always,
-                        Look::Secondary,
-                    ))
+                    // `max-w-full truncate`: cut at the card's width.
+                    b.child(
+                        answer(
+                            "always",
+                            format!("今後も許可（{always}）"),
+                            PermissionDecision::Always,
+                            Pressed::Always,
+                            Look::Secondary,
+                        )
+                        .max_w_full()
+                        .truncate()
+                        .tooltip(tooltip::text(format!("今後は確認せずに許可します：{always}"))),
+                    )
                 })
                 .child(answer(
                     "deny",
@@ -975,13 +1172,15 @@ fn render_permission(
                     PermissionDecision::Deny,
                     Pressed::Deny,
                     Look::Deny,
-                ))
+                )
+                .tooltip(tooltip::text(deny_title(agent))))
                 .children(answer_error_note(detail, request, index)),
         )
 }
 
 /// What a card of questions asks (gasho-web's `QuestionCard`): its place among the cards, the request and its
-/// questions, the agent that asks, what is put before its heading, and the window's height.
+/// questions, the agent that asks, what is put before its heading, the window's height, and whether it sends nothing
+/// now (`disabled`).
 struct Asks<'a> {
     index: usize,
     request: &'a PermissionRequestInfo,
@@ -989,6 +1188,7 @@ struct Asks<'a> {
     agent: &'a str,
     prefix: &'a str,
     tall: Pixels,
+    held: bool,
 }
 
 /// gasho-web's `Panel`, as the cards over the message box are: `bg-popover shadow-xl ring-1 ring-white/[0.1]`, round
@@ -1057,10 +1257,11 @@ fn render_questions(
         agent,
         prefix,
         tall,
+        held,
     } = *asks;
-    let idle = !held(detail, request);
+    let idle = !held;
     let composing = form.fields.iter().any(|f| f.read(cx).is_composing());
-    let ready = form.question_ready(detail, cx);
+    let ready = idle && form.question_ready(detail, cx);
     let controls = form.question.as_ref().expect("question controls");
     let can_stop = idle && !composing;
     let (answer_id, answer_key_id, stop_id, stop_key_id) = (
@@ -1087,6 +1288,7 @@ fn render_questions(
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .track_focus(&controls.stop.handle)
+        .tooltip(tooltip::text(stop_questions_title(agent)))
         .when(can_stop, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&stop_id, PermissionDecision::Deny, cx)))
@@ -1132,6 +1334,7 @@ fn render_questions(
                 }))
         })
         .when(!ready, |b| b.opacity(0.4))
+        .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
         .child(sending_label(detail, request, Pressed::Allow, "回答する"))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
         .hover_colors(HoverColors::default().bg(rgb(NEUTRAL_100), rgb(if ready { 0xffffff } else { NEUTRAL_100 })))
@@ -1200,7 +1403,7 @@ fn render_questions(
                 .pb(px(6.))
                 .children(
                     (questions.iter().enumerate())
-                        .map(|(q, question)| render_question(asks, q, question, form, controls, !idle, cx)),
+                        .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
                 ),
         )
         .child(
@@ -1447,10 +1650,11 @@ fn render_plan(
     detail: &Detail,
     agent: &str,
     prefix: &str,
+    held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let speaker = agent_speaker(agent).to_owned();
-    let idle = !held(detail, request);
+    let idle = !held;
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
     let written = feedback.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty());
@@ -1550,13 +1754,16 @@ fn render_plan(
                             Pressed::Auto,
                             Look::Primary,
                         ))
-                        .child(approve(
-                            "plan-default",
-                            "はい、編集はその都度承認する",
-                            PlanMode::Default,
-                            Pressed::Default,
-                            Look::Secondary,
-                        ))
+                        .child(
+                            approve(
+                                "plan-default",
+                                "はい、編集はその都度承認する",
+                                PlanMode::Default,
+                                Pressed::Default,
+                                Look::Secondary,
+                            )
+                            .tooltip(tooltip::text(EDIT_BY_EDIT)),
+                        )
                         .child(
                             card_button(
                                 ("plan-revise", index),
@@ -1578,6 +1785,7 @@ fn render_plan(
                                 Look::Quiet,
                                 ready,
                             )
+                            .tooltip(tooltip::text(STOP_PLAN))
                             .when(ready, |b| {
                                 b.on_click(
                                     cx.listener(move |this, _, _, cx| this.answer(&stop, PermissionDecision::Deny, cx)),
@@ -3611,7 +3819,7 @@ mod question_tests {
 mod answer_tests {
     use std::time::Duration;
 
-    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, size};
+    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, point, size};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
@@ -3622,7 +3830,21 @@ mod answer_tests {
 
     /// A window on the session s1, which waits on `request` (p1), connected to a hub: what it is sent, one by one.
     fn waiting(app: &mut TestAppContext, request: Value) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
+        on_session(app, true, json!({"status": "waiting", "permissionRequests": [request]}))
+    }
+
+    /// A window on the session s1 of `session` on the machine m1, `connected` or not, as [`waiting`].
+    fn on_session(
+        app: &mut TestAppContext,
+        connected: bool,
+        session: Value,
+    ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
         let (url, next) = ws_hub(&["permission.answer"]);
+        let mut fields = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
+        fields
+            .as_object_mut()
+            .expect("an object")
+            .extend(session.as_object().expect("an object").clone());
         let (root, cx) = window_for_test(app, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
@@ -3630,10 +3852,7 @@ mod answer_tests {
             };
             live.machines.list = vec![
                 serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true, "sessions": [{
-                        "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting",
-                        "permissionRequests": [request]
-                    }]
+                    "id": "m1", "name": "box", "connected": connected, "sessions": [fields]
                 }))
                 .expect("a machine"),
             ]
@@ -3839,5 +4058,273 @@ mod answer_tests {
             assert_eq!(wire["message"], "ここを直して");
             assert_eq!(label(&root, cx, Pressed::Revise), "送信中…");
         }
+    }
+
+    /// Longer than a `title` waits for the pointer to rest.
+    const TITLE_WAIT: Duration = Duration::from_millis(600);
+
+    /// Whether `selector` says something of itself once the pointer rests on it.
+    fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+            .center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor().advance_clock(TITLE_WAIT);
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("tooltip").is_some();
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        shown
+    }
+
+    // gasho-web's `disabled` holds `!machine.connected`: while the working server is offline, no card sends, and a card
+    // of questions' choices hold, with no stop for Tab at its buttons.
+    #[test]
+    fn no_card_answers_while_the_working_server_is_offline() {
+        let tab_reaches_stop = |root: &Root, cx: &gpui::App| {
+            let stop = &root.form("p2").unwrap().question.as_ref().unwrap().stop.handle;
+            root.question_focus_order(cx).any(|(focus, _)| &focus.handle == stop)
+        };
+        let questions = json!([{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]);
+        let session = json!({"status": "waiting", "permissionRequests": [
+            {"id": "p1", "toolName": "Bash", "input": "{}"},
+            {"id": "p2", "toolName": "AskUserQuestion", "input": "{}", "questions": questions}
+        ]});
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = on_session(&mut app, false, session.clone());
+        click(cx, "allow-0");
+        click(cx, "deny-0");
+        click(cx, "option-0-0");
+        root.update(cx, |root, cx| root.answer("p1", PermissionDecision::Allow, cx));
+        root.read_with(cx, |root, cx| {
+            assert!(root.detail_ref().unwrap().answers.is_empty(), "nothing is sent");
+            assert!(root.form("p2").unwrap().draft.picked(0).is_empty(), "nothing is chosen");
+            assert!(!tab_reaches_stop(root, cx), "no stop for Tab");
+        });
+
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = on_session(&mut app, true, session);
+        click(cx, "option-0-0");
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.form("p2").unwrap().draft.picked(0), [0]);
+            assert!(tab_reaches_stop(root, cx));
+        });
+        click(cx, "allow-0");
+        assert_eq!(next()["decision"], "allow", "once it is on line");
+    }
+
+    // gasho-web's `title`s of a permission's card: its tool's whole name, what 今後も許可 allows, and what 拒否 does.
+    #[test]
+    fn a_permission_s_buttons_say_what_they_do_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}),
+        );
+        for selector in ["perm-tool", "always-0", "deny-0"] {
+            assert!(titled(cx, selector), "{selector}");
+        }
+        assert!(!titled(cx, "allow-0"), "許可 has none");
+    }
+
+    // A long tool's name (an MCP tool's) and a long rule for 今後も許可 are cut at the card's edge (`truncate`,
+    // `max-w-full truncate`), not past it.
+    #[test]
+    fn a_long_tool_s_name_and_rule_are_cut_at_the_card_s_edge() {
+        let mut app = TestAppContext::single();
+        let long = "mcp__a_server_with_a_long_name__".repeat(12);
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": long, "input": "{}", "always": long}),
+        );
+        let card = cx.debug_bounds("permission-card").expect("the card");
+        let tool = cx.debug_bounds("perm-tool").expect("the tool's name");
+        let always = cx.debug_bounds("always-0").expect("今後も許可");
+        assert!(tool.right() <= card.right() - px(12.), "{tool:?} in {card:?}");
+        assert!(always.right() <= card.right() - px(12.), "{always:?} in {card:?}");
+    }
+
+    // A card of questions: 回答する says why it cannot be pressed until every question is answered, and 答えずに止める
+    // what it does.
+    #[test]
+    fn a_card_of_questions_says_why_it_cannot_answer_yet() {
+        let mut app = TestAppContext::single();
+        let questions = json!([{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]);
+        let (root, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": questions}),
+        );
+        assert!(titled(cx, "answer-questions"), "nothing chosen");
+        assert!(titled(cx, "deny-questions"));
+        click(cx, "option-0-0");
+        draw(&root, cx);
+        assert!(!titled(cx, "answer-questions"), "all answered");
+    }
+
+    // A plan's card: what その都度承認する and 止める do.
+    #[test]
+    fn a_plan_s_buttons_say_what_they_do_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画"}),
+        );
+        for selector in ["plan-default-0", "plan-stop-0"] {
+            assert!(titled(cx, selector), "{selector}");
+        }
+    }
+
+    // gasho-web's `TerminalAnswerCard`: its questions in a box of 30% of the window's height at most, scrolled, and
+    // none when it has none.
+    #[test]
+    fn a_question_to_answer_in_the_terminal_shows_its_questions_in_a_box() {
+        let many: Vec<Value> = (0..12)
+            .map(|i| json!({"question": format!("問い {i}"), "header": "選ぶ", "options": [{"label": "A"}, {"label": "B"}]}))
+            .collect();
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": many, "unanswerable": "expired"}),
+        );
+        assert!(cx.debug_bounds("terminal-badge").is_some(), "端末で答える");
+        let questions = cx.debug_bounds("terminal-questions").expect("the questions");
+        assert_eq!(questions.size.height, px(900. * 0.3));
+
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "Bash", "input": "{}", "summary": "ls", "unanswerable": "expired"}),
+        );
+        assert!(cx.debug_bounds("terminal-badge").is_some());
+        assert!(cx.debug_bounds("terminal-questions").is_none(), "nor its summary");
+    }
+
+    // gasho-web's session screen says, under its message box, how to answer what Claude waits on that did not reach
+    // Gasho (`status`, `mt-1.5`), under the hints.
+    #[test]
+    fn how_to_answer_what_did_not_reach_gasho_is_said_under_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = on_session(
+            &mut app,
+            true,
+            json!({"status": "waiting", "waitingFor": "input needed"}),
+        );
+        let hints = cx.debug_bounds("hints").expect("the hints");
+        let status = cx.debug_bounds("session-status").expect("the status");
+        assert_eq!(status.top(), hints.bottom() + px(6.));
+
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = on_session(&mut app, true, json!({"status": "idle"}));
+        assert!(cx.debug_bounds("session-status").is_none());
+    }
+}
+
+/// What the cards and the line under the message box say.
+#[cfg(test)]
+mod says_tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn request(fields: Value) -> PermissionRequestInfo {
+        let mut request = json!({"id": "p1", "toolName": "Bash", "input": "{}"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(request).expect("a request")
+    }
+
+    #[test]
+    fn a_card_s_heading_says_what_asks() {
+        let heading = |fields| permission_heading(&request(fields), CLAUDE);
+        assert_eq!(heading(json!({"toolName": "AskUserQuestion"})), "Claude からの質問");
+        assert_eq!(heading(json!({"toolName": "ExitPlanMode"})), "計画の承認");
+        assert_eq!(heading(json!({})), "権限の確認");
+        assert_eq!(
+            permission_heading(&request(json!({"toolName": "AskUserQuestion"})), "codex"),
+            "Codex からの質問"
+        );
+
+        let heading = |fields| terminal_heading(&request(fields), CLAUDE);
+        assert_eq!(heading(json!({"toolName": "AskUserQuestion"})), "Claude からの質問");
+        assert_eq!(
+            heading(json!({"toolName": "mcp__x__ask", "questions": []})),
+            "Claude からの質問"
+        );
+        assert_eq!(heading(json!({})), "Bash");
+    }
+
+    #[test]
+    fn stopping_says_what_the_agent_does_then() {
+        assert_eq!(deny_title(CLAUDE), "Claude は作業を止めて、次の指示を待ちます");
+        assert_eq!(
+            deny_title("codex"),
+            "Codex に拒否を伝えます。Codex は、拒否されたことを受けて応答します"
+        );
+        assert_eq!(
+            stop_questions_title(CLAUDE),
+            "質問に答えずに、Claude の作業を止めます。Claude は次の指示を待ちます"
+        );
+        assert_eq!(stop_questions_title("codex"), "質問に答えずに、Codex に返します");
+    }
+
+    fn status_of(connected: bool, session: Value, paged: bool) -> Option<String> {
+        let machine: MachineInfo =
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine");
+        let mut fields = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
+        fields
+            .as_object_mut()
+            .unwrap()
+            .extend(session.as_object().unwrap().clone());
+        let session: SessionInfo = serde_json::from_value(fields).expect("a session");
+        status(&machine, &session, paged).map(String::from)
+    }
+
+    // gasho-web's `status`, in its order: what comes before the hint is left to the message box's work.
+    #[test]
+    fn the_line_under_the_box_says_how_to_answer_what_did_not_reach_gasho() {
+        let not_here = "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）";
+        let waiting = "確認を待っています。端末か公式アプリで答えてください。";
+        let said = |session| status_of(true, session, false);
+        assert_eq!(
+            said(json!({"status": "waiting", "waitingFor": "input needed"})).as_deref(),
+            Some(not_here)
+        );
+        assert_eq!(
+            said(json!({"status": "waiting", "waitingFor": "permission"})).as_deref(),
+            Some(waiting)
+        );
+        assert_eq!(said(json!({"status": "waiting"})).as_deref(), Some(waiting));
+        assert_eq!(
+            said(json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]})),
+            None,
+            "its card says it"
+        );
+        assert_eq!(said(json!({"status": "idle"})), None);
+        assert_eq!(said(json!({"status": "busy"})), None);
+
+        assert_eq!(status_of(false, json!({"status": "waiting"}), false), None, "offline");
+        assert_eq!(
+            said(json!({"status": "waiting", "hibernation": "resuming"})),
+            None,
+            "said over the box"
+        );
+        assert_eq!(
+            said(json!({"status": "waiting", "pendingInputs": 1})),
+            None,
+            "what waits to be sent"
+        );
+        assert_eq!(
+            status_of(
+                true,
+                json!({"status": "waiting", "pendingInputs": 1, "queuedInputs": []}),
+                true
+            )
+            .as_deref(),
+            Some(waiting),
+            "listed by the pages"
+        );
     }
 }
