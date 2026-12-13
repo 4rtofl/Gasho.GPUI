@@ -19,7 +19,7 @@ pub(in crate::ui) fn face(label: SharedString) -> Div {
         .debug_selector(|| "tooltip".into())
         .flex_none()
         .whitespace_nowrap()
-        .rounded(px(RADIUS_SM))
+        .rounded(px(RADIUS_MD))
         .bg(rgb(FACE))
         .px_2()
         .py_1()
