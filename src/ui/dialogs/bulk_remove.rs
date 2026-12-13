@@ -400,6 +400,7 @@ mod tests {
             sessions: vec![SessionInfo {
                 session_id: "outside".into(),
                 cwd: "/outside".into(),
+                managed: true,
                 ..Default::default()
             }],
             ..Default::default()

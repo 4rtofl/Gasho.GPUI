@@ -21,12 +21,14 @@ fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
     }
 }
 
+/// A session Gasho started.
 fn session(id: &str, cwd: &str, last: Option<f64>) -> SessionInfo {
     SessionInfo {
         session_id: id.into(),
         cwd: cwd.into(),
         status: SessionStatus::Idle,
         last_activity_at: last,
+        managed: true,
         ..SessionInfo::default()
     }
 }
@@ -62,6 +64,35 @@ fn no_manual() -> Order<'static> {
 
 fn titles(entries: &[worktree::WorktreeEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.title()).collect()
+}
+
+// gasho-web's `shownSessions` and `lastUsed`: a worktree is listed by the sessions Gasho started, and one never active
+// was used last as it started.
+#[test]
+fn only_the_sessions_gasho_started_list_a_worktree_and_one_never_active_was_used_as_it_started() {
+    let outside = |s: SessionInfo| SessionInfo {
+        managed: false,
+        status: SessionStatus::Waiting,
+        ..s
+    };
+    let started = SessionInfo {
+        started_at: Some(300.),
+        ..session("s1", "/a", None)
+    };
+    let entries = worktrees(&[machine(
+        "m",
+        vec![
+            outside(session("o1", "/outside", Some(500.))),
+            outside(session("o2", "/b", Some(400.))),
+            started,
+            session("s2", "/b", Some(200.)),
+        ],
+    )]);
+    let listed: Vec<_> = entries
+        .iter()
+        .map(|w| (w.path.as_str(), w.last_used(), w.sessions.len(), w.waiting()))
+        .collect();
+    assert_eq!(listed, [("/a", 300., 1, 0), ("/b", 200., 1, 0)]);
 }
 
 #[test]
