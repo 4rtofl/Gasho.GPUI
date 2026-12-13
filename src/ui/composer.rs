@@ -1777,7 +1777,10 @@ fn render_prompt(
                 fit_height(
                     "prompt-height",
                     DurationSpring::COMPOSER_HEIGHT,
-                    div().min_h(px(40.)).child(input),
+                    div()
+                        .min_h(px(40.))
+                        .capture_key_down(cx.listener(Root::flip_from_box))
+                        .child(input),
                 )
                 .into_any_element()
             } else {
