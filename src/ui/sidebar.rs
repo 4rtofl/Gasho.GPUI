@@ -1303,9 +1303,9 @@ mod tests {
                 "name": "box",
                 "connected": true,
                 "sessions": [
-                    {"sessionId": "sa", "cwd": "/a", "status": "idle", "lastActivityAt": 300.0, "github": {"owner": "o", "name": "ra"}},
-                    {"sessionId": "sb", "cwd": "/b", "status": "idle", "lastActivityAt": 200.0, "github": {"owner": "o", "name": "rb"}},
-                    {"sessionId": "sc", "cwd": "/c", "status": "idle", "lastActivityAt": 100.0, "github": {"owner": "o", "name": "rb"}}
+                    {"sessionId": "sa", "managed": true, "cwd": "/a", "status": "idle", "lastActivityAt": 300.0, "github": {"owner": "o", "name": "ra"}},
+                    {"sessionId": "sb", "managed": true, "cwd": "/b", "status": "idle", "lastActivityAt": 200.0, "github": {"owner": "o", "name": "rb"}},
+                    {"sessionId": "sc", "managed": true, "cwd": "/c", "status": "idle", "lastActivityAt": 100.0, "github": {"owner": "o", "name": "rb"}}
                 ]
             }))
             .unwrap(),
@@ -1473,7 +1473,7 @@ mod tests {
     fn repo_machines() -> Vec<MachineInfo> {
         let session = |id: &str, path: &str, repo: &str, last: f64| {
             serde_json::json!({
-                "sessionId": id, "cwd": path, "status": "idle", "lastActivityAt": last,
+                "sessionId": id, "managed": true, "cwd": path, "status": "idle", "lastActivityAt": last,
                 "worktree": {"path": path, "repo": repo, "branch": id},
                 "github": {"owner": "o", "name": if repo == "/r1" { "gasho" } else { "Tools" }},
             })
@@ -2076,7 +2076,7 @@ mod tests {
             root.sidebar.grouping = Grouping::Flat;
             let sessions: Vec<serde_json::Value> = (0..20)
                 .map(|i| {
-                    serde_json::json!({"sessionId": format!("s{i:02}"), "cwd": format!("/w{i:02}"), "status": "idle",
+                    serde_json::json!({"sessionId": format!("s{i:02}"), "managed": true, "cwd": format!("/w{i:02}"), "status": "idle",
                         "lastActivityAt": 1000. - f64::from(i)})
                 })
                 .collect();
@@ -2147,7 +2147,7 @@ mod tests {
             let sessions: Vec<serde_json::Value> = (0..12)
                 .map(|i| {
                     let path = format!("/repo{i:02}");
-                    serde_json::json!({"sessionId": format!("s{i}"), "cwd": path, "status": "idle",
+                    serde_json::json!({"sessionId": format!("s{i}"), "managed": true, "cwd": path, "status": "idle",
                         "worktree": {"path": path, "repo": path, "branch": "main"}})
                 })
                 .collect();
@@ -2732,9 +2732,9 @@ mod tests {
                 };
                 root.ws_event(
                     snapshot(serde_json::json!([
-                        {"sessionId": "sw", "cwd": "/wt", "status": "idle", "lastActivityAt": 200.0,
+                        {"sessionId": "sw", "managed": true, "cwd": "/wt", "status": "idle", "lastActivityAt": 200.0,
                          "worktree": {"path": "/wt", "repo": "/repo", "branch": "wt"}},
-                        {"sessionId": "sl", "cwd": "/loose", "status": "idle", "lastActivityAt": 100.0}
+                        {"sessionId": "sl", "managed": true, "cwd": "/loose", "status": "idle", "lastActivityAt": 100.0}
                     ])),
                     cx,
                 );
@@ -3205,9 +3205,11 @@ mod tests {
                 if let Screen::Connected(live) = &mut root.screen {
                     let mut machines = repo_machines();
                     machines[0].worktree_names.insert("/r1-wt".into(), "修正".into());
-                    for s in machines.iter_mut().flat_map(|m| &mut m.sessions) {
-                        s.managed = s.session_id != "s3";
-                    }
+                    // Started outside Gasho in /r2.
+                    let mut outside = machines[0].sessions[2].clone();
+                    outside.session_id = "o1".into();
+                    outside.managed = false;
+                    machines[0].sessions.push(outside);
                     live.machines.list = machines.into();
                 }
                 root.pick_repo(Some(&worktree::key("m1", "/r2")), cx);
@@ -3232,6 +3234,7 @@ mod tests {
                         ["worktree", "t1", "gasho · alpha"],
                         ["セッション", "r1", "s1 · box"],
                         ["セッション", "r1-wt", "修正 · box"],
+                        ["セッション", "r2", "s3 · box"],
                         ["セッション", "r1", "t1 · alpha"],
                     ]
                     .map(|row| row.map(str::to_owned))

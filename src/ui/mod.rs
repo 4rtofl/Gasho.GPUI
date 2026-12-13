@@ -5611,8 +5611,6 @@ impl Root {
                 .sessions
                 .iter()
                 .filter_map(|s| sessions.get(&(w.machine_id.as_str(), s.session_id.as_str())))
-                // Those started from Gasho, as gasho-web's `shownSessions`.
-                .filter(|(_, s)| s.managed)
                 .collect();
             shown.sort_by(|(_, a), (_, b)| {
                 a.started_at
@@ -7230,7 +7228,7 @@ mod tests {
                 live.machines.list = vec![
                     serde_json::from_value(serde_json::json!({
                         "id": "m1", "name": "box", "connected": true,
-                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                        "sessions": [{"sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle"}]
                     }))
                     .unwrap(),
                 ]
@@ -9120,8 +9118,8 @@ mod tests {
                     "name": "box",
                     "connected": connected,
                     "sessions": [
-                        {"sessionId": "s1", "cwd": "/repo", "status": "idle", "lastActivityAt": 100.0},
-                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "lastActivityAt": 200.0}
+                        {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle", "lastActivityAt": 100.0},
+                        {"sessionId": "s2", "managed": true, "cwd": "/repo", "status": "idle", "lastActivityAt": 200.0}
                     ]
                 }]
             }))
@@ -9524,8 +9522,8 @@ mod tests {
             "machines": [{
                 "id": "m1", "name": "box", "connected": true,
                 "sessions": [
-                    {"sessionId": "s1", "cwd": "/a", "status": "idle"},
-                    {"sessionId": "s2", "cwd": "/b", "status": "idle"}
+                    {"sessionId": "s1", "managed": true, "cwd": "/a", "status": "idle"},
+                    {"sessionId": "s2", "managed": true, "cwd": "/b", "status": "idle"}
                 ]
             }]
         }))

@@ -3900,7 +3900,8 @@ mod root_tests {
         });
     }
 
-    // The window of the tests, on a session open, and a worktree with a branch and two sessions outside Gasho in it.
+    // The window of the tests, on a session open, and a worktree of the repository with a branch and two sessions
+    // outside Gasho in it.
     fn confirming_window(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = super::super::parts::window_for_test(app, |cx| root_for_test("m1", "s1", cx));
         let session = |id: &str| {
@@ -3915,7 +3916,7 @@ mod root_tests {
             };
             live.machines.list = vec![machine(json!({
                 "id": "m1", "name": "box", "connected": true, "canRemoveWorktree": true, "canEnd": true,
-                "repos": [{"path": "/repo", "worktrees": []}],
+                "repos": [{"path": "/repo", "worktrees": [{"path": "/repo-wt", "branch": "feat"}]}],
                 "sessions": [
                     session("o1"),
                     session("o2"),

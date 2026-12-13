@@ -27,7 +27,7 @@ pub enum WorktreeStatus {
 pub struct WorktreeSession {
     pub session_id: String,
     pub status: SessionStatus,
-    /// `last_activity_at`, 0 when absent.
+    /// `last_activity_at`, or `started_at` when absent, or 0 (gasho-web's `lastUsed`).
     pub last_used: f64,
     /// It waits for an answer: its status says so, or it has permission requests.
     pub waiting: bool,
@@ -396,8 +396,9 @@ impl Kept {
     }
 }
 
-/// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
-/// servers list them in when used at the same time), then the other worktrees of the registered repositories.
+/// The worktrees of all working servers: those with sessions Gasho started, the one used last first (keeping the order
+/// the working servers list them in when used at the same time), then the other worktrees of the registered
+/// repositories.
 pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
     worktrees_with(machines, &Kept::default())
 }
@@ -454,13 +455,15 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
     let mut list: Vec<WorktreeEntry> = Vec::new();
     let mut at = HashMap::<(&str, &str), usize>::new();
     for machine in machines {
-        for s in machine.sessions.iter().filter(|s| s.is_listed()) {
+        // Those Gasho started, as gasho-web's `shownSessions`: one started outside it is told of only in a worktree
+        // listed otherwise (`outside`).
+        for s in machine.sessions.iter().filter(|s| s.managed && s.is_listed()) {
             let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
             let k = (machine.id.as_str(), path);
             let session = WorktreeSession {
                 session_id: s.session_id.clone(),
                 status: shown_status(s),
-                last_used: s.last_activity_at.unwrap_or(0.),
+                last_used: s.last_activity_at.or(s.started_at).unwrap_or(0.),
                 waiting: s.status == SessionStatus::Waiting || !s.permission_requests.is_empty(),
             };
             let launched_from = s.launched_by.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty());

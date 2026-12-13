@@ -3403,7 +3403,10 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
     let mut machines = Machines::default();
     let empty = machines.list.version();
     machines.apply(snapshot(vec![MachineInfo {
-        sessions: vec![session("/a")],
+        sessions: vec![SessionInfo {
+            managed: true,
+            ..session("/a")
+        }],
         ..machine("m1", "desk")
     }]));
     let taken = machines.list.version();
@@ -3420,7 +3423,8 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
     // Told of the machine's sessions, or changed in place: a new version, and the worktrees as they are now.
     machines.apply(read(
         r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"sessions":[
-        {"sessionId":"s1","cwd":"/a","status":"idle"},{"sessionId":"s2","cwd":"/b","status":"idle"}]}}"#,
+        {"sessionId":"s1","cwd":"/a","managed":true,"status":"idle"},
+        {"sessionId":"s2","cwd":"/b","managed":true,"status":"idle"}]}}"#,
     ));
     let told = machines.list.version();
     assert_ne!(told, taken);

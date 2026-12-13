@@ -452,7 +452,7 @@ mod tests {
     /// (s1, used last), and /app-old without one; Codex and a second account of Claude Code can be picked there.
     fn machine() -> MachineInfo {
         let session = |id: &str, path: &str, branch: &str, last: f64| {
-            json!({"sessionId": id, "cwd": path, "status": "idle", "lastActivityAt": last,
+            json!({"sessionId": id, "managed": true, "cwd": path, "status": "idle", "lastActivityAt": last,
                 "worktree": {"path": path, "repo": "/app", "branch": branch}})
         };
         serde_json::from_value(json!({
