@@ -438,9 +438,11 @@ fn a_hub_that_cuts_before_the_snapshot_is_asked_again_later_each_time() {
         conn.close(1001);
     }
     let gaps: Vec<Duration> = times.windows(2).map(|w| w[1] - w[0]).collect();
-    // 20, 40, 80 and 160 ms: the wait doubles, as no snapshot came.
-    assert!(gaps[3] >= Duration::from_millis(150), "{gaps:?}");
-    assert!(gaps[3] > gaps[0] * 3, "{gaps:?}");
+    // 20, 40, 80 and 160 ms: the wait doubles, as no snapshot came. A connection comes no sooner than its wait, and
+    // later by however long a busy machine takes to see the cut and to connect: only the least gap is sure.
+    for (gap, wait) in gaps.iter().zip([20, 40, 80, 160]) {
+        assert!(*gap >= Duration::from_millis(wait), "{gaps:?}");
+    }
     client.join();
 }
 
@@ -456,14 +458,15 @@ fn a_snapshot_makes_the_next_wait_the_shortest_again() {
     for _ in 0..4 {
         accept(&conns).close(1001);
     }
-    // The wait is 160 ms now; a snapshot on the next connection brings it back to 20 ms.
+    // The next wait is 320 ms now; a snapshot on the next connection brings it back to 20 ms. Not brought back, the
+    // connection could come no sooner than 320 ms after the cut.
     let mut conn = accept(&conns);
     conn.send(r#"{"type":"snapshot","machines":[]}"#);
     message(&events);
     let cut = Instant::now();
     conn.close(1001);
     let next = accept(&conns);
-    assert!(next.at - cut < Duration::from_millis(120), "{:?}", next.at - cut);
+    assert!(next.at - cut < Duration::from_millis(300), "{:?}", next.at - cut);
     client.join();
 }
 
