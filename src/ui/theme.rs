@@ -376,24 +376,6 @@ pub fn quiet_button(
         .hover_colors(HoverColors::default().bg(rgb(SECONDARY), rgb(hovered)))
 }
 
-/// A button that removes or stops something, in red text.
-pub fn danger_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let hovered = if enabled {
-        soft(DESTRUCTIVE)
-    } else {
-        alpha(DESTRUCTIVE, 0)
-    };
-    button_base(id, label, None)
-        .text_color(rgb(DESTRUCTIVE))
-        .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(alpha(DESTRUCTIVE, 0), hovered))
-}
-
 /// gasho-web's `Switch` (`components/ui/switch.tsx`): a track 36 by 20, white at 15% while off and the primary while
 /// on, with a knob 16 across that slides from 3px in at its left to 3px in at its right as it turns on. The track's
 /// color moves with the knob (`transition-colors`, `transition-transform`); the knob's own color changes at once.
