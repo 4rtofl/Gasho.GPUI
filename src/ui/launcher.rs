@@ -15,7 +15,9 @@ use gasho_gpui::usage::account_usage_line;
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
+use super::anim::{self, HoverColorsExt, Slots};
 use super::dialogs::{field_label, modal, notice_box};
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::session_tabs::agent_mark;
@@ -62,14 +64,23 @@ pub(super) fn visible_fields(
     &[FOLDER, LAUNCH_NAME]
 }
 
-pub fn render(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> AnyElement {
-    modal("launcher", 576., content(live, launcher, inputs, cx), None, cx)
+/// The form as a dialog: what moves in it is laid out over `layer`, the dialogs' layer.
+pub fn render(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
+    modal("launcher", 576., content(live, launcher, inputs, layer, cx), None, cx)
 }
 
+/// The form on the home: what moves in it is laid out over `layer`, `Root`'s layer.
 pub(super) fn render_home(
     live: &Live,
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     div()
@@ -79,11 +90,17 @@ pub(super) fn render_home(
         .border_1()
         .border_color(border())
         .bg(rgba((SURFACE << 8) | 0x80))
-        .text_sm()
-        .child(content(live, launcher, inputs, cx))
+        .tw_text_sm()
+        .child(content(live, launcher, inputs, layer, cx))
 }
 
-fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> gpui::Div {
+fn content(
+    live: &Live,
+    launcher: &Launcher,
+    inputs: &[Entity<TextInput>],
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> gpui::Div {
     let busy = launcher.busy();
     let candidates = candidates(live);
     let header = div()
@@ -100,13 +117,13 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
                 .gap_1()
                 .child(
                     div()
-                        .text_base()
+                        .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("新しいセッションを起動する"),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .child(if candidates.iter().any(|m| offers_agent_choice(m)) {
                             "working server でセッションを起動します。Gasho から入力できます。"
@@ -118,7 +135,7 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
         .child(close_button("launcher-close", busy, cx, |this, cx| this.close_launcher(cx)));
     let body = match selected_machine(live, launcher) {
         None if candidates.is_empty() => div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
             .into_any_element(),
@@ -129,7 +146,7 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
             .child(machine_picker(&candidates, &launcher.machine, busy, cx))
             .child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(DESTRUCTIVE))
                     .child("選んでいた working server では、いま起動できません。ほかの working server を選んでください。"),
             )
@@ -141,6 +158,7 @@ fn content(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &
             launcher,
             inputs,
             launcher.effective_agent(machine, live),
+            layer,
             cx,
         ),
     };
@@ -159,9 +177,9 @@ fn close_button(
         .p_1()
         .rounded(px(RADIUS_SM))
         .when(busy, |b| b.opacity(0.4))
+        .hover_now(move |b| if !busy { b.bg(rgb(SURFACE_HOVER)) } else { b })
         .when(!busy, |b| {
             b.cursor_pointer()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                 .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
         })
         .child(icon("x", 16., rgb(MUTED_FG)))
@@ -189,7 +207,7 @@ fn machine_picker(candidates: &[&MachineInfo], picked: &str, busy: bool, cx: &Co
                         .border_1()
                         .border_color(if on { border_hover() } else { border() })
                         .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
-                        .text_sm()
+                        .tw_text_sm()
                         .when(!busy, |b| {
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.launcher_machine(&id, cx)))
@@ -218,11 +236,11 @@ fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Ro
                 .border_1()
                 .border_color(if on { border_hover() } else { border() })
                 .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
-                .text_sm()
+                .tw_text_sm()
                 .when(problem.is_some(), |b| b.opacity(0.5))
+                .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_agent(agent, cx)))
                 })
                 .child(agent_name(agent)),
@@ -234,7 +252,7 @@ fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Ro
         .children(
             reasons
                 .into_iter()
-                .map(|reason| div().text_xs().text_color(rgb(MUTED_FG)).child(reason)),
+                .map(|reason| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(reason)),
         )
         .into_any_element()
 }
@@ -268,10 +286,10 @@ fn account_picker(
                         .border_1()
                         .border_color(if on { border_hover() } else { border() })
                         .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
-                        .text_sm()
+                        .tw_text_sm()
+                        .hover_now(move |b| if !busy { b.bg(rgb(SURFACE_HOVER)) } else { b })
                         .when(!busy, |b| {
                             b.cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_account(&id, cx)))
                         })
                         .child(if account.is_default {
@@ -279,12 +297,13 @@ fn account_picker(
                         } else {
                             name.to_owned()
                         })
-                        .children(usage.map(|usage| div().ml_2().text_xs().text_color(rgb(MUTED_FG)).child(usage)))
+                        .children(usage.map(|usage| div().ml_2().tw_text_xs().text_color(rgb(MUTED_FG)).child(usage)))
                 })),
         )
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_form(
     machines: &Machines,
     machine: &MachineInfo,
@@ -292,6 +311,7 @@ fn render_form(
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
     agent: &str,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let busy = launcher.busy();
@@ -342,14 +362,20 @@ fn render_form(
                 .border_color(if on { border_hover() } else { border() })
                 .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
                 .font_family(MONO)
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                .hover_now(move |b| {
+                    if !busy {
+                        b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND))
+                    } else {
+                        b
+                    }
+                })
                 .when(!busy, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
                 })
-                .child(clip(path, 80))
+                .child(mono_text(clip(path, 80)))
         }));
     let mut folders = field_label("フォルダー").child(inputs[FOLDER].clone()).child(chips);
     if can_make {
@@ -367,12 +393,18 @@ fn render_form(
                 .border_1()
                 .border_color(if on { border_hover() } else { border() })
                 .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
                 .when(!enabled, |b| b.opacity(0.5))
+                .hover_now(move |b| {
+                    if enabled {
+                        b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
+                    } else {
+                        b
+                    }
+                })
                 .when(enabled, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx)))
                 })
                 .child(icon(name, 14., rgb(if on { FOREGROUND } else { MUTED_FG })))
@@ -397,7 +429,7 @@ fn render_form(
                 )),
         );
     } else {
-        folders = folders.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+        folders = folders.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
             "フォルダーの作成と clone は、{} の gasho-daemon を 0.10.0 以上に更新すると使えます。",
             machine.name
         )));
@@ -458,10 +490,21 @@ fn render_form(
                                     },
                                     ready,
                                 )
+                                .when(working == Some(Tool::Clone), |b| {
+                                    b.flex_row_reverse().gap(px(6.)).child(
+                                        anim::spinner(
+                                            "clone-here-spin",
+                                            "loader-circle",
+                                            14.,
+                                            anim::dimmed(FOREGROUND),
+                                        )
+                                        .over(layer),
+                                    )
+                                })
                                 .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.clone_in_launcher(cx)))),
                             ),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
                             "{} の GitHub CLI で gh repo clone します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
                             machine.name
                         ))),
@@ -471,7 +514,7 @@ fn render_form(
         }
     }
     if let Some(error) = launcher.tool_error.clone() {
-        folders = folders.child(div().text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
+        folders = folders.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
     }
     if let Some((text, path, offer)) = launcher.made_notice.clone() {
         let pick = path.clone();
@@ -490,16 +533,16 @@ fn render_form(
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .text_color(rgb(0x6ee7b7))
-                                .child(icon("check", 16., rgb(0x6ee7b7)))
+                                .text_color(rgb(EMERALD_300))
+                                .child(icon("check", 16., rgb(EMERALD_300)))
                                 .child(div().flex_1().min_w_0().child(text)),
                         )
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
-                                .child(path.clone()),
+                                .child(mono_text(path.clone())),
                         ),
                 )
                 .when(offer && folder != path, |b| {
@@ -511,16 +554,16 @@ fn render_form(
                 }),
         );
     }
-    form = form.child(folders).child(div().text_xs().text_color(rgb(MUTED_FG)).child(if can_make {
+    form = form.child(folders).child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(if can_make {
         "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
     } else {
         "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。"
     }));
     if let Some(error) = launcher.error.clone() {
-        form = form.child(div().text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
+        form = form.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
     }
     if let Some(notice) = launcher.notice.clone() {
-        form = form.child(div().text_sm().text_color(rgb(MUTED_FG)).child(notice));
+        form = form.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(notice));
     }
     form = match &launcher.flow {
         LaunchFlow::NeedsTrust { launch, warnings } => form.child(render_trust(&launch.cwd, warnings, !busy, cx)),
@@ -569,15 +612,15 @@ fn tool_footer(target: String) -> gpui::Div {
             .flex_1()
             .min_w_0()
             .font_family(MONO)
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(MUTED_FG))
-            .child(target),
+            .child(mono_text(target)),
     )
 }
 
 /// Claude Code asks whether to trust the folder: the launch is sent again with `trust` only when the person agrees.
 fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let text = |t: &'static str| div().text_color(rgb(0xfef3c7)).child(t);
+    let text = |t: &'static str| div().text_color(alpha(AMBER_100, 0xe6)).child(t);
     div()
         .flex()
         .flex_col()
@@ -585,17 +628,17 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
         .p(px(14.))
         .rounded(px(RADIUS_XL))
         .border_1()
-        .border_color(gpui::rgba(0xf59e0b4d))
+        .border_color(alpha(AMBER, 0x4d))
         .bg(soft(AMBER))
-        .text_sm()
+        .tw_text_sm()
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0xfde68a))
-                .child(icon("triangle-alert", 16., rgb(0xfde68a)))
+                .text_color(rgb(AMBER_200))
+                .child(icon("triangle-alert", 16., rgb(AMBER_200)))
                 .child(
                     div()
                         .flex_1()
@@ -603,7 +646,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
                         .child("このフォルダーは、まだ Claude Code に信頼されていません"),
                 ),
         )
-        .child(div().font_family(MONO).text_xs().text_color(rgb(0xfde68a)).child(cwd.to_owned()))
+        .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
         ))
@@ -615,9 +658,9 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
                     .gap_1()
                     .child(
                         div()
-                            .text_xs()
+                            .tw_text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0xfde68a))
+                            .text_color(rgb(AMBER_200))
                             .child("Claude Code からの注意"),
                     )
                     .children(warnings.iter().map(|w| {
@@ -626,16 +669,16 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, cx: &Context<Root
                             .py(px(6.))
                             .rounded(px(RADIUS_SM))
                             .bg(gpui::rgba(0x00000033))
-                            .text_xs()
-                            .text_color(rgb(0xfffbeb))
+                            .tw_text_xs()
+                            .text_color(alpha(AMBER_50, 0xe6))
                             .child(w.clone())
                     })),
             )
         })
         .child(
             div()
-                .text_xs()
-                .text_color(rgb(0xfde68a))
+                .tw_text_xs()
+                .text_color(alpha(AMBER_100, 0xb3))
                 .child("フォルダーの .mcp.json に MCP サーバーがあっても、Gasho は有効にしません（使わない設定にして起動します）。"),
         )
         .child(
@@ -690,7 +733,7 @@ fn render_history(launcher: &Launcher, blocked: bool, marks: bool, cx: &Context<
                         .id("subfolders")
                         .flex()
                         .gap_1()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_subfolders(cx)))
@@ -704,7 +747,7 @@ fn render_history(launcher: &Launcher, blocked: bool, marks: bool, cx: &Context<
     if history.is_empty() {
         return section.child(
             div()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(SUBTLE_FG))
                 .child(format!("{cwd} に再開できる会話はありません")),
         );
@@ -725,7 +768,9 @@ fn render_past(
     marks: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let mark = marks.then(|| agent_mark(agent_of(past.agent.as_deref()))).flatten();
+    let mark = marks
+        .then(|| agent_mark(("past-agent", index), agent_of(past.agent.as_deref())))
+        .flatten();
     let title: SharedString = past
         .title
         .as_deref()
@@ -759,7 +804,7 @@ fn render_past(
                         .children(mark)
                         .child(div().min_w_0().truncate().child(title)),
                 )
-                .child(div().truncate().text_xs().text_color(rgb(SUBTLE_FG)).child(format!(
+                .child(div().truncate().tw_text_xs().text_color(rgb(SUBTLE_FG)).child(format!(
                     "{} ・ {}",
                     past.cwd,
                     ago(past.last_activity_at, now)
@@ -810,8 +855,8 @@ impl Root {
         launcher.tool_error = None;
         let open = launcher.tool;
         match open {
-            Some(Tool::Folder) => window.focus(&self.focus(FOLDER_NAME, cx)),
-            Some(Tool::Clone) => window.focus(&self.focus(CLONE_REPO, cx)),
+            Some(Tool::Folder) => window.focus(&self.focus(FOLDER_NAME, cx), cx),
+            Some(Tool::Clone) => window.focus(&self.focus(CLONE_REPO, cx), cx),
             None => {}
         }
         cx.notify();

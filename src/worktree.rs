@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::state::{MachineInfo, SessionInfo, SessionStatus};
 
 pub mod grouping;
@@ -25,7 +27,7 @@ pub enum WorktreeStatus {
 pub struct WorktreeSession {
     pub session_id: String,
     pub status: SessionStatus,
-    /// `last_activity_at`, 0 when absent.
+    /// `last_activity_at`, or `started_at` when absent, or 0 (gasho-web's `lastUsed`).
     pub last_used: f64,
     /// It waits for an answer: its status says so, or it has permission requests.
     pub waiting: bool,
@@ -250,19 +252,218 @@ pub fn is_inside(dir: &str, root: &str) -> bool {
     dir == root || dir.starts_with(&format!("{}/", root.trim_end_matches('/')))
 }
 
-/// The worktrees of all working servers: those with sessions, the one used last first (keeping the order the working
-/// servers list them in when used at the same time), then the other worktrees of the registered repositories.
+/// A worktree the sidebar keeps once its sessions are gone, until it is removed (gasho-web's `RememberedWorktree`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remembered {
+    pub machine: String,
+    pub path: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// In a git repository: [`WorktreeEntry::git`].
+    pub git: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_folder: Option<String>,
+}
+
+impl Remembered {
+    /// What is kept of `entry`.
+    pub fn of(entry: &WorktreeEntry) -> Self {
+        Self {
+            machine: entry.machine_id.clone(),
+            path: entry.path.clone(),
+            label: entry.label.clone(),
+            repo: entry.repo.clone(),
+            git: entry.git,
+            branch: entry.branch.clone(),
+            repo_folder: entry.repo_folder.clone(),
+        }
+    }
+
+    fn key(&self) -> String {
+        key(&self.machine, &self.path)
+    }
+}
+
+/// How many worktrees are kept at most: the oldest go first (gasho-web's `remembered-worktrees.ts`).
+pub const MAX_REMEMBERED: usize = 100;
+/// How many folders the worktrees were started from are kept at most: the oldest go first.
+pub const MAX_PARENTS: usize = 300;
+
+/// What the sidebar keeps of the worktrees once their sessions are gone: the worktrees, the latest first, and the folder
+/// each was started from by its key, the oldest first (gasho-web's `gasho.worktrees` and `gasho.worktreeParents`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub worktrees: Vec<Remembered>,
+    pub parents: Vec<(String, String)>,
+}
+
+impl Kept {
+    pub fn is_empty(&self) -> bool {
+        self.worktrees.is_empty() && self.parents.is_empty()
+    }
+
+    /// What is kept once the worktrees with sessions among `entries` were kept, as gasho-web's `rememberWorktrees` and
+    /// `rememberParents`: a new worktree first, one kept already updated where it is (a branch switched, say); a new or
+    /// changed folder last. `None` when that changes nothing.
+    pub fn with(&self, entries: &[WorktreeEntry]) -> Option<Self> {
+        let known: HashMap<_, _> = self
+            .worktrees
+            .iter()
+            .enumerate()
+            .map(|(i, r)| ((r.machine.as_str(), r.path.as_str()), i))
+            .collect();
+        let mut updated = vec![None; self.worktrees.len()];
+        let mut added = Vec::new();
+        let mut added_keys = HashSet::new();
+        let mut parents: Vec<_> = self
+            .parents
+            .iter()
+            .map(|(k, f)| Some((k.as_str(), f.as_str())))
+            .collect();
+        let mut positions: HashMap<_, _> = self
+            .parents
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| (k.as_str(), i))
+            .collect();
+        for entry in entries.iter().filter(|e| !e.sessions.is_empty()) {
+            if let Some(&i) = known.get(&(entry.machine_id.as_str(), entry.path.as_str())) {
+                updated[i] = Some(entry);
+            } else if added.len() < MAX_REMEMBERED && added_keys.insert(&entry.key) {
+                added.push(entry);
+            }
+            if let Some(from) = &entry.launched_from {
+                if let Some(&i) = positions.get(entry.key.as_str()) {
+                    if parents[i].is_some_and(|(_, f)| f == from) {
+                        continue;
+                    }
+                    parents[i] = None;
+                }
+                positions.insert(&entry.key, parents.len());
+                parents.push(Some((&entry.key, from)));
+            }
+        }
+        let parents = parents
+            .iter()
+            .flatten()
+            .copied()
+            .skip(positions.len().saturating_sub(MAX_PARENTS));
+        if added.is_empty()
+            && updated.iter().zip(&self.worktrees).all(|(now, old)| {
+                now.is_none_or(|e| {
+                    e.label == old.label
+                        && e.repo == old.repo
+                        && e.git == old.git
+                        && e.branch == old.branch
+                        && e.repo_folder == old.repo_folder
+                })
+            })
+            && parents
+                .clone()
+                .eq(self.parents.iter().map(|(k, f)| (k.as_str(), f.as_str())))
+        {
+            return None;
+        }
+        let worktrees = added
+            .into_iter()
+            .map(Remembered::of)
+            .chain(
+                updated
+                    .into_iter()
+                    .zip(&self.worktrees)
+                    .map(|(now, old)| now.map_or_else(|| old.clone(), Remembered::of)),
+            )
+            .take(MAX_REMEMBERED)
+            .collect();
+        Some(Self {
+            worktrees,
+            parents: parents.map(|(k, f)| (k.to_owned(), f.to_owned())).collect(),
+        })
+    }
+
+    /// What is kept once the worktree `key` was removed: it is no longer listed while it has no session.
+    pub fn without(&self, key: &str) -> Option<Self> {
+        let worktrees: Vec<Remembered> = self.worktrees.iter().filter(|r| r.key() != key).cloned().collect();
+        (worktrees.len() != self.worktrees.len()).then(|| Self {
+            worktrees,
+            parents: self.parents.clone(),
+        })
+    }
+}
+
+/// The worktrees of all working servers: those with sessions Gasho started, the one used last first (keeping the order
+/// the working servers list them in when used at the same time), then the other worktrees of the registered
+/// repositories.
 pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
+    worktrees_with(machines, &Kept::default())
+}
+
+/// Why the repository at `path` cannot be taken off `machine` (`repo.unregister`), for people; none when it can
+/// (gasho-web's `unregisterRepoProblem`).
+pub fn unregister_problem(machine: &MachineInfo, path: &str) -> Option<String> {
+    if !machine.connected {
+        return Some(format!("{} はオフラインです。", machine.name));
+    }
+    (!machine.repos.iter().any(|r| r.path == path))
+        .then(|| format!("{} に登録していないリポジトリです。", machine.name))
+}
+
+/// What the sidebar lists of a repository once it is taken off its working server (gasho-web's `UnregisterPlan`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnregisterPlan {
+    /// Its worktrees with sessions, which stay in the list.
+    pub staying: usize,
+    /// The sessions in them.
+    pub sessions: usize,
+    /// Its worktrees that leave the list (those without a session).
+    pub leaving: usize,
+}
+
+/// [`UnregisterPlan`] of the repository at `path` on `machine`, as the list is now (gasho-web's `unregisterRepoPlan`).
+pub fn unregister_plan(machines: &[MachineInfo], kept: &Kept, machine: &str, path: &str) -> UnregisterPlan {
+    let of = |machines: &[MachineInfo]| -> Vec<WorktreeEntry> {
+        worktrees_with(machines, kept)
+            .into_iter()
+            .filter(|w| w.machine_id == machine && w.repo_folder.as_deref() == Some(path))
+            .collect()
+    };
+    let before = of(machines);
+    let mut taken_off = machines.to_vec();
+    for m in taken_off.iter_mut().filter(|m| m.id == machine) {
+        m.repos.retain(|r| r.path != path);
+    }
+    let after = of(&taken_off);
+    let staying: Vec<_> = after.iter().filter(|w| !w.sessions.is_empty()).collect();
+    UnregisterPlan {
+        staying: staying.len(),
+        sessions: staying.iter().map(|w| w.sessions.len()).sum(),
+        // Not a difference of counts: those kept that git no longer lists come back to the list.
+        leaving: before.iter().filter(|w| !after.iter().any(|a| a.key == w.key)).count(),
+    }
+}
+
+/// [`worktrees`], then the worktrees `kept` that have no session now, in the order kept, as gasho-web's
+/// `worktreesByLastUse` lists them: one of a working server not listed, or in a registered repository (whose list tells
+/// whether it is still there) is left out. One whose sessions do not tell the folder it was started from (they are
+/// gone) is nested under the folder kept.
+pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntry> {
     let mut list: Vec<WorktreeEntry> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut at = HashMap::<(&str, &str), usize>::new();
     for machine in machines {
-        for s in machine.sessions.iter().filter(|s| s.is_listed()) {
+        // Those Gasho started, as gasho-web's `shownSessions`: one started outside it is told of only in a worktree
+        // listed otherwise (`outside`).
+        for s in machine.sessions.iter().filter(|s| s.managed && s.is_listed()) {
             let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
-            let k = key(&machine.id, path);
+            let k = (machine.id.as_str(), path);
             let session = WorktreeSession {
                 session_id: s.session_id.clone(),
                 status: shown_status(s),
-                last_used: s.last_activity_at.unwrap_or(0.),
+                last_used: s.last_activity_at.or(s.started_at).unwrap_or(0.),
                 waiting: s.status == SessionStatus::Waiting || !s.permission_requests.is_empty(),
             };
             let launched_from = s.launched_by.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty());
@@ -280,9 +481,9 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                 None => s.github.as_ref().map(|g| g.name.clone()),
             };
             let branch = worktree.and_then(|w| w.branch.clone());
-            at.insert(k.clone(), list.len());
+            at.insert(k, list.len());
             list.push(WorktreeEntry {
-                key: k,
+                key: key(&machine.id, path),
                 machine_id: machine.id.clone(),
                 machine_name: machine.name.clone(),
                 connected: machine.connected,
@@ -299,13 +500,11 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
             });
         }
     }
-    list.sort_by(|a, b| b.last_used().total_cmp(&a.last_used()));
-    // The sort moved them: the registered worktrees below find theirs by where they are now.
-    let mut at: HashMap<String, usize> = list.iter().enumerate().map(|(i, e)| (e.key.clone(), i)).collect();
+    let with_sessions = list.len();
     for machine in machines {
         for repo in &machine.repos {
             for t in &repo.worktrees {
-                let k = key(&machine.id, &t.path);
+                let k = (machine.id.as_str(), t.path.as_str());
                 let label = t.branch.clone().unwrap_or_else(|| basename(&t.path).to_owned());
                 if let Some(&i) = at.get(&k) {
                     // git's list is read more often than a session's worktree.
@@ -316,9 +515,9 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
                     entry.repo_folder = Some(repo.path.clone());
                     continue;
                 }
-                at.insert(k.clone(), list.len());
+                at.insert(k, list.len());
                 list.push(WorktreeEntry {
-                    key: k,
+                    key: key(&machine.id, &t.path),
                     machine_id: machine.id.clone(),
                     machine_name: machine.name.clone(),
                     connected: machine.connected,
@@ -336,7 +535,43 @@ pub fn worktrees(machines: &[MachineInfo]) -> Vec<WorktreeEntry> {
             }
         }
     }
+    for r in &kept.worktrees {
+        let k = (r.machine.as_str(), r.path.as_str());
+        let Some(machine) = machines.iter().find(|m| m.id == r.machine) else {
+            continue;
+        };
+        let registered = machine
+            .repos
+            .iter()
+            .any(|repo| Some(&repo.path) == r.repo_folder.as_ref());
+        if at.contains_key(&k) || registered {
+            continue;
+        }
+        at.insert(k, list.len());
+        list.push(WorktreeEntry {
+            key: r.key(),
+            machine_id: machine.id.clone(),
+            machine_name: machine.name.clone(),
+            connected: machine.connected,
+            path: r.path.clone(),
+            label: r.label.clone(),
+            name: None,
+            heading: None,
+            repo: r.repo.clone(),
+            branch: r.branch.clone(),
+            git: r.git,
+            repo_folder: r.repo_folder.clone(),
+            launched_from: None,
+            sessions: vec![],
+        });
+    }
+    drop(at);
+    list[..with_sessions].sort_by(|a, b| b.last_used().total_cmp(&a.last_used()));
+    let parents: HashMap<_, _> = kept.parents.iter().rev().map(|(k, f)| (k, f)).collect();
     for entry in &mut list {
+        if entry.launched_from.is_none() {
+            entry.launched_from = parents.get(&entry.key).copied().cloned();
+        }
         let machine = machines.iter().find(|m| m.id == entry.machine_id);
         entry.name = machine
             .and_then(|m| m.worktree_names.get(&entry.path))
@@ -354,53 +589,54 @@ pub const MAX_SAVED_ORDER: usize = 200;
 /// `entries` in the order `saved` holds (the keys of the worktrees as they were dragged into). A worktree it does not
 /// have (one that got its first session since) comes first, in the order given; a key of one that is gone is left out.
 pub fn arrange(entries: Vec<WorktreeEntry>, saved: &[String]) -> Vec<WorktreeEntry> {
+    arrange_by(entries, saved, |e| &e.key)
+}
+
+/// `items` in the order `saved` holds, by the key `key` gives each, as [`arrange`] puts the worktrees.
+pub fn arrange_by<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> Vec<T> {
     if saved.is_empty() {
-        return entries;
+        return items;
     }
-    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
-    let (mut placed, mut fresh): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| at.contains_key(e.key.as_str()));
-    placed.sort_by_key(|e| at[e.key.as_str()]);
+    let (placed, mut fresh) = placed_by(items, saved, key);
     fresh.extend(placed);
     fresh
 }
 
-/// The keys of the worktrees at the same level as `key` (under the same parent, or all at the top), in the order given.
-pub fn siblings(entries: &[WorktreeEntry], key: &str) -> Vec<String> {
-    let parents = parents(entries);
-    let parent = parents.get(key);
-    entries
-        .iter()
-        .filter(|e| parents.get(&e.key) == parent)
-        .map(|e| e.key.clone())
-        .collect()
+/// A worktree's tabs, `items`, in the order `saved` holds, by the key `key` gives each (gasho-web's `arrangeTabs`): a
+/// tab it does not have (a session started or forked since) comes last, before 「＋」, in the order given.
+pub fn arrange_tabs<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> Vec<T> {
+    if saved.is_empty() {
+        return items;
+    }
+    let (mut placed, fresh) = placed_by(items, saved, key);
+    placed.extend(fresh);
+    placed
 }
 
-/// `all` (the keys of every worktree, in order) once `from` took the place of `to` among `siblings`: the others stay
-/// where they were, those of another level and of another parent too. `None` when either is not among them, or both
-/// are one.
-pub fn move_among(all: &[String], siblings: &[String], from: &str, to: &str) -> Option<Vec<String>> {
-    let (from, to) = (
-        siblings.iter().position(|k| k == from)?,
-        siblings.iter().position(|k| k == to)?,
-    );
-    if from == to {
-        return None;
-    }
-    let mut moved = siblings.to_vec();
-    let key = moved.remove(from);
-    moved.insert(to, key);
-    let mut next = moved.into_iter();
-    Some(
-        all.iter()
-            .map(|k| {
-                if siblings.contains(k) {
-                    next.next().unwrap_or_else(|| k.clone())
-                } else {
-                    k.clone()
-                }
-            })
-            .collect(),
-    )
+/// Those of `items` that `saved` has, in its order (where it has a key twice, at the first), and the others as given.
+fn placed_by<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> (Vec<T>, Vec<T>) {
+    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
+    let (mut placed, fresh): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| at.contains_key(key(item)));
+    placed.sort_by_key(|item| at[key(item)]);
+    (placed, fresh)
+}
+
+/// `all` (the keys of every worktree, in order) once those of them shown (the list narrowed to some repositories) were
+/// put in the order `shown`: they take their places among the others, which stay where they were (gasho-web's
+/// `reorderShown`).
+pub fn reorder_shown(all: &[String], shown: &[String]) -> Vec<String> {
+    let picked: HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let mut next = shown.iter();
+    all.iter()
+        .map(|key| {
+            let key = if picked.contains(key.as_str()) {
+                next.next().unwrap_or(key)
+            } else {
+                key
+            };
+            key.clone()
+        })
+        .collect()
 }
 
 /// What to save after the worktrees were put in `order`: that order, then the saved keys not in it, at most
@@ -417,69 +653,121 @@ pub fn remember_order(order: Vec<String>, saved: &[String]) -> Vec<String> {
     order.into_iter().chain(rest).collect()
 }
 
-/// The repositories of these worktrees, by name, for narrowing the list to.
-pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<String> {
-    let mut names: Vec<String> = entries.iter().filter_map(|e| e.repo.clone()).collect();
-    names.sort();
-    names.dedup();
-    names
+/// A repository the list can be narrowed to: one a worktree is in, on one working server (gasho-web's `RepoChoice`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoChoice {
+    /// [`key`] of the working server and the repository's folder, which [`repo_key`] gives a worktree.
+    pub key: String,
+    pub name: String,
+    pub machine_name: String,
 }
 
-/// The worktrees in the repositories `picked`, in the order given; all of them when none is picked.
-pub fn narrow(entries: Vec<WorktreeEntry>, picked: &HashSet<String>) -> Vec<WorktreeEntry> {
-    if picked.is_empty() {
+/// The repository `entry` is in, as [`RepoChoice::key`]: none outside a git repository.
+pub fn repo_key(entry: &WorktreeEntry) -> Option<String> {
+    entry.repo_folder.as_ref().map(|folder| key(&entry.machine_id, folder))
+}
+
+/// The repositories of these worktrees, by name, then by their working server's name (gasho-web's `repoChoices`).
+pub fn repo_choices(entries: &[WorktreeEntry]) -> Vec<RepoChoice> {
+    let mut seen = HashSet::new();
+    let mut choices = Vec::new();
+    for entry in entries {
+        let Some(folder) = entry.repo_folder.as_deref() else {
+            continue;
+        };
+        if !seen.insert((&entry.machine_id, folder)) {
+            continue;
+        }
+        choices.push(RepoChoice {
+            key: key(&entry.machine_id, folder),
+            name: entry.repo.clone().unwrap_or_else(|| basename(folder).to_owned()),
+            machine_name: entry.machine_name.clone(),
+        });
+    }
+    choices.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_name(&a.machine_name, &b.machine_name)));
+    choices
+}
+
+/// Names in the order of the browser's `localeCompare`, as far as the names of repositories and machines go: letters
+/// whatever their case, then a small letter before its capital.
+fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
+}
+
+/// The keys of `picked` that are among `choices` (gasho-web's `narrowed`): a repository picked before that no worktree
+/// is in now is left out, and the list is not narrowed by it.
+pub fn narrowed(choices: &[RepoChoice], picked: &HashSet<String>) -> HashSet<String> {
+    choices
+        .iter()
+        .filter(|c| picked.contains(&c.key))
+        .map(|c| c.key.clone())
+        .collect()
+}
+
+/// The worktrees in the repositories `narrowed` ([`narrowed`]), in the order given; all of them when none is.
+pub fn narrow(entries: Vec<WorktreeEntry>, narrowed: &HashSet<String>) -> Vec<WorktreeEntry> {
+    if narrowed.is_empty() {
         return entries;
     }
     entries
         .into_iter()
-        .filter(|e| e.repo.as_ref().is_some_and(|r| picked.contains(r)))
+        .filter(|e| repo_key(e).is_some_and(|k| narrowed.contains(&k)))
         .collect()
 }
 
-/// Whether `path` is `folder` or inside it.
-fn within(path: &str, folder: &str) -> bool {
-    let folder = folder.trim_end_matches(['/', '\\']);
-    path == folder
-        || path
-            .strip_prefix(folder)
-            .is_some_and(|rest| rest.starts_with(['/', '\\']))
+/// The worktree each worktree was started from, by key.
+pub fn parents(entries: &[WorktreeEntry]) -> HashMap<String, String> {
+    parent_indices(entries)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, parent)| Some((entries[i].key.clone(), entries[parent?].key.clone())))
+        .collect()
 }
 
-/// The worktree each worktree was started from, by key: the worktree of the same working server whose folder is the
-/// one it was started from, or holds it (a git worktree; the deepest one). A loop is cut at its links.
-pub fn parents(entries: &[WorktreeEntry]) -> HashMap<String, String> {
-    let mut parents = HashMap::new();
-    for w in entries {
-        let Some(cwd) = &w.launched_from else {
-            continue;
-        };
-        let best = entries
-            .iter()
-            .filter(|x| x.key != w.key && x.machine_id == w.machine_id)
-            .filter(|x| x.path == *cwd || (x.git && within(cwd, &x.path)))
-            .max_by_key(|x| x.path.len());
-        if let Some(best) = best {
-            parents.insert(w.key.clone(), best.key.clone());
-        }
+fn parent_indices(entries: &[WorktreeEntry]) -> Vec<Option<usize>> {
+    let mut parents = vec![None; entries.len()];
+    if !entries.iter().any(|e| e.launched_from.is_some()) {
+        return parents;
     }
-    // In the list's order, so that the same link of a loop is cut each time.
-    for k in entries
-        .iter()
-        .map(|e| e.key.clone())
-        .filter(|k| parents.contains_key(k))
-        .collect::<Vec<_>>()
-    {
-        let mut seen = HashSet::from([k.clone()]);
-        let mut at = parents.get(&k).cloned();
-        while let Some(next) = at.clone() {
-            if !seen.insert(next.clone()) {
+    let mut folders = HashMap::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let path = entry.path.trim_end_matches(['/', '\\']);
+        folders
+            .entry((&entry.machine_id, path))
+            .or_insert_with(Vec::new)
+            .push(i);
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(cwd) = &entry.launched_from else { continue };
+        // Only git worktrees can contain the launching folder below their own.
+        let prefixes = std::iter::once(cwd.len()).chain(cwd.rmatch_indices(['/', '\\']).map(|(end, _)| end));
+        parents[i] = prefixes
+            .filter_map(|end| folders.get(&(&entry.machine_id, &cwd[..end])))
+            .flatten()
+            .copied()
+            .filter(|&j| i != j && (entries[j].git || entries[j].path == *cwd))
+            .max_by_key(|&j| entries[j].path.len());
+    }
+
+    // Cut the first member of each cycle in list order, even if we reached it through a child.
+    let mut visited = vec![None; entries.len()];
+    for start in 0..entries.len() {
+        let mut current = Some(start);
+        while let Some(i) = current {
+            if let Some(previous) = visited[i] {
+                if previous == start {
+                    let mut first = i;
+                    let mut j = parents[i].unwrap();
+                    while j != i {
+                        first = first.min(j);
+                        j = parents[j].unwrap();
+                    }
+                    parents[first] = None;
+                }
                 break;
             }
-            at = parents.get(&next).cloned();
-        }
-        // Only a worktree in the loop: one whose parents lead into it keeps its parent.
-        if at.as_deref() == Some(k.as_str()) {
-            parents.remove(&k);
+            visited[i] = Some(start);
+            current = parents[i];
         }
     }
     parents
@@ -504,7 +792,7 @@ pub struct Row {
 /// The rows of `entries` (in the order given) nested under those they were started from. A folded parent still shows
 /// the way to `open`; one whose parent is not among them stays at the top.
 pub fn rows(entries: &[WorktreeEntry], folded: &HashSet<String>, open: Option<&str>) -> Vec<Row> {
-    rows_in_order(entries, 0..entries.len(), folded, open)
+    rows_in_order(entries, 0..entries.len(), folded, open, |_, _| {})
 }
 
 fn rows_in_order(
@@ -512,76 +800,68 @@ fn rows_in_order(
     order: impl IntoIterator<Item = usize>,
     folded: &HashSet<String>,
     open: Option<&str>,
+    mut visit: impl FnMut(usize, Option<usize>),
 ) -> Vec<Row> {
-    let parents = parents(entries);
-    let index: HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.key.as_str(), i)).collect();
-    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut roots = Vec::new();
-    let mut under: HashMap<usize, usize> = HashMap::new();
+    if entries.iter().all(|e| e.launched_from.is_none()) {
+        return order
+            .into_iter()
+            .map(|index| {
+                visit(index, None);
+                Row {
+                    index,
+                    under: None,
+                    depth: 0,
+                    parent: false,
+                    folded: false,
+                    hidden_waiting: false,
+                }
+            })
+            .collect();
+    }
+    let parents = parent_indices(entries);
+    let mut children = vec![Vec::new(); entries.len()];
+    let mut stack = Vec::new();
     for i in order {
-        match parents.get(&entries[i].key).and_then(|p| index.get(p.as_str())) {
-            Some(&p) => {
-                children.entry(p).or_default().push(i);
-                under.insert(i, p);
-            }
-            None => roots.push(i),
+        if let Some(parent) = parents[i] {
+            children[parent].push(i);
+        } else {
+            stack.push((i, 0));
         }
     }
-    let open = open.and_then(|k| index.get(k).copied());
-    let mut out = Vec::new();
-    for root in roots {
-        push_rows(entries, &children, folded, open, root, 0, &mut out);
+    stack.reverse();
+    let mut on_path = vec![false; entries.len()];
+    let mut ancestor = open.and_then(|key| entries.iter().position(|e| e.key == key));
+    while let Some(i) = ancestor {
+        on_path[i] = true;
+        ancestor = parents[i];
     }
-    for row in &mut out {
-        row.under = under.get(&row.index).copied();
-    }
-    out
-}
 
-fn descendants(children: &HashMap<usize, Vec<usize>>, at: usize) -> Vec<usize> {
-    children
-        .get(&at)
-        .into_iter()
-        .flatten()
-        .flat_map(|&c| std::iter::once(c).chain(descendants(children, c)))
-        .collect()
-}
-
-fn push_rows(
-    entries: &[WorktreeEntry],
-    children: &HashMap<usize, Vec<usize>>,
-    folded: &HashSet<String>,
-    open: Option<usize>,
-    at: usize,
-    depth: usize,
-    out: &mut Vec<Row>,
-) {
-    let under = children.get(&at).map(Vec::as_slice).unwrap_or_default();
-    let is_folded = !under.is_empty() && folded.contains(&entries[at].key);
-    let shown: Vec<usize> = if is_folded {
-        under
-            .iter()
-            .copied()
-            .filter(|&c| Some(c) == open || open.is_some_and(|o| descendants(children, c).contains(&o)))
-            .collect()
-    } else {
-        under.to_vec()
-    };
-    // A child shown while folded tells of those under it itself.
-    let hidden_waiting = under
-        .iter()
-        .filter(|c| !shown.contains(c))
-        .flat_map(|&c| std::iter::once(c).chain(descendants(children, c)))
-        .any(|d| entries[d].waits());
-    out.push(Row {
-        index: at,
-        under: None,
-        depth,
-        parent: !under.is_empty(),
-        folded: is_folded,
-        hidden_waiting,
-    });
-    for c in shown {
-        push_rows(entries, children, folded, open, c, depth + 1, out);
+    let mut rows: Vec<Row> = Vec::with_capacity(entries.len());
+    let mut hidden_by: Vec<Option<usize>> = vec![None; entries.len()];
+    while let Some((i, depth)) = stack.pop() {
+        visit(i, parents[i]);
+        stack.extend(children[i].iter().rev().map(|&c| (c, depth + 1)));
+        if let Some(at) = parents[i].and_then(|p| hidden_by[p]) {
+            let parent = &mut rows[at];
+            if depth > parent.depth + 1 || !on_path[i] {
+                parent.hidden_waiting |= entries[i].waits();
+                hidden_by[i] = Some(at);
+                continue;
+            }
+        }
+        let parent = !children[i].is_empty();
+        let is_folded = parent && folded.contains(&entries[i].key);
+        if is_folded {
+            hidden_by[i] = Some(rows.len());
+        }
+        rows.push(Row {
+            index: i,
+            under: parents[i],
+            depth,
+            parent,
+            folded: is_folded,
+            hidden_waiting: false,
+        });
     }
+    rows
 }

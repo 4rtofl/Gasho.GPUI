@@ -6,44 +6,46 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
-    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_sessions, memory_meter, operation_icon,
-    operation_text, recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend,
+    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_order, memory_meter, operation_icon,
+    operation_text, recent_operations, sent_trend, session_label, share, summary_of, token_day_of, token_trend_of,
     usage_total, waiting_text,
 };
 use gasho_gpui::launch::ago;
+use gasho_gpui::local_time;
+use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
-use gasho_gpui::worktree::{basename, shown_status};
+use gasho_gpui::worktree::basename;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div,
-    ease_out_quint, point, prelude::*, px, rgb, rgba,
+    AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
+    px, relative, rgb, rgba,
 };
 
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt};
+use super::badge;
+use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
+use super::scrollbar::ScrollbarsExt;
+use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE,
+    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL,
+    RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
-/// The accent of a single series (`CHART_BLUE`).
-pub const CHART_BLUE: u32 = 0x3987e5;
-/// Tailwind 4's amber-500 and emerald-500, of the state dots.
-const DOT_AMBER: u32 = 0xfe9a00;
-const DOT_EMERALD: u32 = 0x00bc7d;
-/// amber-400: a count or a text that asks for attention.
-const AMBER_TEXT: u32 = 0xffb900;
-const NEUTRAL_400: u32 = 0xa3a3a3;
 const NEUTRAL_500: u32 = 0x737373;
 const NEUTRAL_600: u32 = 0x525252;
 const NEUTRAL_800: u32 = 0x262626;
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: u32 = 0xf59e0b;
 const METER_EMERALD: u32 = 0x10b981;
+/// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
+const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
 /// The home's content is at most this wide (`max-w-7xl`), with 24 around it.
 const MAX_WIDTH: f32 = 1280.;
@@ -60,9 +62,6 @@ const TOKEN_KINDS: [(&str, u32); 4] = [
     ("キャッシュからの読み込み", 0xc98500),
 ];
 
-/// The levels of the heatmap: none, then Tailwind 4's blue-900, -700, -500 and -300.
-const HEAT: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-
 const TILE_IDS: [&str; 12] = [
     "busy",
     "waiting",
@@ -72,33 +71,68 @@ const TILE_IDS: [&str; 12] = [
     "notifications",
     "tokens",
     "token-breakdown",
-    "token-heatmap",
+    HEATMAP,
     "operations",
     "machines",
     "memory",
 ];
 
+const HEATMAP: &str = "token-heatmap";
+
+/// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
+/// the heatmap.
+const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
+
 pub(super) struct TileOrder {
     ids: Vec<&'static str>,
     focus: HashMap<&'static str, ScrollFocus>,
+    /// Of the tiles of [`FOCUSED_TILES`].
+    cards: HashMap<&'static str, ScrollFocus>,
+    /// The step scrubbed to of each number tile's trend, and the day pointed at of the heatmap.
+    scrub: HashMap<&'static str, usize>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
     /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
+    /// A trend is let go as its tile loses the focus.
+    _blurs: Vec<Subscription>,
 }
 
 impl TileOrder {
     pub(super) fn new(saved: &[String], cx: &App) -> Self {
+        let focus = || ScrollFocus::new(cx.focus_handle());
         Self {
             ids: arrange_tiles(&TILE_IDS, saved),
-            focus: TILE_IDS
-                .iter()
-                .map(|&id| (id, ScrollFocus::new(cx.focus_handle())))
-                .collect(),
-            reset: ScrollFocus::new(cx.focus_handle()),
+            focus: TILE_IDS.iter().map(|&id| (id, focus())).collect(),
+            cards: FOCUSED_TILES.iter().map(|&id| (id, focus())).collect(),
+            scrub: HashMap::new(),
+            reset: focus(),
             follow: Cell::new(None),
             totals: RefCell::default(),
+            _blurs: Vec::new(),
         }
+    }
+
+    /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.reset.handle.is_focused(window)
+            || self
+                .focus
+                .values()
+                .chain(self.cards.values())
+                .any(|focus| focus.handle.is_focused(window))
+    }
+
+    /// Lets each trend go as its tile loses the focus (`onBlur`).
+    pub(super) fn let_go_on_blur(&mut self, window: &mut Window, cx: &mut Context<Root>) {
+        self._blurs = FOCUSED_TILES
+            .iter()
+            .map(|&id| {
+                cx.on_blur(&self.cards[id].handle, window, move |this, _, cx| {
+                    this.scrub_stat(id, None, cx)
+                })
+            })
+            .collect();
     }
 }
 
@@ -108,7 +142,7 @@ const HOUR: f64 = 3_600_000.;
 /// to read otherwise.
 #[derive(Default)]
 struct Totals {
-    sessions: Option<Sessions>,
+    sessions: Sessions,
     /// By the version of the list and the hour.
     tokens: Option<(u64, f64, Rc<TokenTrend>)>,
     /// The times of the instructions sent, their trend and when it may first read otherwise.
@@ -118,9 +152,10 @@ struct Totals {
 
 /// The sessions shown of a version of the list of working servers, as where each is in it, and how many are in each
 /// state.
+#[derive(Default)]
 struct Sessions {
     version: u64,
-    places: Rc<[(usize, usize)]>,
+    places: Rc<Vec<(usize, usize)>>,
     summary: Rc<StatusSummary>,
 }
 
@@ -133,40 +168,31 @@ struct DaysMap {
 }
 
 impl Totals {
-    /// [`home_sessions`] and [`status_summary`] of `machines`.
     fn sessions<'a>(
         &mut self,
         machines: &'a MachineList,
-    ) -> (Vec<(&'a MachineInfo, &'a SessionInfo)>, Rc<StatusSummary>) {
-        let (places, summary) = match &self.sessions {
-            Some(known) if known.version == machines.version() => (known.places.clone(), known.summary.clone()),
-            _ => {
-                let places: Rc<[(usize, usize)]> = home_sessions(machines)
-                    .into_iter()
-                    .map(|(machine, session)| {
-                        let m = machines.iter().position(|m| std::ptr::eq(m, machine)).unwrap();
-                        let s = machine.sessions.iter().position(|s| std::ptr::eq(s, session)).unwrap();
-                        (m, s)
-                    })
-                    .collect();
-                let summary = Rc::new(status_summary(machines));
-                self.sessions = Some(Sessions {
-                    version: machines.version(),
-                    places: places.clone(),
-                    summary: summary.clone(),
-                });
-                (places, summary)
-            }
-        };
-        let rows = places
-            .iter()
-            .map(|&(m, s)| (&machines[m], &machines[m].sessions[s]))
-            .collect();
-        (rows, summary)
+    ) -> (
+        impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)> + Clone + use<'a>,
+        Rc<StatusSummary>,
+    ) {
+        let at = move |&(m, s): &(usize, usize)| (&machines[m], &machines[m].sessions[s]);
+        let cached = &mut self.sessions;
+        if cached.version != machines.version() {
+            cached.version = machines.version();
+            cached.places = Rc::new(home_order(machines));
+            cached.summary = Rc::new(summary_of(cached.places.iter().map(at)));
+        }
+        let places = cached.places.clone();
+        ((0..places.len()).map(move |i| at(&places[i])), cached.summary.clone())
     }
 
-    /// [`token_trend`] of `rows`, the sessions shown of the list's `version`.
-    fn tokens(&mut self, version: u64, rows: &[(&MachineInfo, &SessionInfo)], now: f64) -> Rc<TokenTrend> {
+    /// [`token_trend_of`] of `rows`, the sessions shown of the list's `version`.
+    fn tokens<'a>(
+        &mut self,
+        version: u64,
+        rows: impl Iterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
+        now: f64,
+    ) -> Rc<TokenTrend> {
         let hour = (now / HOUR).floor();
         if let Some((known, at, trend)) = &self.tokens
             && *known == version
@@ -174,7 +200,7 @@ impl Totals {
         {
             return trend.clone();
         }
-        let trend = Rc::new(token_trend(rows, now));
+        let trend = Rc::new(token_trend_of(rows, now));
         self.tokens = Some((version, hour, trend.clone()));
         trend
     }
@@ -277,6 +303,11 @@ impl Render for TileDrag {
     }
 }
 
+/// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
+fn local_hour(at: f64, offset: i64) -> i64 {
+    ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60) / 60
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -322,11 +353,13 @@ fn white(alpha: u8) -> Rgba {
     rgba(0xffffff00 | alpha as u32)
 }
 
-fn alpha(color: u32, alpha: u8) -> Rgba {
-    rgba((color << 8) | alpha as u32)
-}
-
-pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_home(
+    live: &Live,
+    root: &Root,
+    main_width: f32,
+    window: &mut Window,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let machines = &live.machines.list;
     let now = now();
     let width = content_width(main_width);
@@ -340,7 +373,7 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
     let totals = &mut *root.home_tiles.totals.borrow_mut();
     let (rows, summary) = totals.sessions(machines);
     let sent = totals.sent(&live.machines, now);
-    let tokens = totals.tokens(machines.version(), &rows, now);
+    let tokens = totals.tokens(machines.version(), rows.clone(), now);
     let unread = unread_notifications(live);
     let launch = live.launcher_at(LaunchPlacement::Home);
 
@@ -354,8 +387,8 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
-                .child(div().text_sm().text_color(rgb(MUTED_FG)).child(format!(
+                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
+                .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(format!(
                     "{} 台の working server・{} セッション",
                     machines.len(),
                     rows.len()
@@ -371,16 +404,25 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                     b.child(
                         div()
                             .id("home-reset-order")
+                            .hover_group("home-reset-order")
                             .track_focus(&root.home_tiles.reset.handle)
                             .track_scroll(&root.home_tiles.reset.layout)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
                             .rounded(px(RADIUS_LG))
-                            .px_3()
+                            .px(px(10.))
                             .py(px(6.))
-                            .text_sm()
+                            .tw_text_sm()
                             .text_color(rgb(MUTED_FG))
                             .cursor_pointer()
-                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                             .focus(|b| b.bg(rgb(SURFACE)).text_color(rgb(FOREGROUND)))
+                            .child({
+                                let lit = root.home_tiles.reset.handle.is_focused(window);
+                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND } else { MUTED_FG }))
+                                    .group_hover_now("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
+                            })
                             .child("並びを元に戻す")
                             .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -405,10 +447,10 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                             .rounded(px(RADIUS_LG))
                             .bg(rgb(PRIMARY))
                             .text_color(rgb(PRIMARY_FG))
-                            .text_sm()
+                            .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover(|b| b.opacity(0.9))
+                            .hover_now(|b| b.opacity(0.9))
                             .child(icon("plus", 16., rgb(PRIMARY_FG)))
                             .child("新しいセッション")
                             .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
@@ -416,17 +458,52 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                 }),
         );
 
+    let wide = window.viewport_size().width >= px(stat_card::NARROW);
+    let reduced = anim::motion_reduced(cx);
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
-        stat_card(StatCard {
-            label,
-            icon: name,
-            value: count.count.to_string(),
-            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_TEXT),
-            period: count.names.clone(),
-            meter: Some((count.count, summary.online, color)),
-            trend: None,
-        })
+        stat_card(
+            StatCard {
+                label,
+                icon: name,
+                value: count.count as u64,
+                format: stat_card::tenths,
+                value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
+                period: count.names.clone().into(),
+                meter: Some((summary.online, color)),
+                trend: None,
+            },
+            wide,
+            reduced,
+        )
     };
+    let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| {
+        let scrub = cx.listener(move |this, to: &Option<usize>, _, cx| this.scrub_stat(id, *to, cx));
+        CardTrend {
+            steps,
+            labels,
+            previous,
+            previous_label: "前の24時間と比べて",
+            focus: root.home_tiles.cards[id].clone(),
+            active: root.home_tiles.scrub.get(id).copied(),
+            on_scrub: Rc::new(move |to, window, cx| scrub(&to, window, cx)),
+        }
+    };
+    // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
+    let sent_from = now - 24. * HOUR;
+    let sent_labels = (0..sent.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_time::clock_time(sent_from + i as f64 * 2. * HOUR, offset);
+            format!("{}〜{}", at(i), at(i + 1))
+        })
+        .collect();
+    let tokens_from = (now / HOUR).floor() * HOUR - 23. * HOUR;
+    let token_labels = (0..tokens.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_hour(tokens_from + i as f64 * 2. * HOUR, offset);
+            format!("{}時〜{}時", at(i), at(i + 1))
+        })
+        .collect();
     let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
         (
             Size::Stat,
@@ -450,15 +527,20 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
             Size::Stat,
             false,
             "sent",
-            stat_card(StatCard {
-                label: "送った指示",
-                icon: "send",
-                value: sent.total.to_string(),
-                value_color: None,
-                period: "過去24時間".into(),
-                meter: None,
-                trend: Some(&sent),
-            }),
+            stat_card(
+                StatCard {
+                    label: "送った指示",
+                    icon: "send",
+                    value: sent.total,
+                    format: stat_card::tenths,
+                    value_color: None,
+                    period: "過去24時間".into(),
+                    meter: None,
+                    trend: Some(card_trend("sent", sent.steps.clone(), sent_labels, sent.previous)),
+                },
+                wide,
+                reduced,
+            ),
         ),
     ];
     tiles.push((
@@ -467,10 +549,11 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
         "sessions",
         tile(Some(("layers", "セッション")))
             .child(render_sessions(
-                &rows,
+                rows,
                 now,
                 tile_inner(Size::Large),
                 live.machines.received,
+                &root.parts.root_motion,
                 cx,
             ))
             .into_any_element(),
@@ -485,28 +568,34 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                 &root.notifications,
                 now,
                 tile_inner(Size::Small),
+                window,
                 cx,
             ))
             .into_any_element(),
     ));
-    let token_steps = Trend {
-        total: tokens.total,
-        steps: tokens.steps.clone(),
-        previous: tokens.previous,
-    };
     tiles.push((
         Size::Small,
         false,
         "tokens",
-        stat_card(StatCard {
-            label: "トークン",
-            icon: "cpu",
-            value: compact(tokens.total),
-            value_color: None,
-            period: "過去24時間（サブエージェントを含む）".into(),
-            meter: None,
-            trend: Some(&token_steps),
-        }),
+        stat_card(
+            StatCard {
+                label: "トークン",
+                icon: "cpu",
+                value: tokens.total,
+                format: stat_card::tokens,
+                value_color: None,
+                period: "過去24時間（サブエージェントを含む）".into(),
+                meter: None,
+                trend: Some(card_trend(
+                    "tokens",
+                    tokens.steps.clone(),
+                    token_labels,
+                    tokens.previous,
+                )),
+            },
+            wide,
+            reduced,
+        ),
     ));
     tiles.push((
         Size::Medium,
@@ -516,12 +605,30 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
             .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
+    let heat_scrub = cx.listener(|this, to: &Option<usize>, _, cx| this.scrub_stat(HEATMAP, *to, cx));
     tiles.push((
         Size::Large,
         false,
-        "token-heatmap",
+        HEATMAP,
         tile(Some(("calendar-days", "トークンのヒートマップ")))
-            .child(render_heatmap(live, totals, now, tile_inner(Size::Large)))
+            .child(render_heatmap(
+                live,
+                totals,
+                now,
+                tile_inner(Size::Large),
+                |map, width| {
+                    activity_heatmap(ActivityHeatmap {
+                        map,
+                        width,
+                        unit: "トークン",
+                        format: compact,
+                        focus: root.home_tiles.cards[HEATMAP].clone(),
+                        active: root.home_tiles.scrub.get(HEATMAP).copied(),
+                        on_scrub: Rc::new(move |to, window, cx| heat_scrub(&to, window, cx)),
+                        reduced,
+                    })
+                },
+            ))
             .into_any_element(),
     ));
     tiles.push((
@@ -556,10 +663,10 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
             let scroll = root.home_scroll.clone();
             grid.on_children_prepainted(move |_, window, _| {
                 let (focus, scroll) = (focus.clone(), scroll.clone());
-                window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| {
                     if focus.handle.is_focused(window) {
                         let before = scroll.offset();
-                        focus.focus(None, &scroll, window);
+                        focus.focus(None, &scroll, window, cx);
                         if scroll.offset() != before {
                             window.refresh();
                         }
@@ -612,7 +719,7 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                                 .justify_center()
                                 .rounded_b(px(RADIUS_LG))
                                 .cursor(CursorStyle::OpenHand)
-                                .hover(|b| b.bg(rgb(SURFACE)))
+                                .hover_now(|b| b.bg(rgb(SURFACE)))
                                 .focus(|b| b.border_1().border_color(rgb(RING)))
                                 .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500)))
                                 .on_mouse_down(
@@ -644,24 +751,13 @@ pub fn render_home(live: &Live, root: &Root, main_width: f32, cx: &Context<Root>
                 .flex_col()
                 .gap_4()
                 .child(header)
-                .children(launch.map(|launch| launcher::render_home(live, launch, &root.inputs, cx)))
+                .children(
+                    launch.map(|launch| launcher::render_home(live, launch, &root.inputs, &root.parts.root_motion, cx)),
+                )
                 .child(grid),
         )
-}
-
-/// The surface of every tile: as the page's ground, with a shadow only.
-fn tile_surface() -> gpui::Div {
-    div()
-        // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
-        .w_full()
-        .flex_grow()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(rgb(BACKGROUND))
-        .text_color(rgb(0xd4d4d4))
-        .shadow_sm()
+        .scrollbars()
+        .handle(&root.home_scroll)
 }
 
 /// A tile under its title, if it has one.
@@ -682,117 +778,19 @@ fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
     })
 }
 
-struct StatCard<'a> {
-    label: &'static str,
-    icon: &'static str,
-    value: String,
-    value_color: Option<u32>,
-    period: String,
-    /// Without a trend: `value` out of a total, in a color.
-    meter: Option<(usize, usize, u32)>,
-    trend: Option<&'a Trend>,
+/// The fill of a meter, `share` of its track, which moves as the share changes.
+pub(super) fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
+    div()
+        .debug_selector(|| id.to_string())
+        .h_full()
+        .rounded_full()
+        .bg(rgb(color))
+        .with_transition(id, share, METER, |fill, share| fill.w(relative(share)))
 }
 
-/// A number tile (EasyUI's Stat Card): its label, the number, what it counts, and a meter or the trend's sparkline.
-fn stat_card(card: StatCard) -> AnyElement {
-    let spark = card.trend.filter(|t| t.steps.len() > 1).cloned();
-    tile_surface()
-        .overflow_hidden()
-        .pt_4()
-        .when(spark.is_none(), |b| b.pb_4())
-        .child(
-            div()
-                .px_4()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.5))
-                .text_color(rgb(NEUTRAL_500))
-                .child(icon(card.icon, 14., rgb(NEUTRAL_500)))
-                .child(card.label),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .text_size(px(28.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(card.value_color.unwrap_or(0xfafafa)))
-                .child(card.value),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(card.period),
-        )
-        .when_some(card.meter.filter(|_| spark.is_none()), |b, (value, total, color)| {
-            let share = if total > 0 { value as f32 / total as f32 } else { 0. };
-            b.child(
-                div().mt_auto().px_4().pt_3().child(
-                    div()
-                        .h(px(6.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(alpha(color, 0x29))
-                        .child(div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(color))),
-                ),
-            )
-        })
-        .when_some(spark, |b, trend| {
-            b.child(div().mt_auto().pt_3().h(px(64.)).child(sparkline(trend.steps)))
-        })
-        .into_any_element()
-}
-
-/// The trend as a line from a common baseline, with its latest point: 52 high, as wide as the tile.
-fn sparkline(steps: Vec<u64>) -> impl IntoElement {
-    const H: f32 = 52.;
-    const TOP: f32 = 8.;
-    const BOTTOM: f32 = 6.;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let n = steps.len();
-            let min = steps.iter().copied().min().unwrap_or(0) as f32;
-            let span = (steps.iter().copied().max().unwrap_or(1) as f32 - min).max(1.);
-            let width = f32::from(bounds.size.width);
-            let step = width / (n - 1) as f32;
-            let at = |i: usize| {
-                let y = TOP + (1. - (steps[i] as f32 - min) / span) * (H - TOP - BOTTOM);
-                point(bounds.origin.x + px(i as f32 * step), bounds.origin.y + px(y))
-            };
-            let mut line = PathBuilder::stroke(px(2.));
-            line.move_to(at(0));
-            for i in 1..n {
-                line.line_to(at(i));
-            }
-            if let Ok(path) = line.build() {
-                window.paint_path(path, rgb(CHART_BLUE));
-            }
-            // The latest point, ringed in the ground.
-            let last = at(n - 1);
-            for (r, color) in [(6., BACKGROUND), (4., CHART_BLUE)] {
-                let mut dot = PathBuilder::fill();
-                dot.move_to(point(last.x - px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x + px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x - px(r), last.y));
-                if let Ok(path) = dot.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            }
-        },
-    )
-    .w_full()
-    .h(px(H))
-}
-
-/// A state as a session card shows it: a dot, or a pill while it waits.
-fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
+/// A state as a session card shows it, laid out `over` [`Root`]'s layer: gasho-web's `StatusBadge`, or "オフライン" while
+/// the working server is not connected.
+fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -800,53 +798,8 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo) -> AnyElement {
             .child("オフライン")
             .into_any_element();
     }
-    let status = shown_status(s);
-    if s.hibernation.as_deref() == Some("resuming") {
-        return pill("再開中", NEUTRAL_400, white(0x0f));
-    }
-    match status {
-        SessionStatus::Waiting => pill("確認待ち", AMBER_TEXT, alpha(DOT_AMBER, 0x1a)),
-        SessionStatus::Busy | SessionStatus::Idle => div()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .size(px(10.))
-                    .rounded_full()
-                    .bg(rgb(if status == SessionStatus::Busy {
-                        DOT_AMBER
-                    } else {
-                        DOT_EMERALD
-                    })),
-            )
-            .into_any_element(),
-        SessionStatus::Unknown => pill("不明", NEUTRAL_400, white(0x0f)),
-    }
-}
-
-fn pill(label: &'static str, color: u32, ground: Rgba) -> AnyElement {
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .px(px(10.))
-        .rounded_full()
-        .bg(ground)
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(color))
-        .child(
-            div()
-                .size(px(6.))
-                .rounded_full()
-                .bg(rgb(if color == AMBER_TEXT { DOT_AMBER } else { color })),
-        )
-        .child(label)
-        .into_any_element()
+    let ping = SharedString::from(format!("home-ping-{}-{}", machine.id, s.session_id));
+    badge::status_badge(ping, s, over)
 }
 
 fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoElement {
@@ -872,16 +825,18 @@ fn effort_name(effort: &str) -> Option<&'static str> {
     })
 }
 
-fn render_sessions(
-    rows: &[(&MachineInfo, &SessionInfo)],
+fn render_sessions<'a>(
+    rows: impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
     now: f64,
     width: f32,
     received: bool,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
-    if rows.is_empty() {
+    let count = rows.len();
+    if count == 0 {
         return div()
-            .flex_grow()
+            .flex_grow(1.)
             .min_h(px(160.))
             .flex()
             .flex_col()
@@ -893,7 +848,7 @@ fn render_sessions(
             .border_1()
             .border_dashed()
             .border_color(white(0x1a))
-            .child(div().text_sm().text_color(rgb(MUTED_FG)).child(if received {
+            .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(if received {
                 "Gasho から起動したセッションはまだありません。"
             } else {
                 "一覧を待っています…"
@@ -909,9 +864,9 @@ fn render_sessions(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(white(0x1a))
-                    .text_sm()
+                    .tw_text_sm()
                     .cursor_pointer()
-                    .hover(|b| b.border_color(white(0x38)))
+                    .hover_now(|b| b.border_color(white(0x38)))
                     .child(icon("rocket", 16., rgb(FOREGROUND)))
                     .child("セッションを起動する")
                     .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
@@ -923,31 +878,36 @@ fn render_sessions(
         w if w >= 512. => 2,
         _ => 1,
     };
-    let shown = rows.len().min(SESSIONS_SHOWN);
     let card_width = (width - 12. * f32::from(per_row - 1)) / f32::from(per_row);
     div()
         .flex()
         .flex_col()
         .child(
             div().grid().grid_cols(per_row).gap_3().children(
-                rows[..shown]
-                    .iter()
-                    .map(|(m, s)| session_card(m, s, now, card_width, cx)),
+                rows.take(SESSIONS_SHOWN)
+                    .map(|(m, s)| session_card(m, s, now, card_width, over, cx)),
             ),
         )
-        .when(rows.len() > SESSIONS_SHOWN, |b| {
+        .when(count > SESSIONS_SHOWN, |b| {
             b.child(
                 div()
                     .mt_3()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
-                    .child(format!("ほか {} 件", rows.len() - SESSIONS_SHOWN)),
+                    .child(format!("ほか {} 件", count - SESSIONS_SHOWN)),
             )
         })
         .into_any_element()
 }
 
-fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx: &Context<Root>) -> AnyElement {
+fn session_card(
+    machine: &MachineInfo,
+    s: &SessionInfo,
+    now: f64,
+    width: f32,
+    over: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
     let waiting = machine.connected && s.status == SessionStatus::Waiting;
     let repo = s
         .github
@@ -975,13 +935,13 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
         .border_1()
         .map(|b| {
             if waiting {
-                b.bg(alpha(METER_AMBER, 0x0f))
-                    .border_color(alpha(METER_AMBER, 0x66))
-                    .hover(|b| b.border_color(alpha(METER_AMBER, 0x99)))
+                b.bg(alpha(AMBER, 0x0f))
+                    .border_color(alpha(AMBER, 0x66))
+                    .hover_now(|b| b.border_color(alpha(AMBER, 0x99)))
             } else {
                 b.bg(white(0x08))
                     .border_color(white(0x0f))
-                    .hover(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+                    .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
             }
         })
         .cursor_pointer()
@@ -992,9 +952,9 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(muted)
-                .child(status_badge(machine, s))
+                .child(status_badge(machine, s, over))
                 .child(
                     div()
                         .flex_none()
@@ -1011,15 +971,15 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
                     div()
                         .w_full()
                         .truncate()
-                        .text_sm()
+                        .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .child(session_label(s)),
                 )
-                .child(div().w_full().truncate().text_xs().text_color(muted).child(place)),
+                .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
         )
         .when(waiting, |b| {
-            b.child(div().text_xs().text_color(rgb(AMBER_TEXT)).child(waiting_text(s)))
+            b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(waiting_text(s)))
         })
         .child(
             div()
@@ -1038,18 +998,26 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
                     b.child(chip(effort, white(0x0f), MUTED_FG))
                 })
                 .when(s.ultracode, |b| {
-                    b.child(chip("Ultracode", alpha(0x8b5cf6, 0x26), 0xddd6fe))
+                    b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
                 })
                 .when(s.pending_inputs > 0, |b| {
                     b.child(chip(
                         format!("送信待ち {}", s.pending_inputs),
-                        alpha(METER_AMBER, 0x1a),
-                        0xfcd34d,
+                        alpha(AMBER, 0x1a),
+                        AMBER_300,
                     ))
                 })
-                .child(div().flex_1())
-                .when_some(tokens, |b, t| b.child(format!("{} トークン", compact(t))))
-                .when_some(s.cost_usd, |b, cost| b.child(format!("${cost:.2}"))),
+                .when_some(tokens, |b, t| {
+                    b.child(div().ml_auto().tabular_nums().child(format!("{} トークン", compact(t))))
+                })
+                .when_some(s.cost_usd, |b, cost| {
+                    b.child(
+                        div()
+                            .when(tokens.is_none(), |b| b.ml_auto())
+                            .tabular_nums()
+                            .child(format!("${cost:.2}")),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -1059,10 +1027,26 @@ fn session_card(machine: &MachineInfo, s: &SessionInfo, now: f64, width: f32, cx
 pub struct Notifications {
     /// 「すべて表示」 was pressed: every card is shown, one under another.
     expanded: bool,
-    /// The card pressed and followed while the button is held, or left where it was released to be read.
+    /// The card pressed, followed while the button is held.
     drag: Option<Drag>,
     /// What Tab reached.
     focused: Option<Target>,
+    /// How the cards move: brought to the cards shown each time they are drawn.
+    motion: RefCell<notification_stack::Motion>,
+    /// Each card's height as tall as its content, once it was drawn so: for the places of those under it while spread.
+    heights: Rc<RefCell<HashMap<String, f32>>>,
+    /// Each card's height as last drawn, for it going out.
+    drawn: Rc<RefCell<HashMap<String, f32>>>,
+}
+
+impl Notifications {
+    /// Forgets how the cards moved, as the home is left: shown again, they come in again, as gasho-web's do once the
+    /// home is mounted anew.
+    pub(super) fn forget(&self) {
+        self.motion.borrow_mut().forget();
+        self.heights.borrow_mut().clear();
+        self.drawn.borrow_mut().clear();
+    }
 }
 
 /// The unread notifications the home shows: those of the working servers still registered, newest first.
@@ -1075,7 +1059,7 @@ pub fn unread_notifications(live: &Live) -> Vec<&GashoNotification> {
 }
 
 /// Whether the home is on screen: a session the page is of that is not found yet shows it too.
-fn home_shown(live: &Live) -> bool {
+pub(super) fn home_shown(live: &Live) -> bool {
     match &live.route {
         Route::Home => true,
         Route::Session { .. } => live.detail.is_none(),
@@ -1109,22 +1093,28 @@ impl Root {
         let stops: Vec<_> = (self.home_tiles.ids != TILE_IDS)
             .then_some(&self.home_tiles.reset)
             .into_iter()
-            .chain(self.home_tiles.ids.iter().map(|id| &self.home_tiles.focus[id]))
+            .chain(self.home_tiles.ids.iter().flat_map(|id| {
+                self.home_tiles
+                    .cards
+                    .get(id)
+                    .into_iter()
+                    .chain([&self.home_tiles.focus[id]])
+            }))
             .collect();
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| stops.get(i)) {
-                focus.focus(None, &self.home_scroll, window);
+                focus.focus(None, &self.home_scroll, window, cx);
                 return true;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
 
         let edge = if m.shift { stops[stops.len() - 1] } else { stops[0] }.clone();
         // Continue into the tiles when the existing notification tab order runs out.
         self.notification_key(key, false, cx);
         if self.notifications.focused.is_none() {
-            edge.focus(None, &self.home_scroll, window);
+            edge.focus(None, &self.home_scroll, window, cx);
         }
         true
     }
@@ -1154,6 +1144,19 @@ impl Root {
         cx.stop_propagation();
     }
 
+    /// Puts the cursor of the number tile `id`'s trend on the step `to`, or takes it away.
+    fn scrub_stat(&mut self, id: &'static str, to: Option<usize>, cx: &mut Context<Self>) {
+        let scrub = &mut self.home_tiles.scrub;
+        if scrub.get(id).copied() == to {
+            return;
+        }
+        match to {
+            Some(to) => scrub.insert(id, to),
+            None => scrub.remove(id),
+        };
+        cx.notify();
+    }
+
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
         let mut order = self.home_tiles.ids.clone();
         let from = order.iter().position(|&tile| tile == id).unwrap();
@@ -1167,7 +1170,7 @@ impl Root {
 
     fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.set_home_tile_order(TILE_IDS.to_vec(), cx) && self.home_tiles.reset.handle.is_focused(window) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -1190,7 +1193,7 @@ impl Root {
         let result = save();
         cx.notify();
         if let Err(e) = result {
-            self.message = Some(format!("ホームの並びを保存できませんでした。{e}").into());
+            self.notice = Some(format!("ホームの並びを保存できませんでした。{e}").into());
             return false;
         }
         self.home_tiles.ids = order;
@@ -1205,8 +1208,11 @@ impl Root {
         cx.notify();
     }
 
+    /// A pressed card stops across where it is, and is followed from there.
     fn press_notification(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.notifications.drag = Some(Drag::new(id, (f32::from(at.x), f32::from(at.y))));
+        let now = cx.background_executor().now();
+        let origin = self.notifications.motion.get_mut().hold(id, now).unwrap_or(0.);
+        self.notifications.drag = Some(Drag::new(id, (f32::from(at.x), f32::from(at.y)), origin, now));
         cx.notify();
     }
 
@@ -1236,30 +1242,35 @@ impl Root {
 
     /// The pressed card follows the pointer to the right.
     pub(super) fn drag_notification(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.notifications.drag.as_mut().filter(|d| !d.released) else {
+        let Some(drag) = self.notifications.drag.as_mut() else {
             return;
         };
         if event.pressed_button != Some(MouseButton::Left) {
             self.release_notification(cx);
             return;
         }
-        drag.to = (f32::from(event.position.x), f32::from(event.position.y));
-        if drag.moved() {
+        let now = cx.background_executor().now();
+        drag.move_to((f32::from(event.position.x), f32::from(event.position.y)), now);
+        if drag.started {
+            self.notifications.motion.get_mut().drag(&drag.id, drag.offset(), now);
             cx.notify();
         }
     }
 
-    /// A card released far enough to the right is read, and stays there until gasho-hub says it is; one released short
-    /// of it goes back.
+    /// The card let go is thrown by its drag's inertia, as gasho-web's: let go still, it stays where it was left, and
+    /// out of its constraints it is sprung back to their end. Let go far enough to the right, it is read, and goes out
+    /// once gasho-hub says it is.
     pub(super) fn release_notification(&mut self, cx: &mut Context<Self>) {
-        if self.notifications.drag.as_ref().is_none_or(|d| d.released) {
-            return;
-        }
         let Some(drag) = self.notifications.drag.take() else {
             return;
         };
-        if drag.moved() && drag.dismisses() && self.mark_read(vec![drag.id.clone()], cx) {
-            self.notifications.drag = Some(Drag { released: true, ..drag });
+        let velocity = if drag.started { drag.velocity() } else { 0. };
+        self.notifications
+            .motion
+            .get_mut()
+            .throw(&drag.id, velocity, cx.background_executor().now());
+        if drag.started && drag.dismisses() {
+            self.mark_read(vec![drag.id], cx);
         }
         cx.notify();
     }
@@ -1326,12 +1337,15 @@ fn render_notifications(
     state: &Notifications,
     now: f64,
     width: f32,
+    window: &mut Window,
     cx: &Context<Root>,
 ) -> AnyElement {
     let total = unread.len();
-    let ring = |b: gpui::Stateful<gpui::Div>, target: &Target| {
-        b.when(state.focused.as_ref() == Some(target), |b| b.border_color(rgb(RING)))
-    };
+    // A tile's toggle, card or ×, ringed while the keyboard has it.
+    fn ring<E: Styled>(b: E, on: bool) -> E {
+        if on { b.border_color(rgb(RING)) } else { b }
+    }
+    let focused = |target: &Target| state.focused.as_ref() == Some(target);
     let header = div()
         .px_1()
         .flex()
@@ -1342,7 +1356,7 @@ fn render_notifications(
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_xs()
+                .tw_text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(NEUTRAL_400))
                 .child(icon("bell", 14., rgb(NEUTRAL_600)))
@@ -1359,50 +1373,34 @@ fn render_notifications(
                     .text_size(px(11.))
                     .text_color(rgb(NEUTRAL_500))
                     .cursor_pointer()
-                    .hover(|b| b.text_color(rgb(NEUTRAL_400)))
+                    .hover_now(|b| b.text_color(rgb(NEUTRAL_400)))
                     .child(if state.expanded { "重ねる" } else { "すべて表示" })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))),
-                &Target::Toggle,
+                focused(&Target::Toggle),
             ))
         });
-    if unread.is_empty() {
-        let empty = div()
-            .p_6()
-            .flex()
-            .justify_center()
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(rgb(NEUTRAL_800))
-            .bg(rgb(SURFACE))
-            .text_xs()
-            .text_color(rgb(NEUTRAL_500))
-            .child("新しい通知はありません");
-        return div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(header)
-            .child(empty)
-            .into_any_element();
-    }
     let shown = notification_stack::shown(total, state.expanded);
-    let last = shown - 1;
-    let card = |index: usize, n: &GashoNotification| {
+    let frame = cx.background_executor().now();
+    let mut motion = state.motion.borrow_mut();
+    motion.update(&unread[..shown], total, state.expanded, &state.heights.borrow(), frame);
+    state.heights.borrow_mut().retain(|id, _| motion.card(id).is_some());
+    state.drawn.borrow_mut().retain(|id, _| motion.card(id).is_some());
+    if motion.is_moving(frame) {
+        window.request_animation_frame();
+    }
+    let last = shown.saturating_sub(1);
+    let card = |card: &notification_stack::Card| {
+        let n = &card.notification;
+        let pose = card.pose(frame);
         let (icon_name, color) = match n.kind.as_str() {
             "done" => ("check", FOREGROUND),
-            "permission" | "error" => ("triangle-alert", AMBER_TEXT),
+            "permission" | "error" => ("triangle-alert", AMBER_400),
             _ => ("message-circle-question", 0xe5e5e5),
         };
-        let drag = state
-            .drag
-            .as_ref()
-            .filter(|d| d.id == n.id && (d.released || d.moved()));
-        let dx = drag.map_or(0., Drag::offset);
-        let dragging = drag.is_some_and(|d| !d.released);
-        let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
-        let (pressed, dismiss) = (n.id.clone(), n.id.clone());
+        let dragging = state.drag.as_ref().is_some_and(|d| d.id == n.id && d.started);
         let base = div()
             .id(SharedString::from(format!("notification-{}", n.id)))
+            .debug_selector(|| format!("notification-{}", n.id))
             .flex()
             .items_start()
             .gap_2()
@@ -1412,6 +1410,7 @@ fn render_notifications(
             .border_color(rgb(NEUTRAL_800))
             .bg(rgb(SURFACE))
             .shadow_md()
+            .opacity(pose.opacity)
             // Let the enclosing tile receive the drop when a tile is dragged over the cards.
             .when(!cx.has_active_drag(), |card| card.block_mouse_except_scroll())
             .cursor(if dragging {
@@ -1419,23 +1418,106 @@ fn render_notifications(
             } else {
                 CursorStyle::OpenHand
             })
-            .hover(|b| b.border_color(rgb(0x404040)));
-        // While stacked, those behind lie lower and narrower, as tall as the first and cut there.
-        let (top, bottom, inset) = if state.expanded {
-            (0., 0., 0.)
+            .hover_now(|b| b.border_color(rgb(0x404040)));
+        // gpui cannot scale a div: a card is narrowed about its middle, and keeps its height.
+        let inset = width * (1. - pose.scale) / 2.;
+        let natural = !card.leaving && (state.expanded || card.index == 0);
+        let placed = if card.leaving || (state.expanded && !card.laid) {
+            // Gone from the list, it goes out over the others from where it showed, as tall (`popLayout`); not
+            // measured yet, it lies over the column at its place.
+            let height = card.leaving.then(|| state.drawn.borrow().get(&n.id).copied()).flatten();
+            base.absolute()
+                .overflow_hidden()
+                .top(px(card.place + pose.y))
+                .when_some(height, |b, height| b.h(px(height)))
+                .left(px(inset + pose.x))
+                .right(px(inset - pose.x))
+        } else if state.expanded || card.index == 0 {
+            // In the flow: stacked, the first sets the stack's height; spread, each lies under the one before.
+            base.relative().top(px(pose.y)).left(px(pose.x)).mx(px(inset))
         } else {
-            let (offset, scale) = notification_stack::stacked(index);
-            (offset, (last - index) as f32 * STACK_OFFSET, width * (1. - scale) / 2.)
+            // Behind the first, lower and narrower, as tall as the first and cut there.
+            base.absolute()
+                .overflow_hidden()
+                .top(px(pose.y))
+                .bottom(px(last as f32 * STACK_OFFSET - pose.y))
+                .left(px(inset + pose.x))
+                .right(px(inset - pose.x))
         };
-        let behind = index > 0 && !state.expanded;
-        let placed = if !behind {
-            base.relative()
-        } else {
-            base.absolute().overflow_hidden().bottom(px(bottom))
+        let measured = {
+            let (heights, drawn, id) = (state.heights.clone(), state.drawn.clone(), n.id.clone());
+            canvas(
+                move |bounds, _, _| {
+                    let height = f32::from(bounds.size.height);
+                    if natural {
+                        heights.borrow_mut().insert(id.clone(), height);
+                    }
+                    drawn.borrow_mut().insert(id, height);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
         };
-        let placed = placed.left(px(inset + dx)).right(px(inset - dx));
-        let open = Target::Open(n.id.clone());
-        ring(placed, &open)
+        let read = div()
+            .id(SharedString::from(format!("notification-read-{}", n.id)))
+            .flex_none()
+            .p(px(1.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .cursor_pointer()
+            .child(icon("x", 14., rgb(NEUTRAL_600)));
+        let content = |placed: Hovered<gpui::Stateful<gpui::Div>>, read: gpui::Stateful<gpui::Div>| {
+            placed
+                .child(measured)
+                .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .tw_text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xfafafa))
+                                        .child(n.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(NEUTRAL_500))
+                                        .child(ago(n.at, now)),
+                                ),
+                        )
+                        .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
+                            b.child(
+                                div()
+                                    .mt(px(2.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(NEUTRAL_400))
+                                    .line_clamp(2)
+                                    .child(body),
+                            )
+                        }),
+                )
+                .child(read)
+        };
+        if card.leaving {
+            return content(placed, read).into_any_element();
+        }
+        let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
+        let (pressed, dismiss) = (n.id.clone(), n.id.clone());
+        let placed = ring(placed, focused(&Target::Open(n.id.clone())))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1444,82 +1526,42 @@ fn render_notifications(
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_notification(event, &id, &machine, &session, cx)
-            }))
-            .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xfafafa))
-                                    .child(n.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(NEUTRAL_500))
-                                    .child(ago(n.at, now)),
-                            ),
-                    )
-                    .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
-                        b.child(
-                            div()
-                                .mt(px(2.))
-                                .text_size(px(11.))
-                                .text_color(rgb(NEUTRAL_400))
-                                .line_clamp(2)
-                                .child(body),
-                        )
-                    }),
-            )
-            .child(ring(
-                div()
-                    .id(SharedString::from(format!("notification-read-{}", n.id)))
-                    .flex_none()
-                    .p(px(1.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .cursor_pointer()
-                    .child(icon("x", 14., rgb(NEUTRAL_600)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(&dismiss, cx))),
-                &Target::Dismiss(n.id.clone()),
-            ))
-            // A card that comes appears from a little above, as on gasho-web.
-            .with_animation(
-                SharedString::from(format!("notification-in-{}", n.id)),
-                Animation::new(Duration::from_millis(250)).with_easing(ease_out_quint()),
-                move |b, t| {
-                    let rise = 20. * (1. - t);
-                    let b = b.opacity(t).top(px(top - rise));
-                    if behind { b.bottom(px(bottom + rise)) } else { b }
-                },
-            )
+            }));
+        let read = ring(
+            read.on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(&dismiss, cx))),
+            focused(&Target::Dismiss(n.id.clone())),
+        );
+        content(placed, read).into_any_element()
     };
-    let body = if state.expanded {
-        div()
+    let cards = motion.cards().iter().map(card);
+    let body = if shown == 0 {
+        let empty = div()
+            .p_6()
             .flex()
-            .flex_col()
-            .gap_2()
-            .children(unread.iter().enumerate().map(|(i, n)| card(i, n)))
+            .justify_center()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(rgb(NEUTRAL_800))
+            .bg(rgb(SURFACE))
+            .tw_text_xs()
+            .text_color(rgb(NEUTRAL_500))
+            .child("新しい通知はありません")
+            // It fades in each time it comes, by framer-motion's own transition for opacity.
+            .with_animation("notifications-empty", Tween::FRAMER_DEFAULT.animation(), |b, delta| {
+                b.opacity(delta)
+            });
+        div().relative().flex().flex_col().child(empty).children(cards)
+    } else if state.expanded {
+        // Painted from the last, which the column lays out from the bottom: the first is over the others.
+        div().relative().flex().flex_col_reverse().gap_2().children(cards)
     } else {
         // Painted from the last: the first, in front, sets the stack's height.
         div()
             .relative()
+            .flex()
+            .flex_col()
             .pb(px(last as f32 * STACK_OFFSET))
-            .children(unread[..shown].iter().enumerate().rev().map(|(i, n)| card(i, n)))
+            .children(cards)
     };
     div()
         .flex()
@@ -1534,7 +1576,7 @@ fn render_notifications(
 fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
     if tokens.total == 0 {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("過去24時間に使ったトークンはありません。")
             .into_any_element();
@@ -1558,7 +1600,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                 .filter(|(n, _)| **n > 0)
                 .map(|(n, (_, color))| {
                     div()
-                        .flex_grow()
+                        .flex_grow(1.)
                         .flex_basis(px(*n as f32 / tokens.total as f32 * width))
                         .bg(rgb(color))
                 }),
@@ -1567,7 +1609,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .text_xs()
+        .tw_text_xs()
         .children(kinds.iter().zip(TOKEN_KINDS).map(|(n, (name, color))| {
             div()
                 .flex()
@@ -1582,12 +1624,13 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .text_color(rgb(MUTED_FG))
                         .child(name),
                 )
-                .child(div().text_color(rgb(FOREGROUND)).child(compact(*n)))
+                .child(div().tabular_nums().text_color(rgb(FOREGROUND)).child(compact(*n)))
                 .child(
                     div()
                         .w(px(64.))
                         .flex()
                         .justify_end()
+                        .tabular_nums()
                         .text_color(rgb(MUTED_FG))
                         .child(share(*n, tokens.total)),
                 )
@@ -1608,7 +1651,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                     .flex()
                     .justify_between()
                     .gap_2()
-                    .text_xs()
+                    .tw_text_xs()
                     .child(
                         div()
                             .flex_1()
@@ -1617,7 +1660,13 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                             .text_color(rgb(MUTED_FG))
                             .child(t.label.clone()),
                     )
-                    .child(div().flex_none().text_color(rgb(FOREGROUND)).child(compact(t.total))),
+                    .child(
+                        div()
+                            .flex_none()
+                            .tabular_nums()
+                            .text_color(rgb(FOREGROUND))
+                            .child(compact(t.total)),
+                    ),
             )
             .child(
                 div().h(px(8.)).rounded_r(px(4.)).bg(white(0x0a)).child(
@@ -1632,6 +1681,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
     let kinds = div().flex().flex_col().gap_3().child(whole).child(legend).child(
         div()
             .text_size(px(11.))
+            .leading_relaxed()
             .text_color(rgb(MUTED_FG))
             .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
     );
@@ -1645,8 +1695,16 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> AnyElement {
-    let text = |t: &'static str| div().text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
+/// The heatmap of the tokens per day, `width` wide, which `draw` draws, with the note on how the days are told; or why
+/// there is none yet.
+fn render_heatmap(
+    live: &Live,
+    totals: &mut Totals,
+    now: f64,
+    width: f32,
+    draw: impl FnOnce(Rc<Heatmap>, f32) -> AnyElement,
+) -> AnyElement {
+    let text = |t: &'static str| div().tw_text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
     };
@@ -1657,120 +1715,29 @@ fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> Any
             "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
         });
     }
-    const LABEL: f32 = 20.;
-    const CELL_GAP: f32 = 3.;
-    const MIN_CELL: f32 = 11.;
-    let inner = (width - LABEL).max(40.);
-    let columns = (((inner + CELL_GAP) / (MIN_CELL + CELL_GAP)).floor() as usize).clamp(4, 53);
-    let cell = ((inner - (columns - 1) as f32 * CELL_GAP) / columns as f32).min(16.);
-    let map = totals.heatmap(days, token_day_of(now), columns);
-    let span = if columns >= 52 {
-        "過去1年".to_owned()
-    } else if columns >= 8 {
-        format!("過去 {} か月", (columns as f32 / 4.345).round())
-    } else {
-        format!("過去 {columns} 週間")
-    };
-    let summary = format!("{span}で {} トークン", compact(map.total));
-    let pitch = cell + CELL_GAP;
-    let months = div()
-        .relative()
-        .h(px(18.))
-        .children(map.months.iter().map(|(column, name)| {
-            div()
-                .absolute()
-                .left(px(LABEL + *column as f32 * pitch))
-                .top_0()
-                .text_size(px(11.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(name.clone())
-        }));
-    let weekdays =
-        div()
-            .w(px(LABEL))
-            .flex()
-            .flex_col()
-            .gap(px(CELL_GAP))
-            .children(["", "月", "", "水", "", "金", ""].map(|d| {
-                div()
-                    .h(px(cell))
-                    .flex()
-                    .items_center()
-                    .text_size(px(10.))
-                    .text_color(rgb(NEUTRAL_500))
-                    .child(d)
-            }));
-    let grid = div().flex().gap(px(CELL_GAP)).children((0..columns).map(|column| {
-        div().flex().flex_col().gap(px(CELL_GAP)).children(
-            map.cells
-                .iter()
-                .filter(|c| c.column == column)
-                .map(|c| div().size(px(cell)).rounded(px(2.)).bg(rgb(HEAT[c.level as usize]))),
-        )
-    }));
+    // As the browser measures it (`Math.round(clientWidth)`).
+    let width = width.round();
+    let map = totals.heatmap(days, token_day_of(now), heatmap::fit(width).0);
     div()
         .flex()
         .flex_col()
+        .child(draw(map, width))
         .child(
             div()
-                .mb_3()
-                .flex()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap_x_4()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xf5f5f5))
-                        .child(summary),
-                )
-                .when_some(map.best.clone(), |b, (date, value)| {
-                    b.child(div().text_size(px(12.)).text_color(rgb(NEUTRAL_500)).child(format!(
-                        "最も多い日 {} · {}",
-                        japanese_date(&date),
-                        compact(value)
-                    )))
-                }),
-        )
-        .child(months)
-        .child(div().flex().child(weekdays).child(grid))
-        .child(
-            div()
+                .debug_selector(|| "heatmap-note".into())
                 .mt_2()
-                .flex()
-                .items_center()
-                .gap_1()
                 .text_size(px(11.))
                 .text_color(rgb(MUTED_FG))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
-                )
-                .child(div().flex_none().whitespace_nowrap().child("少"))
-                .children(HEAT.map(|c| div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
-                .child(div().flex_none().whitespace_nowrap().child("多")),
+                .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
         )
         .into_any_element()
-}
-
-/// "2026-12-08" → "2026年12月8日".
-fn japanese_date(date: &str) -> String {
-    let mut parts = date.split('-').map(|p| p.trim_start_matches('0'));
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(y), Some(m), Some(d)) => format!("{y}年{m}月{d}日"),
-        _ => date.to_owned(),
-    }
 }
 
 fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
     let items = recent_operations(&live.machines.operations, OPERATIONS_SHOWN);
     if items.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("まだ操作はありません。")
             .into_any_element();
@@ -1815,14 +1782,14 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .tw_text_sm()
                                 .text_color(rgb(FOREGROUND))
                                 .child(operation_text(e)),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
                                 .child(format!("{place} · {}", ago(e.at, now))),
                         ),
@@ -1831,7 +1798,7 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
                 (Some(m), Some(s)) => {
                     let (machine_id, session_id) = (m.id.clone(), s.session_id.clone());
                     row.cursor_pointer()
-                        .hover(|b| b.bg(white(0x0a)))
+                        .hover_now(|b| b.bg(white(0x0a)))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine_id, &session_id, cx)))
                         .into_any_element()
                 }
@@ -1844,7 +1811,7 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
 fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
     if machines.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("登録された working server はありません。")
             .into_any_element();
@@ -1879,7 +1846,7 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
                         .size(px(8.))
                         .flex_none()
                         .rounded_full()
-                        .bg(rgb(if m.connected { DOT_EMERALD } else { NEUTRAL_600 })),
+                        .bg(rgb(if m.connected { EMERALD } else { NEUTRAL_600 })),
                 )
                 .child(
                     div()
@@ -1888,12 +1855,12 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(FOREGROUND))
                                 .child(m.name.clone()),
                         )
-                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(facts)),
+                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(facts)),
                 )
         }))
         .into_any_element()
@@ -1903,7 +1870,7 @@ fn render_memory(live: &Live) -> AnyElement {
     let machines = &live.machines.list;
     if machines.is_empty() {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("登録された working server はありません。")
             .into_any_element();
@@ -1917,7 +1884,7 @@ fn render_memory(live: &Live) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(FOREGROUND))
                 .child(m.name.clone());
@@ -1931,7 +1898,7 @@ fn render_memory(live: &Live) -> AnyElement {
                     .child(
                         div()
                             .flex_none()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .child(if m.connected { "未対応" } else { "オフライン" }),
                     );
@@ -1939,7 +1906,7 @@ fn render_memory(live: &Live) -> AnyElement {
             let meter = memory_meter(memory);
             let (color, text): (u32, Hsla) = match meter.level {
                 MemoryLevel::Normal => (CHART_BLUE, rgb(FOREGROUND).into()),
-                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_TEXT).into()),
+                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_400).into()),
                 MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
             };
             div()
@@ -1958,10 +1925,11 @@ fn render_memory(live: &Live) -> AnyElement {
                                 .flex()
                                 .items_baseline()
                                 .gap(px(6.))
-                                .text_sm()
+                                .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
+                                .tabular_nums()
                                 .text_color(text)
-                                .when_some(meter.level.word(), |b, word| b.child(div().text_xs().child(word)))
+                                .when_some(meter.level.word(), |b, word| b.child(div().tw_text_xs().child(word)))
                                 .child(format!("{}%", meter.percent)),
                         ),
                 )
@@ -1972,15 +1940,20 @@ fn render_memory(live: &Live) -> AnyElement {
                         .rounded_full()
                         .overflow_hidden()
                         .bg(white(0x0f))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(meter.percent as f32 / 100.))
-                                .rounded_full()
-                                .bg(rgb(color)),
-                        ),
+                        .child(meter_fill(
+                            SharedString::from(format!("memory-{}", m.id)),
+                            meter.percent as f32 / 100.,
+                            color,
+                        )),
                 )
-                .child(div().mt_1().text_xs().text_color(rgb(MUTED_FG)).child(meter.amount))
+                .child(
+                    div()
+                        .mt_1()
+                        .tw_text_xs()
+                        .tabular_nums()
+                        .text_color(rgb(MUTED_FG))
+                        .child(meter.amount),
+                )
         }))
         .into_any_element()
 }
@@ -2046,6 +2019,7 @@ mod totals_tests {
         let mut list = list();
         let mut totals = Totals::default();
         let (rows, summary) = totals.sessions(&list);
+        let rows: Vec<_> = rows.collect();
         let shown = home_sessions(&list);
         assert_eq!(rows.len(), shown.len());
         assert!(
@@ -2058,6 +2032,7 @@ mod totals_tests {
 
         list[1].sessions[0].status = SessionStatus::Waiting;
         let (rows, summary) = totals.sessions(&list);
+        let rows: Vec<_> = rows.collect();
         assert_eq!(ids(&rows), ids(&home_sessions(&list)));
         assert_eq!(*summary, status_summary(&list));
         assert_eq!(summary.waiting.count, 2);
@@ -2068,23 +2043,25 @@ mod totals_tests {
         let list = list();
         let mut totals = Totals::default();
         let (rows, _) = totals.sessions(&list);
-        let trend = totals.tokens(list.version(), &rows, NOW);
+        let rows: Vec<_> = rows.collect();
+        let trend = totals.tokens(list.version(), rows.iter().copied(), NOW);
         assert_eq!(*trend, token_trend(&rows, NOW));
         assert!(Rc::ptr_eq(
             &trend,
-            &totals.tokens(list.version(), &rows, NOW + HOUR - 1.)
+            &totals.tokens(list.version(), rows.iter().copied(), NOW + HOUR - 1.)
         ));
 
         // The hour after, the oldest hour is of the 24 hours before.
-        let next = totals.tokens(list.version(), &rows, NOW + HOUR);
+        let next = totals.tokens(list.version(), rows.iter().copied(), NOW + HOUR);
         assert_eq!(*next, token_trend(&rows, NOW + HOUR));
         assert_ne!(*next, *trend);
 
         let mut changed = list.clone();
         changed[0].sessions.remove(0);
         let (rows, _) = totals.sessions(&changed);
+        let rows: Vec<_> = rows.collect();
         assert_eq!(
-            *totals.tokens(changed.version(), &rows, NOW + HOUR),
+            *totals.tokens(changed.version(), rows.iter().copied(), NOW + HOUR),
             token_trend(&rows, NOW + HOUR)
         );
     }
@@ -2192,10 +2169,31 @@ mod tile_order_tests {
     }
 }
 
+#[cfg(test)]
+mod meter_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::motion::ease;
+
+    use super::{METER_EMERALD, meter_fill};
+
+    #[test]
+    fn a_meter_fills_to_its_new_share_over_500ms_along_tailwind_s_curve() {
+        let fill = meter_fill("meter".into(), 0.8, METER_EMERALD);
+        let at = |millis| fill.drawn_after([0.2], Duration::from_millis(millis))[0];
+        let want = 0.2 + 0.6 * ease::TAILWIND.at(0.2);
+        assert!((at(100) - want).abs() < 1e-5, "{} at 100ms for {want}", at(100));
+        assert!(at(499) < 0.8, "{} at 499ms", at(499));
+        assert_eq!(at(500), 0.8);
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::time::{Duration, Instant};
     use std::{net::TcpListener, sync::mpsc, thread};
 
+    use gasho_gpui::notification_stack::DRAG_LIMIT;
     use gasho_gpui::ws;
     use gpui::{AppContext, Entity, MouseClickEvent, MouseUpEvent, point};
     use serde_json::{Value, json};
@@ -2210,7 +2208,7 @@ mod tests {
         .unwrap()
     }
 
-    fn key(source: &str) -> Keystroke {
+    fn key(source: &'static str) -> Keystroke {
         Keystroke::parse(source).unwrap()
     }
 
@@ -2283,6 +2281,29 @@ mod tests {
         (root, read)
     }
 
+    /// Brings the cards' motion to the cards the home shows, as drawing them does.
+    fn draw_notifications(root: &Root) {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!()
+        };
+        let unread = unread_notifications(live);
+        let state = &root.notifications;
+        let shown = notification_stack::shown(unread.len(), state.expanded);
+        state.motion.borrow_mut().update(
+            &unread[..shown],
+            unread.len(),
+            state.expanded,
+            &HashMap::new(),
+            Instant::now(),
+        );
+    }
+
+    /// Where across the card `id` comes to rest.
+    fn rests_at(root: &Root, id: &str) -> f32 {
+        let motion = root.notifications.motion.borrow();
+        motion.card(id).expect("the card is drawn").rest().x
+    }
+
     fn route(root: &Root) -> &Route {
         let Screen::Connected(live) = &root.screen else {
             unreachable!()
@@ -2308,9 +2329,98 @@ mod tests {
         })
     }
 
+    /// Draws the home's notifications in a window, come in long ago, stacked and then spread, and reads where each card
+    /// is drawn.
+    #[test]
+    fn notification_cards_are_drawn_where_they_move() {
+        use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
+
+        fn bounds(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
+            let leaked: &'static str = format!("notification-{id}").leak();
+            cx.debug_bounds(leaked)
+                .unwrap_or_else(|| panic!("{leaked} is not drawn"))
+        }
+        /// The same, but for the rounding to the device's pixels.
+        fn close(a: Pixels, b: Pixels) -> bool {
+            (f32::from(a) - f32::from(b)).abs() <= 1.
+        }
+        let ids = ["n1", "n2", "n3"];
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list =
+                vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
+            live.machines.notifications = ids.iter().map(|id| notification(id, "s1")).collect();
+            live.route = Route::Home;
+            live.detail = None;
+            root
+        });
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            let unread = unread_notifications(live);
+            let long_ago = cx.background_executor().now() - Duration::from_secs(3);
+            let mut motion = root.notifications.motion.borrow_mut();
+            motion.forget();
+            motion.update(&unread, unread.len(), false, &HashMap::new(), long_ago);
+            cx.notify();
+        });
+
+        // Stacked, each behind the one before lies 12 lower, 4% narrower about the same middle, and as tall.
+        let stacked = ids.map(|id| bounds(cx, id));
+        let first = stacked[0];
+        for (index, card) in stacked.iter().enumerate().skip(1) {
+            let (offset, scale) = notification_stack::stacked(index);
+            assert!(close(card.top(), first.top() + px(offset)), "card {index}: {card:?}");
+            assert!(
+                close(card.size.width, first.size.width * scale),
+                "card {index}: {card:?}"
+            );
+            assert!(close(card.center().x, first.center().x), "card {index}: {card:?}");
+            assert_eq!(card.size.height, first.size.height, "card {index}");
+        }
+
+        // Spread, each shows first where it was stacked, and lies under the one before once it is measured.
+        root.update(cx, |root, cx| root.toggle_notifications(cx));
+        for (index, id) in ids.iter().enumerate() {
+            let card = bounds(cx, id);
+            assert!(close(card.top(), stacked[index].top()), "card {index}: {card:?}");
+            assert!(
+                close(card.size.width, stacked[index].size.width),
+                "card {index}: {card:?}"
+            );
+        }
+        // Laid by the heights measured in the frame before, not by those measured anew in this one: while the cards
+        // move, each frame draws them across other fractions of a device pixel, which rounds a height by half a pixel.
+        let measured = root.update(cx, |root, _| root.notifications.heights.borrow().clone());
+        root.update(cx, |_, cx| cx.notify());
+        root.update(cx, |root, _| {
+            let motion = root.notifications.motion.borrow();
+            let mut below = 0.;
+            for id in ids {
+                let card = motion.card(id).unwrap();
+                assert!(card.laid, "{id}");
+                assert_eq!(card.place, below, "{id}");
+                below += measured[id] + notification_stack::SPREAD_GAP;
+            }
+        });
+
+        // Left, the home forgets them: shown again, they come in again.
+        root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        root.update(cx, |root, _| {
+            assert!(root.notifications.motion.borrow().cards().is_empty())
+        });
+        cx.update(|_, cx| cx.quit());
+    }
+
     #[test]
     fn a_notification_is_opened_by_a_click_but_not_by_a_drag_and_read_by_its_x() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let (root, read) = home_with_notifications(&["n1", "n2"], cx);
             root.update(cx, |root, cx| {
                 let from = point(px(10.), px(10.));
@@ -2348,13 +2458,13 @@ mod tests {
                     }
                 );
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn notifications_are_spread_read_by_a_drag_or_their_x_and_opened_by_the_keys() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let (root, read) = home_with_notifications(&["n1", "n2", "n3", "n4"], cx);
             root.update(cx, |root, cx| {
                 // Spread, then stacked again.
@@ -2364,31 +2474,33 @@ mod tests {
                 root.toggle_notifications(cx);
                 assert!(!root.notifications.expanded);
 
-                // Dragged short of 60, the card goes back and stays unread.
+                // Dragged short of 60 and let go, the card stays unread, thrown on from where it was left.
+                draw_notifications(root);
                 root.press_notification("n1", point(px(10.), px(10.)), cx);
                 root.drag_notification(&mouse_to(60., true), cx);
                 assert_eq!(root.notifications.drag.as_ref().map(Drag::offset), Some(50.));
                 root.release_notification(cx);
                 assert!(root.notifications.drag.is_none());
                 assert!(read().is_empty());
+                let left = rests_at(root, "n1");
+                assert!((50. ..=DRAG_LIMIT).contains(&left), "{left}");
 
-                // Dragged past it, it is read and stays where it was left until it goes.
+                // Pressed again, it is held where it is and dragged on from there; let go past 60, it is read, and
+                // thrown out past the end of its constraints, it is sprung back to it, where it stays until it goes.
                 root.press_notification("n1", point(px(10.), px(10.)), cx);
+                let held = rests_at(root, "n1");
+                assert_eq!(root.notifications.drag.as_ref().map(|d| d.origin), Some(held));
                 root.drag_notification(&mouse_to(90., true), cx);
                 root.release_notification(cx);
                 assert_eq!(read(), [json!(["n1"])]);
-                assert!(
-                    root.notifications
-                        .drag
-                        .as_ref()
-                        .is_some_and(|d| d.released && d.offset() == 80.)
-                );
+                let left = rests_at(root, "n1");
+                assert_eq!(left, DRAG_LIMIT);
                 // A move with no button held after it does not move it.
                 root.drag_notification(&mouse_to(10., false), cx);
-                assert!(root.notifications.drag.as_ref().is_some_and(|d| d.offset() == 80.));
+                assert_eq!(rests_at(root, "n1"), left);
                 // Nor does a click elsewhere.
                 root.release_notification(cx);
-                assert!(root.notifications.drag.as_ref().is_some_and(|d| d.offset() == 80.));
+                assert_eq!(rests_at(root, "n1"), left);
 
                 // gasho-hub says it is read: it leaves the list.
                 let Screen::Connected(live) = &mut root.screen else {
@@ -2446,7 +2558,577 @@ mod tests {
                 // Off the home, the keys are not the notifications'.
                 assert!(!root.notification_key(&key("tab"), false, cx));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod stat_card_tests {
+    use std::time::Duration;
+
+    use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point};
+    use serde_json::json;
+
+    use super::super::heatmap::tests::{self as heat, grown_at, placed_at};
+    use super::super::parts::window_for_test;
+    use super::super::stat_card::tests::{counted_up, entered, frame, number, sub};
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const SENT: &str = "送った指示";
+    const DAY: f64 = 24. * HOUR;
+
+    /// The home in a window: 4 instructions sent in the last 24 hours (1 in their first 2 hours, 3 in their last 2), 2
+    /// in the 24 before; with less motion where `reduced`.
+    fn home(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        app.update(|cx| anim::set_motion_reduced(cx, reduced));
+        let now = now();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list =
+                vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
+            live.machines.sent = Some([40., 30., 23.5, 1., 0.5, 0.1].map(|hours| now - hours * HOUR).to_vec());
+            // Tokens on the latest day, the day before, and 8 days before.
+            live.machines.token_days = Some(HashMap::from([(
+                "m1".to_owned(),
+                [(0., 1_500), (1., 500), (8., 25_000)]
+                    .map(|(days, tokens)| TokenDay(token_day_of(now - days * DAY), tokens))
+                    .to_vec(),
+            )]));
+            live.route = Route::Home;
+            live.detail = None;
+            root
+        });
+        root.update_in(cx, |root, window, cx| root.home_tiles.let_go_on_blur(window, cx));
+        // gpui tells a blur in an active window only.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+        cx.debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("{selector} is not drawn"))
+    }
+
+    fn scrubbed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get("sent").copied())
+    }
+
+    fn near(a: f32, b: f32, by: f32) -> bool {
+        (a - b).abs() <= by
+    }
+
+    /// The number as it counts, which is written to a tenth.
+    fn counted(label: &str) -> f32 {
+        number(label).replace(',', "").parse().unwrap()
+    }
+
+    #[test]
+    fn the_number_counts_up_and_the_line_draws_itself_as_the_card_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 400, 500, 600] {
+            cx.executor().advance_clock(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = frame(SENT);
+            assert_eq!((drawn.drawn, drawn.area), entered(drawn.since), "{:?}", drawn.since);
+            // The number is laid out a moment before the line, in the same frame.
+            let count = counted_up(4., drawn.since);
+            assert!(
+                near(counted(SENT), count, 0.2),
+                "{} for {count} at {:?}",
+                number(SENT),
+                drawn.since
+            );
+            seen.push((drawn.drawn, drawn.area));
+        }
+        // Drawing, then filling, then done: the number at rest is the count itself.
+        assert!(seen[1].0 > 0. && seen[1].0 < 1. && seen[1].1 == 0., "{seen:?}");
+        assert!(seen[2].1 > 0. && seen[2].1 < 1., "{seen:?}");
+        assert_eq!(seen[3], (1., 1.));
+        assert_eq!(number(SENT), "4");
+        assert_eq!(frame(SENT).dot, 1.);
+        assert_eq!(frame(SENT).cursor.1, 0.);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_card_is_drawn_whole_at_once() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.drawn, drawn.area), (1., 1.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pill_of_the_change_takes_its_room_above_the_number() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        // 4 from 2: the pill shows; the tokens were none before, and the counts of states have no period before.
+        let card = bounds(cx, format!("stat-card-{SENT}"));
+        let pill = bounds(cx, format!("stat-change-{SENT}"));
+        assert!(cx.debug_bounds("stat-change-トークン").is_none());
+        assert!(cx.debug_bounds("stat-change-作業中").is_none());
+        // pt-4; the pill (11.5px, 1.5 high, py-0.5) is taller than the label (12.5px, 1.5 high); mt-1.5; 30 high. Within
+        // half a pixel, which gpui lays out to.
+        assert!(near(f32::from(pill.size.height), 11.5 * 1.5 + 4., 0.5), "{pill:?}");
+        let value = bounds(cx, format!("stat-value-{SENT}"));
+        assert!(
+            near(f32::from(value.top() - card.top()), 16. + 11.5 * 1.5 + 4. + 6., 0.5),
+            "{value:?} in {card:?}"
+        );
+        assert_eq!(value.size.height, px(30.));
+        let busy = bounds(cx, "stat-card-作業中".into());
+        let busy_value = bounds(cx, "stat-value-作業中".into());
+        assert!(
+            near(f32::from(busy_value.top() - busy.top()), 16. + 12.5 * 1.5 + 6., 0.5),
+            "{busy_value:?}"
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_scrubs_the_trend_with_a_cursor_that_jumps_on_then_springs_along() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        cx.executor().advance_clock(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        let at = |x: Pixels| point(card.left() + x, card.bottom() - px(10.));
+
+        // Over the last step: it is the one, and the cursor is on it at once.
+        cx.simulate_mouse_move(at(card.size.width - px(2.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        let drawn = frame(SENT);
+        assert_eq!(drawn.cursor.0, drawn.point(11));
+        assert!(
+            sub(SENT).contains('〜') && sub(SENT).len() == "00:00〜00:00".len(),
+            "{}",
+            sub(SENT)
+        );
+        cx.executor().advance_clock(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (0., 1.));
+        assert_eq!(number(SENT), "3");
+
+        // To the first: the cursor springs there.
+        cx.simulate_mouse_move(at(px(3.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        let drawn = frame(SENT);
+        assert!(drawn.cursor.0.0 > drawn.point(0).0 + 100., "{:?}", drawn.cursor);
+        cx.executor().advance_clock(Duration::from_millis(500));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert!(near(drawn.cursor.0.0, drawn.point(0).0, 0.5), "{:?}", drawn.cursor);
+        assert_eq!(number(SENT), "1");
+
+        // Away, it lets go: the latest point is back, and the number and the line under it.
+        cx.simulate_mouse_move(
+            point(card.left() - px(20.), card.top() - px(20.)),
+            None,
+            Modifiers::none(),
+        );
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), None);
+        assert_eq!(sub(SENT), "過去24時間");
+        cx.executor().advance_clock(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (1., 0.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_scrub_the_focused_trend_and_esc_or_leaving_lets_it_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, card: bool| {
+            root.update_in(cx, |root, window, cx| {
+                let tiles = if card {
+                    &root.home_tiles.cards
+                } else {
+                    &root.home_tiles.focus
+                };
+                window.focus(&tiles[id].handle, cx);
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, "sent", true);
+        // From none, either key takes the latest.
+        cx.simulate_keystrokes("right");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("right left left");
+        assert_eq!(scrubbed(&root, cx), Some(9));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        for _ in 0..12 {
+            cx.simulate_keystrokes("left");
+        }
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        focus(&root, cx, "busy", false);
+        assert_eq!(scrubbed(&root, cx), None);
+
+        // Tab comes to the card before its handle.
+        focus(&root, cx, "idle", false);
+        cx.simulate_keystrokes("tab");
+        let focused = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, _| {
+                (
+                    root.home_tiles.cards[id].handle.is_focused(window),
+                    root.home_tiles.focus[id].handle.is_focused(window),
+                )
+            })
+        };
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        // In white at 40% (`dark:focus-visible:ring-white/40`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x66)))
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx, "sent"), (false, true));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    /// The heatmap's cells: where the first is, their pitch and size, and how many weeks.
+    struct Cells {
+        origin: Point<Pixels>,
+        width: f32,
+        cell: f32,
+        weeks: usize,
+    }
+
+    impl Cells {
+        fn of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Self {
+            let bounds = root.read_with(cx, |root, _| root.home_tiles.cards[HEATMAP].layout.bounds());
+            let width = heat::frame().width;
+            let (weeks, cell) = heatmap::fit(width);
+            Self {
+                origin: bounds.origin,
+                width,
+                cell,
+                weeks,
+            }
+        }
+
+        /// The left and top of the cell of `week` and `day`, from the heatmap's top left.
+        fn at(&self, week: usize, day: usize) -> (f32, f32) {
+            (
+                20. + week as f32 * (self.cell + 3.),
+                18. + day as f32 * (self.cell + 3.),
+            )
+        }
+
+        /// The middle of that cell in the window.
+        fn middle(&self, week: usize, day: usize) -> Point<Pixels> {
+            let (x, y) = self.at(week, day);
+            self.origin + point(px(x + self.cell / 2.), px(y + self.cell / 2.))
+        }
+    }
+
+    /// What the tooltip tells of the day `day`: its count of the fixture's tokens, and its date.
+    fn tip_of(day: usize) -> (String, String) {
+        let ago = heat::frame().cells.len() - 1 - day;
+        let count = match ago {
+            0 => "1,500",
+            1 => "500",
+            8 => "2.5万",
+            _ => "0",
+        };
+        let date = token_day_of(now() - ago as f64 * DAY);
+        (format!("{count} トークン"), heat::title(&date, day % 7))
+    }
+
+    fn pointed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get(HEATMAP).copied())
+    }
+
+    #[test]
+    fn the_cells_grow_in_down_each_week_and_along_the_weeks_as_the_heatmap_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 200, 500, 1000] {
+            cx.executor().advance_clock(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = heat::frame();
+            for (i, &grown) in drawn.cells.iter().enumerate() {
+                assert_eq!(
+                    grown,
+                    grown_at(drawn.since, i / 7, i % 7),
+                    "day {i} at {:?}",
+                    drawn.since
+                );
+            }
+            seen.push((drawn.since, drawn.cells[0], drawn.cells[drawn.cells.len() - 1]));
+        }
+        // The first Sunday grows in before the latest day sets off (624ms on), and all are in at last. Half in by 70ms,
+        // the first Sunday is only not yet all in as first drawn on a busy machine.
+        assert!(seen[0].1 < 1., "{seen:?}");
+        assert!(seen[1].1 > 0.5 && seen[1].2 == 0., "{seen:?}");
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_cells_are_there_at_once_and_the_frame_jumps() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        let cells = Cells::of(&root, cx);
+        cx.simulate_mouse_move(cells.middle(cells.weeks - 3, 4), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(cells.weeks - 3, 4);
+        assert_eq!(heat::frame().cursor, ((x - 1., y - 1.), 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_puts_a_frame_round_the_day_and_a_tooltip_over_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        cx.executor().advance_clock(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let cells = Cells::of(&root, cx);
+        let (week, day) = (cells.weeks - 2, 3);
+        cx.simulate_mouse_move(cells.middle(week, day), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(week * 7 + day));
+        // The tooltip jumps to the first day it is on, over it; the frame comes from the first week's Sunday.
+        let (x, y) = cells.at(week, day);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        assert!(drawn.tip.0.1 < y, "{drawn:?}");
+        assert!(drawn.cursor.0.0 < x - 1. && drawn.cursor.1 < 1., "{drawn:?}");
+        // 54 high: two lines of 12px, 1.5 high, 2 apart, in 8 above and under; 112 wide at the least.
+        assert_eq!(drawn.tip_size.1, 54.);
+        assert!(drawn.tip_size.0 >= 112., "{drawn:?}");
+        cx.executor().advance_clock(Duration::from_millis(150));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!(drawn.cursor, ((x - 1., y - 1.), 1.));
+        assert_eq!(drawn.tip.1, 1.);
+
+        assert_eq!(heat::tip(), Some(tip_of(week * 7 + day)));
+
+        // To the latest Sunday, at the top: the tooltip springs to it, under the day, within the width.
+        let latest = (cells.weeks - 1, 0);
+        cx.simulate_mouse_move(cells.middle(latest.0, latest.1), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(latest.0, latest.1);
+        let to = placed_at((x + cells.cell / 2., y), heat::frame().tip_size, cells.width);
+        assert_eq!(to.1, y + 18.);
+        assert_eq!(heat::tip(), Some(tip_of(latest.0 * 7)));
+        assert!(heat::frame().tip.0 != to, "{:?}", heat::frame());
+        cx.executor().advance_clock(Duration::from_millis(1000));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert!(
+            near(drawn.tip.0.0, to.0, 0.01) && near(drawn.tip.0.1, to.1, 0.01),
+            "{drawn:?} to {to:?}"
+        );
+        assert!(to.0 + drawn.tip_size.0 <= cells.width);
+
+        // Onto the weekdays' names, off the cells: the day is let go, the tooltip fading where it was.
+        let off = cells.origin + point(px(5.), px(30.));
+        cx.simulate_mouse_move(off, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), None);
+        cx.executor().advance_clock(Duration::from_millis(50));
+        redraw(&root, cx);
+        let fading = heat::frame();
+        assert!(fading.tip.1 > 0. && fading.tip.1 < 1., "{fading:?}");
+        assert_eq!(fading.tip.0, drawn.tip.0);
+        cx.executor().advance_clock(Duration::from_millis(150));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!((drawn.tip.1, drawn.cursor), (0., ((19., 17.), 0.)));
+        // Empty as it fades: its padding, 112 wide.
+        assert_eq!(drawn.tip_size, (112., 16.));
+
+        // Back on a day: the tooltip jumps to it again.
+        cx.simulate_mouse_move(cells.middle(3, 5), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(3, 5);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_step_the_focused_heatmap_and_esc_lets_the_day_go_once() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let weeks = Cells::of(&root, cx).weeks;
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.run_until_parked();
+        // From the latest Sunday.
+        cx.simulate_keystrokes("left");
+        assert_eq!(pointed(&root, cx), Some((weeks - 2) * 7));
+        cx.simulate_keystrokes("up down down right");
+        // To the latest week where it has a Tuesday.
+        let days = heat::frame().cells.len();
+        let tuesday = if (weeks - 1) * 7 + 2 < days {
+            weeks - 1
+        } else {
+            weeks - 2
+        };
+        assert_eq!(pointed(&root, cx), Some(tuesday * 7 + 2));
+        // In white at 30% (`dark:focus-visible:ring-white/30`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x4d)))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(pointed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn a_key_pressed_with_the_pointer_resting_over_the_heatmap_or_the_card_steps_from_where_it_points() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.simulate_mouse_move(cells.middle(10, 2), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(72));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(65));
+
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards["sent"].handle, cx)
+        });
+        cx.simulate_mouse_move(card.bottom_right() - point(px(2.), px(10.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(10));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn leaving_the_focus_or_a_press_elsewhere_lets_the_day_and_the_step_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, cx| {
+                window.focus(&root.home_tiles.cards[id].handle, cx)
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.focus["busy"].handle, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(pointed(&root, cx), None);
+
+        // A press elsewhere (`useDismissOutside`): on the note under the heatmap, the focus going to the window's root.
+        let key = bounds(cx, "heatmap-note".into());
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(pointed(&root, cx), None);
+        focus(&root, cx, "sent");
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_heatmaps_key_is_under_its_cells_and_the_note_under_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        let grid = bounds(cx, "heatmap".into());
+        // 18 for the months, 7 rows, 6 gaps, and 2 under them; to the pixel gpui lays out to.
+        let height = 18. + 7. * cells.cell + 6. * 3. + 2.;
+        assert!(near(f32::from(grid.size.height), height, 0.5), "{grid:?} for {height}");
+        let note = bounds(cx, "heatmap-note".into());
+        // mt-3, 11.5px 1.5 high, mt-2.
+        assert!(
+            near(f32::from(note.top() - grid.bottom()), 12. + 11.5 * 1.5 + 8., 0.5),
+            "{note:?} {grid:?}"
+        );
+        // The month names on their baseline 11 down, the middle of the weekdays' x-height in the middle of their rows.
+        let drawn = heat::frame();
+        // As wide as the browser measures it (`Math.round(clientWidth)`).
+        assert_eq!(drawn.width, drawn.width.round());
+        assert_eq!(drawn.baselines.0, 11.);
+        let middles: Vec<f32> = [1, 3, 5]
+            .iter()
+            .zip(&drawn.baselines.1)
+            .map(|(&day, &baseline)| baseline - (cells.at(0, day).1 + cells.cell / 2.))
+            .collect();
+        assert!(
+            middles.iter().all(|&m| m == middles[0] && m > 2. && m < 0.3 * 10.5),
+            "{middles:?}"
+        );
+        for i in 0..5 {
+            assert_eq!(
+                bounds(cx, format!("heatmap-swatch-{i}")).size,
+                gpui::size(px(11.), px(11.))
+            );
+        }
+        // A year of the fixture's 27,000 tokens; the most 8 days before the latest, written with its weekday.
+        let best = drawn.cells.len() - 9;
+        let date = token_day_of(now() - 8. * DAY);
+        assert_eq!(
+            heat::texts(),
+            (
+                "過去1年で 2.7万 トークン".into(),
+                Some(format!("最も多い日 {} · 2.5万", heat::title(&date, best % 7)))
+            )
+        );
+        let best = bounds(cx, "heatmap-best".into());
+        assert!(
+            f32::from(best.right()) <= f32::from(grid.right()) + 0.5,
+            "{best:?} {grid:?}"
+        );
+        cx.update(|_, cx| cx.quit());
     }
 }

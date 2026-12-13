@@ -12,7 +12,17 @@ use gpui::{
     WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
-use super::theme::{BACKGROUND, FOREGROUND, MONO, RADIUS_MD, SUBTLE_FG, border_hover, input_border};
+use super::fonts::cjk_in_sans;
+use super::theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, TwText, border_hover, input_border};
+
+pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
+    item.into_entries()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image),
+            _ => None,
+        })
+        .collect()
+}
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
@@ -27,7 +37,7 @@ pub enum InputEvent {
     /// User directly edited the text (typing, paste, backspace/delete, newline): exits history browsing.
     Edited,
     /// Images pasted from the clipboard into the prompt box.
-    PasteImages(Vec<Image>),
+    PasteImages(RefCell<Vec<Image>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +79,9 @@ pub struct TextInput {
     code: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
+    /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
+    /// placeholder `text-muted-foreground`.
+    search: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
@@ -420,6 +433,7 @@ impl TextInput {
             follow_cursor: false,
             code: false,
             bare: false,
+            search: false,
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
@@ -460,6 +474,21 @@ impl TextInput {
         self.changed(cx);
     }
 
+    /// What the field says while it is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            *self.shapes.get_mut() = Shapes::default();
+            cx.notify();
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
     /// Whether the keys of a list over the field go to the screen.
     pub fn set_intercept(&mut self, on: bool) {
         self.intercept = on;
@@ -468,6 +497,13 @@ impl TextInput {
     /// Drawn without a box of its own.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// The field of gasho-web's search box, drawn bare in it: `text-sm`, with a `text-muted-foreground` placeholder.
+    pub fn search(mut self) -> Self {
+        self.bare = true;
+        self.search = true;
         self
     }
 
@@ -618,7 +654,7 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
-        let secondary = modifiers.secondary();
+        let secondary = modifiers.secondary(cx);
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -724,20 +760,15 @@ impl TextInput {
             }
             "v" if secondary => {
                 if let Some(item) = cx.read_from_clipboard() {
-                    if self.prompt {
-                        let images: Vec<Image> = item
+                    if self.prompt
+                        && item
                             .entries()
                             .iter()
-                            .filter_map(|entry| match entry {
-                                ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image.clone()),
-                                _ => None,
-                            })
-                            .collect();
-                        if !images.is_empty() {
-                            cx.emit(InputEvent::PasteImages(images));
-                            cx.stop_propagation();
-                            return;
-                        }
+                            .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()))
+                    {
+                        cx.emit(InputEvent::PasteImages(RefCell::new(clipboard_images(item))));
+                        cx.stop_propagation();
+                        return;
                     }
                     if let Some(text) = item.text() {
                         self.buffer.paste(&text);
@@ -762,6 +793,15 @@ impl TextInput {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        let shapes = self.shapes.get_mut();
+        if shapes
+            .text
+            .as_ref()
+            .is_some_and(|(version, _)| *version != self.buffer.version())
+        {
+            shapes.text = None;
+            shapes.lines.clear();
+        }
         self.follow_cursor = true;
         cx.notify();
     }
@@ -776,7 +816,7 @@ impl TextInput {
         } else if at.y < view.top() {
             offset.y += view.top() - at.y + px(8.);
         }
-        let lowest = -self.scroll.max_offset().height;
+        let lowest = -self.scroll.max_offset().y;
         if offset.y < lowest {
             offset.y = lowest;
         }
@@ -789,7 +829,7 @@ impl TextInput {
             } else if at.x < view.left() {
                 offset.x += view.left() - at.x + px(8.);
             }
-            offset.x = offset.x.clamp(-self.scroll.max_offset().width, px(0.));
+            offset.x = offset.x.clamp(-self.scroll.max_offset().x, px(0.));
         }
         if offset != before {
             self.scroll.set_offset(offset);
@@ -798,7 +838,7 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
         self.mouse_to(event.position, event.modifiers.shift, cx);
@@ -838,7 +878,8 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let runs = vec![run(placeholder.len(), SUBTLE_FG)];
+            let color = if self.search { MUTED_FG } else { SUBTLE_FG };
+            let runs = cjk_in_sans(&placeholder, vec![run(placeholder.len(), color)]);
             return (placeholder, runs, true);
         }
         let selected = self.buffer.selected_range();
@@ -865,6 +906,7 @@ impl TextInput {
                 run
             })
             .collect();
+        let runs = cjk_in_sans(text, runs);
         let version = self.buffer.version();
         let text = match &shapes.text {
             Some((known, text)) if *known == version => text.clone(),
@@ -1026,11 +1068,12 @@ impl Render for TextInput {
             .border_color(if focused { border_hover() } else { input_border() })
             .bg(rgb(BACKGROUND))
             .text_color(rgb(FOREGROUND))
-            .text_sm()
-            .when(self.code, |b| b.text_lg().font_family(MONO))
+            .tw_text_sm()
+            .when(self.code, |b| b.tw_text_lg().font_family(MONO))
             .when(self.bare, |b| {
-                b.px_0().border_0().bg(gpui::transparent_black()).text_base()
+                b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
+            .when(self.search, |b| b.py_0().tw_text_sm())
             .when(self.prompt, |b| {
                 b.px(px(12.))
                     .py(px(8.))
@@ -1048,7 +1091,7 @@ impl Render for TextInput {
                 b.max_h(px(480.))
                     .min_h(px(180.))
                     .font_family(MONO)
-                    .text_xs()
+                    .tw_text_xs()
                     .line_height(px(20.))
                     .when(!wrap, |b| b.overflow_x_scroll())
             })
@@ -1064,14 +1107,6 @@ struct TextElement {
 struct Prepaint {
     lines: Rc<[LayoutLine]>,
     cursor: Option<PaintQuad>,
-}
-
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for TextElement {
@@ -1211,22 +1246,52 @@ impl Element for TextElement {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{Application, Keystroke};
+    use gpui::Keystroke;
 
     use super::*;
 
-    fn key(keystroke: &str) -> KeyDownEvent {
+    #[test]
+    fn clipboard_images_keep_the_original_bytes() {
+        let image = Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]);
+        let bytes = image.bytes.as_ptr();
+        let images = clipboard_images(image.into());
+        assert_eq!(images[0].bytes.as_ptr(), bytes);
+    }
+
+    fn key(keystroke: &'static str) -> KeyDownEvent {
         KeyDownEvent {
             keystroke: Keystroke::parse(keystroke).unwrap(),
             is_held: false,
+            prefer_character_input: false,
         }
     }
 
+    // gasho-web's `IOSSearchBar`: `placeholder:text-muted-foreground`; elsewhere `text-subtle-foreground`.
+    #[test]
+    fn a_search_box_s_placeholder_is_muted_as_gasho_web_s() {
+        gpui_platform::headless().run(|cx| {
+            let font = gpui::font(".SystemUIFont");
+            for (search, color) in [(true, MUTED_FG), (false, SUBTLE_FG)] {
+                let field = cx.new(|cx| {
+                    let field = TextInput::new(false, "", "設定を探す", cx);
+                    if search { field.search() } else { field.bare() }
+                });
+                let (_, runs, placeholder) = field.read(cx).runs_with_font(&mut Shapes::default(), &font);
+                assert!(placeholder);
+                assert!(
+                    runs.iter().all(|run| run.color == rgb(color).into()),
+                    "search: {search}"
+                );
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     fn with_editor(test: impl FnOnce(&mut TextInput, &mut Context<TextInput>) + 'static) {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let editor = cx.new(|cx| TextInput::editor("text", true, cx));
             editor.update(cx, test);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1254,7 +1319,7 @@ mod tests {
 
     #[test]
     fn question_submit_waits_for_a_fresh_shortcut_after_ime_commit() {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "", "", cx).question());
             let submits = std::rc::Rc::new(std::cell::Cell::new(0));
             let count = submits.clone();
@@ -1282,7 +1347,7 @@ mod tests {
             assert_eq!(submits.get(), 0);
             field.update(cx, |field, cx| field.key_down(&key("ctrl-enter"), cx));
             assert_eq!(submits.get(), 1);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1303,9 +1368,35 @@ mod tests {
             .collect()
     }
 
+    // The pages' message box says what sending does on the page shown: the field paints the new placeholder, not the
+    // one shaped before it, whose text and selection were the same.
+    #[test]
+    fn a_placeholder_set_again_is_shaped_again() {
+        gpui_platform::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "続けて指示する", cx).prompt());
+            field.update(cx, |field, cx| {
+                let shape = |field: &TextInput| {
+                    let shaped = std::cell::RefCell::new(None);
+                    field.shaped_with(gpui::font("monospace"), px(14.), Some(px(200.)), |text, _, _, _| {
+                        *shaped.borrow_mut() = Some(text.to_string());
+                        unwrapped(&text)
+                    });
+                    shaped.into_inner()
+                };
+                assert_eq!(shape(field).as_deref(), Some("続けて指示する"));
+                field.set_placeholder("続けて指示する", cx);
+                assert_eq!(shape(field), None, "the same placeholder, as it was shaped");
+                field.set_placeholder("割り込んで指示する", cx);
+                assert_eq!(shape(field).as_deref(), Some("割り込んで指示する"));
+                assert_eq!(field.placeholder(), "割り込んで指示する");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn the_text_is_shaped_again_only_once_what_it_is_painted_from_changes() {
-        Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "ab\nc", "", cx));
             field.update(cx, |field, cx| {
                 let shaped = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, usize)>::new()));
@@ -1357,8 +1448,11 @@ mod tests {
 
                 shape(field, 16., Some(200.));
                 assert_eq!(count(), 6, "another font size");
+                field.set_text("", cx);
+                assert!(field.shapes.borrow().text.is_none());
+                assert!(field.shapes.borrow().lines.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1399,7 +1493,7 @@ mod tests {
     ) {
         let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<&'static str>::new()));
         let text = text.to_owned();
-        Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let prompt = cx.new(|cx| TextInput::new(true, &text, "", cx).prompt());
             let log = events.clone();
             cx.subscribe(&prompt, move |_, event: &InputEvent, _| {
@@ -1415,7 +1509,7 @@ mod tests {
             })
             .detach();
             test(prompt, cx, events);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

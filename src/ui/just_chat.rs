@@ -1,27 +1,33 @@
 use std::collections::{HashMap, HashSet};
 
+use gasho_gpui::chat_availability::chat_availability;
+use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
-use gasho_gpui::state::{CODEX, SessionProfile};
-use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::state::SessionProfile;
+use gasho_gpui::usage::now_ms;
 use gasho_gpui_just_chat::{
-    Agent, Chat, ChatList, Choice, Conversation, FRESH_FOR, JustChat, Key, LAST_CHOICE, Next, Options, Phase, view,
+    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
 };
-use gpui::AnyElement;
+use gpui::{AnyElement, FontWeight, SharedString, px, rgb};
 use serde_json::{Value, json};
-use view::{Action, Field};
 
+use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::builtin_plugins::JUST_CHAT;
+use super::icons::icon;
 use super::theme::*;
 use super::*;
+
+mod view;
+
+pub(super) use view::render;
 
 #[derive(Default)]
 pub(super) struct ChatPage {
     page: Page,
     pub(super) editing: bool,
     confirm_remove: bool,
-    choice: Option<Choice>,
-    last_choice: Option<Choice>,
-    picker: Option<Field>,
+    /// The agent of the chat the first screen is starting, until its session started or could not.
+    starting: Option<Agent>,
     calls: PluginCalls,
     lists: HashMap<String, Result<Vec<Chat>, String>>,
     requested: HashSet<String>,
@@ -90,8 +96,6 @@ impl ChatPage {
         self.page = page;
         self.editing = false;
         self.confirm_remove = false;
-        self.picker = None;
-        self.choice = None;
         self.conversation = Conversation::default();
         self.error = None;
         self.warning = None;
@@ -128,40 +132,23 @@ impl ChatPage {
             _ => None,
         }
     }
+
+    /// The chat the first screen started opens, once its session started or could not, as gasho-web's opens it then.
+    /// Its conversation goes on as the start left it.
+    fn open_started(&mut self, key: &Key) {
+        if self.starting.take().is_some() && self.on_first_screen() {
+            self.page = Page::Chat(key.clone());
+        }
+    }
+
+    /// Whether the right shows the first screen of a new chat: asked for, or while no chat is open.
+    fn on_first_screen(&self) -> bool {
+        matches!(self.page, Page::New | Page::Latest | Page::List)
+    }
 }
 
 fn machine<'a>(live: &'a Live, id: &str) -> Option<&'a MachineInfo> {
     live.machines.list.iter().find(|machine| machine.id == id)
-}
-
-fn agents(machine: &MachineInfo) -> Vec<Agent> {
-    if machine.agents.is_empty() {
-        return vec![Agent::Claude];
-    }
-    [Agent::Claude, Agent::Codex]
-        .into_iter()
-        .filter(|agent| {
-            machine
-                .agents
-                .get(agent.id())
-                .is_some_and(|info| info.can_launch && info.status != "loginRequired")
-        })
-        .collect()
-}
-
-fn models(machine: &MachineInfo) -> Vec<(String, String)> {
-    if machine.models.is_empty() {
-        [
-            ("default", "Default"),
-            ("opus", "Opus"),
-            ("sonnet", "Sonnet"),
-            ("haiku", "Haiku"),
-        ]
-        .map(|(id, name)| (id.into(), name.into()))
-        .into()
-    } else {
-        machine.models.iter().map(|m| (m.id.clone(), m.name.clone())).collect()
-    }
 }
 
 fn can_start(machine: &MachineInfo) -> bool {
@@ -174,12 +161,68 @@ fn source_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn start_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
-    source_problem(live, machine).or_else(|| {
-        agents(machine)
-            .is_empty()
-            .then(|| "Claude Code も Codex も使えません。".into())
-    })
+/// The working server new chats start on: the one of Just Chat's settings (`chosen`) while it is listed and starts
+/// chats; else (none chosen, or that one is gone) the first that starts chats, a connected one first (gasho-web's
+/// `chatMachine`).
+fn chat_machine<'a>(machines: &'a [MachineInfo], chosen: Option<&str>) -> Option<&'a MachineInfo> {
+    let candidates = || machines.iter().filter(|m| can_start(m));
+    candidates()
+        .find(|m| Some(m.id.as_str()) == chosen)
+        .or_else(|| candidates().find(|m| m.connected))
+        .or_else(|| candidates().next())
+}
+
+/// The working server Just Chat's settings chose, by its machine id.
+fn chosen(info: &PluginInfo) -> Option<&str> {
+    info.shared.get(WORKING_SERVER).and_then(Value::as_str)
+}
+
+fn live_chat_machine(live: &Live) -> Option<&MachineInfo> {
+    let chosen = JUST_CHAT.installed(&live.machines.plugins).and_then(chosen);
+    chat_machine(&live.machines.list, chosen)
+}
+
+/// Why no new chat can be started on the working server at all, as gasho-web's Just Chat says it (`machineProblem`).
+fn machine_problem(live: &Live, machine: &MachineInfo) -> Option<String> {
+    let name = &machine.name;
+    if !machine.connected {
+        Some(format!("{name} はオフラインです。"))
+    } else if !can_start(machine) {
+        Some(format!(
+            "{name} の gasho-daemon はチャットを起動できません。gasho-daemon を更新してください。"
+        ))
+    } else if source_problem(live, machine).is_some() {
+        Some(format!("{name} で Just Chat の daemon の部分が動いていません。"))
+    } else {
+        None
+    }
+}
+
+/// Why the working server cannot start a chat of `agent`, as gasho-web's Just Chat says it after the button's name
+/// (`agentProblem`): one that does not tell its agents starts only Claude Code, and Antigravity needs a gasho-daemon
+/// that starts it as a chat.
+fn agent_problem(machine: &MachineInfo, agent: Agent) -> Option<&'static str> {
+    if machine.agents.is_empty() {
+        return (agent != Agent::Claude)
+            .then_some("この working server の gasho-daemon は、このエージェントを起動できません。");
+    }
+    let Some(info) = machine.agents.get(agent.id()) else {
+        return Some("この working server に入っていません。");
+    };
+    if info.status == "loginRequired" {
+        Some("ログインが要ります。")
+    } else if !info.can_launch {
+        Some("この working server では起動できません。")
+    } else if agent == Agent::Antigravity
+        && !info
+            .operations
+            .as_ref()
+            .is_some_and(|operations| operations.iter().any(|op| op == "chat"))
+    {
+        Some("この working server の gasho-daemon は、このエージェントのチャットに対応していません。")
+    } else {
+        None
+    }
 }
 
 fn session<'a>(machine: &'a MachineInfo, id: Option<&str>) -> Option<&'a SessionInfo> {
@@ -232,56 +275,6 @@ fn listed(live: &Live) -> Vec<(&MachineInfo, &Chat, Option<&SessionInfo>)> {
     }
     chats.sort_by(|a, b| last_used(b.1, b.2).total_cmp(&last_used(a.1, a.2)));
     chats
-}
-
-fn fit(mut choice: Choice, machine: &MachineInfo) -> Option<Choice> {
-    let agents = agents(machine);
-    if !agents.contains(&choice.options.agent) {
-        choice.options.agent = *agents.first()?;
-    }
-    choice.options.model = choice
-        .options
-        .model
-        .filter(|model| choice.options.agent == Agent::Claude && models(machine).iter().any(|(id, _)| id == model));
-    choice.options.effort = choice
-        .options
-        .effort
-        .filter(|e| choice.options.agent.efforts().contains(&e.as_str()));
-    Some(choice)
-}
-
-fn choice(live: &Live) -> Option<Choice> {
-    let ready = |m: &&MachineInfo| start_problem(live, m).is_none();
-    let last = JUST_CHAT
-        .installed(&live.machines.plugins)
-        .and_then(|info| info.shared.get(LAST_CHOICE))
-        .and_then(|last| serde_json::from_value::<Choice>(last.clone()).ok());
-    let chosen = live
-        .chat
-        .choice
-        .as_ref()
-        .or(last.as_ref())
-        .or(live.chat.last_choice.as_ref());
-    let mut usable = live.machines.list.iter().filter(ready);
-    let machine = usable
-        .clone()
-        .find(|m| chosen.is_some_and(|c| c.machine == m.id))
-        .or_else(|| usable.next())?;
-    let options = chosen.map_or(
-        Options {
-            agent: Agent::Claude,
-            model: None,
-            effort: None,
-        },
-        |c| c.options.clone(),
-    );
-    fit(
-        Choice {
-            machine: machine.id.clone(),
-            options,
-        },
-        machine,
-    )
 }
 
 fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> PluginCall {
@@ -411,14 +404,17 @@ impl Root {
         state.working = false;
         match operation {
             Operation::List(_) => unreachable!(),
+            // Made, its session starts at once, as the first screen waits.
             Operation::Create(machine) => match decode::<Chat>(result) {
                 Ok(chat) => {
                     let key = Key::new(&machine, &chat.id);
-                    state.select(Page::Chat(key.clone()));
                     state.put(&machine, chat.clone());
                     self.chat_launch(key, chat, cx);
                 }
-                Err(error) => state.error = Some(error),
+                Err(error) => {
+                    state.starting = None;
+                    state.error = Some(error);
+                }
             },
             Operation::Open(key) => match decode::<Chat>(result) {
                 Ok(chat) => state.put(&key.machine, chat),
@@ -451,6 +447,7 @@ impl Root {
                         .detach();
                     }
                     Err(error) => {
+                        state.open_started(&key);
                         if starting {
                             state.start_errors.insert(key, error.clone());
                         }
@@ -458,16 +455,19 @@ impl Root {
                     }
                 }
             }
-            Operation::Attach(key, session_id) => match decode::<Chat>(result) {
-                Ok(chat) => {
-                    state.unattached.remove(&key);
-                    state.put(&key.machine, chat);
+            Operation::Attach(key, session_id) => {
+                state.open_started(&key);
+                match decode::<Chat>(result) {
+                    Ok(chat) => {
+                        state.unattached.remove(&key);
+                        state.put(&key.machine, chat);
+                    }
+                    Err(error) => {
+                        state.unattached.insert(key, session_id);
+                        state.error = Some(format!("セッションをチャットの一覧に保存できませんでした。{error}"));
+                    }
                 }
-                Err(error) => {
-                    state.unattached.insert(key, session_id);
-                    state.error = Some(format!("セッションをチャットの一覧に保存できませんでした。{error}"));
-                }
-            },
+            }
             Operation::Rename(key) => match decode::<Chat>(result) {
                 Ok(chat) => {
                     state.editing = false;
@@ -480,7 +480,7 @@ impl Root {
                     state.conversation.phase = Phase::OpenFailed("チャットのセッションを終了しました。".into());
                     self.chat_remove(key, cx);
                 }
-                Err(error) => state.error = Some(format!("セッションを終了できませんでした。{error}")),
+                Err(error) => state.error = Some(format!("セッションを終了できませんでした：{error}")),
             },
             Operation::Remove(key) => match result {
                 Ok(_) => {
@@ -557,7 +557,6 @@ impl Root {
                 self.chat_select(key, cx);
                 return;
             }
-            live.chat.select(Page::New);
         }
         let Some(key) = live.chat.selected().cloned() else {
             self.chat_hide_detail(cx);
@@ -660,45 +659,46 @@ impl Root {
         }
     }
 
-    fn chat_refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = self.chat_live()
-            && !live.chat.working
-            && live.chat.requested.iter().all(|id| live.chat.lists.contains_key(id))
-        {
-            live.chat.requested.clear();
-            self.chat_sync(cx);
-        }
-    }
-
-    fn chat_create(&mut self, cx: &mut Context<Self>) {
+    /// The first screen's button of `agent`: makes a chat of it on the working server of the settings, and starts its
+    /// session there.
+    fn chat_start(&mut self, agent: Agent, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        let Some(choice) = choice(live).filter(|choice| {
-            !live.chat.working && matches!(live.link, Link::Online) && live.chat.lists.contains_key(&choice.machine)
-        }) else {
+        if live.chat.working || !live.chat.on_first_screen() || !matches!(live.link, Link::Online) {
+            return;
+        }
+        let Some(machine) = live_chat_machine(live)
+            .filter(|m| machine_problem(live, m).is_none() && agent_problem(m, agent).is_none())
+            .map(|m| m.id.clone())
+        else {
             return;
         };
-        live.chat.last_choice = Some(choice.clone());
-        let id = self.request_id();
-        let Some(live) = self.chat_live() else { return };
-        live.send(&ClientToHub::PluginShared {
-            request_id: id,
-            plugin: JustChat::ID.into(),
-            key: LAST_CHOICE.into(),
-            value: json!(choice),
-        })
-        .ok();
+        live.chat.starting = Some(agent);
+        live.chat.error = None;
         self.chat_call(
-            Operation::Create(choice.machine.clone()),
-            call(&choice.machine, "create", json!(choice.options), Some("チャットを作る")),
+            Operation::Create(machine.clone()),
+            call(&machine, "create", json!(agent.new_chat()), Some("チャットを作る")),
             cx,
         );
+    }
+
+    /// 「設定で変える」: Just Chat's settings, on the plugins screen.
+    fn chat_settings(&mut self, cx: &mut Context<Self>) {
+        self.go(Route::Plugins, cx);
+        self.open_plugin_settings(JustChat::ID, cx);
+    }
+
+    /// Keeps `machine` as the working server new chats start on, for every screen.
+    pub(super) fn set_chat_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
+        self.set_plugin_shared(JustChat::ID, WORKING_SERVER, json!(machine), cx);
     }
 
     fn chat_launch(&mut self, key: Key, chat: Chat, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
         if !matches!(live.link, Link::Online)
-            || machine(live, &key.machine).is_none_or(|m| start_problem(live, m).is_some())
+            || machine(live, &key.machine)
+                .is_none_or(|m| machine_problem(live, m).is_some() || agent_problem(m, chat.options.agent).is_some())
         {
+            live.chat.open_started(&key);
             live.chat.error = Some("この working server ではチャットを起動できません。".into());
             return;
         }
@@ -857,321 +857,60 @@ impl Root {
             cx,
         );
     }
-
-    fn chat_pick(&mut self, field: Field, value: String, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        let Some(mut choice) = choice(live).filter(|_| !live.chat.working) else {
-            return;
-        };
-        match field {
-            Field::Machine => choice.machine = value,
-            Field::Agent => choice.options.agent = if value == CODEX { Agent::Codex } else { Agent::Claude },
-            Field::Model => choice.options.model = (!value.is_empty()).then_some(value),
-            Field::Effort => choice.options.effort = (!value.is_empty()).then_some(value),
-        }
-        live.chat.choice = machine(live, &choice.machine)
-            .filter(|m| start_problem(live, m).is_none())
-            .and_then(|m| fit(choice, m));
-        live.chat.picker = None;
-        cx.notify();
-    }
 }
 
-const CHAT_THEME: view::Theme = view::Theme {
-    foreground: FOREGROUND,
-    muted: MUTED_FG,
-    border: SIDEBAR_BORDER,
-    selected: SURFACE_HOVER,
-    error: DESTRUCTIVE,
-    secondary: SECONDARY,
-    primary: PRIMARY,
-    primary_text: PRIMARY_FG,
-};
-
-pub(super) fn render(root: &Root, live: &Live, width: f32, cx: &Context<Root>) -> AnyElement {
-    let state = &live.chat;
-    let enabled = JUST_CHAT.installed(&live.machines.plugins).is_some();
-    let online = state.snapshot && matches!(live.link, Link::Online);
-    let list = if online && enabled { listed(live) } else { Vec::new() };
-    let several = live.machines.list.iter().filter(|m| can_start(m)).count() > 1;
-    let now = now_ms();
-    let rows = list
-        .iter()
-        .map(|(machine, chat, session)| {
-            let key = Key::new(&machine.id, &chat.id);
-            let selected = state.selected() == Some(&key);
-            let time = relative_time(last_used(chat, *session), now);
-            let agent = chat.options.agent.label();
-            view::Row {
-                key,
-                title: title(chat, *session).into(),
-                subtitle: if several {
-                    format!("{} · {agent} · {time}", machine.name)
-                } else {
-                    format!("{agent} · {time}")
-                },
-                selected,
-            }
-        })
-        .collect();
-    let list_messages = if online && enabled {
-        live.machines
-            .list
-            .iter()
-            .filter(|m| can_start(m))
-            .filter_map(|m| {
-                let problem = source_problem(live, m).or_else(|| state.lists.get(&m.id)?.as_ref().err().cloned())?;
-                Some(format!("{}：{problem}", m.name))
-            })
-            .collect()
+/// Just Chat's section of its settings on the plugins screen, as gasho-web's Just Chat draws it in Gasho's settings
+/// (`Settings`): the working server new chats start on, kept on the Gasho server for every screen. A chat already made
+/// goes on on the working server it was made on. 4rtofl/Gasho.Epic#674 moves it to Gasho's settings, as gasho-web's.
+pub(super) fn settings(
+    info: &PluginInfo,
+    machines: &[MachineInfo],
+    enabled: bool,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    JUST_CHAT.installed(std::slice::from_ref(info))?;
+    let candidates: Vec<_> = machines.iter().filter(|m| can_start(m)).collect();
+    let current = chat_machine(machines, chosen(info)).map(|m| m.id.as_str());
+    let note = |text: &'static str| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
+    let control = if candidates.is_empty() {
+        note("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
     } else {
-        Vec::new()
-    };
-    let panel = if !enabled && state.snapshot {
-        view::Panel::Unavailable
-    } else {
-        match &state.page {
-            Page::Latest | Page::List => view::Panel::List {
-                message: if !online {
-                    "Gasho サーバーへの接続を待っています…"
-                } else if state.page == Page::Latest {
-                    "チャットを読み込んでいます…"
-                } else if list.is_empty() {
-                    "チャットはまだありません。"
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(candidates.into_iter().map(|m| {
+                let picked = current == Some(m.id.as_str());
+                let can = enabled && m.connected;
+                let id = SharedString::from(format!("just-chat-working-server-{}", m.id));
+                let label = if m.connected {
+                    m.name.clone()
                 } else {
-                    "チャットを選んでください。"
-                }
-                .into(),
-                back: false,
-            },
-            Page::New => view::Panel::New(chat_form(live, online)),
-            Page::Chat(key) => chat_panel(root, live, key, online, cx),
-        }
-    };
-    let dispatch = cx.listener(|root, action: &Action, _, cx| match action {
-        Action::Refresh => root.chat_refresh(cx),
-        Action::List => root.chat_page(Page::List, cx),
-        Action::New => root.chat_page(Page::New, cx),
-        Action::Select(key) => root.chat_select(key.clone(), cx),
-        Action::Toggle(field) => {
-            if let Some(live) = root.chat_live() {
-                live.chat.picker = (live.chat.picker != Some(*field)).then_some(*field);
-                cx.notify();
-            }
-        }
-        Action::Pick(field, value) => root.chat_pick(*field, value.clone(), cx),
-        Action::Create => root.chat_create(cx),
-        Action::Launch => root.chat_retry_launch(cx),
-        Action::Reopen => root.chat_retry_open(cx),
-        Action::Attach => root.chat_retry_attach(cx),
-        Action::Rename => root.chat_rename(cx),
-        Action::SaveName => root.chat_save_name(cx),
-        Action::CancelName => {
-            root.chat_cancel_rename(cx);
-        }
-        Action::ConfirmRemove(confirm) => root.chat_confirm_remove(*confirm, cx),
-        Action::Remove => root.chat_end(cx),
-    });
-    view::Page {
-        rows,
-        list_messages,
-        panel,
-        narrow: width < 680.,
-        online,
-        idle: !state.working,
-    }
-    .render(&CHAT_THEME, std::rc::Rc::new(dispatch))
-    .into_any_element()
-}
-
-fn chat_form(live: &Live, online: bool) -> view::Form {
-    let mut form = view::Form {
-        fields: Vec::new(),
-        open: live.chat.picker,
-        can_create: false,
-        unavailable: Vec::new(),
-        error: live.chat.error.clone(),
-    };
-    if !online {
-        form.unavailable.push("Gasho サーバーへの接続を待っています…".into());
-    } else if let Some(choice) = choice(live)
-        && let Some(machine) = machine(live, &choice.machine)
-    {
-        form.can_create = live.chat.lists.contains_key(&machine.id);
-        form.fields.push(view::Picker {
-            field: Field::Machine,
-            selected: choice.machine,
-            options: live
-                .machines
-                .list
-                .iter()
-                .map(|m| {
-                    let problem = start_problem(live, m);
-                    view::OptionRow {
-                        id: m.id.clone(),
-                        label: problem
-                            .as_ref()
-                            .map_or_else(|| m.name.clone(), |p| format!("{}（{p}）", m.name)),
-                        enabled: problem.is_none(),
-                    }
+                    format!("{}（オフライン）", m.name)
+                };
+                let button = if picked {
+                    button(id, label, can)
+                } else {
+                    quiet_button(id, label, can)
+                };
+                let machine = m.id.clone();
+                button.h_7().tw_text_xs().when(can && !picked, |b| {
+                    b.on_click(cx.listener(move |root, _, _, cx| root.set_chat_machine(&machine, cx)))
                 })
-                .collect(),
-        });
-        let agent = choice.options.agent;
-        form.fields.push(view::Picker {
-            field: Field::Agent,
-            selected: agent.id().into(),
-            options: agents(machine).into_iter().map(|a| option(a.id(), a.label())).collect(),
-        });
-        let default = || std::iter::once(option("", "Gasho の既定"));
-        if agent == Agent::Claude {
-            form.fields.push(view::Picker {
-                field: Field::Model,
-                selected: choice.options.model.unwrap_or_default(),
-                options: default()
-                    .chain(models(machine).into_iter().map(|(id, name)| option(id, name)))
-                    .collect(),
-            });
-        }
-        form.fields.push(view::Picker {
-            field: Field::Effort,
-            selected: choice.options.effort.unwrap_or_default(),
-            options: default()
-                .chain(agent.efforts().iter().map(|&effort| option(effort, effort)))
-                .collect(),
-        });
-    } else {
-        form.unavailable = live
-            .machines
-            .list
-            .iter()
-            .filter_map(|m| start_problem(live, m).map(|p| format!("{}：{p}", m.name)))
-            .collect();
-        if form.unavailable.is_empty() {
-            form.unavailable
-                .push("チャットを起動できる working server がありません。".into());
-        }
-    }
-    form
-}
-
-fn option(id: impl Into<String>, label: impl Into<String>) -> view::OptionRow {
-    view::OptionRow {
-        id: id.into(),
-        label: label.into(),
-        enabled: true,
-    }
-}
-
-fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Context<Root>) -> view::Panel {
-    let state = &live.chat;
-    let machine = machine(live, &key.machine);
-    let online = hub_online && machine.is_some_and(|m| m.connected);
-    let ready = hub_online && machine.is_some_and(|m| source_problem(live, m).is_none());
-    let Some(chat) = state.chat(key) else {
-        let loading = state.requested.contains(&key.machine) && !state.lists.contains_key(&key.machine);
-        return view::Panel::List {
-            message: if loading {
-                "チャットを読み込んでいます…"
-            } else {
-                "チャットが見つかりません。"
-            }
-            .into(),
-            back: true,
-        };
+            }))
     };
-    let session = chat_session(live, key, chat);
-    let name = machine.map_or(key.machine.as_str(), |m| m.name.as_str());
-    let mut info = vec![name, chat.options.agent.label()];
-    info.extend(chat.options.model.as_deref());
-    let created = relative_time(chat.created_at, now_ms());
-    let repair = state.unattached.contains_key(key);
-    let body = if !online {
-        view::Body::Status {
-            text: Some(
-                if hub_online {
-                    "working server がオフラインです。つながると会話を続けられます。"
-                } else {
-                    "Gasho サーバーへの接続を待っています…"
-                }
-                .into(),
-            ),
-            error: false,
-            retry: None,
-        }
-    } else if let Some(detail) = live
-        .detail
-        .as_ref()
-        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
-    {
-        let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        let view = detail::View {
-            header_open: false,
-            popover: root.popover,
-            slash: root.slash_matches(cx),
-            emoji: root
-                .emoji_matches()
-                .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
-            pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
-            sending: root.sending_inputs.contains_key(&detail_key),
-            outside_banner: None,
-            page_query: None,
-        };
-        let transcript = detail::TranscriptView {
-            popover: root.popover,
-            chat_text_size: root.chat_text_size,
-            pending: view.pending,
-            working: None,
-            page_query: None,
-            narrow: false,
-        };
-        let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
-        view::Body::Session(
-            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx)
-                .into_any_element(),
-        )
-    } else {
-        let fresh = state
-            .unattached
-            .get(key)
-            .or(chat.session_id.as_ref())
-            .is_some_and(|id| state.fresh.contains_key(&(key.machine.clone(), id.clone())));
-        let text = match &state.conversation.phase {
-            Phase::Starting => Some("セッションを起動しています…"),
-            Phase::Opening => Some("会話を続きから開いています…"),
-            _ if state.working => Some("working server の応答を待っています…"),
-            _ if fresh => Some("セッションを待っています…"),
-            Phase::StartFailed(error) | Phase::OpenFailed(error) => Some(error.as_str()),
-            _ => state.start_errors.get(key).map(String::as_str),
-        };
-        let retry = if state.working || repair {
-            None
-        } else if matches!(state.conversation.phase, Phase::OpenFailed(_)) {
-            Some(view::Retry::Reopen)
-        } else if chat.session_id.is_none() {
-            Some(view::Retry::Launch)
-        } else {
-            None
-        };
-        let error = matches!(state.conversation.phase, Phase::StartFailed(_) | Phase::OpenFailed(_))
-            || state.start_errors.contains_key(key);
-        view::Body::Status {
-            text: text.map(str::to_owned),
-            error,
-            retry,
-        }
-    };
-    view::Panel::Chat(view::Conversation {
-        title: title(chat, session).into(),
-        subtitle: format!("{} · 作成 {created}", info.join(" · ")),
-        ready,
-        name_input: state.editing.then(|| root.inputs[RENAME].clone().into_any_element()),
-        confirm_remove: state.confirm_remove,
-        warning: state.warning.clone(),
-        error: state.error.clone(),
-        attach_failed: repair,
-        body,
-    })
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().tw_text_sm().child("working server"))
+            .child(note(
+                "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
+            ))
+            .child(control)
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -1201,7 +940,7 @@ mod tests {
         .into();
         live.machines.plugins = vec![
             serde_json::from_value(json!({
-                "id": "just-chat", "enabled": true, "manifest": { "api": "1.24" },
+                "id": "just-chat", "enabled": true, "manifest": { "api": "1.30" },
                 "daemon": { "machine": { "state": "running" } }
             }))
             .unwrap(),
@@ -1211,8 +950,8 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn chat_entry_opens_the_latest_chat_or_the_new_chat_form() {
-        gpui::Application::headless().run(|cx| {
+    fn chat_entry_opens_the_latest_chat_or_shows_the_first_screen_without_one() {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
@@ -1244,66 +983,421 @@ mod tests {
                 live.chat.requested.insert("machine".into());
                 live.chat.lists.insert("machine".into(), Ok(Vec::new()));
                 root.chat_sync(cx);
-                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                // As gasho-web's without a chat: none is open, the first screen on the right of the list.
+                let chat = &root.chat_live().unwrap().chat;
+                assert!(chat.page == Page::Latest);
+                assert!(chat.on_first_screen());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn one_palette_entry_and_the_machine_picker_use_the_same_availability() {
-        gpui::Application::headless().run(|cx| {
+    fn one_palette_entry_while_just_chat_of_api_1_30_is_enabled() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, _| {
+                prepare(root);
+                let has_chat = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    let entries = root.palette_entries(live, &root.lists(live));
+                    let chat: Vec<_> = entries
+                        .iter()
+                        .filter(|entry| entry.item.label.contains("Chat"))
+                        .collect();
+                    assert!(chat.len() <= 1);
+                    assert_eq!(chat.len() == 1, live.has_chat());
+                    chat.first()
+                        .is_some_and(|entry| entry.item.label == "Chat" && matches!(entry.command, Command::Chat))
+                };
+                assert!(has_chat(root));
+
+                // As gasho-web's, offered while Just Chat is enabled, though no working server can start one.
+                root.chat_live().unwrap().machines.list[0].connected = false;
+                root.chat_live().unwrap().link = Link::Stopped;
+                assert!(has_chat(root));
+                // A Just Chat older than API 1.30 has another first screen and settings: none of it is offered.
+                root.chat_live().unwrap().machines.plugins[0].manifest.api = "1.24".into();
+                assert!(!has_chat(root));
+                root.chat_live().unwrap().machines.plugins[0].manifest.api = JustChat::API.into();
+                root.chat_live().unwrap().machines.plugins[0].enabled = false;
+                assert!(!has_chat(root));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    fn server(id: &str, connected: bool, profiles: Value) -> MachineInfo {
+        serde_json::from_value(json!({ "id": id, "name": id, "connected": connected, "profiles": profiles })).unwrap()
+    }
+
+    #[test]
+    fn new_chats_start_on_the_chosen_working_server_else_the_first_connected_one() {
+        let machines = [
+            server("old", true, json!([])),
+            server("away", false, json!(["chat"])),
+            server("near", true, json!(["chat"])),
+            server("far", true, json!(["chat"])),
+        ];
+        let on = |chosen| chat_machine(&machines, chosen).map(|m| m.id.as_str());
+        assert_eq!(on(None), Some("near"));
+        assert_eq!(on(Some("far")), Some("far"));
+        // Still chosen while offline: its offline reason is shown, not another working server's buttons.
+        assert_eq!(on(Some("away")), Some("away"));
+        // One that starts no chats, or that Gasho lists no more, is passed over.
+        assert_eq!(on(Some("old")), Some("near"));
+        assert_eq!(on(Some("gone")), Some("near"));
+        assert_eq!(chat_machine(&machines[..2], None).map(|m| m.id.as_str()), Some("away"));
+        assert_eq!(chat_machine(&machines[..1], None), None);
+    }
+
+    #[test]
+    fn a_working_server_says_which_agents_it_cannot_start_a_chat_with_as_gasho_web_does() {
+        let mut machine = server("machine", true, json!(["chat"]));
+        let problems = |machine: &MachineInfo| Agent::ALL.map(|agent| agent_problem(machine, agent));
+        // One that does not tell its agents starts only Claude Code.
+        let old = "この working server の gasho-daemon は、このエージェントを起動できません。";
+        assert_eq!(problems(&machine), [None, Some(old), Some(old)]);
+
+        machine.agents = serde_json::from_value(json!({
+            "claude": { "status": "loginRequired", "canLaunch": true },
+            "codex": { "status": "available", "canLaunch": false },
+        }))
+        .unwrap();
+        assert_eq!(
+            problems(&machine),
+            [
+                Some("ログインが要ります。"),
+                Some("この working server では起動できません。"),
+                Some("この working server に入っていません。"),
+            ]
+        );
+
+        machine.agents = serde_json::from_value(json!({
+            "claude": { "status": "available", "canLaunch": true },
+            "codex": { "status": "available", "canLaunch": true },
+            "antigravity": { "status": "available", "canLaunch": true, "operations": ["model"] },
+        }))
+        .unwrap();
+        assert_eq!(
+            problems(&machine),
+            [
+                None,
+                None,
+                Some("この working server の gasho-daemon は、このエージェントのチャットに対応していません。"),
+            ]
+        );
+        machine.agents.get_mut("antigravity").unwrap().operations = Some(vec!["chat".into()]);
+        assert_eq!(problems(&machine), [None, None, None]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_working_server_that_cannot_start_chats_says_why_as_gasho_web_does() {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, _| {
                 let live = prepare(root);
-                let mut old = live.machines.list[0].clone();
-                old.id = "old".into();
-                old.name = "Old server".into();
-                old.profiles.clear();
-                live.machines.list.push(old);
-                let Screen::Connected(live) = &root.screen else {
-                    unreachable!()
-                };
-                let entries = root.palette_entries(live, &[], &[]);
-                let chat: Vec<_> = entries
-                    .iter()
-                    .filter(|entry| entry.item.label.contains("Chat"))
-                    .collect();
-                assert_eq!(chat.len(), 1);
-                assert_eq!(chat[0].item.label, "Chat");
-                assert!(matches!(&chat[0].command, Command::Chat));
-                let form = chat_form(live, true);
-                let machines = &form.fields[0].options;
-                assert!(matches!(form.fields[0].field, Field::Machine));
-                assert!(machines[0].enabled);
-                assert!(!machines[1].enabled);
-                let reason = chat_availability(&live.machines.plugins, &live.machines.list[1]).unwrap_err();
-                assert!(machines[1].label.contains(reason));
-
-                root.chat_live().unwrap().machines.list[0].connected = false;
-                let Screen::Connected(live) = &root.screen else {
-                    unreachable!()
-                };
-                assert!(
-                    !root
-                        .palette_entries(live, &[], &[])
-                        .iter()
-                        .any(|entry| entry.item.label.contains("Chat"))
+                let problem = |live: &Live| machine_problem(live, &live.machines.list[0]);
+                assert_eq!(problem(live), None);
+                live.machines.plugins[0].daemon.clear();
+                assert_eq!(
+                    problem(live).as_deref(),
+                    Some("Working server で Just Chat の daemon の部分が動いていません。")
                 );
+                live.machines.list[0].profiles.clear();
+                assert_eq!(
+                    problem(live).as_deref(),
+                    Some(
+                        "Working server の gasho-daemon はチャットを起動できません。gasho-daemon を更新してください。"
+                    )
+                );
+                live.machines.list[0].connected = false;
+                assert_eq!(problem(live).as_deref(), Some("Working server はオフラインです。"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    #[test]
+    fn a_new_chat_starts_claude_code_with_opus_and_the_others_with_their_defaults() {
+        assert_eq!(
+            Agent::ALL.map(|agent| json!(agent.new_chat())),
+            [
+                json!({ "agent": "claude", "model": "opus" }),
+                json!({ "agent": "codex" }),
+                json!({ "agent": "antigravity" }),
+            ]
+        );
+        assert_eq!(Agent::ALL.map(Agent::start_name), ["Claude", "GPT", "Gemini"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_first_screen_starts_a_chat_on_the_chosen_working_server_and_opens_it_once_kept() {
+        let (url, next) = super::super::test_hub::ws_hub(&["plugin.request", "plugin.shared", "session.launch"]);
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                super::super::tests::connect_for_test(root, &url, cx);
+
+                let live = prepare(root);
+                live.machines.list[0].agents = serde_json::from_value(json!({
+                    "claude": { "status": "available", "canLaunch": true }
+                }))
+                .unwrap();
+                let mut other = live.machines.list[0].clone();
+                other.id = "other".into();
+                live.machines.list.insert(0, other);
+                let running = live.machines.plugins[0].daemon["machine"].clone();
+                live.machines.plugins[0].daemon.insert("other".into(), running);
+                live.chat.select(Page::New);
+                live.chat.lists.insert("machine".into(), Ok(Vec::new()));
+                live.chat.lists.insert("other".into(), Ok(Vec::new()));
+
+                // Kept on the Gasho server, where gasho-web's Just Chat keeps it.
+                root.set_chat_machine("machine", cx);
+                let mut shared = next();
+                assert!(shared.as_object_mut().unwrap().remove("requestId").is_some());
+                assert_eq!(
+                    shared,
+                    json!({ "type": "plugin.shared", "plugin": "just-chat", "key": "workingServer", "value": "machine" })
+                );
+                root.chat_live().unwrap().machines.plugins[0]
+                    .shared
+                    .insert(WORKING_SERVER.into(), json!("machine"));
+
+                root.chat_start(Agent::Claude, cx);
+                let create = next();
+                assert_eq!(
+                    (&create["machine"], &create["method"], &create["params"]),
+                    (&json!("machine"), &json!("create"), &json!({ "agent": "claude", "model": "opus" }))
+                );
+                // The first screen waits, saying so on the button, while the chat is made and its session starts.
+                let live = root.chat_live().unwrap();
+                assert!(live.chat.page == Page::New);
+                assert_eq!(live.chat.starting, Some(Agent::Claude));
+                let mut made = chat();
+                made["agent"] = json!("claude");
+                made["model"] = json!("opus");
+                made.as_object_mut().unwrap().remove("effort");
+                root.chat_result(create["requestId"].as_str().unwrap(), Ok(made.clone()), cx);
+
+                let launch = next();
+                assert_eq!(
+                    (&launch["machine"], &launch["agent"], &launch["model"], &launch["profile"]),
+                    (&json!("machine"), &json!("claude"), &json!("opus"), &json!("chat"))
+                );
+                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                let launched = CommandResult {
+                    ok: true,
+                    session_id: Some("session".into()),
+                    ..CommandResult::default()
+                };
+                root.chat_command_result(launch["requestId"].as_str().unwrap(), &launched, cx);
+
+                let attach = next();
+                assert_eq!(
+                    (&attach["method"], &attach["params"]),
+                    (&json!("attach"), &json!({ "id": "chat", "sessionId": "session" }))
+                );
+                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                made["sessionId"] = json!("session");
+                root.chat_result(attach["requestId"].as_str().unwrap(), Ok(made), cx);
+
+                let live = root.chat_live().unwrap();
+                let key = Key::new("machine", "chat");
+                assert!(live.chat.page == Page::Chat(key.clone()));
+                assert_eq!(live.chat.starting, None);
+                assert_eq!(live.chat.chat(&key).unwrap().session_id.as_deref(), Some("session"));
+                assert!(matches!(live.chat.conversation.phase, Phase::Waiting(_)));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_working_server_is_set_in_just_chats_settings_on_the_plugins_screen() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(cx, |root, cx| {
+                let live = prepare(root);
+                live.chat.select(Page::New);
+                let (mut info, machines) = (live.machines.plugins[0].clone(), live.machines.list.clone());
+                assert!(settings(&info, &machines, true, cx).is_some());
+                // An older Just Chat's first screen has no such setting.
+                info.manifest.api = "1.24".into();
+                assert!(settings(&info, &machines, true, cx).is_none());
+
+                root.chat_settings(cx);
+                assert_eq!(root.chat_live().unwrap().route, Route::Plugins);
+                assert!(root.plugins.settings_open(JustChat::ID));
+                // Pressed again, they stay open.
+                root.go(Route::JustChat, cx);
+                root.chat_settings(cx);
+                assert!(root.plugins.settings_open(JustChat::ID));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn chats_are_grouped_by_the_day_they_were_last_used_where_the_app_runs() {
+        use view::{Day, by_day, day_of};
+
+        const HOUR: f64 = 3_600_000.;
+        const JST: i64 = 9 * 3600;
+        // 2026-12-13T01:00:00Z: 10:00 in Japan, so its day began at 2026-12-12T15:00:00Z.
+        let now = 1_796_259_600_000.;
+        let midnight = now - 10. * HOUR;
+        assert_eq!(day_of(now, now, JST), Day::Today);
+        assert_eq!(day_of(midnight, now, JST), Day::Today);
+        assert_eq!(day_of(midnight - 1., now, JST), Day::Yesterday);
+        assert_eq!(day_of(midnight - 24. * HOUR, now, JST), Day::Yesterday);
+        assert_eq!(day_of(midnight - 24. * HOUR - 1., now, JST), Day::Earlier);
+        // In UTC, 01:00 on the same day: an hour after midnight.
+        assert_eq!(day_of(now - HOUR, now, 0), Day::Today);
+        assert_eq!(day_of(now - HOUR - 1., now, 0), Day::Yesterday);
+
+        // Each day keeps the order given (the one used last first), and a day without chats is left out.
+        let chats = vec![
+            (now, "a"),
+            (midnight - HOUR, "b"),
+            (now - HOUR, "c"),
+            (midnight - 3. * HOUR, "d"),
+        ];
+        assert_eq!(
+            by_day(chats, now, JST),
+            [(Day::Today, vec!["a", "c"]), (Day::Yesterday, vec!["b", "d"])]
+        );
+    }
+
+    /// A window `width` wide on the Chat page, with two chats of today and one of an earlier day, `page` open.
+    #[cfg(target_os = "linux")]
+    fn chat_window(
+        app: &mut gpui::TestAppContext,
+        width: f32,
+        page: Page,
+    ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = super::super::tests::root_for_test("", "", cx);
+            let live = prepare(&mut root);
+            let now = now_ms();
+            let chats = [("new", now), ("old", now - 3. * 86_400_000.), ("named", now - 1000.)].map(|(id, at)| {
+                let mut chat: Chat = serde_json::from_value(chat()).unwrap();
+                chat.id = id.into();
+                chat.created_at = at;
+                chat
+            });
+            live.chat.lists.insert("machine".into(), Ok(chats.into()));
+            live.chat.select(page);
+            root
+        });
+        cx.simulate_resize(gpui::size(px(width), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // gasho-web's Just Chat's `ChatPage`: the list `md:w-72` on `bg-surface`; 「新しいチャット」 `h-9` in `p-2`; each
+    // day's heading `px-2 py-1 text-xs`, `mt-2` from the day before; the rows `px-2 py-1.5 text-sm`, `gap-0.5` apart.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_list_is_laid_out_as_gasho_webs(app: &mut gpui::TestAppContext) {
+        let (_, cx) = chat_window(app, 1200., Page::Chat(Key::new("machine", "new")));
+        let bounds = |cx: &mut gpui::VisualTestContext, id: &str| {
+            let id: &'static str = id.to_owned().leak();
+            cx.debug_bounds(id).expect("drawn")
+        };
+        let new = bounds(cx, "chat-new");
+        assert_eq!(
+            (f32::from(new.size.width), f32::from(new.size.height)),
+            (288. - 2. * 8. - 1., 36.)
+        );
+        let today = bounds(cx, "chat-day-今日");
+        assert_eq!(f32::from(today.top() - new.bottom()), 8.);
+        assert_eq!(f32::from(today.size.height), 24.);
+        let [first, second] = ["chat-row/machine/new", "chat-row/machine/named"].map(|id| bounds(cx, id));
+        assert_eq!((first.top(), f32::from(first.size.height)), (today.bottom(), 32.));
+        assert_eq!(f32::from(second.top() - first.bottom()), 2.);
+        let earlier = bounds(cx, "chat-day-それより前");
+        assert_eq!(f32::from(earlier.top() - second.bottom()), 8.);
+        assert_eq!(bounds(cx, "chat-row/machine/old").top(), earlier.bottom());
+        // The chat open is on the right, its buttons squares of 28, 2 apart.
+        let [rename, remove] = ["chat-rename", "chat-remove"].map(|id| bounds(cx, id));
+        assert!(rename.left() > new.right());
+        assert_eq!(
+            (f32::from(rename.size.width), f32::from(rename.size.height)),
+            (28., 28.)
+        );
+        assert_eq!(f32::from(remove.left() - rename.right()), 2.);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_narrow_window_shows_the_list_or_the_chat_and_the_arrow_goes_back_to_the_list(app: &mut gpui::TestAppContext) {
+        let (root, cx) = chat_window(app, 700., Page::Chat(Key::new("machine", "new")));
+        let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| cx.debug_bounds(id).is_some();
+        // The chat alone, the arrow back at its header's left.
+        assert!(drawn(cx, "chat-rename"));
+        assert!(!drawn(cx, "chat-new"));
+        let back = cx.debug_bounds("chat-back").expect("the arrow back is drawn");
+        assert_eq!(f32::from(back.left()), 12.);
+        root.update(cx, |root, cx| root.chat_page(Page::List, cx));
+        cx.run_until_parked();
+        // gpui keeps the bounds of what was drawn before: the list's are new, and as wide as the window.
+        let new = cx.debug_bounds("chat-new").expect("the list is drawn");
+        assert_eq!(f32::from(new.size.width), 700. - 1. - 2. * 8.);
+    }
+
+    // gasho-web's Just Chat's `NewChat`: `size-12` for the icon, `gap-3` under it, `gap-6` between the parts, and the
+    // buttons `h-10`, `gap-2` apart.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_first_screen_is_laid_out_as_gasho_webs(app: &mut gpui::TestAppContext) {
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = super::super::tests::root_for_test("", "", cx);
+            let live = prepare(&mut root);
+            live.chat.select(Page::New);
+            live.chat.lists.insert("machine".into(), Ok(Vec::new()));
+            root
+        });
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let bounds = |cx: &mut gpui::VisualTestContext, id: &'static str| cx.debug_bounds(id).expect("drawn");
+        let icon = bounds(cx, "chat-start-icon");
+        assert_eq!((f32::from(icon.size.width), f32::from(icon.size.height)), (48., 48.));
+        let head = bounds(cx, "chat-start-head");
+        let buttons = bounds(cx, "chat-start-buttons");
+        let place = bounds(cx, "chat-start-place");
+        assert_eq!(f32::from(buttons.top() - head.bottom()), 24.);
+        assert_eq!(f32::from(place.top() - buttons.bottom()), 24.);
+        let [claude, codex, antigravity] =
+            ["chat-start-claude", "chat-start-codex", "chat-start-antigravity"].map(|id| bounds(cx, id));
+        for button in [claude, codex, antigravity] {
+            assert_eq!(f32::from(button.size.height), 40.);
+            assert_eq!(button.top(), claude.top());
+        }
+        assert_eq!(f32::from(codex.left() - claude.right()), 8.);
+        assert_eq!(f32::from(antigravity.left() - codex.right()), 8.);
+        // In the middle, as `items-center` and `justify-center` put them.
+        let middle = |b: gpui::Bounds<gpui::Pixels>| f32::from(b.left() + b.right()) / 2.;
+        assert!((middle(icon) - (middle(claude) + middle(antigravity)) / 2.).abs() < 1.);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn failed_launch_keeps_created_chat_selected_and_retries_in_the_same_directory() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
                 live.chat.page = Page::New;
+                live.chat.starting = Some(Agent::Codex);
                 live.chat
                     .pending
                     .insert("create".into(), Operation::Create("machine".into()));
@@ -1331,14 +1425,14 @@ mod tests {
                 assert_eq!(live.chat.lists["machine"].as_ref().unwrap().len(), 1);
                 assert!(live.chat.chat(&key).unwrap().session_id.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_missing_session_is_resumed_only_once_until_explicitly_reopened() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 let live = prepare(root);
@@ -1375,7 +1469,7 @@ mod tests {
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before + 2);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

@@ -10,20 +10,24 @@ use gpui::{
     div, fill, point, prelude::*, px, rgb, size,
 };
 
+use gasho_gpui::motion::Tween;
+
 use super::Root;
-use super::dock_panel::back_to_session;
+use super::anim::{self, HoverColorsExt, Hovered, Slots, Turn};
+use super::dock_panel::Heading;
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SURFACE_RAISED, border,
-    soft,
+    BACKGROUND, DESTRUCTIVE, EMERALD, EMERALD_950, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY,
+    SURFACE_RAISED, TwText, border, soft,
 };
 
 const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
-const HEAD_BACKGROUND: u32 = 0x0a1611;
+const HEAD_BACKGROUND: u32 = 0x091612;
 /// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
 const BODY_PADDING: f32 = 16.;
 /// From this body width the author and the short id get columns, as Web's `@md` (28rem) gives the id one.
@@ -77,16 +81,15 @@ impl Root {
     }
 }
 
-pub(super) fn render(
+/// The panel's title, the folder of the repository it shows, and its buttons: GitHub's page of it, and reloading.
+pub(super) fn heading(
     session: &SessionInfo,
     connected: bool,
     repo: Option<&str>,
     panel: &GraphPanel,
-    panel_width: f32,
-    alone: bool,
+    layer: &Slots,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let columns = has_columns(panel_width);
+) -> Heading {
     let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
     let reload_repo = selected.map(str::to_owned);
     let can_reload = connected && !panel.loading;
@@ -94,70 +97,99 @@ pub(super) fn render(
     let root = graph
         .map(|graph| graph.root.clone())
         .unwrap_or_else(|| session.cwd.clone());
+    let actions = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .children(graph.and_then(github_url).map(|url| {
+            let url = url.to_owned();
+            header_button("graph-github", true)
+                .child("GitHub")
+                .child(icon("external-link", 14., rgb(MUTED_FG)))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        }))
+        .child(
+            header_button("graph-reload", can_reload)
+                .child(if panel.loading {
+                    anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+                        .over(layer)
+                        .into_any_element()
+                } else {
+                    icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+                })
+                .child(if panel.loading {
+                    "読み込み中…"
+                } else {
+                    "再読み込み"
+                })
+                .when(can_reload, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
+                }),
+        );
+    Heading {
+        title: "Git グラフ".into(),
+        subtitle: Some(root.into()),
+        actions: Some(actions.into_any_element()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render(
+    session: &SessionInfo,
+    connected: bool,
+    repo: Option<&str>,
+    panel: &GraphPanel,
+    panel_width: f32,
+    alone: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let columns = has_columns(panel_width);
+    let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
+    let graph = panel.shown.as_ref().map(|shown| &shown.graph);
+    let heading = (!alone).then(|| heading(session, connected, repo, panel, layer, cx));
     div()
         .flex()
         .flex_col()
         .size_full()
         .min_h_0()
-        .when(alone, |panel| {
-            panel.child(
+        .children(heading.map(
+            |Heading {
+                 title,
+                 subtitle,
+                 actions,
+             }| {
                 div()
                     .flex()
+                    .items_start()
+                    .gap_2()
                     .flex_none()
+                    .border_b_1()
+                    .border_color(border())
                     .px_4()
                     .pt_3()
-                    .child(back_to_session("graph-back", cx)),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .gap_2()
-                .flex_none()
-                .border_b_1()
-                .border_color(border())
-                .px_4()
-                .map(|header| if alone { header.pt_2() } else { header.pt_3() })
-                .pb_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(icon("git-branch", 16., rgb(FOREGROUND)))
-                                .child(div().flex_1().min_w_0().truncate().child("Git グラフ")),
-                        )
-                        .child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(root)),
-                )
-                .when_some(graph.and_then(github_url), |header, url| {
-                    let url = url.to_owned();
-                    header.child(
-                        header_button("graph-github", true)
-                            .child("GitHub")
-                            .child(icon("external-link", 14., rgb(MUTED_FG)))
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .pb_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(icon("git-branch", 16., rgb(FOREGROUND)))
+                                    .child(div().flex_1().min_w_0().truncate().child(title)),
+                            )
+                            .children(
+                                subtitle
+                                    .map(|root| div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(root)),
+                            ),
                     )
-                })
-                .child(
-                    header_button("graph-reload", can_reload)
-                        .child(icon("refresh-cw", 14., rgb(MUTED_FG)))
-                        .child(if panel.loading {
-                            "読み込み中…"
-                        } else {
-                            "再読み込み"
-                        })
-                        .when(can_reload, |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
-                        }),
-                )
-                .when(!alone, |header| {
-                    header.child(
+                    .children(actions)
+                    .child(
                         div()
                             .id("graph-close")
                             .size(px(28.))
@@ -167,12 +199,12 @@ pub(super) fn render(
                             .justify_center()
                             .rounded(px(RADIUS_MD))
                             .cursor_pointer()
-                            .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
                             .child(icon("x", 16., rgb(MUTED_FG)))
                             .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
                     )
-                }),
-        )
+            },
+        ))
         .when(session.repos.len() > 1, |panel| {
             panel.child(repo_tabs(session, selected, cx))
         })
@@ -202,10 +234,10 @@ pub(super) fn render(
 }
 
 fn status(message: &str, color: u32) -> Div {
-    div().text_sm().text_color(rgb(color)).child(message.to_owned())
+    div().tw_text_sm().text_color(rgb(color)).child(message.to_owned())
 }
 
-fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
+fn header_button(id: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .flex_none()
@@ -217,11 +249,16 @@ fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
         .border_1()
         .border_color(border())
         .rounded(px(RADIUS_MD))
-        .text_xs()
+        .tw_text_xs()
         .when(!enabled, |button| button.opacity(0.5))
-        .when(enabled, |button| {
-            button.cursor_pointer().hover(|button| button.bg(rgb(SURFACE_RAISED)))
+        .hover_now(move |button| {
+            if enabled {
+                button.bg(rgb(SURFACE_RAISED))
+            } else {
+                button
+            }
         })
+        .when(enabled, |button| button.cursor_pointer())
 }
 
 fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) -> Stateful<Div> {
@@ -244,10 +281,10 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .py_2()
                 .border_b_2()
                 .border_color(rgb(if active { FOREGROUND } else { BACKGROUND }))
-                .text_sm()
+                .tw_text_sm()
                 .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
                 .cursor_pointer()
-                .hover(|button| button.text_color(rgb(FOREGROUND)))
+                .hover_now(|button| button.text_color(rgb(FOREGROUND)))
                 .child(path.clone())
                 .on_click(cx.listener(move |this, _, _, cx| this.open_graph(Some(path.clone()), cx)))
         }))
@@ -260,7 +297,7 @@ fn summary(graph: &GitGraph) -> Div {
         .items_center()
         .gap_x_4()
         .gap_y_1()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(
             div()
@@ -332,12 +369,15 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_sm()
+                .tw_text_sm()
                 .cursor_pointer()
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
+                .child(anim::chevron(
+                    "graph-branches-chevron",
+                    Turn::Quarter,
+                    open,
                     14.,
                     rgb(MUTED_FG),
+                    Tween::TRANSITION,
                 ))
                 .child(format!("ブランチ（{}）", branches.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_graph_branches(cx))),
@@ -401,7 +441,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                 .truncate()
                 .font_family(MONO)
                 .text_color(rgb(color))
-                .child(branch.name.clone()),
+                .child(mono_text(branch.name.clone())),
         )
         .when(head, |row| row.child(badge("チェックアウト中".into(), "local", false)))
         .when(!branch.remote, |row| row.child(upstream_state(branch)))
@@ -412,7 +452,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                     .flex_none()
                     .cursor_pointer()
                     .rounded(px(RADIUS_MD))
-                    .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                    .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
                     .child(icon("external-link", 14., rgb(MUTED_FG)))
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             )
@@ -420,7 +460,13 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
 }
 
 fn upstream_state(branch: &GitBranch) -> Div {
-    let state = div().flex_none().flex().gap_2().text_xs().text_color(rgb(MUTED_FG));
+    let state = div()
+        .flex_none()
+        .flex()
+        .gap_2()
+        .tw_text_xs()
+        .tabular_nums()
+        .text_color(rgb(MUTED_FG));
     let ahead = branch.ahead.unwrap_or(0);
     let behind = branch.behind.unwrap_or(0);
     if branch.upstream_gone {
@@ -445,7 +491,11 @@ fn has_columns(panel_width: f32) -> bool {
 }
 
 fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
-    let section = div().flex().flex_col().gap_2().child(div().text_sm().child("コミット"));
+    let section = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().tw_text_sm().child("コミット"));
     if graph.commits.is_empty() {
         return section.child(status("コミットはまだありません。", MUTED_FG));
     }
@@ -462,7 +512,7 @@ fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
         .when(graph.truncated, |section| {
             section.child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
                     .child(format!("新しいものから {} 件を表示しています。", graph.commits.len())),
             )
@@ -512,7 +562,7 @@ fn commit_row(
         div()
             .flex_none()
             .whitespace_nowrap()
-            .text_xs()
+            .tw_text_xs()
             .text_color(rgb(MUTED_FG))
             .child(commit.author.clone())
     };
@@ -562,7 +612,7 @@ fn commit_row(
                 .flex_none()
                 .whitespace_nowrap()
                 .text_right()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child(relative_time(commit.at, now)),
         )
@@ -571,21 +621,23 @@ fn commit_row(
         })
 }
 
-fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Div> {
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
     div()
         .id(("graph-commit-link", index))
         .flex_none()
         .whitespace_nowrap()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .font_family(MONO)
         .child(short)
+        .hover_now({
+            let opens = url.is_some();
+            move |hash| if opens { hash.text_color(rgb(FOREGROUND)) } else { hash }
+        })
         .when_some(url, |hash, url| {
-            hash.cursor_pointer()
-                .hover(|hash| hash.text_color(rgb(FOREGROUND)))
-                .on_click(move |_, _, cx| cx.open_url(&url))
+            hash.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url))
         })
 }
 
@@ -662,9 +714,11 @@ fn badge(label: String, tone: &str, on_remote: bool) -> Div {
         .bg(soft(color))
         .text_size(px(11.))
         .text_color(rgb(color))
-        .when(tone == "head", |pill| pill.bg(rgb(EMERALD)).text_color(rgb(0x022c22)))
+        .when(tone == "head", |pill| {
+            pill.bg(rgb(EMERALD)).text_color(rgb(EMERALD_950))
+        })
         .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(color))))
-        .child(div().whitespace_nowrap().font_family(MONO).child(label))
+        .child(div().whitespace_nowrap().font_family(MONO).child(mono_text(label)))
         .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(color))))
 }
 

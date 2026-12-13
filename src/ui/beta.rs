@@ -1,11 +1,14 @@
 use std::time::Duration;
 
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult};
-use gpui::{Context, Div, FontWeight, SharedString, Task, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgb};
 
+use super::anim::HoverColorsExt;
+use super::scrollbar::ScrollbarsExt;
+use super::theme::TwText;
 use super::{
     Link, Live, Root, Route, Screen, failed,
-    theme::{AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_2XL, border, quiet_button},
+    theme::{AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_2XL, border, quiet_button, switch},
 };
 
 pub(super) enum Change {
@@ -93,29 +96,36 @@ pub(super) fn render(live: &Live, cx: &Context<Root>) -> impl IntoElement + use<
             None => "Gasho サーバーから Beta 機能の一覧を受け取っていません。",
         }),
     };
-    div().id("beta").flex_1().min_w_0().h_full().overflow_y_scroll().child(
-        div()
-            .mx_auto()
-            .w_full()
-            .max_w(px(768.))
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
-            .when_some(note, |page, note| page.child(card().child(detail(note))))
-            .when(note.is_none(), |page| {
-                page.child(detail(
-                    "オン・オフの設定は、この Gasho サーバーにつながる全端末に適用されます。",
-                ))
-            })
-            .children(
-                features
-                    .into_iter()
-                    .flatten()
-                    .map(|feature| feature_card(feature, live, cx)),
-            ),
-    )
+    div()
+        .id("beta")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .mx_auto()
+                .w_full()
+                .max_w(px(768.))
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Beta 機能"))
+                .when_some(note, |page, note| page.child(card().child(detail(note))))
+                .when(note.is_none(), |page| {
+                    page.child(detail(
+                        "オン・オフの設定は、この Gasho サーバーにつながる全端末に適用されます。",
+                    ))
+                })
+                .children(
+                    features
+                        .into_iter()
+                        .flatten()
+                        .map(|feature| feature_card(feature, live, cx)),
+                ),
+        )
+        .scrollbars()
 }
 
 fn card() -> Div {
@@ -131,7 +141,7 @@ fn card() -> Div {
 }
 
 fn detail(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(rgb(MUTED_FG)).child(text.into())
+    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.into())
 }
 
 fn on_off(value: bool) -> &'static str {
@@ -152,11 +162,11 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
     } else {
         "既定値を使用中"
     };
-    let action = |key, label, on| {
+    let set = |on: Option<bool>| {
         let id = feature.id.clone();
-        quiet_button(key, label, can_edit).when(can_edit, |button| {
-            button.on_click(cx.listener(move |root, _, _, cx| root.set_beta(&id, on, cx)))
-        })
+        cx.listener(
+            move |root: &mut Root, _: &ClickEvent, _: &mut Window, cx: &mut Context<Root>| root.set_beta(&id, on, cx),
+        )
     };
     let requires = [
         ("gasho-web", feature.requires.web.as_deref()),
@@ -184,7 +194,7 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
         )))
         .child(
             div()
-                .text_xs()
+                .tw_text_xs()
                 .flex()
                 .flex_wrap()
                 .gap_x_2()
@@ -214,17 +224,12 @@ fn feature_card(feature: &BetaFeature, live: &Live, cx: &Context<Root>) -> impl 
             div()
                 .flex()
                 .flex_wrap()
+                .items_center()
                 .gap_2()
-                .child(action(
-                    "toggle",
-                    if feature.on {
-                        "オフにする"
-                    } else {
-                        "オンにする"
-                    },
-                    Some(!feature.on),
-                ))
-                .when(feature.chosen, |row| row.child(action("reset", "既定に戻す", None))),
+                .when(feature.chosen, |row| {
+                    row.child(quiet_button("reset", "既定に戻す", can_edit).when(can_edit, |b| b.on_click(set(None))))
+                })
+                .child(switch("toggle", feature.on, can_edit).when(can_edit, |b| b.on_click(set(Some(!feature.on))))),
         )
         .children(match change {
             Some(Change::Pending { .. }) => Some(detail("保存中…")),
@@ -271,10 +276,13 @@ fn issue(id: &'static str, label: &str, issue: Option<&str>) -> impl IntoElement
     let url = issue.and_then(issue_url);
     detail(format!("{label}　{}", issue.unwrap_or("まだありません")))
         .id(id)
+        .hover_now({
+            let opens = url.is_some();
+            move |link| if opens { link.text_color(rgb(FOREGROUND)) } else { link }
+        })
         .when_some(url, |link, url| {
             link.cursor_pointer()
                 .underline()
-                .hover(|link| link.text_color(rgb(FOREGROUND)))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
 }
@@ -447,7 +455,7 @@ mod tests {
         let event = |message| ws::Event::Message(serde_json::from_value(message).unwrap());
         let id = "session-accounts";
 
-        gpui::Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.go(Route::Home, cx);
@@ -532,7 +540,7 @@ mod tests {
                 root.go(Route::Beta, cx);
                 assert!(matches!(&root.screen, Screen::Connected(live) if live.route == Route::Home));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
         server.join().unwrap();
     }

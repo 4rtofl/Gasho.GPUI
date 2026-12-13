@@ -4,6 +4,7 @@
 //! are cut where the turns start. The skills used in a turn are found in its entries, for their tags (the Beta
 //! feature skill-tags, 4rtofl/Gasho.Epic#322, #405).
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::state::{
@@ -245,6 +246,20 @@ pub fn skill_line(name: &str, input: &str) -> Option<String> {
     })
 }
 
+/// What the result of a call of [`SKILL_TOOL`] says ("Launching skill: pr-draft"), in words: "pr-draft を始めました"
+/// (`skillResultText`); any other result as it is.
+pub fn skill_result_text(content: &str) -> Cow<'_, str> {
+    let launched = content
+        .trim_start_matches(crate::markdown::js_space)
+        .strip_prefix("Launching skill:")
+        .map(|rest| rest.trim_matches(crate::markdown::js_space))
+        .filter(|name| !name.is_empty());
+    match launched {
+        Some(name) => format!("{name} を始めました").into(),
+        None => content.into(),
+    }
+}
+
 /// The skill called `name` among the session's. A plugin's skill is listed with its plugin's name before it
 /// ("gasho:launch-gasho-session"): a name without it is the one listed skill that ends so, if only one does. A name
 /// not listed (a command of Claude Code's own, "/model") is none.
@@ -278,7 +293,7 @@ pub struct SkillUse<'a> {
 
 /// The skill a note of a typed slash command ("/impl-review 245") ran, with its arguments; none for one not listed.
 pub fn typed_skill<'a>(entry: &TranscriptEntry, skills: &'a [SkillInfo]) -> Option<SkillUse<'a>> {
-    let [TranscriptBlock::Text { text }] = entry.blocks.as_slice() else {
+    let [TranscriptBlock::Text { text }] = entry.blocks.as_ref() else {
         return None;
     };
     if entry.role != TranscriptRole::System {
@@ -422,12 +437,13 @@ mod tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 
@@ -732,5 +748,16 @@ mod tests {
         // Without the skills read, a slash command shows its entries as they are.
         assert_eq!(page_parts(&entries, "p", false).prompt, None);
         assert_eq!(page_parts(&entries, "p", true).prompt, Some(0));
+    }
+
+    #[test]
+    fn a_skill_s_result_says_in_words_that_it_began() {
+        assert_eq!(skill_result_text("Launching skill: pr-draft"), "pr-draft を始めました");
+        assert_eq!(
+            skill_result_text("  Launching skill:   pr draft \n"),
+            "pr draft を始めました"
+        );
+        assert_eq!(skill_result_text("Launching skill:  "), "Launching skill:  ");
+        assert_eq!(skill_result_text("done"), "done");
     }
 }

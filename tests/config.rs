@@ -14,6 +14,8 @@ fn paired() -> Config {
         chat_text_size: None,
         sidebar: Default::default(),
         home_tile_order: vec![],
+        tab_order: Default::default(),
+        panel_width: None,
         notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
@@ -168,7 +170,6 @@ fn saves_chat_text_size_and_reads_old_configs() {
 
 fn arranged() -> Sidebar {
     Sidebar {
-        collapsed: true,
         width: Some(300),
         repos: vec!["Gasho.GPUI".into()],
         order: vec!["m\u{1f}/b".into(), "m\u{1f}/a".into()],
@@ -194,7 +195,6 @@ fn saves_the_sidebar_and_reads_it_again() {
     assert_eq!(
         json["sidebar"],
         serde_json::json!({
-            "collapsed": true,
             "width": 300,
             "repos": ["Gasho.GPUI"],
             "order": ["m\u{1f}/b", "m\u{1f}/a"],
@@ -269,7 +269,6 @@ fn a_sidebar_with_only_some_of_its_parts_takes_the_defaults_for_the_rest() {
     assert_eq!(
         loaded.sidebar,
         Sidebar {
-            collapsed: true,
             order: vec!["k".into()],
             ..Sidebar::default()
         }

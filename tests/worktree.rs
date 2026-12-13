@@ -4,10 +4,11 @@ use gasho_gpui::state::{
     BackgroundTask, GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo,
     SessionParent, SessionProfile, SessionStatus, SessionWorktree, WorktreeHeading,
 };
-use gasho_gpui::worktree::grouping::{Grouping, Manual, OTHER, drop_order, groups};
+use gasho_gpui::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui::worktree::{
-    self, Row, WorktreeStatus, arrange, basename, key, move_among, narrow, parents, remember_order, repo_choices, rows,
-    siblings, to_restore, worktrees,
+    self, Kept, Remembered, Row, WorktreeStatus, arrange, arrange_tabs, basename, key, narrow, narrowed, parents,
+    remember_order, reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees,
+    worktrees_with,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -20,12 +21,14 @@ fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
     }
 }
 
+/// A session Gasho started.
 fn session(id: &str, cwd: &str, last: Option<f64>) -> SessionInfo {
     SessionInfo {
         session_id: id.into(),
         cwd: cwd.into(),
         status: SessionStatus::Idle,
         last_activity_at: last,
+        managed: true,
         ..SessionInfo::default()
     }
 }
@@ -49,16 +52,47 @@ fn launched_from(mut s: SessionInfo, cwd: &str) -> SessionInfo {
 
 static NO_ORDER: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
-/// No headings made by hand: for the other groupings.
-fn no_manual() -> Manual<'static> {
-    Manual {
+/// No headings made by hand, and no order dragged into or held.
+fn no_manual() -> Order<'static> {
+    Order {
         headings: &[],
-        order: &NO_ORDER,
+        categories: &[],
+        rows: &NO_ORDER,
+        held: None,
     }
 }
 
 fn titles(entries: &[worktree::WorktreeEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.title()).collect()
+}
+
+// gasho-web's `shownSessions` and `lastUsed`: a worktree is listed by the sessions Gasho started, and one never active
+// was used last as it started.
+#[test]
+fn only_the_sessions_gasho_started_list_a_worktree_and_one_never_active_was_used_as_it_started() {
+    let outside = |s: SessionInfo| SessionInfo {
+        managed: false,
+        status: SessionStatus::Waiting,
+        ..s
+    };
+    let started = SessionInfo {
+        started_at: Some(300.),
+        ..session("s1", "/a", None)
+    };
+    let entries = worktrees(&[machine(
+        "m",
+        vec![
+            outside(session("o1", "/outside", Some(500.))),
+            outside(session("o2", "/b", Some(400.))),
+            started,
+            session("s2", "/b", Some(200.)),
+        ],
+    )]);
+    let listed: Vec<_> = entries
+        .iter()
+        .map(|w| (w.path.as_str(), w.last_used(), w.sessions.len(), w.waiting()))
+        .collect();
+    assert_eq!(listed, [("/a", 300., 1, 0), ("/b", 200., 1, 0)]);
 }
 
 #[test]
@@ -115,8 +149,54 @@ fn repo_groups_use_the_server_and_repo_folder_and_only_resolve_unambiguous_names
         ]
     );
     assert_eq!(groups[0].description, "フォルダー不明 · a-name");
-    assert_eq!(groups[2].description, "/r/app · a-name");
+    assert_eq!(groups[2].description, "/r · a-name");
+    assert_eq!(groups[3].description, "/other · a-name");
     assert_eq!(groups[4].title, "リポジトリの外");
+    // gasho-web's `hint`, `launch` and `repo` of `grouping-repo.ts`.
+    let of = |g: &worktree::grouping::Group| (g.hint.clone(), g.launch.clone(), g.repo.clone());
+    assert_eq!(
+        of(&groups[0]),
+        ("a-name · app".into(), Some(key("a", "/name-only")), None)
+    );
+    assert_eq!(
+        of(&groups[2]),
+        (
+            "a-name · /r/app".into(),
+            Some(key("a", "/main")),
+            Some(("a".into(), "/r/app".into()))
+        ),
+        "without its main worktree, the one used last"
+    );
+    assert_eq!(
+        of(&groups[4]),
+        ("a-name · リポジトリの外のフォルダー".into(), None, None)
+    );
+}
+
+#[test]
+fn a_repository_s_plus_starts_in_its_main_worktree_though_another_was_used_last() {
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(session("s1", "/app-wt", Some(2.)), "/app-wt", "/app", None),
+            in_worktree(session("s2", "/app", Some(1.)), "/app", "/app", None),
+        ],
+    )]);
+    let by_repo = groups(Grouping::Repo, &entries, false, &[], &HashSet::new(), None, no_manual());
+    assert_eq!(by_repo[0].launch, Some(key("a", "/app")));
+    assert_eq!(by_repo[0].description, "", "one working server, no name shared");
+
+    let by_status = groups(
+        Grouping::Status,
+        &entries,
+        false,
+        &[],
+        &HashSet::new(),
+        None,
+        no_manual(),
+    );
+    let busy = by_status.iter().find(|g| g.id == "busy").expect("作業中");
+    assert_eq!(busy.hint, "Claude が作業しているセッションのある worktree");
 }
 
 #[test]
@@ -184,6 +264,115 @@ fn status_groups_match_the_web_order_and_session_boundaries() {
 }
 
 #[test]
+fn the_categories_and_their_rows_show_in_the_order_dragged_into_and_as_held() {
+    let repo = |id, path: &str, folder: &str, last| in_worktree(session(id, path, Some(last)), path, folder, None);
+    let waiting = |s: SessionInfo| SessionInfo {
+        status: SessionStatus::Waiting,
+        ..s
+    };
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            repo("s1", "/x1", "/x", 5.),
+            repo("s2", "/y1", "/y", 4.),
+            waiting(repo("s3", "/x2", "/x", 3.)),
+            repo("s4", "/y2", "/y", 2.),
+            repo("s5", "/x3", "/x", 1.),
+        ],
+    )]);
+    let (x, y) = (key("a", "/x"), key("a", "/y"));
+    let grouped = |mode, order: Order| {
+        shown(
+            &groups(mode, &entries, false, &[], &HashSet::new(), None, order),
+            &entries,
+        )
+    };
+    let paths = |p: &[&str]| p.iter().map(|&p| p.to_owned()).collect::<Vec<_>>();
+    // The last used first.
+    assert_eq!(
+        grouped(Grouping::Repo, no_manual()),
+        [
+            (x.clone(), paths(&["/x1", "/x2", "/x3"])),
+            (y.clone(), paths(&["/y1", "/y2"]))
+        ]
+    );
+    // As dragged into: one not in the order dragged into (it came since) comes first.
+    let categories = [y.clone(), x.clone()];
+    let rows = BTreeMap::from([(x.clone(), vec![key("a", "/x3"), key("a", "/x1")])]);
+    let dragged = Order {
+        categories: &categories,
+        rows: &rows,
+        ..no_manual()
+    };
+    assert_eq!(
+        grouped(Grouping::Repo, dragged),
+        [
+            (y.clone(), paths(&["/y1", "/y2"])),
+            (x.clone(), paths(&["/x2", "/x3", "/x1"]))
+        ]
+    );
+
+    // Held: the categories in the order they showed.
+    let held = [
+        Held {
+            id: y.clone(),
+            keys: vec![key("a", "/y1"), key("a", "/y2")],
+        },
+        Held {
+            id: x.clone(),
+            keys: vec![key("a", "/x1"), key("a", "/x2"), key("a", "/x3")],
+        },
+    ];
+    let held_repo = Order {
+        held: Some(&held),
+        ..no_manual()
+    };
+    assert_eq!(
+        grouped(Grouping::Repo, held_repo),
+        [
+            (y.clone(), paths(&["/y1", "/y2"])),
+            (x.clone(), paths(&["/x1", "/x2", "/x3"]))
+        ]
+    );
+
+    // Each worktree stays in the category it showed in, in the order it showed, though /x2 no longer waits; one that
+    // came since goes first in its own, and the order dragged into still puts them.
+    let category = |id: &str, keys: &[&str]| Held {
+        id: id.into(),
+        keys: keys.iter().map(|p| key("a", p)).collect(),
+    };
+    let held = [
+        category("waiting", &["/x2"]),
+        category("busy", &[]),
+        category("idle", &["/y1", "/x1"]),
+        category("offline", &[]),
+        category("none", &[]),
+    ];
+    let mut now = entries.clone();
+    for entry in &mut now {
+        for s in &mut entry.sessions {
+            s.status = SessionStatus::Idle;
+        }
+    }
+    let held_status = |rows| Order {
+        rows,
+        held: Some(&held),
+        ..no_manual()
+    };
+    let status = |order| {
+        shown(
+            &groups(Grouping::Status, &now, false, &[], &HashSet::new(), None, order),
+            &now,
+        )
+    };
+    let shown_now = status(held_status(&NO_ORDER));
+    assert_eq!(shown_now[0], ("waiting".to_owned(), paths(&["/x2"])));
+    assert_eq!(shown_now[2], ("idle".to_owned(), paths(&["/y2", "/x3", "/y1", "/x1"])));
+    let rows = BTreeMap::from([("idle".to_owned(), vec![key("a", "/x1"), key("a", "/y1")])]);
+    assert_eq!(status(held_status(&rows))[2].1, paths(&["/y2", "/x3", "/x1", "/y1"]));
+}
+
+#[test]
 fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
     let parent = in_worktree(session("parent", "/app", Some(1.)), "/app", "/app", None);
     let child = SessionInfo {
@@ -213,7 +402,7 @@ fn grouped_rows_keep_parent_folds_and_keep_the_open_row_in_a_folded_heading() {
     assert_eq!(status[2].rows.len(), 1);
     assert_eq!((status[2].rows[0].index, status[2].rows[0].under), (0, None));
 
-    let narrowed = narrow(entries.clone(), &HashSet::from(["tool".to_owned()]));
+    let narrowed = narrow(entries.clone(), &HashSet::from([key("a", "/tool")]));
     let repo = groups(
         Grouping::Repo,
         &narrowed,
@@ -271,9 +460,11 @@ fn manual_groups_follow_the_headings_and_put_the_rest_under_other() {
     let entries = worktrees(&[m]);
     assert_eq!(entries[1].heading.as_deref(), Some("review"));
     let headings = [heading("doing", "進行中"), heading("review", "レビュー待ち")];
-    let manual = |order| Manual {
+    let manual = |rows| Order {
         headings: &headings,
-        order,
+        categories: &[],
+        rows,
+        held: None,
     };
     let none = BTreeMap::new();
     let groups = groups(
@@ -316,9 +507,11 @@ fn manual_groups_follow_the_headings_and_put_the_rest_under_other() {
     let placed: Vec<_> = entries.iter().filter(|e| e.heading.is_some()).cloned().collect();
     let groups = groups_of(
         &placed,
-        Manual {
+        Order {
             headings: &all,
-            order: &none,
+            categories: &[],
+            rows: &none,
+            held: None,
         },
     );
     assert_eq!(
@@ -327,7 +520,7 @@ fn manual_groups_follow_the_headings_and_put_the_rest_under_other() {
     );
 }
 
-fn groups_of(entries: &[worktree::WorktreeEntry], manual: Manual) -> Vec<gasho_gpui::worktree::grouping::Group> {
+fn groups_of(entries: &[worktree::WorktreeEntry], manual: Order) -> Vec<gasho_gpui::worktree::grouping::Group> {
     groups(Grouping::Manual, entries, false, &[], &HashSet::new(), None, manual)
 }
 
@@ -336,9 +529,11 @@ fn manual_headings_are_shown_when_there_are_no_worktrees() {
     let headings = [heading("doing", "進行中"), heading("review", "レビュー待ち")];
     let groups = groups_of(
         &[],
-        Manual {
+        Order {
             headings: &headings,
-            order: &NO_ORDER,
+            categories: &[],
+            rows: &NO_ORDER,
+            held: None,
         },
     );
     assert_eq!(
@@ -363,9 +558,11 @@ fn a_nested_worktree_follows_its_parent_under_the_headings() {
     let headings = [heading("doing", "進行中")];
     let groups = groups_of(
         &entries,
-        Manual {
+        Order {
             headings: &headings,
-            order: &NO_ORDER,
+            categories: &[],
+            rows: &NO_ORDER,
+            held: None,
         },
     );
     assert_eq!(
@@ -373,24 +570,6 @@ fn a_nested_worktree_follows_its_parent_under_the_headings() {
         [("doing".to_owned(), vec!["/app".to_owned(), "/tool".to_owned()])]
     );
     assert_eq!(groups[0].rows[1].under, Some(0));
-}
-
-#[test]
-fn a_dropped_row_takes_the_place_of_the_row_it_is_dropped_on() {
-    let keys = |k: &[&str]| k.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
-    let shown = keys(&["a", "b", "c"]);
-    // Within its category, down and up.
-    assert_eq!(drop_order(&shown, "a", Some("c")), Some(keys(&["b", "c", "a"])));
-    assert_eq!(drop_order(&shown, "c", Some("a")), Some(keys(&["c", "a", "b"])));
-    assert_eq!(drop_order(&shown, "b", Some("b")), None);
-    // On its own heading: first.
-    assert_eq!(drop_order(&shown, "c", None), Some(keys(&["c", "a", "b"])));
-    assert_eq!(drop_order(&shown, "a", None), None);
-    // From another category: before the row, or first on the heading, also an empty one.
-    assert_eq!(drop_order(&shown, "x", Some("b")), Some(keys(&["a", "x", "b", "c"])));
-    assert_eq!(drop_order(&shown, "x", None), Some(keys(&["x", "a", "b", "c"])));
-    assert_eq!(drop_order(&[], "x", None), Some(keys(&["x"])));
-    assert_eq!(drop_order(&shown, "x", Some("gone")), None);
 }
 
 #[test]
@@ -517,33 +696,60 @@ fn a_worktree_shows_its_given_name_then_its_branch_then_its_folder() {
     assert_eq!(basename("C:\\a\\b"), "b");
 }
 
+// gasho-web's `repoChoices`, `narrowed` and `narrowWorktrees`.
 #[test]
-fn narrowing_keeps_the_worktrees_of_the_repositories_picked_by_their_exact_name() {
+fn the_repositories_are_told_apart_by_their_working_server_and_folder_and_one_gone_narrows_nothing() {
     let github = |name: &str| GitHubRepo {
         owner: "o".into(),
         name: name.into(),
         url: String::new(),
     };
-    let mut s1 = in_worktree(session("s1", "/r/a", Some(3.)), "/r/a", "/r/a", Some("main"));
-    s1.github = Some(github("Gasho"));
-    let mut s2 = in_worktree(session("s2", "/r/b", Some(2.)), "/r/b", "/r/b", Some("main"));
+    let mut s1 = in_worktree(session("s1", "/r/a", Some(4.)), "/r/a", "/r/a", Some("main"));
+    s1.github = Some(github("gasho"));
+    let mut s2 = in_worktree(session("s2", "/r/b", Some(3.)), "/r/b", "/r/b", Some("main"));
     s2.github = Some(github("Gasho.GPUI"));
-    let mut s3 = in_worktree(session("s3", "/r/c", Some(1.)), "/r/c", "/r/c", Some("dev"));
-    s3.github = Some(github("Other"));
-    let s4 = session("s4", "/loose", Some(0.));
-    let list = worktrees(&[machine("a", vec![s1, s2, s3, s4])]);
-    assert_eq!(repo_choices(&list), ["Gasho", "Gasho.GPUI", "Other"]);
-
-    assert_eq!(narrow(list.clone(), &HashSet::new()).len(), 4);
-    let picked = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<HashSet<_>>();
-    let one = narrow(list.clone(), &picked(&["Gasho"]));
-    assert_eq!(one.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/r/a"]);
-    let two = narrow(list.clone(), &picked(&["Gasho.GPUI", "Other"]));
+    let s3 = in_worktree(session("s3", "/r/b-wt", Some(2.)), "/r/b-wt", "/r/b", Some("dev"));
+    let s4 = session("s4", "/loose", Some(1.));
+    // The same repository's folder on another working server is another repository.
+    let mut other = in_worktree(session("o1", "/r/a", Some(0.)), "/r/a", "/r/a", Some("main"));
+    other.github = Some(github("gasho"));
+    let mut z = machine("z", vec![other]);
+    z.name = "alpha".into();
+    let list = worktrees(&[machine("a", vec![s1, s2, s3, s4]), z]);
+    let choices = repo_choices(&list);
     assert_eq!(
-        two.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
-        ["/r/b", "/r/c"]
+        choices
+            .iter()
+            .map(|c| (c.name.as_str(), c.machine_name.as_str()))
+            .collect::<Vec<_>>(),
+        [("gasho", "a-name"), ("gasho", "alpha"), ("Gasho.GPUI", "a-name")],
+        "by name whatever the case, then by the working server's name"
     );
-    assert!(narrow(list, &picked(&["gasho"])).is_empty());
+    assert_eq!(choices[0].key, key("a", "/r/a"));
+
+    assert_eq!(narrow(list.clone(), &HashSet::new()).len(), 5);
+    let picked = |keys: &[String]| narrowed(&choices, &keys.iter().cloned().collect());
+    let one = narrow(list.clone(), &picked(&[key("a", "/r/b")]));
+    assert_eq!(
+        one.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        ["/r/b", "/r/b-wt"],
+        "its worktrees on that working server"
+    );
+    let gone = picked(&[key("a", "/r/gone")]);
+    assert!(gone.is_empty());
+    assert_eq!(
+        narrow(list.clone(), &gone).len(),
+        5,
+        "a repository no worktree is in narrows nothing"
+    );
+    let some_gone = picked(&[key("z", "/r/a"), key("a", "/r/gone")]);
+    assert_eq!(
+        narrow(list, &some_gone)
+            .iter()
+            .map(|e| (e.machine_id.as_str(), e.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("z", "/r/a")]
+    );
 }
 
 #[test]
@@ -842,35 +1048,26 @@ fn a_key_saved_twice_is_placed_at_its_first() {
 }
 
 #[test]
-fn dragging_a_row_onto_another_takes_its_place_and_the_others_make_room() {
-    let all = ks(&["/x", "/y", "/z"]);
-    let moved = |from: &str, to: &str| move_among(&all, &all, &key("a", from), &key("a", to));
-    assert_eq!(moved("/z", "/x"), Some(ks(&["/z", "/x", "/y"])));
-    assert_eq!(moved("/x", "/z"), Some(ks(&["/y", "/z", "/x"])));
-    assert_eq!(moved("/x", "/y"), Some(ks(&["/y", "/x", "/z"])));
-    assert_eq!(moved("/x", "/x"), None);
-    assert_eq!(moved("/x", "/nowhere"), None);
-}
-
-#[test]
-fn rows_not_shown_stay_where_they_were_when_the_shown_ones_are_moved() {
-    let all = ks(&["/a", "/b", "/c", "/d", "/e"]);
-    let shown = ks(&["/a", "/c", "/e"]);
+fn tabs_take_the_saved_order_and_those_it_lacks_come_last_in_the_order_they_started() {
+    let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<String>>();
+    let arranged = |started: &[&str], saved: &[&str]| arrange_tabs(ids(started), &ids(saved), |id| id);
+    assert_eq!(arranged(&["a", "b", "c"], &[]), ids(&["a", "b", "c"]));
+    assert_eq!(arranged(&["a", "b", "c"], &["c", "a", "b"]), ids(&["c", "a", "b"]));
+    // Started or forked since: last. Gone: left out. Saved twice: at its first.
     assert_eq!(
-        move_among(&all, &shown, &key("a", "/e"), &key("a", "/a")),
-        Some(ks(&["/e", "/b", "/a", "/d", "/c"]))
+        arranged(&["a", "b", "n", "c", "m"], &["c", "gone", "a", "c", "b"]),
+        ids(&["c", "a", "b", "n", "m"])
     );
 }
 
 #[test]
-fn only_worktrees_under_the_same_parent_are_siblings() {
-    let mut list = family();
-    list.extend(worktrees(&[machine("a", vec![session("t", "/t", Some(0.))])]));
-    let (p, c, g, t) = (key("a", "/p"), key("a", "/c"), key("a", "/g"), key("a", "/t"));
-    assert_eq!(siblings(&list, &p), [p.clone(), t.clone()]);
-    assert_eq!(siblings(&list, &t), [p, t]);
-    assert_eq!(siblings(&list, &c), [c]);
-    assert_eq!(siblings(&list, &g), [g]);
+fn rows_not_shown_stay_where_they_were_when_the_shown_ones_are_put_in_another_order() {
+    let all = ks(&["/a", "/b", "/c", "/d", "/e"]);
+    assert_eq!(
+        reorder_shown(&all, &ks(&["/e", "/a", "/c"])),
+        ks(&["/e", "/b", "/a", "/d", "/c"])
+    );
+    assert_eq!(reorder_shown(&all, &all), all);
 }
 
 #[test]
@@ -969,4 +1166,289 @@ fn replacing_in_the_names_shows_what_each_becomes() {
             error: "名前に改行や制御文字は使えません。".into()
         }
     );
+}
+
+#[test]
+fn a_worktree_with_sessions_is_kept_and_stays_listed_nested_as_it_was_once_they_are_gone() {
+    let with_sessions = vec![machine(
+        "m1",
+        vec![
+            session("p", "/proj", Some(2.)),
+            launched_from(
+                in_worktree(session("c", "/proj-wt", Some(3.)), "/proj-wt", "/proj", Some("feat")),
+                "/proj",
+            ),
+        ],
+    )];
+    let kept = Kept::default().with(&worktrees(&with_sessions)).unwrap();
+    assert_eq!(
+        kept.worktrees.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+        ["/proj-wt", "/proj"]
+    );
+    assert_eq!(kept.parents, [(key("m1", "/proj-wt"), "/proj".to_owned())]);
+    assert_eq!(kept.with(&worktrees(&with_sessions)), None, "nothing new is kept again");
+
+    // The sessions are gone; the working server is still listed.
+    let without = vec![machine("m1", vec![])];
+    assert!(worktrees(&without).is_empty());
+    let listed = worktrees_with(&without, &kept);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|e| (e.path.as_str(), e.label.as_str(), e.git))
+            .collect::<Vec<_>>(),
+        [("/proj-wt", "feat", true), ("/proj", "proj", false)]
+    );
+    assert!(listed.iter().all(|e| e.sessions.is_empty()));
+    assert_eq!(
+        parents(&listed),
+        HashMap::from([(key("m1", "/proj-wt"), key("m1", "/proj"))]),
+        "the child stays under its parent"
+    );
+}
+
+#[test]
+fn a_kept_worktree_is_left_out_off_its_working_server_under_a_registered_repository_and_once_forgotten() {
+    let kept = Kept {
+        worktrees: vec![
+            Remembered {
+                machine: "m1".into(),
+                path: "/repo-wt".into(),
+                label: "wt".into(),
+                repo: Some("repo".into()),
+                git: true,
+                branch: Some("wt".into()),
+                repo_folder: Some("/repo".into()),
+            },
+            Remembered {
+                machine: "m1".into(),
+                path: "/loose".into(),
+                label: "loose".into(),
+                repo: None,
+                git: false,
+                branch: None,
+                repo_folder: None,
+            },
+            Remembered {
+                machine: "gone".into(),
+                path: "/elsewhere".into(),
+                label: "elsewhere".into(),
+                repo: None,
+                git: false,
+                branch: None,
+                repo_folder: None,
+            },
+        ],
+        parents: vec![],
+    };
+    let paths = |machines: &[MachineInfo], kept: &Kept| -> Vec<String> {
+        worktrees_with(machines, kept).into_iter().map(|e| e.path).collect()
+    };
+    assert_eq!(paths(&[machine("m1", vec![])], &kept), ["/repo-wt", "/loose"]);
+
+    // Its repository registered, git's list tells whether it is still there.
+    let mut registered = machine("m1", vec![]);
+    registered.repos = vec![RegisteredRepo {
+        path: "/repo".into(),
+        worktrees: vec![],
+        ..RegisteredRepo::default()
+    }];
+    assert_eq!(paths(&[registered], &kept), ["/loose"]);
+
+    // With a session again, it is listed once, as the session tells.
+    let again = machine("m1", vec![session("s", "/loose", Some(1.))]);
+    let listed = worktrees_with(&[again], &kept);
+    assert_eq!(listed.iter().filter(|e| e.path == "/loose").count(), 1);
+    assert_eq!(listed[0].sessions.len(), 1);
+
+    let forgotten = kept.without(&key("m1", "/loose")).unwrap();
+    assert_eq!(paths(&[machine("m1", vec![])], &forgotten), ["/repo-wt"]);
+    assert_eq!(forgotten.without(&key("m1", "/loose")), None);
+}
+
+#[test]
+fn the_newest_worktrees_are_kept_first_one_kept_is_updated_where_it_is_and_the_oldest_go_past_the_limit() {
+    let at = |path: &str, branch: &str| in_worktree(session(path, path, Some(1.)), path, "/repo", Some(branch));
+    let kept = Kept::default()
+        .with(&worktrees(&[machine("m1", vec![at("/a", "a"), at("/b", "b")])]))
+        .unwrap();
+    let kept = kept
+        .with(&worktrees(&[machine("m1", vec![at("/c", "c"), at("/b", "switched")])]))
+        .unwrap();
+    assert_eq!(
+        kept.worktrees
+            .iter()
+            .map(|r| (r.path.as_str(), r.label.as_str()))
+            .collect::<Vec<_>>(),
+        [("/c", "c"), ("/a", "a"), ("/b", "switched")]
+    );
+
+    // gasho-web's `MAX` and `MAX_PARENTS` of `lib/remembered-worktrees.ts`.
+    let many: Vec<SessionInfo> = (0..105)
+        .map(|i| session(&format!("{i}"), &format!("/{i}"), Some(1.)))
+        .collect();
+    let kept = Kept::default().with(&worktrees(&[machine("m1", many)])).unwrap();
+    assert_eq!(kept.worktrees.len(), 100);
+    assert_eq!(kept.worktrees[0].path, "/0");
+
+    let launched: Vec<SessionInfo> = (0..302)
+        .map(|i| launched_from(session(&format!("{i}"), &format!("/{i}"), Some(1.)), "/root"))
+        .collect();
+    let kept = Kept::default().with(&worktrees(&[machine("m1", launched)])).unwrap();
+    assert_eq!(kept.parents.len(), 300);
+    assert_eq!(kept.parents[0].0, key("m1", "/2"), "the oldest go first");
+}
+
+/// gasho-web's `test/repo-menu.test.tsx`: the repository registered on mac, with two sessions in its worktree issue-1
+/// and none in the others.
+fn mac_with_gasho() -> MachineInfo {
+    let in_repo = |id, path| in_worktree(session(id, path, Some(1.)), path, "/w/gasho", None);
+    let mut m = machine(
+        "mac",
+        vec![
+            in_repo("s1", "/w/issue-1"),
+            in_repo("s2", "/w/issue-1"),
+            in_worktree(session("s3", "/w/lib", Some(1.)), "/w/lib", "/w/lib", None),
+        ],
+    );
+    m.name = "Mac".into();
+    m.repos = vec![gasho_repo()];
+    m
+}
+
+fn gasho_repo() -> RegisteredRepo {
+    let worktree = |path: &str, branch: &str| RepoWorktree {
+        path: path.into(),
+        branch: Some(branch.into()),
+    };
+    RegisteredRepo {
+        path: "/w/gasho".into(),
+        worktrees: vec![
+            worktree("/w/gasho", "main"),
+            worktree("/w/issue-1", "feat/1"),
+            worktree("/w/issue-2", "feat/2"),
+        ],
+        ..RegisteredRepo::default()
+    }
+}
+
+#[test]
+fn a_repository_can_be_taken_off_a_working_server_that_is_connected_and_has_it_registered() {
+    assert_eq!(unregister_problem(&mac_with_gasho(), "/w/gasho"), None);
+    let offline = MachineInfo {
+        connected: false,
+        ..mac_with_gasho()
+    };
+    assert_eq!(
+        unregister_problem(&offline, "/w/gasho").as_deref(),
+        Some("Mac はオフラインです。")
+    );
+    assert_eq!(
+        unregister_problem(&mac_with_gasho(), "/w/lib").as_deref(),
+        Some("Mac に登録していないリポジトリです。")
+    );
+}
+
+#[test]
+fn once_taken_off_its_worktrees_with_sessions_stay_and_those_without_leave_but_those_kept() {
+    let plan = |machines: &[MachineInfo], kept: &Kept, machine: &str| {
+        let p = unregister_plan(machines, kept, machine, "/w/gasho");
+        (p.staying, p.sessions, p.leaving)
+    };
+    assert_eq!(plan(&[mac_with_gasho()], &Kept::default(), "mac"), (1, 2, 2));
+    // A worktree kept since its sessions went comes back to the list.
+    let kept_at = |path: &str, branch: &str| Kept {
+        worktrees: vec![Remembered {
+            machine: "mac".into(),
+            path: path.into(),
+            label: branch.into(),
+            repo: None,
+            git: true,
+            branch: Some(branch.into()),
+            repo_folder: Some("/w/gasho".into()),
+        }],
+        parents: vec![],
+    };
+    assert_eq!(
+        plan(&[mac_with_gasho()], &kept_at("/w/issue-2", "feat/2"), "mac"),
+        (1, 2, 1)
+    );
+    // One kept that git no longer lists shows again once taken off: the two without sessions still leave.
+    assert_eq!(
+        plan(&[mac_with_gasho()], &kept_at("/w/issue-9", "feat/9"), "mac"),
+        (1, 2, 2)
+    );
+    // Another working server's repository of the same folder is not this one.
+    let mut pc = machine("pc", vec![]);
+    pc.repos = vec![gasho_repo()];
+    assert_eq!(plan(&[mac_with_gasho(), pc], &Kept::default(), "pc"), (0, 0, 3));
+}
+
+#[test]
+fn a_folded_category_counts_its_worktrees_that_wait_nested_ones_too() {
+    let waiting = |s: SessionInfo| SessionInfo {
+        status: SessionStatus::Waiting,
+        ..s
+    };
+    let entries = worktrees(&[machine(
+        "a",
+        vec![
+            in_worktree(waiting(session("s1", "/app", Some(3.))), "/app", "/app", None),
+            in_worktree(
+                waiting(launched_from(session("s2", "/app-wt", Some(2.)), "/app")),
+                "/app-wt",
+                "/app",
+                None,
+            ),
+            in_worktree(session("s3", "/app-idle", Some(1.)), "/app-idle", "/app", None),
+        ],
+    )]);
+    let parent_folded = HashSet::from([key("a", "/app")]);
+    let groups = groups(
+        Grouping::Repo,
+        &entries,
+        false,
+        &["a\u{1f}/app".to_owned()],
+        &parent_folded,
+        None,
+        no_manual(),
+    );
+    assert_eq!(groups[0].waiting, 2);
+    assert!(groups[0].rows.is_empty());
+}
+
+#[test]
+fn a_child_before_a_cycle_keeps_its_parent_and_only_the_first_member_is_cut() {
+    let list = worktrees(&[machine(
+        "m",
+        vec![
+            launched_from(session("child", "/child", None), "/b"),
+            launched_from(session("a", "/a", None), "/b"),
+            launched_from(session("b", "/b", None), "/a"),
+        ],
+    )]);
+    assert_eq!(
+        shape(&list, &rows(&list, &HashSet::new(), None)),
+        [("a".into(), 0), ("b".into(), 1), ("child".into(), 2),]
+    );
+}
+
+#[test]
+fn the_deepest_git_folder_wins_at_component_boundaries_on_either_platform() {
+    let list = worktrees(&[machine(
+        "m",
+        vec![
+            in_worktree(session("repo", "/repo", None), "/repo/", "/repo", None),
+            in_worktree(session("git", "/repo/a", None), "/repo/a", "/repo", None),
+            session("plain", "/repo/a/b", None),
+            launched_from(session("child", "/c", None), "/repo/a/b/src"),
+            launched_from(session("other", "/d", None), "/repo/ab"),
+            in_worktree(session("win", "C:\\repo", None), "C:\\repo\\", "C:\\repo", None),
+            launched_from(session("w", "/w", None), "C:\\repo\\src"),
+        ],
+    )]);
+    let found = parents(&list);
+    for (child, parent) in [("/c", "/repo/a"), ("/d", "/repo/"), ("/w", "C:\\repo\\")] {
+        assert_eq!(found[&key("m", child)], key("m", parent));
+    }
 }

@@ -1,6 +1,7 @@
 //! The text of an input field and what editing does to it, apart from drawing: what `gpui::EntityInputHandler`
 //! needs of a field, in the UTF-16 offsets the platform's IME speaks.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// The text of a field, its selection and the IME's text not committed yet.
@@ -9,6 +10,7 @@ use std::ops::Range;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextBuffer {
     text: String,
+    utf16_len: usize,
     /// Changes each time the text does, and only then: a field's text is redrawn from what it was shaped into until
     /// it changes.
     version: u64,
@@ -19,6 +21,10 @@ pub struct TextBuffer {
     marked_range: Option<Range<usize>>,
     multiline: bool,
     keep_controls: bool,
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
 }
 
 impl TextBuffer {
@@ -101,39 +107,65 @@ impl TextBuffer {
 
     /// The UTF-8 offset of a UTF-16 one: back to the start of the character it falls in, and to the end past it.
     pub fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8 = 0;
-        let mut utf16 = 0;
-        for c in self.text.chars() {
-            if utf16 + c.len_utf16() > offset {
-                return utf8;
-            }
-            utf16 += c.len_utf16();
-            utf8 += c.len_utf8();
+        if offset >= self.utf16_len {
+            return self.text.len();
         }
-        utf8
+        if self.utf16_len == self.text.len() {
+            return offset;
+        }
+        if offset > self.utf16_len / 2 {
+            let mut at = self.utf16_len;
+            for (i, c) in self.text.char_indices().rev() {
+                at -= c.len_utf16();
+                if at <= offset {
+                    return i;
+                }
+            }
+            return 0;
+        }
+        let mut at = 0;
+        for (i, c) in self.text.char_indices() {
+            at += c.len_utf16();
+            if at > offset {
+                return i;
+            }
+        }
+        self.text.len()
     }
 
     /// The UTF-16 offset of a UTF-8 one: back to the start of the character it falls in, and to the end past it.
+    #[inline]
     pub fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf8 = 0;
-        let mut utf16 = 0;
-        for c in self.text.chars() {
-            if utf8 + c.len_utf8() > offset {
-                return utf16;
-            }
-            utf8 += c.len_utf8();
-            utf16 += c.len_utf16();
+        if offset >= self.text.len() {
+            return self.utf16_len;
         }
-        utf16
+        if self.utf16_len == self.text.len() {
+            return offset;
+        }
+        let offset = self.text.floor_char_boundary(offset);
+        if offset > self.text.len() / 2 {
+            self.utf16_len - utf16_len(&self.text[offset..])
+        } else {
+            utf16_len(&self.text[..offset])
+        }
     }
 
     pub fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let (start, end) = (self.offset_from_utf16(range.start), self.offset_from_utf16(range.end));
+        let start = self.offset_from_utf16(range.start);
+        if range.start == range.end {
+            return start..start;
+        }
+        let end = self.offset_from_utf16(range.end);
         start.min(end)..start.max(end)
     }
 
+    #[inline]
     pub fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        let (start, end) = (self.offset_to_utf16(range.start), self.offset_to_utf16(range.end));
+        let start = self.offset_to_utf16(range.start);
+        if range.start == range.end {
+            return start..start;
+        }
+        let end = self.offset_to_utf16(range.end);
         start.min(end)..start.max(end)
     }
 
@@ -300,25 +332,44 @@ impl TextBuffer {
         }
     }
 
-    fn clean(&self, text: &str) -> String {
-        if self.keep_controls {
-            crate::file_text::normalize_newlines(text).into_owned()
-        } else if self.multiline {
-            text.replace("\r\n", "\n")
-                .chars()
-                .map(|c| if c == '\r' { '\n' } else { c })
-                .filter(|&c| c == '\n' || !c.is_control())
-                .collect()
-        } else {
-            text.chars().filter(|c| !c.is_control()).collect()
+    fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if let Some(c) = text.chars().next()
+            && c.len_utf8() == text.len()
+            && !c.is_control()
+        {
+            return Cow::Borrowed(text);
         }
+        let mut text = if self.multiline || self.keep_controls {
+            crate::file_text::normalize_newlines(text)
+        } else {
+            Cow::Borrowed(text)
+        };
+        let keep = |c: char| !c.is_control() || (self.multiline && c == '\n');
+        if !self.keep_controls && text.chars().any(|c| !keep(c)) {
+            text.to_mut().retain(keep);
+        }
+        text
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {
-        if self.text[range.clone()] != *text {
-            self.text.replace_range(range, text);
-            self.version += 1;
+        if self.text[range.clone()] == *text {
+            return;
         }
+        if range.start == self.text.len() {
+            self.text.push_str(text);
+        } else {
+            if range.len() == self.text.len() {
+                self.utf16_len = 0;
+            } else {
+                self.utf16_len -= utf16_len(&self.text[range.clone()]);
+            }
+            self.text.replace_range(range, text);
+            if self.text.capacity() > 64 * 1024 && self.text.len() < self.text.capacity() / 4 {
+                self.text.shrink_to_fit();
+            }
+        }
+        self.utf16_len += utf16_len(text);
+        self.version += 1;
     }
 
     fn collapse(&mut self, offset: usize) {
@@ -351,4 +402,13 @@ impl TextBuffer {
             .next()
             .map_or(self.text.len(), |c| offset + c.len_utf8())
     }
+}
+
+#[test]
+fn replacing_a_large_paste_releases_the_unused_space() {
+    let mut buffer = TextBuffer::new(true);
+    buffer.set_text(&"あ".repeat(100_000));
+    buffer.set_text("続き");
+    assert_eq!(buffer.text(), "続き");
+    assert!(buffer.text.capacity() < 64 * 1024);
 }

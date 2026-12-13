@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { check } from "./check-release.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
-import { archiveName, gpuiVersion, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
+import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-pack-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -22,6 +22,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   writeVersion("1.8.0", root);
   for (const platform of platforms) {
     const native = path.join(root, "native", platform);
@@ -86,12 +87,17 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifes
     assert.equal(p.size, fs.statSync(path.join(out, p.file)).size);
   }
   for (const platform of ["darwin-arm64", "linux-x64"]) {
-    const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim();
-    assert.match(listing, /^-rwxr-xr-x .* gasho-gpui$/);
+    const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim().split("\n");
+    assert.equal(listing.length, 2, listing.join("\n"));
+    assert.match(listing[0], /^-rwxr-xr-x .* gasho-gpui$/);
+    assert.match(listing[1], /^-rw-r--r-- .* licenses\/gen-interface-jp-OFL\.txt$/);
+    const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), "licenses/gen-interface-jp-OFL.txt"]);
+    assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
   }
   const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
-  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe"]);
+  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt"]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
+  assert.deepEqual(entries[1].data, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
   assert.deepEqual(check(out, root), []);
 
   // The same programs give the same archives.
@@ -150,7 +156,7 @@ test("check-release refuses an archive missing, another version, and an archive 
   const problems = check(out, root).join("\n");
   assert.match(problems, /darwin-arm64: .* is not there/);
   assert.match(problems, /says 1\.8\.0, not 1\.8\.1/);
-  assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe alone/);
+  assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe, licenses\/gen-interface-jp-OFL\.txt/);
 });
 
 test("check-release refuses a manifest.json without all three machines", () => {

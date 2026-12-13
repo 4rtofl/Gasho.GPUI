@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,12 @@ pub enum ClientToHub {
         effort: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         ultracode: Option<bool>,
+        /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
+        /// that model's `efforts`, for this reply and the next ones.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_effort: Option<String>,
         /// Files sent with it, which gasho-daemon saves and names in the input.
         #[serde(skip_serializing_if = "Option::is_none")]
         files: Option<Vec<InputFile>>,
@@ -493,7 +499,11 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
 /// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
-/// small pictures with [`ATTACHMENT_THUMBNAILS`], and the settings in categories with [`SETTINGS_SIDEBAR`].
+/// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
+/// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], the images of the replies as pictures with
+/// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
+/// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], and the buttons of the model and the
+/// effort level in a chat's message box with [`JUST_CHAT_PICKERS`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -501,6 +511,11 @@ pub const BETA_FEATURES: &[&str] = &[
     SKILL_TAGS,
     ATTACHMENT_THUMBNAILS,
     SETTINGS_SIDEBAR,
+    REPLY_VISUALS,
+    REPLY_IMAGES,
+    AI_RESPONSE_CARDS,
+    ACTIVITY_WHILE_WORKING,
+    JUST_CHAT_PICKERS,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -516,6 +531,27 @@ pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
 /// The settings screen split into its categories, each with what it is set to now, and the one picked
 /// (4rtofl/Gasho.Epic#320, #401).
 pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
+
+/// The `gasho-ui` blocks an agent puts in its reply, which GPUI shows as a title and a table rather than a chart
+/// (4rtofl/Gasho.Epic#647, 4rtofl/Gasho.GPUI#257): [`crate::reply_visual`].
+pub const REPLY_VISUALS: &str = "reply-visuals";
+
+/// The images of Claude's Markdown (`![説明](…)`), shown as pictures rather than as links to them
+/// (4rtofl/Gasho.Epic#576): [`crate::reply_image`].
+pub const REPLY_IMAGES: &str = "reply-images";
+
+/// The agent's replies in cards, a turn to a card, with what it did in the turn on a timeline in it, and buttons to copy
+/// the reply and to send the message again (4rtofl/Gasho.Epic#361, #471): [`crate::reply_turns`].
+pub const AI_RESPONSE_CARDS: &str = "ai-response-cards";
+
+/// With [`AI_RESPONSE_CARDS`]: while the agent works on a turn, or has said it waits to go on
+/// ([`SessionInfo::awaiting`]), only what it does shows, in the conversation itself; once the turn is done, only the card
+/// of its answer, with the work that runs on (4rtofl/Gasho.Epic#548).
+pub const ACTIVITY_WHILE_WORKING: &str = "activity-while-working";
+
+/// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
+/// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).
+pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -745,7 +781,7 @@ pub enum HubToClient {
     TranscriptPage {
         machine: String,
         session_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "readable_entries")]
         entries: Vec<TranscriptEntry>,
         #[serde(default)]
         start: u64,
@@ -770,7 +806,7 @@ pub enum HubToClient {
     TranscriptAppend {
         machine: String,
         session_id: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "readable_entries")]
         entries: Vec<TranscriptEntry>,
     },
     /// The answer to the commands with a `requestId`.
@@ -962,11 +998,17 @@ pub struct AgentInfo {
     pub models: Vec<AgentModel>,
 }
 
+/// A model of an agent's list ([`AgentInfo::models`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentModel {
     pub id: String,
     pub name: String,
+    /// The effort levels it can be switched to, as the agent names them, lowest first.
     pub efforts: Vec<String>,
+    /// The one it takes when none is given.
+    #[serde(default)]
+    pub default_effort: Option<String>,
 }
 
 /// Claude Code's name for the agent of a session that names none.
@@ -1441,6 +1483,20 @@ pub struct BackgroundTask {
     pub started_at: Option<f64>,
 }
 
+/// What an agent waits for before it goes on by itself ([`SessionInfo::awaiting`]), as `gasho-daemon session wait` was
+/// told.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SessionAwaiting {
+    /// What the agent waits for (`--for`).
+    #[serde(rename = "for")]
+    pub waits_for: String,
+    /// What it does once that ends (`--then`).
+    pub then: String,
+    /// When it said so (ms).
+    #[serde(default)]
+    pub at: f64,
+}
+
 /// The session whose Claude Code started a session with `gasho-daemon session launch`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1774,6 +1830,10 @@ pub struct SessionInfo {
     pub effort: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub ultracode: bool,
+    /// A session of an agent that lists its models ([`AgentInfo::models`]): the effort level it uses, as the agent
+    /// names it. Its `model` is then the model's id.
+    #[serde(default)]
+    pub agent_effort: Option<String>,
     #[serde(default, rename = "costUSD")]
     pub cost_usd: Option<f64>,
     #[serde(default)]
@@ -1795,6 +1855,11 @@ pub struct SessionInfo {
     /// Work run in the background for it, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub background: Vec<BackgroundTask>,
+    /// The agent said it ends its turn to go on later by itself (`gasho-daemon session wait --for … --then …`): what it
+    /// waits for and what it does then. Cleared when the next turn starts. Sent only while the Beta feature
+    /// activity-while-working is enabled, and not by an older gasho-hub.
+    #[serde(default)]
+    pub awaiting: Option<SessionAwaiting>,
     /// "hibernated" while its Claude Code does not run, "resuming" while it starts again.
     #[serde(default)]
     pub hibernation: Option<String>,
@@ -1926,7 +1991,31 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// Entries as the working server sent them, each kept in its place, as gasho-web's `readableEntries`: one that cannot
+/// be read (from a gasho-daemon of another version) would otherwise lose the whole page, so it is kept marked
+/// [`TranscriptEntry::unreadable`], with its uuid and time, and its row says so.
+fn readable_entries<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<TranscriptEntry>, D::Error> {
+    let Value::Array(list) = Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(list
+        .into_iter()
+        .map(|entry| {
+            // Keep only the fallback fields so the decoder can take ownership of long replies and tool output.
+            let uuid = entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let ts = entry.get("ts").and_then(Value::as_str).map(str::to_owned);
+            TranscriptEntry::deserialize(entry).unwrap_or_else(|_| TranscriptEntry {
+                uuid,
+                ts,
+                role: TranscriptRole::System,
+                unreadable: true,
+                ..TranscriptEntry::default()
+            })
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptEntry {
     pub uuid: String,
@@ -1934,8 +2023,8 @@ pub struct TranscriptEntry {
     pub ts: Option<String>,
     #[serde(default)]
     pub role: TranscriptRole,
-    #[serde(default)]
-    pub blocks: Vec<TranscriptBlock>,
+    /// What it says. An entry without them cannot be drawn (gasho-web reads none).
+    pub blocks: Box<[TranscriptBlock]>,
     /// Claude Code's "[Request interrupted by user]" marker.
     #[serde(default)]
     pub interrupted: bool,
@@ -1952,6 +2041,9 @@ pub struct TranscriptEntry {
     /// A system entry with no blocks where a Stop hook kept Claude from ending its turn, and Claude went on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub stop_blocked: bool,
+    /// Not of the shape this app reads: kept without its blocks, so that its row says it cannot be shown.
+    #[serde(skip)]
+    pub unreadable: bool,
 }
 
 /// A turn of a conversation: one instruction of the person's, and what came of it until the next (the Beta feature
@@ -2027,7 +2119,7 @@ pub enum TranscriptBlock {
         summary: Option<String>,
         /// The call sent files to the person (SendUserFile): shown as those files instead of as a call.
         #[serde(default)]
-        sent: Option<SentFiles>,
+        sent: Option<Box<SentFiles>>,
     },
     #[serde(rename = "tool_result")]
     ToolResult {
@@ -2217,8 +2309,10 @@ pub struct Machines {
 #[derive(Debug)]
 pub struct MachineList {
     machines: Vec<MachineInfo>,
+    /// The worktrees the sidebar keeps once their sessions are gone, listed with the others.
+    kept: worktree::Kept,
     version: u64,
-    worktrees: OnceLock<Vec<WorktreeEntry>>,
+    worktrees: OnceLock<Arc<Vec<WorktreeEntry>>>,
 }
 
 /// One for all the lists: a list put in the place of another never takes its version.
@@ -2230,9 +2324,29 @@ impl MachineList {
         self.version
     }
 
-    /// [`worktree::worktrees`] of the list, worked out once for each version.
+    /// [`worktree::worktrees_with`] of the list and of what is kept, worked out once for each version.
     pub fn worktrees(&self) -> &[WorktreeEntry] {
-        self.worktrees.get_or_init(|| worktree::worktrees(&self.machines))
+        self.shared_worktrees()
+    }
+
+    /// The same list for views that outlive this borrow.
+    pub fn shared_worktrees(&self) -> &Arc<Vec<WorktreeEntry>> {
+        self.worktrees
+            .get_or_init(|| Arc::new(worktree::worktrees_with(&self.machines, &self.kept)))
+    }
+
+    /// What the sidebar keeps of the worktrees.
+    pub fn kept(&self) -> &worktree::Kept {
+        &self.kept
+    }
+
+    /// Lists the worktrees `kept` with the others: a new version when that changes them.
+    pub fn keep(&mut self, kept: worktree::Kept) {
+        if kept != self.kept {
+            self.kept = kept;
+            self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+            self.worktrees = OnceLock::new();
+        }
     }
 }
 
@@ -2246,6 +2360,7 @@ impl From<Vec<MachineInfo>> for MachineList {
     fn from(machines: Vec<MachineInfo>) -> Self {
         Self {
             machines,
+            kept: worktree::Kept::default(),
             version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
             worktrees: OnceLock::new(),
         }
@@ -2262,6 +2377,7 @@ impl Clone for MachineList {
     fn clone(&self) -> Self {
         Self {
             machines: self.machines.clone(),
+            kept: self.kept.clone(),
             version: self.version,
             worktrees: self.worktrees.clone(),
         }
@@ -2307,7 +2423,8 @@ impl<'a> IntoIterator for &'a MachineList {
 
 /// The most operations kept, as gasho-web keeps them.
 pub const MAX_OPERATIONS: usize = 2000;
-const MAX_EVENTS: usize = 300;
+/// The most hook events kept, as gasho-web keeps them.
+pub const MAX_EVENTS: usize = 300;
 /// The most notifications kept, as gasho-web keeps them: gasho-hub sends the latest 100 with the snapshot.
 pub const MAX_NOTIFICATIONS: usize = 200;
 
@@ -2555,31 +2672,17 @@ impl Machines {
     /// Takes what `machine.sessions` says changed, when it is the next one of the machine's list: the sessions that
     /// did not change stay as they were. Otherwise the whole machine is asked for again.
     fn apply_sessions(&mut self, machine: &str, seq: u64, ids: &[String], sessions: Vec<SessionInfo>) {
-        let known = self.list.iter_mut().find(|m| m.id == machine);
-        // Already in it: a machine asked for again came first.
-        if known.as_ref().is_some_and(|m| m.sessions_seq.is_some_and(|s| seq <= s)) {
+        let known = self.list.iter().position(|m| m.id == machine);
+        let previous = known.and_then(|i| self.list[i].sessions_seq);
+        if previous.is_some_and(|s| seq <= s) {
             return;
         }
-        let rebuilt = known.and_then(|m| {
-            if m.sessions_seq.is_none_or(|s| s + 1 != seq) {
+        let rebuilt = known.and_then(|i| {
+            if previous? + 1 != seq {
                 return None;
             }
-            // Where each id is among the sessions told, then those known: all found before any is moved.
-            let order = {
-                let mut at = HashMap::with_capacity(sessions.len() + m.sessions.len());
-                for (i, s) in sessions.iter().chain(&m.sessions).enumerate() {
-                    at.entry(s.session_id.as_str()).or_insert(i);
-                }
-                ids.iter()
-                    .map(|id| at.get(id.as_str()).copied())
-                    .collect::<Option<Vec<_>>>()?
-            };
-            let mut pool: Vec<_> = sessions
-                .into_iter()
-                .chain(std::mem::take(&mut m.sessions))
-                .map(Some)
-                .collect();
-            m.sessions = order.into_iter().filter_map(|i| pool[i].take()).collect();
+            let m = &mut self.list[i];
+            update_sessions(&mut m.sessions, ids, sessions)?;
             m.sessions_seq = Some(seq);
             Some(())
         });
@@ -2669,6 +2772,79 @@ impl Machines {
             None => self.list.push(machine),
         }
     }
+}
+
+/// Applies a delta only once every requested session is known. The first change for an id wins.
+fn update_sessions(current: &mut Vec<SessionInfo>, ids: &[String], changes: Vec<SessionInfo>) -> Option<()> {
+    let destinations = if ids.iter().eq(current.iter().map(|s| &s.session_id)) {
+        if changes.len() <= 1 {
+            if let Some(change) = changes.into_iter().next()
+                && let Some(slot) = current.iter_mut().find(|s| s.session_id == change.session_id)
+            {
+                *slot = change;
+            }
+            return Some(());
+        }
+        let mut changed = HashMap::with_capacity(changes.len());
+        for (i, change) in changes.iter().enumerate() {
+            changed.entry(change.session_id.as_str()).or_insert(i);
+        }
+        let mut destinations = vec![None; changes.len()];
+        for (i, id) in ids.iter().enumerate() {
+            if let Some(index) = changed.remove(id.as_str()) {
+                destinations[index] = Some(i);
+                if changed.is_empty() {
+                    break;
+                }
+            }
+        }
+        destinations
+    } else {
+        reorder_sessions(current, ids, &changes)?
+    };
+    for (change, index) in changes.into_iter().zip(destinations) {
+        if let Some(i) = index {
+            current[i] = change;
+        }
+    }
+    Some(())
+}
+
+fn reorder_sessions(
+    current: &mut Vec<SessionInfo>,
+    ids: &[String],
+    changes: &[SessionInfo],
+) -> Option<Vec<Option<usize>>> {
+    let mut missing = HashMap::with_capacity(ids.len());
+    for id in ids {
+        let next = missing.len();
+        missing.entry(id.as_str()).or_insert(next);
+    }
+    let len = missing.len();
+    let mut destination = |s: &SessionInfo| missing.remove(s.session_id.as_str());
+    let changed: Vec<_> = changes.iter().map(&mut destination).collect();
+    let mut kept: Vec<_> = current.iter().map(destination).collect();
+    if !missing.is_empty() {
+        return None;
+    }
+
+    // Swapping indices along with their sessions avoids a second full list, even for a rotation.
+    current.resize_with(len.max(current.len()), SessionInfo::default);
+    kept.resize(current.len(), None);
+    for i in 0..kept.len() {
+        while let Some(j) = kept[i] {
+            if i == j {
+                break;
+            }
+            current.swap(i, j);
+            kept.swap(i, j);
+        }
+    }
+    current.truncate(len);
+    if current.capacity() / 2 > len {
+        current.shrink_to_fit();
+    }
+    Some(changed)
 }
 
 /// The name to list a session by: its `name`, its `title`, the last folder of its `cwd`, else what there is.

@@ -6,7 +6,7 @@
 //! which gpui's easing must not, so a spring's animation runs linearly and its animator asks the spring where it is
 //! ([`SpringRun::at`]).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::Animation;
 
@@ -112,6 +112,8 @@ pub mod ease {
     /// The `EASE_OUT` gasho-web's components define for themselves (`panel.tsx`, `prompt-input.tsx`,
     /// `data-table.tsx`, `stat-card.tsx`, `activity-heatmap.tsx`), each with its own time.
     pub const WEB_EASE_OUT: CubicBezier = CubicBezier::new(0.23, 1., 0.32, 1.);
+    /// The curve EasyUI's parts move their content by (`unfold-accordion.tsx`, `semi-gauge.tsx`).
+    pub const EASYUI_OUT: CubicBezier = CubicBezier::new(0.16, 1., 0.3, 1.);
 }
 
 /// A CSS transition or a framer-motion tween: a time, and the curve it is taken by.
@@ -140,6 +142,13 @@ impl Tween {
     pub const SIDEBAR_UNFOLD: Self = Self::new(220, CubicBezier::new(0.32, 0.72, 0., 1.));
     /// A session's page coming in from the side it was turned to (`session-pages.tsx`).
     pub const PAGE_TURN: Self = Self::new(200, ease::FRAMER_EASE_OUT);
+    /// One icon turning into another (`MorphingIcon`'s `TRANSITION`, `components/ui/morphing-icon.tsx`).
+    pub const MORPHING_ICON: Self = Self::new(300, ease::TAILWIND);
+    /// What a settings section holds sliding in as it unfolds and out as it folds, a little quicker than its height
+    /// (`components/ui/unfold-accordion.tsx`).
+    pub const UNFOLD_CONTENT: Self = Self::new(280, ease::EASYUI_OUT);
+    /// The name and description of the step a gauge has picked giving way to another's (`components/ui/semi-gauge.tsx`).
+    pub const GAUGE_FADE: Self = Self::new(160, ease::EASYUI_OUT);
 
     pub const fn new(millis: u64, ease: CubicBezier) -> Self {
         Self {
@@ -210,6 +219,8 @@ impl Spring {
     pub const PAGE_PREVIEW: Self = Self::new(520., 36., 1.);
     /// A phone's list of a session's pages, from the bottom of the screen (`PhoneSheet`, `session-pages.tsx`).
     pub const PAGE_SHEET: Self = Self::new(420., 40., 1.);
+    /// A badge's words rolling to the next (`Badge`, `components/ui/badge.tsx`).
+    pub const BADGE: Self = Self::new(520., 36., 0.6);
 
     /// framer-motion's `mass` is 1 where gasho-web leaves it out.
     pub const fn new(stiffness: f64, damping: f64, mass: f64) -> Self {
@@ -247,12 +258,32 @@ impl Spring {
         Duration::from_millis(millis)
     }
 
+    /// How long the spring runs, set off `delta` short of its target at `velocity` a second, until it is at rest by
+    /// `rest` (`restDelta`, `restSpeed`), found at every 50ms.
+    fn rest_time(self, delta: f64, velocity: f64, (rest_delta, rest_speed): (f64, f64)) -> Duration {
+        let mut millis = 0;
+        while millis < REST_MAX_MILLIS {
+            let (past, speed) = self.moving(millis as f64 / 1000., delta, velocity);
+            if past.abs() <= rest_delta && speed.abs() <= rest_speed {
+                break;
+            }
+            millis += REST_STEP_MILLIS;
+        }
+        Duration::from_millis(millis)
+    }
+
     /// The spring run over `distance` as framer-motion runs it.
     pub fn run(self, distance: f32) -> SpringRun {
         SpringRun {
             spring: self,
             duration: self.settle_time(distance),
         }
+    }
+
+    /// The spring set off from `from` towards `to` at `velocity` a second, as framer-motion sets one off on a value
+    /// already moving: the value goes on as fast as it went, and comes round to `to`.
+    pub fn set_off(self, from: f32, to: f32, velocity: f32) -> SpringMove {
+        SpringMove::new(self, from, to, velocity, rest_measure(f64::from(to - from)))
     }
 
     /// The part of the way come `t` seconds after setting off from rest, and how fast it is coming, in parts a second.
@@ -285,6 +316,107 @@ impl Spring {
                 slow * slow_part * slow_left + fast * fast_part * fast_left,
             )
         }
+    }
+
+    /// Where the spring is `t` seconds after setting off `delta` short of its target at `velocity` a second: how far
+    /// past its target it is (short of it, below 0), and how fast it goes. framer-motion's closed forms (motion-dom
+    /// `generators/spring.mjs`).
+    fn moving(self, t: f64, delta: f64, velocity: f64) -> (f64, f64) {
+        let undamped = (self.stiffness / self.mass).sqrt();
+        let ratio = self.damping_ratio();
+        let decay = ratio * undamped;
+        if ratio < 1. {
+            let damped = undamped * (1. - ratio * ratio).sqrt();
+            let swing = (decay * delta - velocity) / damped;
+            let envelope = (-decay * t).exp();
+            let (sin, cos) = (damped * t).sin_cos();
+            (
+                -envelope * (swing * sin + delta * cos),
+                envelope * ((decay * swing + delta * damped) * sin + (decay * delta - swing * damped) * cos),
+            )
+        } else if ratio == 1. {
+            let envelope = (-undamped * t).exp();
+            let lag = undamped * delta - velocity;
+            (
+                -envelope * (delta + lag * t),
+                envelope * (velocity + undamped * lag * t),
+            )
+        } else {
+            // framer-motion cuts a physics spring short once a damped frequency of over 1000 rad/s has turned 300 rad;
+            // Gasho's springs' are under 40 rad/s.
+            let damped = undamped * (ratio * ratio - 1.).sqrt();
+            let (slow, fast) = (decay - damped, decay + damped);
+            let lag = (decay * delta - velocity) / damped;
+            let (slow_part, fast_part) = ((delta + lag) / 2., (delta - lag) / 2.);
+            let (slow_left, fast_left) = ((-slow * t).exp(), (-fast * t).exp());
+            (
+                -slow_part * slow_left - fast_part * fast_left,
+                slow * slow_part * slow_left + fast * fast_part * fast_left,
+            )
+        }
+    }
+}
+
+/// framer-motion's measure of rest for a move of `distance` in the moved value's own units: finer under 5.
+fn rest_measure(distance: f64) -> (f64, f64) {
+    if distance.abs() < 5. {
+        REST_GRANULAR
+    } else {
+        REST_DEFAULT
+    }
+}
+
+/// A spring set off from a value towards a target at a speed, run until framer-motion has it at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringMove {
+    spring: Spring,
+    from: f32,
+    to: f32,
+    velocity: f32,
+    duration: Duration,
+}
+
+impl SpringMove {
+    fn new(spring: Spring, from: f32, to: f32, velocity: f32, rest: (f64, f64)) -> Self {
+        Self {
+            spring,
+            from,
+            to,
+            velocity,
+            duration: spring.rest_time(f64::from(to - from), f64::from(velocity), rest),
+        }
+    }
+
+    pub fn duration(self) -> Duration {
+        self.duration
+    }
+
+    pub fn target(self) -> f32 {
+        self.to
+    }
+
+    /// Where it is `secs` seconds after setting off: at its target from its duration on.
+    pub fn value(self, secs: f32) -> f32 {
+        if secs >= self.duration.as_secs_f32() {
+            return self.to;
+        }
+        (f64::from(self.to) + self.motion(secs).0) as f32
+    }
+
+    /// How fast it goes `secs` seconds after setting off, a second.
+    pub fn velocity(self, secs: f32) -> f32 {
+        if secs >= self.duration.as_secs_f32() {
+            return 0.;
+        }
+        self.motion(secs).1 as f32
+    }
+
+    fn motion(self, secs: f32) -> (f64, f64) {
+        self.spring.moving(
+            f64::from(secs),
+            f64::from(self.to - self.from),
+            f64::from(self.velocity),
+        )
     }
 }
 
@@ -415,6 +547,221 @@ impl SpringRun {
     }
 }
 
+/// framer-motion's drag glides on by this part of the speed a value is let go at, a second (inertia's `power`).
+const THROW_POWER: f64 = 0.8;
+/// The time over which a value thrown by framer-motion's drag slows to a part of e of its speed, in seconds (the
+/// drag's `timeConstant`).
+const THROW_TIME_CONSTANT: f64 = 0.75;
+/// The spring framer-motion's drag springs a value thrown out of its constraints back by, while it is elastic
+/// (`bounceStiffness`, `bounceDamping`).
+const THROW_BOUNCE: Spring = Spring::new(200., 40., 1.);
+/// The drag's measure of rest of a thrown value (`restDelta`, `restSpeed`).
+const THROW_REST: (f64, f64) = (1., 10.);
+
+/// A value framer-motion's drag throws as it is let go, between constraints (an `inertia` animation,
+/// `VisualElementDragControls.startAnimation`): it glides on by a part of the speed it was let go at, slowing down,
+/// and once out of its constraints is sprung back to the nearer end. Let go still within them, it stays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Throw {
+    from: f32,
+    /// How far it glides, unless it is sprung back first.
+    glide: f32,
+    /// When it is sprung back, in seconds, and the spring.
+    bounce: Option<(f32, SpringMove)>,
+    /// Where it comes to rest.
+    end: f32,
+    duration: Duration,
+}
+
+impl Throw {
+    /// The value let go at `from`, going `velocity` a second, between `min` and `max`.
+    pub fn new(from: f32, velocity: f32, min: f32, max: f32) -> Self {
+        let glide = THROW_POWER * f64::from(velocity);
+        let target = f64::from(from) + glide;
+        let out = |value: f64| value < f64::from(min) || value > f64::from(max);
+        let nearer = |value: f64| {
+            if (f64::from(min) - value).abs() < (f64::from(max) - value).abs() {
+                min
+            } else {
+                max
+            }
+        };
+        // The glide's speed `secs` in.
+        let speed = |secs: f64| glide / THROW_TIME_CONSTANT * (-secs / THROW_TIME_CONSTANT).exp();
+        let bounce = |secs: f64, at: f32| {
+            let spring = SpringMove::new(THROW_BOUNCE, at, nearer(f64::from(at)), speed(secs) as f32, THROW_REST);
+            (secs as f32, spring)
+        };
+        let (bounce, end, duration) = if out(f64::from(from)) {
+            let (secs, spring) = bounce(0., from);
+            (Some((secs, spring)), spring.target(), spring.duration())
+        } else if out(target) && (target - f64::from(nearer(target))).abs() > THROW_REST.0 {
+            // It glides out where it passes the end: the glide's way left there is how far it would go beyond it.
+            let edge = nearer(target);
+            let secs = THROW_TIME_CONSTANT * (glide / (target - f64::from(edge))).ln();
+            let (secs, spring) = bounce(secs, edge);
+            (
+                Some((secs, spring)),
+                edge,
+                Duration::from_secs_f32(secs) + spring.duration(),
+            )
+        } else {
+            // A glide ends where its way left is under the measure of rest; just out of the constraints, the spring
+            // back is at rest at once.
+            let secs = if glide.abs() > THROW_REST.0 {
+                THROW_TIME_CONSTANT * (glide.abs() / THROW_REST.0).ln()
+            } else {
+                0.
+            };
+            (
+                None,
+                target.clamp(f64::from(min), f64::from(max)) as f32,
+                Duration::from_secs_f64(secs),
+            )
+        };
+        Self {
+            from,
+            glide: glide as f32,
+            bounce,
+            end,
+            duration,
+        }
+    }
+
+    pub fn duration(self) -> Duration {
+        self.duration
+    }
+
+    /// Where it comes to rest.
+    pub fn target(self) -> f32 {
+        self.end
+    }
+
+    /// Where it is `secs` seconds after it was let go.
+    pub fn value(self, secs: f32) -> f32 {
+        match self.bounce {
+            Some((at, spring)) if secs >= at => spring.value(secs - at),
+            _ if secs >= self.duration.as_secs_f32() => self.end,
+            _ => self.from + self.glide * (1. - (-secs / THROW_TIME_CONSTANT as f32).exp()),
+        }
+    }
+
+    /// How fast it goes `secs` seconds after it was let go, a second.
+    pub fn velocity(self, secs: f32) -> f32 {
+        match self.bounce {
+            Some((at, spring)) if secs >= at => spring.velocity(secs - at),
+            _ if secs >= self.duration.as_secs_f32() => 0.,
+            _ => self.glide / THROW_TIME_CONSTANT as f32 * (-secs / THROW_TIME_CONSTANT as f32).exp(),
+        }
+    }
+}
+
+/// A value moved as framer-motion moves a motion value: put somewhere, sprung to a target from where it is and as fast
+/// as it goes, or thrown. A new move takes over from where the last one is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionValue {
+    since: Instant,
+    path: Path,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Path {
+    Still(f32),
+    Spring(SpringMove),
+    Throw(Throw),
+}
+
+impl MotionValue {
+    /// The value put at `value`.
+    pub fn new(value: f32, now: Instant) -> Self {
+        Self {
+            since: now,
+            path: Path::Still(value),
+        }
+    }
+
+    /// Where it is at `now`.
+    pub fn at(&self, now: Instant) -> f32 {
+        let secs = self.secs(now);
+        match self.path {
+            Path::Still(value) => value,
+            Path::Spring(spring) => spring.value(secs),
+            Path::Throw(throw) => throw.value(secs),
+        }
+    }
+
+    /// How fast it goes at `now`, a second.
+    pub fn velocity(&self, now: Instant) -> f32 {
+        let secs = self.secs(now);
+        match self.path {
+            Path::Still(_) => 0.,
+            Path::Spring(spring) => spring.velocity(secs),
+            Path::Throw(throw) => throw.velocity(secs),
+        }
+    }
+
+    /// Where it comes to rest.
+    pub fn target(&self) -> f32 {
+        match self.path {
+            Path::Still(value) => value,
+            Path::Spring(spring) => spring.target(),
+            Path::Throw(throw) => throw.target(),
+        }
+    }
+
+    /// Whether it still moves at `now`: until then, what shows it is to be drawn again at each frame.
+    pub fn is_moving(&self, now: Instant) -> bool {
+        let duration = match self.path {
+            Path::Still(_) => return false,
+            Path::Spring(spring) => spring.duration(),
+            Path::Throw(throw) => throw.duration(),
+        };
+        now.saturating_duration_since(self.since) < duration
+    }
+
+    /// Puts it at `value` at once, and stops it there.
+    pub fn set(&mut self, value: f32, now: Instant) {
+        *self = Self::new(value, now);
+    }
+
+    /// Springs it to `target` from where it is, as fast as it goes: unless it already goes there, as framer-motion
+    /// leaves a value alone that is animated to where it is animated already.
+    pub fn spring_to(&mut self, spring: Spring, target: f32, now: Instant) {
+        if self.target() != target {
+            self.spring_from(spring, self.at(now), target, now);
+        }
+    }
+
+    /// Springs it to `target` from `from`, as fast as it goes: from where it shows now that what it is measured from
+    /// has moved under it (a layout moving).
+    pub fn spring_from(&mut self, spring: Spring, from: f32, target: f32, now: Instant) {
+        let velocity = self.velocity(now);
+        let path = spring.set_off(from, target, velocity);
+        self.since = now;
+        self.path = if path.duration().is_zero() {
+            Path::Still(target)
+        } else {
+            Path::Spring(path)
+        };
+    }
+
+    /// Throws it from where it is at `velocity` a second, between `min` and `max`, as framer-motion's drag throws the
+    /// value let go.
+    pub fn throw(&mut self, velocity: f32, min: f32, max: f32, now: Instant) {
+        let throw = Throw::new(self.at(now), velocity, min, max);
+        self.since = now;
+        self.path = if throw.duration().is_zero() {
+            Path::Still(throw.target())
+        } else {
+            Path::Throw(throw)
+        };
+    }
+
+    fn secs(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.since).as_secs_f32()
+    }
+}
+
 /// Tailwind's `animate-spin` (`spin 1s linear infinite`): its delta is the part of a turn made.
 pub fn spin() -> Animation {
     Animation::new(Duration::from_secs(1)).repeat()
@@ -464,6 +811,25 @@ pub fn pulse_opacity(delta: f32) -> f32 {
     } else {
         0.5 + 0.5 * PULSE_EASE.at((delta - 0.5) / 0.5)
     }
+}
+
+/// The shake of the bell gasho-web's `StatusDot` shows in place of a dot, as it comes (`SHAKE`,
+/// `{ duration: 0.5, ease: "easeInOut" }`), run once: its delta goes to [`bell_angle`].
+pub fn bell_shake() -> Animation {
+    Animation::new(Duration::from_millis(500))
+}
+
+/// The angles of the bell's shake (`SHAKE`'s `rotate`), in degrees: framer-motion spaces them evenly over its time.
+const BELL_ANGLES: [f32; 7] = [0., -12., 10., -8., 6., -2., 0.];
+
+/// How far the bell is turned, in degrees, `delta` of the way through its shake: from each angle to the next by
+/// framer-motion's `"easeInOut"`, which it takes for each of them (motion-dom `generators/keyframes.mjs`).
+pub fn bell_angle(delta: f32) -> f32 {
+    let steps = (BELL_ANGLES.len() - 1) as f32;
+    let along = delta.clamp(0., 1.) * steps;
+    let step = (along as usize).min(BELL_ANGLES.len() - 2);
+    let (from, to) = (BELL_ANGLES[step], BELL_ANGLES[step + 1]);
+    from + (to - from) * ease::FRAMER_EASE_IN_OUT.at(along - step as f32)
 }
 
 #[cfg(test)]
@@ -558,6 +924,42 @@ mod tests {
     }
 
     #[test]
+    fn tweens_take_gasho_web_s_times_and_curves() {
+        // As gasho-web's sources and the packages it builds with write them.
+        let tweens = [
+            // tailwindcss 4.3.5 theme.css: --default-transition-duration, --default-transition-timing-function.
+            (Tween::TRANSITION, 150, (0.4, 0., 0.2, 1.)),
+            // tw-animate-css 1.4.0: animate-in's --tw-duration (.15s) and --tw-ease (ease).
+            (Tween::ANIMATE_IN, 150, (0.25, 0.1, 0.25, 1.)),
+            // motion-dom 14.12.0 default-transitions.mjs: `ease`.
+            (Tween::FRAMER_DEFAULT, 300, (0.25, 0.1, 0.35, 1.)),
+            // lib/motion-tokens.ts: easeSoft, easeFast.
+            (Tween::SOFT, 320, (0.22, 1., 0.36, 1.)),
+            (Tween::FAST, 200, (0.2, 0., 0., 1.)),
+            // components/ui/sidebar.tsx: an item's children opening.
+            (Tween::SIDEBAR_UNFOLD, 220, (0.32, 0.72, 0., 1.)),
+            // components/session-pages.tsx: `{ duration: 0.2, ease: "easeOut" }`, with motion-utils 14.7.0's easeOut.
+            (Tween::PAGE_TURN, 200, (0., 0., 0.58, 1.)),
+            // components/ui/morphing-icon.tsx: `{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }`.
+            (Tween::MORPHING_ICON, 300, (0.4, 0., 0.2, 1.)),
+            // components/ui/unfold-accordion.tsx: the content's `{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }`.
+            (Tween::UNFOLD_CONTENT, 280, (0.16, 1., 0.3, 1.)),
+            // components/ui/semi-gauge.tsx: FADE, `{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }`.
+            (Tween::GAUGE_FADE, 160, (0.16, 1., 0.3, 1.)),
+        ];
+        for (tween, millis, (x1, y1, x2, y2)) in tweens {
+            assert_eq!(tween.duration, Duration::from_millis(millis), "{tween:?}");
+            assert_eq!(tween.ease, CubicBezier::new(x1, y1, x2, y2), "{tween:?}");
+        }
+        // motion-utils 14.7.0 ease.mjs, and the EASE_OUT of panel.tsx, prompt-input.tsx and chart-primitives.tsx.
+        assert_eq!(ease::FRAMER_EASE_IN, CubicBezier::new(0.42, 0., 1., 1.));
+        assert_eq!(ease::FRAMER_EASE_IN_OUT, CubicBezier::new(0.42, 0., 0.58, 1.));
+        assert_eq!(ease::WEB_EASE_OUT, CubicBezier::new(0.23, 1., 0.32, 1.));
+        // tw-animate-css 1.4.0: zoom-in-95 sets --tw-enter-scale to 95%.
+        assert_eq!(ENTER_SCALE, 0.95);
+    }
+
+    #[test]
     fn a_tween_is_animated_over_its_time_by_its_curve() {
         let animation = Tween::TRANSITION.animation();
         assert_eq!(animation.duration, Duration::from_millis(150));
@@ -572,14 +974,19 @@ mod tests {
     /// The spring's motion found step by step from its forces (m·x'' = −k·(x − 1) − c·x', by Runge–Kutta), apart from
     /// the closed forms.
     fn integrated(spring: Spring, until: f64) -> (f64, f64) {
+        integrated_from(spring, 0., 1., 0., until)
+    }
+
+    /// The same, set off from `from` towards `to` at `velocity` a second.
+    fn integrated_from(spring: Spring, from: f64, to: f64, velocity: f64, until: f64) -> (f64, f64) {
         let Spring {
             stiffness,
             damping,
             mass,
         } = spring;
-        let force = |x: f64, v: f64| (-stiffness * (x - 1.) - damping * v) / mass;
+        let force = |x: f64, v: f64| (-stiffness * (x - to) - damping * v) / mass;
         let step = 1e-4;
-        let (mut x, mut v) = (0., 0.);
+        let (mut x, mut v) = (from, velocity);
         for _ in 0..(until / step).round() as usize {
             let (x1, v1) = (v, force(x, v));
             let (x2, v2) = (v + v1 * step / 2., force(x + x1 * step / 2., v + v1 * step / 2.));
@@ -688,6 +1095,105 @@ mod tests {
     }
 
     #[test]
+    fn a_spring_moves_and_rests_as_framer_motion_s_own_spring_does() {
+        // framer-motion 14.12.0's own `spring({ keyframes: [0, distance], stiffness, damping, mass })`, run on
+        // gasho-web's motion-dom: where it is over a move of 1 at 50, 100, 200 and 400ms, and the time
+        // `calcGeneratorDuration` finds it at rest over moves of 1, 6 and 256, in ms.
+        let framer = [
+            (Spring::GENTLE, [0.14863, 0.388401, 0.738145, 0.961668], [800, 450, 800]),
+            (
+                Spring::SMOOTH,
+                [0.174355, 0.435053, 0.779118, 0.971706],
+                [750, 400, 750],
+            ),
+            (
+                Spring::SNAPPY,
+                [0.382106, 0.724367, 0.953472, 0.998766],
+                [450, 300, 500],
+            ),
+            (Spring::MORPH, [0.16542, 0.41789, 0.762116, 0.966547], [800, 400, 800]),
+            (
+                Spring::RESPONSIVE,
+                [0.319824, 0.716658, 1.002953, 1.000892],
+                [450, 250, 500],
+            ),
+            (Spring::SOFT, [0.139641, 0.380764, 0.753028, 0.97865], [650, 400, 650]),
+            (
+                Spring::SIDEBAR,
+                [0.32054, 0.674522, 0.948831, 0.999387],
+                [450, 300, 450],
+            ),
+            (Spring::SORT, [0.349579, 0.690365, 0.941537, 0.998109], [500, 300, 500]),
+            (Spring::GLIDE, [0.402564, 0.737449, 0.954584, 0.998681], [450, 250, 500]),
+            (Spring::SHEET, [0.270814, 0.598638, 0.905827, 0.996052], [550, 300, 550]),
+            (
+                Spring::PAGE_PREVIEW,
+                [0.352285, 0.76247, 1.013977, 1.000027],
+                [450, 250, 450],
+            ),
+            (
+                Spring::PAGE_SHEET,
+                [0.276458, 0.616236, 0.924657, 0.998608],
+                [500, 300, 500],
+            ),
+            (Spring::BADGE, [0.428145, 0.783884, 0.977272, 1.], [400, 250, 400]),
+        ];
+        for (spring, along, rest) in framer {
+            for (secs, want) in [0.05, 0.1, 0.2, 0.4].into_iter().zip(along) {
+                // Where a run of it has it: at its target once framer-motion finds it at rest.
+                let run = spring.run(1.);
+                let at = run.at(secs / run.duration().as_secs_f32());
+                assert!((at - want).abs() < 1e-5, "{spring:?} at {secs}s: {at} for {want}");
+            }
+            for (distance, millis) in [1., 6., 256.].into_iter().zip(rest) {
+                assert_eq!(
+                    spring.settle_time(distance),
+                    Duration::from_millis(millis),
+                    "{spring:?} over {distance}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_duration_spring_moves_as_framer_motion_s_own_spring_does() {
+        // framer-motion 14.12.0's own `spring({ keyframes: [0, 1], duration, bounce })`: its `calculatedDuration`, and
+        // where it is at 50, 100, 200 and 300ms.
+        let framer = [
+            (
+                DurationSpring::COMPOSER_HEIGHT,
+                340,
+                [0.393532, 0.754176, 0.97185, 0.997351],
+            ),
+            (
+                DurationSpring::ATTACHMENTS,
+                350,
+                [0.379914, 0.73989, 0.967918, 0.996742],
+            ),
+            (DurationSpring::ATTACHMENT, 300, [0.436928, 0.820974, 0.996828, 1.]),
+            (
+                DurationSpring::SEND_BUTTON,
+                350,
+                [0.446868, 0.877899, 1.024519, 1.000879],
+            ),
+            (DurationSpring::SEND_ARROW, 350, [0.411023, 0.825724, 1.01509, 1.002966]),
+            (
+                DurationSpring::STOP_SQUARE,
+                350,
+                [0.490139, 0.935018, 1.027214, 0.998051],
+            ),
+        ];
+        for (spring, millis, along) in framer {
+            let run = spring.run();
+            assert_eq!(run.duration(), Duration::from_millis(millis), "{spring:?}");
+            for (secs, want) in [0.05, 0.1, 0.2, 0.3].into_iter().zip(along) {
+                let at = run.at(secs / run.duration().as_secs_f32());
+                assert!((at - want).abs() < 1e-5, "{spring:?} at {secs}s: {at} for {want}");
+            }
+        }
+    }
+
+    #[test]
     fn a_spring_run_ends_at_its_target() {
         let run = Spring::SIDEBAR.run(256.);
         assert_eq!(run.duration(), Spring::SIDEBAR.settle_time(256.));
@@ -700,6 +1206,146 @@ mod tests {
         let bouncing = DurationSpring::SEND_BUTTON.run();
         assert!((0..100).any(|i| bouncing.at(i as f32 / 100.) > 1.));
         assert_eq!(bouncing.at(1.), 1.);
+    }
+
+    #[test]
+    fn a_spring_set_off_moving_goes_on_as_fast_and_comes_round_to_its_target() {
+        let springs = [
+            Spring::RESPONSIVE,
+            Spring::SNAPPY,
+            THROW_BOUNCE,
+            DurationSpring::COMPOSER_HEIGHT.spring(),
+        ];
+        for spring in springs {
+            for (from, to, velocity) in [(-20., 12., 0.), (12., 0., -300.), (40., 40., 500.), (0.95, 1., 2.)] {
+                let moved = spring.set_off(from, to, velocity);
+                assert!((moved.value(0.) - from).abs() < 1e-5, "{moved:?}");
+                assert!((moved.velocity(0.) - velocity).abs() < 1e-3, "{moved:?}");
+                for until in [0.016, 0.1, 0.2] {
+                    if until >= moved.duration().as_secs_f64() {
+                        continue;
+                    }
+                    let (x, v) = integrated_from(spring, from.into(), to.into(), velocity.into(), until);
+                    let (got_x, got_v) = (moved.value(until as f32), moved.velocity(until as f32));
+                    assert!(
+                        (f64::from(got_x) - x).abs() < 1e-3,
+                        "{moved:?} at {until}s: {got_x} for {x}"
+                    );
+                    assert!(
+                        (f64::from(got_v) - v).abs() < 1e-2,
+                        "{moved:?} at {until}s: {got_v} for {v}"
+                    );
+                }
+                let end = moved.duration().as_secs_f32();
+                assert_eq!((moved.value(end), moved.velocity(end)), (to, 0.), "{moved:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spring_set_off_from_rest_runs_as_its_run_over_the_distance() {
+        let moved = Spring::SIDEBAR.set_off(0., 256., 0.);
+        assert_eq!(moved.duration(), Spring::SIDEBAR.settle_time(256.));
+        for secs in [0.05, 0.1, 0.2] {
+            let want = 256. * Spring::SIDEBAR.value(secs);
+            assert!(
+                (moved.value(secs) - want).abs() < 1e-3,
+                "{secs}s: {}",
+                moved.value(secs)
+            );
+        }
+        // From 1 down to 0.95 it is held to the finer measure of rest, as a move of under 5 is.
+        assert_eq!(
+            Spring::RESPONSIVE.set_off(1., 0.95, 0.).duration(),
+            Spring::RESPONSIVE.settle_time(0.05)
+        );
+        assert_eq!(Spring::RESPONSIVE.set_off(3., 3., 0.).duration(), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_value_let_go_within_its_constraints_glides_on_or_stays() {
+        let still = Throw::new(40., 0., 0., 100.);
+        assert_eq!(
+            (still.duration(), still.target(), still.value(0.3)),
+            (Duration::ZERO, 40., 40.)
+        );
+
+        // Going 50 a second, it glides 40 further, slowing to a part of e of its speed each 750ms, until it has under
+        // 1 to go.
+        let glide = Throw::new(40., 50., 0., 100.);
+        assert_eq!(glide.target(), 80.);
+        assert!(
+            (glide.duration().as_secs_f64() - 0.75 * 40_f64.ln()).abs() < 1e-6,
+            "{glide:?}"
+        );
+        assert!((glide.velocity(0.) - 40. / 0.75).abs() < 1e-3, "{glide:?}");
+        let e = std::f32::consts::E;
+        assert!(
+            (glide.value(0.75) - (40. + 40. * (1. - 1. / e))).abs() < 1e-3,
+            "{glide:?}"
+        );
+        assert_eq!(glide.value(glide.duration().as_secs_f32()), 80.);
+    }
+
+    #[test]
+    fn a_value_thrown_out_of_its_constraints_is_sprung_back_to_the_nearer_end() {
+        // Dragged out past its start and let go still, it goes back to the start, without passing it.
+        let back = Throw::new(-7., 0., 0., 100.);
+        assert_eq!((back.target(), back.value(0.)), (0., -7.));
+        assert!((0..100).all(|i| back.value(i as f32 / 100.) <= 0.), "{back:?}");
+        assert_eq!(back.value(back.duration().as_secs_f32()), 0.);
+
+        // Thrown hard to the right, it glides past the end as fast as it went, and is sprung back to it.
+        let thrown = Throw::new(50., 500., 0., 100.);
+        assert_eq!(thrown.target(), 100.);
+        let (at, _) = thrown.bounce.expect("it passes the end");
+        assert!((thrown.value(at) - 100.).abs() < 1e-3, "{thrown:?}");
+        assert!(
+            (thrown.velocity(at) - thrown.velocity(at - 1e-4)).abs() < 1.,
+            "{thrown:?}"
+        );
+        let farthest = (0..300).map(|i| thrown.value(i as f32 / 100.)).fold(f32::MIN, f32::max);
+        assert!(farthest > 100., "{farthest}");
+        assert_eq!(thrown.value(thrown.duration().as_secs_f32()), 100.);
+
+        // Gliding to under 1 past the end, it stops at the end when it stops.
+        let just = Throw::new(99.5, 1.5, 0., 100.);
+        assert!(just.bounce.is_none());
+        assert_eq!(just.target(), 100.);
+    }
+
+    #[test]
+    fn a_moving_value_taken_over_goes_on_from_where_it_is_as_fast() {
+        let start = Instant::now();
+        let mut y = MotionValue::new(-20., start);
+        assert!(!y.is_moving(start));
+        y.spring_to(Spring::RESPONSIVE, 0., start);
+        let mid = start + Duration::from_millis(80);
+        assert!(y.is_moving(mid));
+        let (at, speed) = (y.at(mid), y.velocity(mid));
+        y.spring_to(Spring::RESPONSIVE, 12., mid);
+        assert_eq!(y.at(mid), at);
+        assert!(
+            (y.velocity(mid) - speed).abs() < 1e-2,
+            "{} for {speed}",
+            y.velocity(mid)
+        );
+        assert_eq!(y.target(), 12.);
+
+        // Sent where it goes already, it goes on as it went.
+        let going = y;
+        y.spring_to(Spring::RESPONSIVE, 12., mid + Duration::from_millis(10));
+        assert_eq!(y, going);
+
+        let end = mid + Duration::from_secs(2);
+        assert!(!y.is_moving(end));
+        assert_eq!(y.at(end), 12.);
+
+        // Thrown still within its constraints, it stays.
+        y.throw(0., 0., 100., end);
+        assert!(!y.is_moving(end));
+        y.set(5., end);
+        assert_eq!(y.at(end + Duration::from_secs(1)), 5.);
     }
 
     /// How far the spring has left to go at its duration, if framer-motion found its physics right.
@@ -781,5 +1427,37 @@ mod tests {
             assert!((0.5..1.).contains(&pulse_opacity(delta)), "{delta}");
         }
         assert!(pulse_opacity(0.1) > pulse_opacity(0.2));
+    }
+
+    #[test]
+    fn a_bell_shakes_once_over_half_a_second() {
+        let animation = bell_shake();
+        assert!(animation.oneshot);
+        assert_eq!(animation.duration, Duration::from_millis(500));
+        assert_eq!((animation.easing)(0.4), 0.4, "the angles take their own curve");
+    }
+
+    #[test]
+    fn a_bell_turns_to_each_angle_of_gasho_web_s_shake_in_turn_by_ease_in_out() {
+        // Each angle at its sixth of the half second.
+        for (i, angle) in [0., -12., 10., -8., 6., -2., 0.].into_iter().enumerate() {
+            let delta = i as f32 / 6.;
+            assert!(
+                (bell_angle(delta) - angle).abs() < 1e-4,
+                "at {delta}: {}",
+                bell_angle(delta)
+            );
+        }
+        // Between two, by easeInOut: halfway at the middle of the sixth, a quarter of the way at its quarter.
+        assert!((bell_angle(1. / 12.) + 6.).abs() < 1e-4, "{}", bell_angle(1. / 12.));
+        let quarter = ease::FRAMER_EASE_IN_OUT.at(0.25);
+        assert!(quarter < 0.25, "easeInOut sets off slowly: {quarter}");
+        let at = 1. / 6. + 0.25 / 6.;
+        assert!(
+            (bell_angle(at) - (-12. + 22. * quarter)).abs() < 1e-3,
+            "{}",
+            bell_angle(at)
+        );
+        assert_eq!(bell_angle(1.), 0., "still once it has shaken");
     }
 }

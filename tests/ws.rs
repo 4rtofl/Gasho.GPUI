@@ -300,6 +300,7 @@ fn reconnects_after_another_close_and_takes_the_new_snapshot() {
     client.join();
 }
 
+// As gasho-web: a gasho-hub whose protocol this app cannot use is told, and still connected to.
 #[test]
 fn checks_health_before_reopening_the_socket() {
     for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
@@ -324,14 +325,22 @@ fn checks_health_before_reopening_the_socket() {
             tx.send(event).ok();
         })
         .unwrap();
-        until(&events, |event| (*event == Event::Connected).then_some(()));
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connecting);
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Protocol(None));
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
         until(&events, |event| {
-            (*event == Event::ProtocolMismatch(mismatch)).then_some(())
+            (*event == Event::Protocol(Some(mismatch))).then_some(())
         });
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Event::Connected);
         client.join();
         assert_eq!(
-            hub.routes(),
-            ["GET /api/health", "GET /ws/client?operations=latest", "GET /api/health"]
+            hub.routes()[..4],
+            [
+                "GET /api/health",
+                "GET /ws/client?operations=latest",
+                "GET /api/health",
+                "GET /ws/client?operations=latest"
+            ]
         );
     }
 }
@@ -467,6 +476,8 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         model: None,
         effort: None,
         ultracode: None,
+        agent_model: None,
+        agent_effort: None,
         files: None,
     }
 }
@@ -879,6 +890,8 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             model: Some("sonnet".into()),
             effort: Some("high".into()),
             ultracode: Some(false),
+            agent_model: None,
+            agent_effort: None,
             files: Some(vec![InputFile {
                 name: "log.txt".into(),
                 data: "eA==".into(),

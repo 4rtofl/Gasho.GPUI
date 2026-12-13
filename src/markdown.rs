@@ -1,30 +1,79 @@
-//! Markdown blocks and inline styling for conversation text and file previews.
+//! Markdown as gasho-web draws it with react-markdown (`components/markdown.tsx`): CommonMark with GitHub's extensions
+//! (remark-gfm) and a single newline as a line break (remark-breaks). markdown-rs builds the same syntax tree as remark
+//! (both are micromark's), which [`parse`] reads into the blocks and spans `ui::markdown_view` draws.
 
-use ::markdown::{Constructs, ParseOptions, mdast};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use ::markdown::{ParseOptions, mdast};
+
+pub mod card;
+
+/// What becomes of the raw HTML in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Html {
+    /// Left out, its text kept: Claude's text, a plan and a file (`MarkdownText`, react-markdown's `skipHtml`).
+    Skip,
+    /// Shown as typed: what the user typed (`UserMarkdown`).
+    Text,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
-    /// `#` to `###`; more `#` are drawn as `###`.
+    /// `#` to `######`.
     Heading {
         level: u8,
         spans: Vec<Inline>,
     },
-    /// Between fences of ``` or ~~~, as written. A fence never closed runs to the end of the text.
+    Paragraph(Vec<Inline>),
+    /// A fenced or an indented code block. `lang` is the first word after the fence, as far as gasho-web's `Pre` reads
+    /// it (`[\w+#.-]+`), or "text".
     CodeBlock {
-        lang: Option<String>,
+        lang: String,
         code: String,
     },
-    List {
-        ordered: bool,
-        items: Vec<ListItem>,
-    },
-    Table {
-        alignments: Vec<Alignment>,
-        rows: Vec<Vec<Vec<Inline>>>,
-    },
-    /// The lines after `>`, read as blocks of their own.
+    List(List),
     Quote(Vec<Block>),
-    Paragraph(Vec<Inline>),
+    Table(Table),
+    /// `---`, `***` or `___`.
+    Rule,
+    /// Raw HTML between the blocks, shown as typed ([`Html::Text`]) with its white space collapsed.
+    Html(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct List {
+    pub ordered: bool,
+    /// The number of its first item, which the others count on from.
+    pub start: u32,
+    /// Whether a blank line is between its items, or in one: its paragraphs are then paragraphs, with room around them.
+    pub loose: bool,
+    pub items: Vec<ListItem>,
+}
+
+impl List {
+    /// A task list (`contains-task-list`): an item of it has a box.
+    pub fn has_tasks(&self) -> bool {
+        self.items.iter().any(|item| item.checked.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    /// A task's box: `[x]` checked, `[ ]` not.
+    pub checked: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    /// One for each column: none when its delimiter has no colon.
+    pub aligns: Vec<Option<Alignment>>,
+    pub head: Vec<Vec<Inline>>,
+    /// Each with a cell for each column: the missing ones empty, the ones past the last column left out.
+    pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,432 +84,526 @@ pub enum Alignment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListItem {
-    /// The number written before it, in an ordered list.
-    pub number: Option<u64>,
-    /// How far it is indented, by two spaces (a tab counts as one step), for a list within a list.
-    pub depth: usize,
-    pub spans: Vec<Inline>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
+    /// A line break: a newline in a paragraph, as remark-breaks makes it.
+    Break,
     Code(String),
-    Bold(String),
     Strong(Vec<Inline>),
-    Italic(Vec<Inline>),
+    Emphasis(Vec<Inline>),
     Strike(Vec<Inline>),
-    Link { label: Vec<Inline>, url: String },
-    TaskMarker(bool),
+    /// `url` as written: [`safe_href`] says whether it may be opened.
+    Link {
+        label: Vec<Inline>,
+        url: String,
+    },
+    /// Shown as a link to it (`画像：…`); in Claude's replies, as a picture with the Beta feature reply-images.
+    Image {
+        alt: String,
+        url: String,
+    },
 }
 
-pub fn parse(text: &str) -> Vec<Block> {
-    parse_document(text, true)
-}
-
-pub fn parse_basic(text: &str) -> Vec<Block> {
-    parse_document(text, false)
-}
-
-fn parse_document(text: &str, gfm: bool) -> Vec<Block> {
-    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-    parse_lines(&lines, gfm)
-}
-
-fn parse_lines(lines: &[&str], gfm: bool) -> Vec<Block> {
-    let parse_inline = if gfm { inlines } else { basic_inlines };
-    let mut blocks = Vec::new();
-    let mut at = 0;
-    while at < lines.len() {
-        let line = lines[at];
-        if line.trim().is_empty() {
-            at += 1;
-            continue;
-        }
-        if let Some((fence, lang)) = fence_open(line) {
-            at += 1;
-            let mut code = Vec::new();
-            while at < lines.len() && !fence_close(lines[at], fence) {
-                code.push(lines[at]);
-                at += 1;
-            }
-            // Past the closing fence, or the end when there was none.
-            at += 1;
-            blocks.push(Block::CodeBlock {
-                lang,
-                code: code.join("\n"),
-            });
-        } else if let Some((level, rest)) = heading(line) {
-            blocks.push(Block::Heading {
-                level,
-                spans: parse_inline(rest.trim()),
-            });
-            at += 1;
-        } else if quote(line).is_some() {
-            let mut inner = Vec::new();
-            while let Some(rest) = lines.get(at).and_then(|l| quote(l)) {
-                inner.push(rest);
-                at += 1;
-            }
-            blocks.push(Block::Quote(parse_lines(&inner, gfm)));
-        } else if let Some(first) = list_item(line) {
-            let ordered = first.0.number.is_some();
-            let mut items: Vec<(ListItem, String)> = Vec::new();
-            while at < lines.len() {
-                let line = lines[at];
-                match list_item(line) {
-                    Some((item, text)) if item.number.is_some() == ordered => items.push((item, text.to_owned())),
-                    Some(_) => break,
-                    // An indented line goes on with the item above it.
-                    None if !line.trim().is_empty() && line.starts_with([' ', '\t']) && !starts_block(line) => {
-                        if let Some((_, text)) = items.last_mut() {
-                            text.push('\n');
-                            text.push_str(line.trim());
-                        }
-                    }
-                    None => break,
-                }
-                at += 1;
-            }
-            blocks.push(Block::List {
-                ordered,
-                items: items
-                    .into_iter()
-                    .map(|(mut item, text)| {
-                        item.spans = if gfm { task_inlines(&text) } else { basic_inlines(&text) };
-                        item
-                    })
-                    .collect(),
-            });
-        } else if gfm && let Some((table, count)) = table(&lines[at..]) {
-            blocks.push(table);
-            at += count;
-        } else {
-            let mut paragraph = Vec::new();
-            while at < lines.len() && !lines[at].trim().is_empty() && !starts_block(lines[at]) {
-                // Its indent kept: code pasted without a fence keeps its shape.
-                paragraph.push(lines[at].trim_end());
-                at += 1;
-            }
-            blocks.push(Block::Paragraph(parse_inline(&paragraph.join("\n"))));
-        }
-    }
-    blocks
-}
-
-fn task_inlines(text: &str) -> Vec<Inline> {
-    if let Some(rest) = text.get(3..).filter(|rest| rest.starts_with([' ', '\t', '\n'])) {
-        let checked = match &text[..3] {
-            "[x]" | "[X]" => Some(true),
-            "[ ]" | "[\t]" => Some(false),
-            _ => None,
-        };
-        if let Some(checked) = checked {
-            let mut spans = vec![Inline::TaskMarker(checked)];
-            spans.extend(inlines(rest.trim_start()));
-            return spans;
-        }
-    }
-    inlines(text)
-}
-
-fn table(lines: &[&str]) -> Option<(Block, usize)> {
-    let separator = lines.get(1)?.trim();
-    if !separator.contains(['|', ':'])
-        || !separator.contains('-')
-        || !separator
-            .bytes()
-            .all(|b| matches!(b, b'|' | b':' | b'-' | b' ' | b'\t'))
-    {
-        return None;
-    }
-    let count = 2 + lines[2..]
-        .iter()
-        .take_while(|line| !line.trim().is_empty() && !starts_block(line))
-        .count();
-    let mut source = String::new();
-    for line in &lines[..count] {
-        let line = line.trim_start();
-        // A leading pipe keeps markdown-rs from trying a list marker before the table row.
-        if !line.starts_with('|') {
-            source.push('|');
-        }
-        source.push_str(line);
-        source.push('\n');
-    }
-    let options = ParseOptions {
-        constructs: Constructs {
-            gfm_table: true,
-            ..inline_options().constructs
-        },
-        ..ParseOptions::default()
-    };
-    let mdast::Node::Root(root) = ::markdown::to_mdast(&source, &options).ok()? else {
-        return None;
-    };
-    let mdast::Node::Table(table) = root.children.into_iter().next()? else {
-        return None;
-    };
-    let count = table.position?.end.line;
-    let alignments: Vec<_> = table
-        .align
-        .into_iter()
-        .map(|align| match align {
-            mdast::AlignKind::Center => Alignment::Center,
-            mdast::AlignKind::Right => Alignment::Right,
-            _ => Alignment::Left,
+/// `text` as react-markdown with remark-gfm and remark-breaks reads it.
+pub fn parse(text: &str, html: Html) -> Vec<Block> {
+    if !text.is_empty()
+        && !text.starts_with('\u{feff}')
+        // A branch per byte keeps the compiler from vectorizing this check. Stop at the first chunk with markup.
+        && text.as_bytes().chunks(64).all(|chunk| {
+            chunk.iter().fold(true, |plain, b| plain & (!b.is_ascii() | b.is_ascii_alphanumeric()))
         })
-        .collect();
-    let rows = table
-        .children
-        .into_iter()
-        .filter_map(|row| match row {
+    {
+        return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+    }
+    if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
+        && lang.bytes().all(|b| b.is_ascii_alphanumeric())
+        && let Some(code) = body.strip_suffix('\n').unwrap_or(body).strip_suffix("\n```")
+        && !code.contains('\r')
+        && !code.contains('\0')
+        && !code.contains('`')
+    {
+        return vec![Block::CodeBlock {
+            lang: code_language(Some(lang)),
+            code: code.to_owned(),
+        }];
+    }
+    parse_gfm(text, html)
+}
+
+fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
+    let options = ParseOptions::gfm();
+    let mut source = Cow::Borrowed(text);
+    loop {
+        // Only MDX's syntax can fail to parse.
+        let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
+            return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+        };
+        let mut cut = Vec::new();
+        if source.contains('|') {
+            find_cut_rows(&source, &root.children, &mut cut);
+        }
+        if cut.is_empty() {
+            let mut reader = Reader {
+                html,
+                definitions: HashMap::new(),
+                notes: HashMap::new(),
+                cited: RefCell::default(),
+            };
+            if source.contains('[') {
+                reader.collect_definitions(&root.children);
+            }
+            let mut blocks = reader.blocks(root.children);
+            blocks.extend(reader.footnotes());
+            return blocks;
+        }
+        let mut mended = source.into_owned();
+        for at in cut.into_iter().rev() {
+            mended.insert(at, '|');
+        }
+        source = Cow::Owned(mended);
+    }
+}
+
+/// Where a table's row was read as a paragraph after it: markdown-rs (unlike micromark, which remark uses) never tries a
+/// table's row at a line starting with `*`, `_`, `#`, `` ` `` or `~`, so a row with no `|` before its first cell that
+/// starts so ends the table. A `|` put before it makes it the row it is, as in gasho-web.
+fn find_cut_rows(source: &str, nodes: &[mdast::Node], cut: &mut Vec<usize>) {
+    for pair in nodes.windows(2) {
+        if let [mdast::Node::Table(table), mdast::Node::Paragraph(paragraph)] = pair
+            && let (Some(table), Some(paragraph)) = (&table.position, &paragraph.position)
+            && paragraph.start.line == table.end.line + 1
+            && matches!(
+                source.as_bytes().get(paragraph.start.offset),
+                Some(b'*' | b'_' | b'#' | b'`' | b'~')
+            )
+        {
+            cut.push(paragraph.start.offset);
+        }
+    }
+    for node in nodes {
+        if let Some(children) = node.children() {
+            find_cut_rows(source, children, cut);
+        }
+    }
+}
+
+struct Reader {
+    html: Html,
+    /// The URL of each `[label]: url`, by its label as references name it.
+    definitions: HashMap<String, String>,
+    /// What each `[^label]: note` says, by its label.
+    notes: HashMap<String, Vec<mdast::Node>>,
+    /// The labels of the footnotes referred to, in the order of their first reference (their numbers), and how many
+    /// times each is.
+    cited: RefCell<Vec<(String, usize)>>,
+}
+
+impl Reader {
+    /// The definitions of links and footnotes: the first one of each label, as in CommonMark.
+    fn collect_definitions(&mut self, nodes: &[mdast::Node]) {
+        for node in nodes {
+            match node {
+                mdast::Node::Definition(definition) => {
+                    self.definitions
+                        .entry(definition.identifier.clone())
+                        .or_insert_with(|| definition.url.clone());
+                }
+                mdast::Node::FootnoteDefinition(note) => {
+                    self.notes
+                        .entry(note.identifier.clone())
+                        .or_insert_with(|| note.children.clone());
+                }
+                _ => {}
+            }
+            if let Some(children) = node.children() {
+                self.collect_definitions(children);
+            }
+        }
+    }
+
+    /// The footnotes referred to, at the end as remark-rehype puts them: a numbered list, each with a link back.
+    fn footnotes(&self) -> Option<Block> {
+        let mut items = Vec::new();
+        // A note can refer to another one, which is numbered after it.
+        loop {
+            let Some((label, times)) = self.cited.borrow().get(items.len()).cloned() else {
+                break;
+            };
+            let mut blocks = self.blocks(self.notes.get(&label).cloned().unwrap_or_default());
+            if !matches!(blocks.last(), Some(Block::Paragraph(_))) {
+                blocks.push(Block::Paragraph(Vec::new()));
+            }
+            if let Some(Block::Paragraph(spans)) = blocks.last_mut() {
+                // A link back to each reference: `↩`, `↩2`, … (the number is superscript in gasho-web).
+                for time in 1..=times {
+                    if !spans.is_empty() {
+                        push_text(spans, " ");
+                    }
+                    let (mark, at) = match time {
+                        1 => ("↩".to_owned(), String::new()),
+                        n => (format!("↩{n}"), format!("-{n}")),
+                    };
+                    spans.push(Inline::Link {
+                        label: vec![Inline::Text(mark)],
+                        url: format!("#user-content-fnref-{label}{at}"),
+                    });
+                }
+            }
+            items.push(ListItem { checked: None, blocks });
+        }
+        (!items.is_empty()).then_some(Block::List(List {
+            ordered: true,
+            start: 1,
+            loose: true,
+            items,
+        }))
+    }
+
+    fn blocks(&self, nodes: Vec<mdast::Node>) -> Vec<Block> {
+        nodes.into_iter().filter_map(|node| self.block(node)).collect()
+    }
+
+    fn block(&self, node: mdast::Node) -> Option<Block> {
+        Some(match node {
+            mdast::Node::Paragraph(paragraph) => {
+                let spans = self.text_block(paragraph.children);
+                // A paragraph of HTML left out has nothing to draw.
+                if spans.is_empty() {
+                    return None;
+                }
+                Block::Paragraph(spans)
+            }
+            mdast::Node::Heading(heading) => Block::Heading {
+                level: heading.depth,
+                spans: self.text_block(heading.children),
+            },
+            mdast::Node::Code(code) => Block::CodeBlock {
+                lang: code_language(code.lang.as_deref()),
+                code: code.value,
+            },
+            mdast::Node::List(list) => {
+                let loose = list.spread
+                    || list
+                        .children
+                        .iter()
+                        .any(|item| matches!(item, mdast::Node::ListItem(item) if item.spread));
+                Block::List(List {
+                    ordered: list.ordered,
+                    start: list.start.unwrap_or(1),
+                    loose,
+                    items: list
+                        .children
+                        .into_iter()
+                        .filter_map(|item| match item {
+                            mdast::Node::ListItem(item) => Some(ListItem {
+                                checked: item.checked,
+                                blocks: self.blocks(item.children),
+                            }),
+                            _ => None,
+                        })
+                        .collect(),
+                })
+            }
+            mdast::Node::Blockquote(quote) => Block::Quote(self.blocks(quote.children)),
+            mdast::Node::Table(table) => self.table(table),
+            mdast::Node::ThematicBreak(_) => Block::Rule,
+            mdast::Node::Html(html) => match self.html {
+                Html::Skip => return None,
+                Html::Text => {
+                    let mut text = Vec::new();
+                    push_text(&mut text, &html.value);
+                    match text.pop() {
+                        Some(Inline::Text(text)) => Block::Html(text),
+                        _ => return None,
+                    }
+                }
+            },
+            _ => return None,
+        })
+    }
+
+    fn table(&self, table: mdast::Table) -> Block {
+        let aligns: Vec<_> = table
+            .align
+            .iter()
+            .map(|align| match align {
+                mdast::AlignKind::Left => Some(Alignment::Left),
+                mdast::AlignKind::Center => Some(Alignment::Center),
+                mdast::AlignKind::Right => Some(Alignment::Right),
+                mdast::AlignKind::None => None,
+            })
+            .collect();
+        let mut rows = table.children.into_iter().filter_map(|row| match row {
             mdast::Node::TableRow(row) => {
                 let mut cells: Vec<_> = row
                     .children
                     .into_iter()
-                    .take(alignments.len())
-                    .filter_map(|cell| match cell {
-                        mdast::Node::TableCell(cell) => Some(convert_inlines(cell.children, &source)),
-                        _ => None,
+                    .take(aligns.len())
+                    .map(|cell| match cell {
+                        mdast::Node::TableCell(cell) => self.text_block(cell.children),
+                        _ => Vec::new(),
                     })
                     .collect();
-                cells.resize_with(alignments.len(), Vec::new);
+                cells.resize_with(aligns.len(), Vec::new);
                 Some(cells)
             }
             _ => None,
+        });
+        let head = rows.next().unwrap_or_else(|| vec![Vec::new(); aligns.len()]);
+        Block::Table(Table {
+            head,
+            rows: rows.collect(),
+            aligns,
         })
-        .collect();
-    Some((Block::Table { alignments, rows }, count))
-}
-
-/// Whether `line` starts a block other than a paragraph, which ends the paragraph or the list item before it.
-fn starts_block(line: &str) -> bool {
-    fence_open(line).is_some() || heading(line).is_some() || quote(line).is_some() || list_item(line).is_some()
-}
-
-/// The fence's character and length, and the language written after it.
-fn fence_open(line: &str) -> Option<((char, usize), Option<String>)> {
-    let line = line.trim_start();
-    let mark = line.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let length = line.chars().take_while(|c| *c == mark).count();
-    if length < 3 {
-        return None;
     }
-    let info = line[length..].trim();
-    // A backtick in the info string would make it inline code, as in CommonMark.
-    if mark == '`' && info.contains('`') {
-        return None;
-    }
-    let lang = info.split_whitespace().next().map(str::to_owned);
-    Some(((mark, length), lang))
-}
 
-fn fence_close(line: &str, (mark, length): (char, usize)) -> bool {
-    let line = line.trim();
-    line.chars().count() >= length && line.chars().all(|c| c == mark)
-}
-
-/// The level and the text of a heading: `#`s, then a space.
-fn heading(line: &str) -> Option<(u8, &str)> {
-    let line = line.trim_start();
-    let hashes = line.bytes().take_while(|b| *b == b'#').count();
-    if hashes == 0 {
-        return None;
-    }
-    let rest = &line[hashes..];
-    if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
-        return None;
-    }
-    Some((hashes.min(3) as u8, rest))
-}
-
-/// What follows `>` and the one space after it.
-fn quote(line: &str) -> Option<&str> {
-    let rest = line.trim_start().strip_prefix('>')?;
-    Some(rest.strip_prefix(' ').unwrap_or(rest))
-}
-
-/// `- `, `* ` or a number with `. `, and the text after it.
-fn list_item(line: &str) -> Option<(ListItem, &str)> {
-    let body = line.trim_start();
-    let indent = &line[..line.len() - body.len()];
-    let depth = indent.chars().map(|c| if c == '\t' { 2 } else { 1 }).sum::<usize>() / 2;
-    let (number, rest) = if let Some(rest) = body.strip_prefix(['-', '*']) {
-        (None, rest)
-    } else {
-        let digits = body.bytes().take_while(u8::is_ascii_digit).count();
-        let rest = body[digits..].strip_prefix('.')?;
-        (Some(body[..digits].parse().ok()?), rest)
-    };
-    if !rest.starts_with([' ', '\t']) {
-        return None;
-    }
-    let item = ListItem {
-        number,
-        depth,
-        spans: vec![],
-    };
-    Some((item, rest.trim()))
-}
-
-pub fn inlines(text: &str) -> Vec<Inline> {
-    let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(text, &inline_options()) else {
-        return basic_inlines(text);
-    };
-    let mut spans = Vec::new();
-    let mut end = 0;
-    for node in root.children {
-        if let mdast::Node::Paragraph(paragraph) = node
-            && let Some(position) = paragraph.position
-        {
-            if end < position.start.offset {
-                spans.push(Inline::Text(text[end..position.start.offset].to_owned()));
-            }
-            spans.extend(convert_inlines(paragraph.children, text));
-            end = position.end.offset;
+    /// The spans of a block of text: without the spaces at its start and end, which the screen does not show.
+    fn text_block(&self, nodes: Vec<mdast::Node>) -> Vec<Inline> {
+        let mut spans = self.inlines(nodes);
+        if let Some(Inline::Text(first)) = spans.first_mut() {
+            first.drain(..first.len() - first.trim_start_matches(css_space).len());
         }
+        if let Some(Inline::Text(last)) = spans.last_mut() {
+            last.truncate(last.trim_end_matches(css_space).len());
+        }
+        spans.retain(|span| !matches!(span, Inline::Text(text) if text.is_empty()));
+        spans
     }
-    // Keep the original parser's whitespace and code span behavior for existing syntax.
-    if spans
-        .iter()
-        .any(|span| !matches!(span, Inline::Text(_) | Inline::Code(_) | Inline::Bold(_)))
-    {
-        if end < text.len() {
-            spans.push(Inline::Text(text[end..].to_owned()));
+
+    fn inlines(&self, nodes: Vec<mdast::Node>) -> Vec<Inline> {
+        let mut spans = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            self.inline(node, &mut spans);
         }
         spans
-    } else {
-        basic_inlines(text)
     }
-}
 
-fn inline_options() -> ParseOptions {
-    ParseOptions {
-        constructs: Constructs {
-            block_quote: false,
-            code_fenced: false,
-            code_indented: false,
-            definition: false,
-            heading_atx: false,
-            heading_setext: false,
-            html_flow: false,
-            html_text: false,
-            list_item: false,
-            thematic_break: false,
-            gfm_autolink_literal: true,
-            gfm_strikethrough: true,
-            ..Constructs::default()
-        },
-        ..ParseOptions::default()
-    }
-}
-
-fn convert_inlines(nodes: Vec<mdast::Node>, source: &str) -> Vec<Inline> {
-    nodes
-        .into_iter()
-        .map(|node| match node {
-            mdast::Node::Text(text) => Inline::Text(text.value),
-            mdast::Node::InlineCode(code) => Inline::Code(code.value),
-            mdast::Node::Strong(strong) => {
-                let stars = strong
-                    .position
-                    .is_some_and(|p| source[p.start.offset..].starts_with("**"));
-                let children = convert_inlines(strong.children, source);
-                match (&children[..], stars) {
-                    ([Inline::Text(text)], true) => Inline::Bold(text.clone()),
-                    _ => Inline::Strong(children),
-                }
+    fn inline(&self, node: mdast::Node, spans: &mut Vec<Inline>) {
+        match node {
+            mdast::Node::Text(text)
+                if !matches!(spans.last(), Some(Inline::Text(_)))
+                    && !text.value.is_empty()
+                    && !text.value.contains(['\n', '\r', '\t', '\x0c'])
+                    && !text.value.contains("  ") =>
+            {
+                spans.push(Inline::Text(text.value));
             }
-            mdast::Node::Emphasis(emphasis) => Inline::Italic(convert_inlines(emphasis.children, source)),
-            mdast::Node::Delete(delete) => Inline::Strike(convert_inlines(delete.children, source)),
-            mdast::Node::Link(link) => Inline::Link {
-                label: convert_inlines(link.children, source),
+            mdast::Node::Text(text) => push_lines(spans, &text.value),
+            mdast::Node::Break(_) => spans.push(Inline::Break),
+            mdast::Node::InlineCode(code) => spans.push(Inline::Code(code.value)),
+            mdast::Node::Strong(strong) => spans.push(Inline::Strong(self.inlines(strong.children))),
+            mdast::Node::Emphasis(emphasis) => spans.push(Inline::Emphasis(self.inlines(emphasis.children))),
+            mdast::Node::Delete(delete) => spans.push(Inline::Strike(self.inlines(delete.children))),
+            mdast::Node::Link(link) => spans.push(Inline::Link {
+                label: self.inlines(link.children),
                 url: link.url,
-            },
-            mdast::Node::Break(_) => Inline::Text("\n".to_owned()),
-            node => Inline::Text(
-                node.position()
-                    .map_or_else(String::new, |p| source[p.start.offset..p.end.offset].to_owned()),
-            ),
-        })
-        .collect()
-}
-
-/// The inline code and bold of `text`. A mark never closed is text as written.
-fn basic_inlines(text: &str) -> Vec<Inline> {
-    let mut spans = Vec::new();
-    let mut plain = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(['`', '*']) {
-        plain.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest.starts_with('`') {
-            let ticks = rest.bytes().take_while(|b| *b == b'`').count();
-            let fence = &rest[..ticks];
-            let after = &rest[ticks..];
-            match closing_ticks(after, ticks) {
-                Some(end) if !after[..end].trim().is_empty() => {
-                    push_text(&mut spans, &mut plain);
-                    spans.push(Inline::Code(trim_one_space(&after[..end]).to_owned()));
-                    rest = &after[end + ticks..];
-                }
-                _ => {
-                    plain.push_str(fence);
-                    rest = after;
+            }),
+            mdast::Node::LinkReference(link) => spans.push(Inline::Link {
+                label: self.inlines(link.children),
+                url: self.definitions.get(&link.identifier).cloned().unwrap_or_default(),
+            }),
+            mdast::Node::Image(image) => spans.push(Inline::Image {
+                alt: image.alt,
+                url: image.url,
+            }),
+            mdast::Node::ImageReference(image) => spans.push(Inline::Image {
+                alt: image.alt,
+                url: self.definitions.get(&image.identifier).cloned().unwrap_or_default(),
+            }),
+            mdast::Node::Html(html) => {
+                if self.html == Html::Text {
+                    push_text(spans, &html.value);
                 }
             }
-        } else if let Some(after) = rest.strip_prefix("**") {
-            match after.find("**") {
-                Some(end) if !after[..end].trim().is_empty() => {
-                    push_text(&mut spans, &mut plain);
-                    spans.push(Inline::Bold(after[..end].to_owned()));
-                    rest = &after[end + 2..];
-                }
-                _ => {
-                    plain.push_str("**");
-                    rest = after;
-                }
+            mdast::Node::FootnoteReference(reference) => {
+                let mut cited = self.cited.borrow_mut();
+                let number = match cited.iter().position(|(label, _)| *label == reference.identifier) {
+                    Some(at) => {
+                        cited[at].1 += 1;
+                        at + 1
+                    }
+                    None => {
+                        cited.push((reference.identifier.clone(), 1));
+                        cited.len()
+                    }
+                };
+                spans.push(Inline::Link {
+                    label: vec![Inline::Text(number.to_string())],
+                    url: format!("#user-content-fn-{}", reference.identifier),
+                });
             }
-        } else {
-            plain.push('*');
-            rest = &rest[1..];
+            _ => {}
         }
     }
-    plain.push_str(rest);
-    push_text(&mut spans, &mut plain);
-    spans
 }
 
-/// Where a run of exactly `ticks` backticks starts in `text`.
-fn closing_ticks(text: &str, ticks: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'`' {
-            let run = bytes[at..].iter().take_while(|b| **b == b'`').count();
-            if run == ticks {
-                return Some(at);
-            }
-            at += run;
-        } else {
-            at += 1;
+/// gasho-web's `Pre` names a block's language by `/language-([\w+#.-]+)/` of its class, or "text".
+fn code_language(lang: Option<&str>) -> String {
+    let lang = lang.unwrap_or_default();
+    let end = lang
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '#' | '.' | '-')))
+        .unwrap_or(lang.len());
+    if end == 0 {
+        "text".to_owned()
+    } else {
+        lang[..end].to_owned()
+    }
+}
+
+/// `text` with each newline a line break, as remark-breaks turns them: the spaces and tabs before it go with it, and
+/// the screen drops those after it at the start of the line.
+fn push_lines(spans: &mut Vec<Inline>, text: &str) {
+    let mut lines = text.split('\n').peekable();
+    let mut first = true;
+    while let Some(line) = lines.next() {
+        let mut line = line.strip_suffix('\r').unwrap_or(line);
+        if !first {
+            spans.push(Inline::Break);
+            line = line.trim_start_matches(css_space);
+        }
+        if lines.peek().is_some() {
+            line = line.trim_end_matches([' ', '\t']);
+        }
+        first = false;
+        push_text(spans, line);
+    }
+}
+
+/// `text` as the screen shows it (`white-space: normal`): each run of spaces, tabs and newlines one space.
+fn push_text(spans: &mut Vec<Inline>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !matches!(spans.last(), Some(Inline::Text(_))) {
+        spans.push(Inline::Text(String::with_capacity(text.len())));
+    }
+    let Some(Inline::Text(last)) = spans.last_mut() else {
+        return;
+    };
+    for c in text.chars() {
+        if !css_space(c) {
+            last.push(c);
+        } else if !last.ends_with(' ') {
+            last.push(' ');
         }
     }
-    None
 }
 
-/// `` ` a ` `` holds "a": one space at each end is the room around the backticks, as in CommonMark.
-fn trim_one_space(code: &str) -> &str {
-    match code.strip_prefix(' ').and_then(|c| c.strip_suffix(' ')) {
-        Some(inner) if !inner.is_empty() => inner,
-        _ => code,
+/// What CSS collapses as white space.
+fn css_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}')
+}
+
+/// What a link opens, as gasho-web's `safeHref` (`components/ui/ai-response.tsx`) gives it: only http, https and
+/// mailto, never with a user name or a password in it, normalized as the browser's URL parser writes it; a relative
+/// reference (`/docs`, `#節`) as written. None when the text must not be a link.
+pub fn safe_href(raw: &str) -> Option<String> {
+    let value = raw.trim_matches(js_space);
+    if value.is_empty() || value.chars().any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}')) {
+        return None;
+    }
+    let url = relative_base().join(value).ok()?;
+    if is_relative(&url) {
+        return Some(value.to_owned());
+    }
+    if !matches!(url.scheme(), "http" | "https" | "mailto") || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    Some(url.into())
+}
+
+/// Whether `href`, as [`safe_href`] gave it, leaves the page: not a relative reference, which opens nothing outside a
+/// browser.
+pub fn opens(href: &str) -> bool {
+    relative_base().join(href).is_ok_and(|url| !is_relative(&url))
+}
+
+/// Where `href`, as [`safe_href`] gave it, goes, as gasho-web's card names it in a link's `title` (`hostOf`): its host
+/// without `www.`, `email` for an address, and nothing for a relative reference.
+pub fn host_of(href: &str) -> String {
+    match relative_base().join(href) {
+        Ok(url) if is_relative(&url) => String::new(),
+        Ok(url) if url.scheme() == "mailto" => "email".to_owned(),
+        Ok(url) => url
+            .host_str()
+            .map(|host| host.strip_prefix("www.").unwrap_or(host).to_owned())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
     }
 }
 
-fn push_text(spans: &mut Vec<Inline>, plain: &mut String) {
-    if !plain.is_empty() {
-        spans.push(Inline::Text(std::mem::take(plain)));
+/// The origin gasho-web resolves a link against (`new URL(value, base)`), to tell a relative reference.
+fn relative_base() -> &'static url::Url {
+    static BASE: LazyLock<url::Url> = LazyLock::new(|| url::Url::parse("https://relative.invalid").expect("a URL"));
+    &BASE
+}
+
+fn is_relative(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("relative.invalid") && url.port().is_none()
+}
+
+/// What JavaScript's `String.prototype.trim` takes off, and its `\s` matches.
+pub fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+/// What an image is shown as: `画像：` and its description, or its address when it has none (`ImageLink`).
+pub fn image_label(alt: &str, url: &str) -> String {
+    let shown = if alt.is_empty() {
+        safe_href(url).unwrap_or_default()
+    } else {
+        alt.to_owned()
+    };
+    format!("画像：{shown}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_s_host_is_named_without_www_an_address_as_email_and_a_relative_one_not() {
+        assert_eq!(host_of("https://www.example.com/a?b"), "example.com");
+        assert_eq!(host_of("http://Docs.RS:8080/x"), "docs.rs");
+        assert_eq!(host_of("mailto:me@example.com"), "email");
+        assert_eq!(host_of("./notes.md"), "");
+        assert_eq!(host_of("#top"), "");
+    }
+
+    #[test]
+    fn markup_and_multibyte_characters_at_a_chunk_boundary_match_gfm() {
+        for n in [62, 63, 64, 65, 127, 128] {
+            for end in ["日本語🦀", "**bold**", " &amp; ", "\n# heading", "\0"] {
+                let source = "a".repeat(n) + end;
+                assert_eq!(
+                    parse(&source, Html::Skip),
+                    parse_gfm(&source, Html::Skip),
+                    "{n} {end:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shortcuts_match_gfm() {
+        for source in [
+            "日本語。",
+            "abc123",
+            "\u{feff}先頭",
+            "a\u{feff}b",
+            "a &amp; b",
+            "www.example.org",
+            "```rs\nlet x = 1;\n```",
+            "```\n\n```\n",
+            "```rust\n\t行\n\n```",
+            "```\n\0\n```",
+            "```\n```\n\n```",
+        ] {
+            assert_eq!(parse(source, Html::Skip), parse_gfm(source, Html::Skip), "{source:?}");
+        }
     }
 }

@@ -2,9 +2,7 @@ mod common;
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::Device;
-use gasho_gpui::hub::{
-    self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, ProtocolMismatch, WellKnown,
-};
+use gasho_gpui::hub::{self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, WellKnown};
 
 #[test]
 fn reads_health() {
@@ -150,24 +148,22 @@ fn a_hub_that_is_not_ok_is_not_used() {
     assert!(matches!(hub::resolve(&hub::agent(), &server.url), Err(Error::Other(_))));
 }
 
-// gasho-hub answered, so the well-known has nothing better to say.
+// gasho-hub answered, so the well-known has nothing better to say. As gasho-web, the app goes on with it: the
+// connection tells the mismatch.
 #[test]
-fn stops_at_a_protocol_it_cannot_use() {
-    for (protocol, mismatch) in [(0, ProtocolMismatch::HubTooOld(0)), (2, ProtocolMismatch::HubTooNew(2))] {
+fn uses_a_hub_whose_protocol_it_cannot_use() {
+    for protocol in [0, 2] {
         let server = Server::start(move |_| health(protocol));
-        assert_eq!(hub::resolve(&hub::agent(), &server.url), Err(Error::Protocol(mismatch)));
+        assert_eq!(hub::resolve(&hub::agent(), &server.url), Ok(server.url.clone()));
         assert_eq!(server.routes(), ["GET /api/health"]);
     }
 }
 
 #[test]
-fn stops_at_a_protocol_it_cannot_use_behind_gasho_web() {
+fn uses_a_hub_whose_protocol_it_cannot_use_behind_gasho_web() {
     let hub_server = Server::start(|_| health(2));
     let web = web(hub_server.url.clone());
-    assert_eq!(
-        hub::resolve(&hub::agent(), &web.url),
-        Err(Error::Protocol(ProtocolMismatch::HubTooNew(2)))
-    );
+    assert_eq!(hub::resolve(&hub::agent(), &web.url), Ok(hub_server.url.clone()));
 }
 
 #[test]
@@ -514,6 +510,32 @@ fn refuses_media_whose_body_is_over_the_limit() {
         Server::start(|_| image(200, "image/png", "5\r\n12345\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
     let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
     assert_eq!(media.bytes, b"12345");
+}
+
+// As a browser loads gasho-web's `ReplyImage` (`referrerPolicy="no-referrer"`): from its address alone, with nothing of
+// gasho-hub's.
+#[test]
+fn fetches_an_image_on_the_web_with_neither_the_device_cookie_nor_a_referrer() {
+    let server = Server::start(|_| image(200, "image/png; x=1", "PNGDATA"));
+    let url = format!("{}/shots/a.png?v=2", server.url);
+    let media = hub::fetch_web_image(&hub::agent(), &url).unwrap();
+    assert_eq!(
+        media,
+        Media {
+            mime: "image/png".into(),
+            bytes: b"PNGDATA".to_vec()
+        }
+    );
+    let requests = server.requests();
+    assert_eq!(requests[0].route(), "GET /shots/a.png?v=2");
+    assert_eq!(requests[0].header("cookie"), None);
+    assert_eq!(requests[0].header("referer"), None);
+
+    let server = Server::start(|_| image(404, "text/html", "<p>not found</p>"));
+    match hub::fetch_web_image(&hub::agent(), &format!("{}/a.png", server.url)) {
+        Err(Error::Other(message)) => assert!(message.contains("404"), "{message}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

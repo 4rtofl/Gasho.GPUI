@@ -2,32 +2,16 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
-use gasho_gpui::hub::ProtocolMismatch;
 use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px, rgb, rgba};
 
+use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, border, button,
-    quiet_button,
+    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, TwText, border,
+    button, quiet_button,
 };
 use super::{CODE, NAME, Root, Screen, URL};
-
-impl Root {
-    pub(super) fn open_update_guide(&mut self, cx: &mut Context<Self>) {
-        if let Screen::Retry(Some(mismatch)) = self.screen {
-            self.screen = Screen::UpdateGuide(mismatch);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn close_update_guide(&mut self, cx: &mut Context<Self>) {
-        if let Screen::UpdateGuide(mismatch) = self.screen {
-            self.screen = Screen::Retry(Some(mismatch));
-            cx.notify();
-        }
-    }
-}
 
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
     let card = div()
@@ -43,7 +27,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
     let error = root
         .message
         .clone()
-        .map(|message| div().text_sm().text_color(rgb(DESTRUCTIVE)).child(message));
+        .map(|message| div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(message));
     let card = match screen {
         Screen::Connecting | Screen::Connected(_) => card.child(
             div()
@@ -54,22 +38,13 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 .child(icon("refresh-cw", 16., rgb(MUTED_FG)))
                 .child("gasho-hub に接続しています…"),
         ),
-        Screen::Retry(mismatch) => card
-            .child(match mismatch {
-                Some(mismatch) => heading("refresh-cw", "protocol が合いません", mismatch.to_string()),
-                None => heading(
-                    "refresh-cw",
-                    "gasho-hub に接続できません",
-                    "サーバーの URL を確かめて、もう一度接続してください。",
-                ),
-            })
+        Screen::Retry => card
+            .child(heading(
+                "refresh-cw",
+                "gasho-hub に接続できません",
+                "サーバーの URL を確かめて、もう一度接続してください。",
+            ))
             .children(error)
-            .when(mismatch.is_some(), |card| {
-                card.child(
-                    button("show-update-guide", "更新の案内を開く", idle)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_update_guide(cx))),
-                )
-            })
             .child(field("サーバー URL", &root.inputs[URL]))
             .child(
                 div()
@@ -86,31 +61,6 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             .on_click(cx.listener(|this, _, _, cx| this.back_to_pair(cx))),
                     ),
             ),
-        Screen::UpdateGuide(mismatch) => {
-            let (text, label, url) = match mismatch {
-                ProtocolMismatch::HubTooOld(_) => (
-                    "接続先の管理者に、このアプリの対応範囲に入る gasho-hub への更新を依頼してください。",
-                    "gasho-hub の更新手順を開く",
-                    "https://github.com/4rtofl/Gasho.Hub/blob/main/docs/install.md#更新",
-                ),
-                ProtocolMismatch::HubTooNew(_) => (
-                    "接続先の protocol に対応する GPUI アプリに更新し、もう一度接続してください。",
-                    "GPUI アプリのリリースを開く",
-                    "https://github.com/4rtofl/Gasho.GPUI/releases/latest",
-                ),
-            };
-            card.child(heading("circle-arrow-up", "更新の案内", mismatch.to_string()))
-                .child(div().text_sm().child(text))
-                .child(button("open-update-instructions", label, true).on_click(move |_, _, cx| cx.open_url(url)))
-                .child(
-                    quiet_button("back-to-retry", "再接続画面に戻る", true).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.close_update_guide(cx);
-                            window.focus(&this.focus(URL, cx));
-                        },
-                    )),
-                )
-        }
         Screen::Pair => {
             let filled = [CODE, NAME]
                 .iter()
@@ -135,13 +85,12 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .rounded(px(RADIUS_MD))
                     .bg(rgb(PRIMARY))
                     .text_color(rgb(PRIMARY_FG))
-                    .text_sm()
+                    .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .when(!ready, |b| b.opacity(0.5))
+                    .hover_now(move |b| if ready { b.bg(rgb(0xd4d4d4)) } else { b })
                     .when(ready, |b| {
-                        b.cursor_pointer()
-                            .hover(|b| b.bg(rgb(0xd4d4d4)))
-                            .on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
+                        b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
                     })
                     .child(if idle {
                         "登録する"
@@ -154,8 +103,8 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_xs()
-                    .line_height(px(19.5))
+                    .tw_text_xs()
+                    .leading_relaxed()
                     .text_color(rgb(MUTED_FG))
                     .child("登録コードは、次のどちらかで発行します。コードは10分間有効で、1回だけ使えます。")
                     .child(bullet(
@@ -179,7 +128,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                         .flex()
                         .items_center()
                         .gap_1()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .child(
                             div()
@@ -194,7 +143,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                                 .flex_none()
                                 .text_color(rgb(FOREGROUND))
                                 .cursor_pointer()
-                                .hover(|b| b.underline())
+                                .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
                                 .child("変更"),
                         ),
@@ -223,12 +172,12 @@ fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::Shared
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_lg()
+                .tw_text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(icon(name, 20., rgb(FOREGROUND)))
                 .child(title),
         )
-        .child(div().text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
+        .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
 }
 
 fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
@@ -236,7 +185,7 @@ fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(label))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(label))
         .child(input.clone())
 }
 

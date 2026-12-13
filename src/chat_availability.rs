@@ -39,7 +39,7 @@ mod tests {
             id: "just-chat".into(),
             enabled: true,
             manifest: PluginManifest {
-                api: "1.24".into(),
+                api: "1.30".into(),
                 ..PluginManifest::default()
             },
             daemon: [(machine().id, DaemonState { state, error: None })].into(),
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn unsupported_api_makes_just_chat_unavailable() {
         let mut plugin = just_chat(PluginDaemonState::Running);
-        plugin.manifest.api = "1.25".into();
+        plugin.manifest.api = "1.24".into();
         assert_eq!(
             chat_availability(&[plugin], &machine()),
             Err("このバージョンのプラグイン API に対応していません。")

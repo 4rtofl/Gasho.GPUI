@@ -15,10 +15,12 @@ use gpui::{
     fill, font, point, prelude::*, px, rgb, size,
 };
 
+use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
-    dock_panel,
+    dock_panel::Heading,
+    fonts::cjk_in_sans,
     theme::{FOREGROUND, MONO, MUTED_FG, border, quiet_button},
 };
 
@@ -70,7 +72,7 @@ impl Root {
             self.terminal = Some(Panel::new(plugin));
             self.open_panel(SidePanel::Terminal, cx);
         }
-        window.focus(&self.terminal_focus);
+        window.focus(&self.terminal_focus, cx);
     }
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
@@ -261,7 +263,36 @@ impl Root {
     }
 }
 
-/// `alone`: it takes the conversation's place (a narrow window), and a link back to it closes it.
+const TITLE: &str = "ターミナル";
+
+/// The button that ends the shell, while one is open.
+fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
+    open.then(|| {
+        quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(|root, _, _, _| {
+            if let Some(terminal) = root.terminal.as_ref().and_then(|p| p.terminal.id()) {
+                root.send_terminal(&ClientToHub::TerminalEnd {
+                    terminal: terminal.into(),
+                })
+                .ok();
+            }
+        }))
+    })
+}
+
+/// The panel's title, and the button that ends the shell.
+pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
+    let open = root
+        .terminal
+        .as_ref()
+        .is_some_and(|panel| panel.terminal.id().is_some());
+    Heading {
+        title: TITLE.into(),
+        subtitle: None,
+        actions: end_button(open, cx).map(IntoElement::into_any_element),
+    }
+}
+
+/// `alone`: it takes the conversation's place (a narrow window), whose top bar has its heading.
 pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement {
     let Some(panel) = &root.terminal else {
         return div().into_any_element();
@@ -332,35 +363,23 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .min_h_0()
         .h_full()
         .relative()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .border_b_1()
-                .border_color(border())
-                .when(alone, |b| b.child(dock_panel::back_to_session("terminal-back", cx)))
-                .child(div().flex_1().text_sm().text_color(rgb(FOREGROUND)).child("ターミナル"))
-                .when(open, |b| {
-                    b.child(quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(
-                        |root, _, _, _| {
-                            if let Some(terminal) = root.terminal.as_ref().and_then(|p| p.terminal.id()) {
-                                root.send_terminal(&ClientToHub::TerminalEnd {
-                                    terminal: terminal.into(),
-                                })
-                                .ok();
-                            }
-                        },
-                    )))
-                })
-                .when(!alone, |b| {
-                    b.child(
+        .when(!alone, |b| {
+            b.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(border())
+                    .child(div().flex_1().tw_text_sm().text_color(rgb(FOREGROUND)).child(TITLE))
+                    .children(end_button(open, cx))
+                    .child(
                         quiet_button("terminal-close", "閉じる", true)
                             .on_click(cx.listener(|root, _, _, cx| root.close_panel(cx))),
-                    )
-                }),
-        )
+                    ),
+            )
+        })
         .child(
             div()
                 .id("terminal-surface")
@@ -374,12 +393,12 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|root, _, window, cx| {
-                        window.focus(&root.terminal_focus);
+                        window.focus(&root.terminal_focus, cx);
                         cx.stop_propagation();
                     }),
                 )
                 .on_key_down(cx.listener(key_down))
-                .on_scroll_wheel(cx.listener(|root, event: &gpui::ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, _, cx| {
                     if let Some(panel) = &mut root.terminal {
                         let rows = event.delta.pixel_delta(ROW_HEIGHT).y / ROW_HEIGHT;
                         panel.terminal.scroll(rows.round() as isize);
@@ -405,13 +424,13 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                     .p_2()
                     .border_t_1()
                     .border_color(border())
-                    .child(div().text_sm().text_color(rgb(MUTED_FG)).child(status))
+                    .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(status))
                     .when(retry, |b| {
                         b.child(quiet_button("terminal-retry", "開き直す", true).on_click(cx.listener(
                             |root, _, window, cx| {
                                 if let Some(panel) = &mut root.terminal {
                                     panel.terminal.retry();
-                                    window.focus(&root.terminal_focus);
+                                    window.focus(&root.terminal_focus, cx);
                                     root.sync_terminal(cx);
                                     root.terminal_changed(cx);
                                 }
@@ -431,7 +450,7 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
     let modifiers = key.modifiers;
     let panel = root.terminal.as_ref().unwrap();
     let screen = panel.terminal.screen();
-    if key.key == "v" && modifiers.secondary() && !modifiers.alt && (modifiers.platform || modifiers.shift) {
+    if key.key == "v" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
             let text = if screen.bracketed_paste() {
@@ -672,10 +691,11 @@ fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut 
         }),
         strikethrough: None,
     };
+    let runs = cjk_in_sans(text, vec![run]);
     window
         .text_system()
-        .shape_line(text.to_owned().into(), FONT_SIZE, &[run], None)
-        .paint(origin, ROW_HEIGHT, window, cx)
+        .shape_line(text.to_owned().into(), FONT_SIZE, &runs, None)
+        .paint(origin, ROW_HEIGHT, gpui::TextAlign::Left, None, window, cx)
         .ok();
 }
 
@@ -776,7 +796,7 @@ mod tests {
 
     #[test]
     fn the_terminal_s_output_draws_the_terminal_and_not_the_conversation() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let mut panel = Panel::new(TERMINAL_TEST);
@@ -794,7 +814,7 @@ mod tests {
             assert_eq!(terminal.get(), 1);
             assert_eq!(conversation.get(), 0);
             assert_eq!(window_state.get(), 0, "the window's state is not looked over");
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

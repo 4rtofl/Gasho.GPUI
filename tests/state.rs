@@ -1,10 +1,11 @@
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
-    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_NOTIFICATIONS,
-    MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision, PermissionRequestInfo, PlanMode,
-    QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
+    MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -831,6 +832,50 @@ fn transcript_get_leaves_before_out_unless_given() {
 }
 
 #[test]
+fn an_entry_of_another_shape_is_kept_in_its_place_marked_and_the_others_are_read() {
+    let message = read(
+        r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":5,
+        "entries":[
+          {"uuid":"u1","role":"user","blocks":[{"type":"text","text":"直して"}]},
+          {"uuid":"x1","ts":"2026-12-11T09:00:00Z","role":"assistant","blocks":[{"type":"text","text":3}]},
+          {"uuid":"x2","role":"assistant"},
+          "not an entry",
+          {"uuid":"a1","role":"assistant","blocks":[{"type":"text","text":"直しました"}]}]}"#,
+    );
+    let HubToClient::TranscriptPage { entries, .. } = message else {
+        panic!("{message:?}");
+    };
+    let kept: Vec<_> = entries
+        .iter()
+        .map(|e| (e.uuid.as_str(), e.ts.as_deref(), e.unreadable, e.blocks.len()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("u1", None, false, 1),
+            ("x1", Some("2026-12-11T09:00:00Z"), true, 0),
+            ("x2", None, true, 0),
+            ("", None, true, 0),
+            ("a1", None, false, 1),
+        ]
+    );
+    assert!(entries[1..4].iter().all(|e| e.role == TranscriptRole::System));
+    // Appended ones too; entries that are not a list are none.
+    let HubToClient::TranscriptAppend { entries, .. } =
+        read(r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[{"uuid":"y","blocks":null}]}"#)
+    else {
+        panic!();
+    };
+    assert!(entries[0].unreadable);
+    let HubToClient::TranscriptAppend { entries, .. } =
+        read(r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":{"uuid":"z"}}"#)
+    else {
+        panic!();
+    };
+    assert!(entries.is_empty());
+}
+
+#[test]
 fn reads_the_turns_of_a_page_and_those_told_on_their_own() {
     let message = read(
         r#"{"type":"transcript.page","machine":"m1","sessionId":"s1","start":0,"total":3,
@@ -974,6 +1019,8 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             model: None,
             effort: None,
             ultracode: None,
+            agent_model: None,
+            agent_effort: None,
             files: None,
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
@@ -1005,12 +1052,13 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }],
+        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
         queued: false,
         stop_blocked: false,
+        unreadable: false,
     }
 }
 
@@ -1054,18 +1102,18 @@ fn reads_a_transcript_page_with_every_block() {
     assert_eq!(entries[1].role, TranscriptRole::Assistant);
     assert!(entries[1].interrupted);
     assert_eq!(
-        entries[1].blocks,
+        entries[1].blocks.as_ref(),
         vec![
             TranscriptBlock::ToolUse {
                 id: Some("t1".into()),
                 name: "Bash".into(),
                 input: "{}".into(),
                 summary: Some("ls".into()),
-                sent: Some(SentFiles {
+                sent: Some(Box::new(SentFiles {
                     files: vec![],
                     caption: None,
                     attach: false,
-                }),
+                })),
             },
             TranscriptBlock::ToolResult {
                 tool_use_id: Some("t1".into()),
@@ -1103,9 +1151,12 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
         panic!()
     };
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
-    assert_eq!(entries[0].blocks, vec![TranscriptBlock::Text { text: "x".into() }]);
-    assert_eq!(entries[1].role, TranscriptRole::Unknown);
-    assert!(entries[1].blocks.is_empty());
+    assert_eq!(
+        entries[0].blocks.as_ref(),
+        vec![TranscriptBlock::Text { text: "x".into() }]
+    );
+    // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
+    assert!(entries[1].unreadable && entries[1].blocks.is_empty());
 }
 
 #[test]
@@ -1327,7 +1378,9 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar"]})
+            "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar",
+                "reply-visuals","reply-images","ai-response-cards",
+                "activity-while-working","just-chat-pickers"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -1342,6 +1395,10 @@ fn entries_appended_before_the_first_page_stay_after_it() {
     t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 2, None, false);
     assert_eq!(uuids(&t), ["a", "b", "new"]);
     assert_eq!((t.start, t.total), (0, 3));
+    // Shown from then on: appended again, it is not added twice.
+    assert!(t.shows("new"));
+    t.apply_append("m1", "s1", vec![entry("new", "x")]);
+    assert_eq!(uuids(&t), ["a", "b", "new"]);
 }
 
 #[test]
@@ -1350,17 +1407,19 @@ fn the_entries_shown_are_known_by_their_uuids_through_pages_and_appends() {
     t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
     t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 4, None, true);
     assert!(["a", "b", "c", "d"].iter().all(|uuid| t.shows(uuid)));
-    assert!(!t.shows("") && !t.shows("e"));
+    assert!(!t.shows("e"));
     // The latest page read again keeps the older ones that reach it.
     t.apply_page("m1", "s1", vec![entry("c", "3"), entry("e", "5")], 2, 5, None, false);
     assert_eq!(uuids(&t), ["a", "b", "c", "e"]);
-    assert!(t.shows("e") && !t.shows("d"));
+    assert!(["a", "b", "c", "e"].iter().all(|uuid| t.shows(uuid)));
+    assert!(!t.shows("d"));
     // One that does not: those it leaves out are no longer shown, and come again when appended.
     t.apply_page("m1", "s1", vec![entry("x", "9")], 9, 10, None, false);
     assert!(t.shows("x") && !t.shows("a") && !t.shows("e"));
-    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9")]);
-    assert_eq!(uuids(&t), ["x", "e"]);
-    assert!(t.shows("e"));
+    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9"), entry("", "10")]);
+    assert_eq!(uuids(&t), ["x", "e", ""]);
+    // One without a uuid is never taken for one shown.
+    assert!(t.shows("e") && !t.shows(""));
 }
 
 #[test]
@@ -1922,7 +1981,7 @@ fn tool_use(json: &str) -> TranscriptBlock {
 
 fn sent_of(block: TranscriptBlock) -> Option<SentFiles> {
     match block {
-        TranscriptBlock::ToolUse { sent, .. } => sent,
+        TranscriptBlock::ToolUse { sent, .. } => sent.map(|files| *files),
         other => panic!("{other:?}"),
     }
 }
@@ -2011,6 +2070,7 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
         "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
         "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
         "background": [{"id": "b1", "kind": "shell", "title": "npm test", "command": "npm test", "startedAt": 5}],
+        "awaiting": {"for": "CI の終わり", "then": "結果を伝える", "at": 1700000000000.0},
         "hibernation": "hibernated", "resumeError": "no claude",
         "launchedBy": {"sessionId": "p1", "cwd": "/r/app"},
         "previousSessionIds": ["s0"]
@@ -2043,6 +2103,14 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
     assert_eq!(limits.five_hour.as_ref().unwrap().percent, 28.);
     assert!(limits.seven_day.is_none());
     assert_eq!(session.background[0].command.as_deref(), Some("npm test"));
+    assert_eq!(
+        session.awaiting,
+        Some(SessionAwaiting {
+            waits_for: "CI の終わり".into(),
+            then: "結果を伝える".into(),
+            at: 1700000000000.0,
+        })
+    );
     assert_eq!(session.hibernation.as_deref(), Some("hibernated"));
     assert_eq!(session.resume_error.as_deref(), Some("no claude"));
     assert_eq!(session.launched_by.as_ref().unwrap().cwd, "/r/app");
@@ -2055,7 +2123,8 @@ fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
     let null: SessionInfo = serde_json::from_value(json!({
         "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
         "effort": null, "ultracode": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
-        "background": null, "hibernation": null, "resumeError": null, "launchedBy": null, "previousSessionIds": null
+        "background": null, "awaiting": null, "hibernation": null, "resumeError": null, "launchedBy": null,
+        "previousSessionIds": null
     }))
     .unwrap();
     for session in [absent, null] {
@@ -2223,7 +2292,7 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
 }
 
 #[test]
-fn keeps_the_latest_notifications_as_gasho_web_does() {
+fn keeps_the_notifications_of_the_latest_times() {
     let mut machines = Machines::default();
     machines.apply(snapshot(vec![]));
     let told = |id: usize, at: f64| HubToClient::Notification {
@@ -2233,12 +2302,14 @@ fn keeps_the_latest_notifications_as_gasho_web_does() {
             ..Default::default()
         },
     };
-    // Told late: the oldest goes first.
     machines.apply(told(0, 5.));
     for id in 1..MAX_NOTIFICATIONS {
         machines.apply(told(id, 10. + id as f64));
     }
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
+    // Told late, older than all those kept: it is the one that goes. Not as gasho-web's `slice(0, 200)`, which keeps
+    // the ones told last: the list here has the snapshot's newest first, then those told after it, oldest first, so no
+    // place in it is the oldest. Both forget the same one, unless one with an older time comes late like this.
     machines.apply(told(MAX_NOTIFICATIONS, 1.));
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     assert!(
@@ -2287,6 +2358,8 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             model: Some("opus".into()),
             effort: Some("xhigh".into()),
             ultracode: Some(true),
+            agent_model: None,
+            agent_effort: None,
             files: Some(vec![gasho_gpui::state::InputFile {
                 name: "a.txt".into(),
                 data: "aGk=".into(),
@@ -2585,8 +2658,21 @@ fn keeps_the_token_days_and_puts_the_changed_ones_in() {
     );
     assert_eq!(days["m2"], vec![TokenDay("2026-12-01".into(), 3)]);
     assert!(machines.token_days_reported);
+    // A day before those kept goes before them.
+    machines.apply(read(
+        r#"{"type":"token.days.update","machine":"m1","days":[["2026-12-06",2]]}"#,
+    ));
+    assert_eq!(
+        machines.token_days.as_ref().unwrap()["m1"][..2],
+        [TokenDay("2026-12-06".into(), 2), TokenDay("2026-12-07".into(), 10)]
+    );
     machines.apply(read(r#"{"type":"machine.removed","id":"m2"}"#));
     assert!(!machines.token_days.as_ref().unwrap().contains_key("m2"));
+    // The year told again says anew whether a working server has told its days.
+    machines.apply(read(r#"{"type":"token.days","days":{},"reported":false}"#));
+    assert!(!machines.token_days_reported);
+    machines.apply(read(r#"{"type":"token.days","days":{},"reported":true}"#));
+    assert!(machines.token_days_reported);
 }
 
 #[test]
@@ -2611,6 +2697,21 @@ fn keeps_the_operations_of_the_snapshot_and_the_events_named_gasho() {
     ));
     let events: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(events, ["Gasho:folder.create"]);
+}
+
+#[test]
+fn a_snapshot_keeps_the_latest_events_and_takes_the_operations_from_all_it_tells() {
+    let event = |name: &str, at: usize| json!({"machine":"m1","sessionId":"s1","event":name,"at":at});
+    // An older gasho-hub: an operation among more events than are kept, before the ones kept.
+    let events: Vec<Value> = std::iter::once(event("Gasho:session.input", 0))
+        .chain((1..=MAX_EVENTS).map(|at| event("Stop", at)))
+        .collect();
+    let mut machines = Machines::default();
+    machines.apply(serde_json::from_value(json!({"type":"snapshot","machines":[],"events":events})).unwrap());
+    let times: Vec<f64> = machines.events.iter().map(|e| e.at).collect();
+    assert_eq!(times, (1..=MAX_EVENTS).map(|at| at as f64).collect::<Vec<_>>());
+    let operations: Vec<&str> = machines.operations.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(operations, ["Gasho:session.input"]);
 }
 
 #[test]
@@ -3299,6 +3400,15 @@ fn keeps_the_usage_of_each_account_apart() {
     assert!(machines.usage_of("m1", "claude", Some("a1")).is_none());
     machines.apply(read(r#"{"type":"machine.removed","id":"m1"}"#));
     assert!(machines.account_usage.is_empty());
+
+    // A snapshot forgets them too, as gasho-web does: it tells none.
+    machines.apply(snapshot(vec![machine("m1", "desk")]));
+    machines.apply(read(
+        r#"{"type":"machine.usage","machine":"m1","agent":"codex","account":"home","usage":{"codex":{"at":5}}}"#,
+    ));
+    assert!(machines.usage_of("m1", "codex", Some("home")).is_some());
+    machines.apply(snapshot(vec![machine("m1", "desk")]));
+    assert!(machines.account_usage.is_empty());
 }
 
 #[test]
@@ -3308,7 +3418,10 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
     let mut machines = Machines::default();
     let empty = machines.list.version();
     machines.apply(snapshot(vec![MachineInfo {
-        sessions: vec![session("/a")],
+        sessions: vec![SessionInfo {
+            managed: true,
+            ..session("/a")
+        }],
         ..machine("m1", "desk")
     }]));
     let taken = machines.list.version();
@@ -3325,7 +3438,8 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
     // Told of the machine's sessions, or changed in place: a new version, and the worktrees as they are now.
     machines.apply(read(
         r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true,"sessions":[
-        {"sessionId":"s1","cwd":"/a","status":"idle"},{"sessionId":"s2","cwd":"/b","status":"idle"}]}}"#,
+        {"sessionId":"s1","cwd":"/a","managed":true,"status":"idle"},
+        {"sessionId":"s2","cwd":"/b","managed":true,"status":"idle"}]}}"#,
     ));
     let told = machines.list.version();
     assert_ne!(told, taken);
@@ -3336,4 +3450,52 @@ fn the_machines_list_has_a_new_version_whenever_it_may_have_changed() {
 
     machines.list = vec![machine("m2", "laptop")].into();
     assert!(paths(&machines).is_empty());
+}
+
+#[test]
+fn single_session_change_reuses_the_ordered_list() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with("m", Some(1), &[("a", "/a"), ("b", "/b")])]));
+    let list = machines.list[0].sessions.as_ptr();
+    machines.apply(sessions_message("m", 2, &["a", "b"], &[("b", "/new")]));
+    assert_eq!(machines.list[0].sessions.as_ptr(), list);
+    assert_eq!(session_ids(&machines, "m"), ["a:/a", "b:/new"]);
+    machines.apply(sessions_message("m", 3, &["a", "b"], &[]));
+    assert_eq!(machines.list[0].sessions_seq, Some(3));
+    assert!(machines.take_stale().is_empty());
+}
+
+#[test]
+fn batches_reuse_the_session_list_and_changes_win_over_old_positions() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with(
+        "m",
+        Some(1),
+        &[("a", "/a"), ("b", "/b"), ("c", "/c")],
+    )]));
+    let initial = machines.list[0].sessions.as_ptr();
+    machines.apply(sessions_message(
+        "m",
+        2,
+        &["a", "b", "c"],
+        &[("b", "/b2"), ("a", "/a2"), ("b", "/ignored")],
+    ));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "b:/b2", "c:/c"]);
+    assert_eq!(machines.list[0].sessions.as_ptr(), initial);
+    machines.apply(sessions_message("m", 3, &["c", "a", "b"], &[]));
+    assert_eq!(session_ids(&machines, "m"), ["c:/c", "a:/a2", "b:/b2"]);
+    assert_eq!(machines.list[0].sessions.as_ptr(), initial);
+    machines.apply(sessions_message(
+        "m",
+        4,
+        &["d", "b", "c", "c", "a"],
+        &[("d", "/d"), ("c", "/c2")],
+    ));
+    assert_eq!(session_ids(&machines, "m"), ["d:/d", "b:/b2", "c:/c2", "a:/a2"]);
+    machines.apply(sessions_message("m", 5, &["a", "d"], &[("b", "/b3")]));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "d:/d"]);
+    machines.apply(sessions_message("m", 6, &["d", "a", "missing"], &[("d", "/d2")]));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "d:/d"]);
+    assert_eq!(machines.list[0].sessions_seq, Some(5));
+    assert_eq!(machines.take_stale(), ["m"]);
 }

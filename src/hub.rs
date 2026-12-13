@@ -162,19 +162,18 @@ pub fn ws_url(server: &str) -> Result<String, Error> {
 }
 
 /// The gasho-hub to use for `url`:`url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
-/// once only, so that two gasho-webs naming each other do not send it round.
+/// once only, so that two gasho-webs naming each other do not send it round. A gasho-hub whose protocol this app cannot
+/// use is used all the same, as gasho-web does: the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
 pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let url = normalize_url(url)?;
     let first = match check_health(agent, &url) {
-        Ok(()) => return Ok(url),
-        Err(error @ Error::Protocol(_)) => return Err(error),
+        Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
     let hub =
         well_known(agent, &url).map_err(|e| other(format!("{url} は gasho-hub として答えません（{first}）。{e}")))?;
     match check_health(agent, &hub) {
-        Ok(()) => Ok(hub),
-        Err(error @ Error::Protocol(_)) => Err(error),
+        Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(why) => Err(other(format!(
             "{url} が案内した {hub} は gasho-hub として答えません（{why}）"
         ))),
@@ -432,6 +431,25 @@ pub fn fetch_media_with_limit(
             format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
         }));
     }
+    read_media(&mut response, max_bytes)
+}
+
+/// An image on the web, at `url`, for a picture of Claude's Markdown (the Beta feature reply-images): asked for as a
+/// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
+pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|e| other(format!("画像を読めませんでした: {e}")))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(other(format!("画像を読めませんでした（{status}）")));
+    }
+    read_media(&mut response, MAX_MEDIA_BYTES)
+}
+
+/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
+fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize) -> Result<Media, Error> {
     let too_large = || {
         other(format!(
             "ファイルが大きすぎます（上限 {} MiB）",

@@ -50,6 +50,12 @@ sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11
 
 macOS では Xcode（Metal のシェーダーを build する）、Windows では Windows SDK が要ります。
 
+### フォント
+
+UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせたフォント。SIL OFL 1.1）で出します。[配布元](https://github.com/yamatoiizuka/gen-interface-jp)の v0.8.0（Web 版が使う npm の `gen-interface-jp` と同じ版）の `GenInterfaceJP-Regular.ttf`・`-Medium.ttf`・`-SemiBold.ttf` を `assets/fonts/` に置き、プログラムに埋めています（`src/ui/fonts.rs`）。使用許諾の文面は `assets/licenses/gen-interface-jp-OFL.txt` にあり、リリースのアーカイブにも入ります。
+
+等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
+
 ### libc と mio を留めている理由
 
 `Cargo.lock` では、libc を 0.2.189 に、mio を 1.2.4 に留めています。
@@ -71,8 +77,8 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます
-  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` だけが入る）
-  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` だけが入る）
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントの使用許諾 `licenses/gen-interface-jp-OFL.txt` が入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と `licenses/gen-interface-jp-OFL.txt` が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 

@@ -36,6 +36,14 @@ pub struct Config {
     pub sidebar: Sidebar,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_tile_order: Vec<String>,
+    /// The sessions' ids of each worktree's tabs, by the worktree's key ([`crate::worktree::key`]), in the order they
+    /// were dragged into. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tab_order: BTreeMap<String, Vec<String>>,
+    /// The width of the panel beside a session once its edge was moved, the same for every panel (gasho-web's
+    /// `gasho.panelWidth`); absent, 40% of the window. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_width: Option<u16>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
@@ -60,16 +68,19 @@ impl Default for Notify {
 }
 
 /// How the sidebar was left, read back when the app opens. A file without it (or without some of it) opens as the app
-/// does when new.
+/// does when new. Folded to its icons or not, it opens unfolded, as gasho-web's: the `collapsed` of a file written
+/// before then is not read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Sidebar {
-    /// Folded to its icons.
-    pub collapsed: bool,
     /// Its width in px when dragged off its own; `None` for its own.
     pub width: Option<u16>,
-    /// The repositories the list is narrowed to.
+    /// The repositories the list is narrowed to, by their working server's id and their folder (gasho-web's
+    /// `RepoChoice.key`). Those of a file written before then, by name, narrow nothing.
     pub repos: Vec<String>,
+    /// The worktrees are not nested under those they were started from (gasho-web's `worktreeNesting` off).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unnested: bool,
     /// The worktrees' keys in the order they were dragged into.
     pub order: Vec<String>,
     /// The worktrees whose nested worktrees are folded, by key.
@@ -79,10 +90,21 @@ pub struct Sidebar {
     /// Category IDs are scoped to the grouping that produced them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub folded_groups: BTreeMap<Grouping, Vec<String>>,
-    /// The worktrees' keys in each heading made by hand (and 「その他」), by its id, in the order dragged into: kept on
-    /// this device, as gasho-web keeps it in each browser. Which heading a worktree is under is gasho-hub's.
+    /// The categories' ids of each grouping, in the order dragged into.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_order: BTreeMap<Grouping, Vec<String>>,
+    /// The worktrees' keys in each category of each grouping, by the category's id, in the order dragged into: kept on
+    /// this device, as gasho-web keeps them in each browser. Which heading made by hand a worktree is under is
+    /// gasho-hub's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
+    /// The order under the headings made by hand, as a file written before `row_order` keeps it: read into
+    /// `row_order`, and not written.
+    #[serde(skip_serializing)]
     pub heading_order: BTreeMap<String, Vec<String>>,
+    /// The worktrees kept in the list once their sessions are gone.
+    #[serde(skip_serializing_if = "crate::worktree::Kept::is_empty")]
+    pub kept: crate::worktree::Kept,
     /// The session each worktree had open last, by the worktree's key.
     pub last_opened: BTreeMap<String, String>,
     /// The key of the worktree whose page or session was open last, opened again when the app starts; `None` when

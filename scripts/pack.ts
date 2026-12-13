@@ -1,8 +1,9 @@
 // Builds the files of a release of gasho-gpui (GitHub Releases of 4rtofl/Gasho.GPUI) in dist/release:
 //
-//   gasho-gpui-darwin-arm64.tar.gz   for each machine built in native/<platform>/ (native.ts): the program alone at the
-//   gasho-gpui-linux-x64.tar.gz      top of the archive (no folder above it), gasho-gpui on macOS and Linux,
-//   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows
+//   gasho-gpui-darwin-arm64.tar.gz   for each machine built in native/<platform>/ (native.ts): the program at the top
+//   gasho-gpui-linux-x64.tar.gz      of the archive (no folder above it), gasho-gpui on macOS and Linux,
+//   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows, and beside it the licenses of the fonts it carries
+//                                    (LICENSES)
 //   manifest.json                    the version, and the file, SHA-256 and size of each archive
 //
 // The version is that of the package gasho-gpui in Cargo.toml (release.ts writes it there and in Cargo.lock). With
@@ -21,6 +22,13 @@ export const PACKAGE = "gasho-gpui";
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
+/** The licenses of what the program carries (the fonts of src/ui/fonts.rs), from assets/ to the same path in each archive. */
+export const LICENSES = ["licenses/gen-interface-jp-OFL.txt"];
+
+/** What the archive of `platform` has, in its order. */
+export function archiveEntries(platform: string): string[] {
+  return [binaryName(platform), ...LICENSES];
+}
 
 export interface Manifest {
   version: string;
@@ -186,11 +194,11 @@ export function readZip(buf: Buffer): { name: string; data: Buffer }[] {
   return entries;
 }
 
-/** The same bytes from the same files where GNU tar is there (the release and CI): no owner, no time, sorted. */
-function tar(out: string, dir: string, name: string): void {
+/** The same bytes from the same files where GNU tar is there (the release and CI): no owner, no time, in their order. */
+function tar(out: string, dir: string, names: string[]): void {
   const gnu = /GNU tar/.test(execFileSync("tar", ["--version"], { encoding: "utf8" }));
   const args = gnu ? ["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0", "--use-compress-program=gzip -n"] : ["-z"];
-  execFileSync("tar", [...args, "-cf", out, "-C", dir, name], { stdio: "inherit" });
+  execFileSync("tar", [...args, "-cf", out, "-C", dir, ...names], { stdio: "inherit" });
 }
 
 export function pack(root = ROOT): Manifest {
@@ -217,14 +225,20 @@ export function pack(root = ROOT): Manifest {
 
     const file = archiveName(platform);
     if (file.endsWith(".zip")) {
-      fs.writeFileSync(path.join(out, file), zip([{ name, data: fs.readFileSync(path.join(native, platform, name)), mode: 0o755 }]));
+      const licenses = LICENSES.map((l) => ({ name: l, data: fs.readFileSync(path.join(root, "assets", l)), mode: 0o644 }));
+      fs.writeFileSync(path.join(out, file), zip([{ name, data: fs.readFileSync(path.join(native, platform, name)), mode: 0o755 }, ...licenses]));
     } else {
       const dir = path.join(stage, platform);
       fs.mkdirSync(dir, { recursive: true });
       fs.copyFileSync(path.join(native, platform, name), path.join(dir, name));
       // An artifact of GitHub Actions does not keep the mode.
       fs.chmodSync(path.join(dir, name), 0o755);
-      tar(path.join(out, file), dir, name);
+      for (const l of LICENSES) {
+        fs.mkdirSync(path.dirname(path.join(dir, l)), { recursive: true });
+        fs.copyFileSync(path.join(root, "assets", l), path.join(dir, l));
+        fs.chmodSync(path.join(dir, l), 0o644);
+      }
+      tar(path.join(out, file), dir, archiveEntries(platform));
     }
     manifest.platforms[platform] = { file, sha256: sha256(path.join(out, file)), size: fs.statSync(path.join(out, file)).size };
   }

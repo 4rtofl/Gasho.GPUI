@@ -467,3 +467,40 @@ fn the_version_changes_with_the_text_and_only_then() {
     buffer.set_text_at("", 0);
     assert_ne!(buffer.version(), deleted);
 }
+
+#[test]
+fn utf16_end_tracks_edits_including_surrogate_pairs() {
+    let mut input = multi("あ🦀b");
+    input.replace_text_in_range(Some(1..3), "🐈猫");
+    input.backspace();
+    input.insert("語");
+    assert_eq!(input.text(), "あ🐈語b");
+    assert_eq!(input.offset_to_utf16(input.text().len()), 5);
+    assert_eq!(input.offset_from_utf16(5), input.text().len());
+    assert_eq!(input.offset_from_utf16(2), "あ".len());
+    input.clear();
+    assert_eq!(input.offset_to_utf16(1), 0);
+}
+
+#[test]
+fn offsets_round_down_from_either_end_after_a_commit_and_an_edit() {
+    let mut buffer = multi("abc日本語");
+    buffer.replace_and_mark_text_in_range(None, "🦀", None);
+    buffer.replace_text_in_range(None, "🌙🦀");
+    buffer.replace_text_in_range(Some(2..4), "え");
+    buffer.insert("字");
+    let text = buffer.text();
+    assert_eq!(text, "abえ字本語🌙🦀");
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        for byte in i..i + c.len_utf8() {
+            assert_eq!(buffer.offset_to_utf16(byte), units);
+        }
+        for offset in units..units + c.len_utf16() {
+            assert_eq!(buffer.offset_from_utf16(offset), i);
+        }
+        units += c.len_utf16();
+    }
+    assert_eq!(buffer.offset_to_utf16(text.len()), units);
+    assert_eq!(buffer.offset_from_utf16(units), text.len());
+}

@@ -8,17 +8,16 @@ use gasho_gpui::usage::{
 };
 use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
 
+use super::anim::HoverColorsExt;
+use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::{Link, Live, Popover, Root};
-
-/// The blue of gasho-web's charts, for the memory in use.
-const CHART_BLUE: u32 = 0x3b82f6;
 
 fn tone_text(tone: Tone) -> u32 {
     match tone {
         Tone::Normal => FOREGROUND,
-        Tone::Warn => 0xfbbf24,
-        Tone::Danger => 0xf87171,
+        Tone::Warn => AMBER_400,
+        Tone::Danger => DESTRUCTIVE,
     }
 }
 
@@ -26,8 +25,17 @@ fn tone_bar(tone: Tone) -> gpui::Rgba {
     match tone {
         Tone::Normal => rgba(0xfafafa99),
         Tone::Warn => rgb(AMBER),
-        Tone::Danger => rgb(0xef4444),
+        Tone::Danger => rgb(RED_500),
     }
+}
+
+/// The bar of the memory in use, in the colors gasho-web writes for it (`MEMORY_LEVELS`, `memory-meters.tsx`).
+fn memory_bar(tone: Tone) -> gpui::Rgba {
+    rgb(match tone {
+        Tone::Normal => CHART_BLUE,
+        Tone::Warn => 0xf59e0b,
+        Tone::Danger => 0xef4444,
+    })
 }
 
 /// A short bar of a share.
@@ -122,7 +130,7 @@ pub fn render(
             .px_1()
             .rounded(px(4.))
             .cursor_pointer()
-            .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+            .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
             .when(popover == Some(Popover::Usage), |b| b.text_color(rgb(FOREGROUND)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Usage, cx)))
     };
@@ -138,6 +146,7 @@ pub fn render(
         .border_color(border())
         .bg(rgb(BACKGROUND))
         .text_size(px(11.5))
+        .tabular_nums()
         .text_color(rgb(MUTED_FG))
         .child(
             item(true)
@@ -145,7 +154,7 @@ pub fn render(
                     div()
                         .size(px(8.))
                         .rounded_full()
-                        .bg(rgb(if connected { EMERALD } else { 0xef4444 })),
+                        .bg(rgb(if connected { EMERALD } else { RED_500 })),
                 )
                 .child(
                     div()
@@ -165,14 +174,7 @@ pub fn render(
                             .truncate()
                             .child(format!("{} メモリ", machine.name)),
                     )
-                    .child(bar(
-                        percent,
-                        if tone == Tone::Normal {
-                            rgb(CHART_BLUE)
-                        } else {
-                            tone_bar(tone)
-                        },
-                    ))
+                    .child(bar(percent, memory_bar(tone)))
                     .child(percent_text(percent, tone))
                     .child(memory_amount(memory))
                 }
@@ -229,7 +231,7 @@ pub fn render(
                 b.child(
                     item(false).child(
                         opener("footer-usage")
-                            .when(failed, |b| b.text_color(rgb(0xfbbf24)))
+                            .when(failed, |b| b.text_color(rgb(AMBER_400)))
                             .child(if failed {
                                 "使用量を読めません"
                             } else {
@@ -267,7 +269,7 @@ fn meter(percent: u32, color: gpui::Rgba) -> impl IntoElement {
 }
 
 fn small(text: String) -> impl IntoElement {
-    div().text_xs().text_color(rgb(MUTED_FG)).child(text)
+    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text)
 }
 
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
@@ -377,7 +379,7 @@ fn render_details(
             })
             .children(note.map(|n| small(n.to_owned())))
             .when_some(problem, |b, problem| {
-                b.child(div().text_xs().text_color(rgb(0xfbbf24)).child(problem))
+                b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
             })
             .when(machine.connected && machine.can_read_usage, |b| {
                 b.child(
@@ -388,13 +390,13 @@ fn render_details(
                             .py_1()
                             .rounded(px(RADIUS_MD))
                             .bg(rgba(0xffffff14))
-                            .text_xs()
+                            .tw_text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(FOREGROUND))
                             .when(reading, |b| b.opacity(0.5))
+                            .hover_now(move |b| if !reading { b.bg(rgba(0xffffff24)) } else { b })
                             .when(!reading, |b| {
                                 b.cursor_pointer()
-                                    .hover(|b| b.bg(rgba(0xffffff24)))
                                     .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
                             })
                             .child(if reading {
@@ -422,7 +424,7 @@ fn render_details(
             .border_color(border())
             .bg(rgb(SURFACE))
             .shadow_lg()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(FOREGROUND))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))

@@ -4,8 +4,12 @@ use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, SessionStatus, 
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem, shown_status};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
-use super::{Dialog, LOST, Root, Route, changes_text, danger, icon, secondary, shows_removed_worktree, with_warning};
+use super::{
+    Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, pressable_button, secondary,
+    shows_removed_worktree, with_warning,
+};
 
 pub struct BulkRemove {
     targets: Vec<Target>,
@@ -133,7 +137,21 @@ impl BulkRemove {
     }
 }
 
-pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
+/// What Tab goes through in the dialog, as [`Dialog::stops`]: its checkbox, its cancel, and its button removing them
+/// while it shows.
+pub(super) fn stops(d: &BulkRemove, stops: &mut Vec<(Stop, bool)>) {
+    let busy = d.busy();
+    let count = d.candidates().count();
+    if d.candidates().any(|(_, t)| t.entry.branch.is_some()) {
+        stops.push((Stop::Control(Control::DeleteBranch), !busy));
+    }
+    stops.push((Stop::Control(Control::Cancel), !busy));
+    if count > 0 || busy {
+        stops.push((Stop::Control(Control::Confirm), !busy && count > 0));
+    }
+}
+
+pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy();
     let showing_results = d.started && !busy;
     let count = d.candidates().count();
@@ -165,14 +183,14 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             .child(t.entry.title().to_owned())
                             .child(
                                 div()
-                                    .text_xs()
+                                    .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
                                     .child(format!("{} · {}", t.entry.machine_name, t.entry.path)),
                             )
                             .when(!t.sessions.is_empty() && !excluded && t.outcome.retryable(), |b| {
                                 b.child(
                                     div()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(MUTED_FG))
                                         .child(format!("終了するセッション {} 件", t.sessions.len())),
                                 )
@@ -180,7 +198,7 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             .when_some(t.outcome.label(d.started), |b, label| {
                                 b.child(
                                     div()
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(if matches!(t.outcome, Outcome::Failed(..)) {
                                             DESTRUCTIVE
                                         } else {
@@ -191,13 +209,14 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                             })
                     }),
             )
+            .scrollbars()
     };
-    let heading = |text| div().mt_3().text_xs().text_color(rgb(MUTED_FG)).child(text);
+    let heading = |text| div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
 
     div()
         .flex()
         .flex_col()
-        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(if busy {
+        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(if busy {
             "worktree を削除しています…".to_owned()
         } else if showing_results {
             "worktree の削除結果".to_owned()
@@ -221,33 +240,30 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
             b.child(heading("削除しない worktree")).child(rows("bulk-remove-excluded", true))
         })
         .when(d.candidates().any(|(_, t)| t.entry.branch.is_some()), |b| {
-            b.child(
-                div()
-                    .id("bulk-remove-branch")
-                    .mt_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(!busy, |b| {
-                        b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(d) = this.bulk_remove_mut().filter(|d| !d.busy()) {
-                                d.delete_branch = !d.delete_branch;
-                            }
-                            cx.notify();
-                        }))
-                    })
-                    .child(
-                        div().flex_none().size(px(16.)).flex().items_center().justify_center()
-                            .rounded(px(4.)).border_1().border_color(border_hover())
-                            .when(d.delete_branch, |b| b.bg(rgb(FOREGROUND)).child(icon("check", 12., rgb(BACKGROUND)))),
-                    )
-                    .child("それぞれのローカルのブランチも消す"),
-            )
+            b.child(checkbox(
+                "bulk-remove-branch",
+                d.delete_branch,
+                !busy,
+                focus.get(&Control::DeleteBranch),
+                "それぞれのローカルのブランチも消す",
+                cx,
+                |this, cx| {
+                    if let Some(d) = this.bulk_remove_mut().filter(|d| !d.busy()) {
+                        d.delete_branch = !d.delete_branch;
+                    }
+                    cx.notify();
+                },
+            ))
         })
         .child(
             div().mt_5().flex().justify_end().gap_2()
-                .child(secondary("bulk-remove-close", if d.started { "閉じる" } else { "キャンセル" }, !busy)
-                    .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))))
+                .child(pressable_button(
+                    secondary("bulk-remove-close", if d.started { "閉じる" } else { "キャンセル" }, !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
                 .when(count > 0 || busy, |b| {
                     let label = if busy {
                         "削除しています…".to_owned()
@@ -258,9 +274,13 @@ pub(super) fn render(d: &BulkRemove, cx: &Context<Root>) -> impl IntoElement {
                     } else {
                         format!("{count} 件を削除する")
                     };
-                    b.child(danger("bulk-remove-run", label, ready).when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.confirm_bulk_remove(cx)))
-                    }))
+                    b.child(pressable_button(
+                        danger("bulk-remove-run", label, ready),
+                        focus.get(&Control::Confirm),
+                        ready,
+                        cx,
+                        |this, _, cx| this.confirm_bulk_remove(cx),
+                    ))
                 }),
         )
 }
@@ -334,6 +354,7 @@ impl Root {
             return;
         };
         let t = &mut d.targets[i];
+        let removed = result.ok.then(|| t.entry.key.clone());
         let shows = if result.ok {
             let mut ended = result.ended.clone();
             ended.extend(t.sessions.iter().map(|(id, _)| id.clone()));
@@ -343,6 +364,9 @@ impl Root {
             false
         };
         t.outcome = Outcome::from_result(result);
+        if let Some(key) = removed {
+            self.forget_worktree(&key);
+        }
         if shows {
             self.go(Route::Home, cx);
         }
@@ -376,6 +400,7 @@ mod tests {
             sessions: vec![SessionInfo {
                 session_id: "outside".into(),
                 cwd: "/outside".into(),
+                managed: true,
                 ..Default::default()
             }],
             ..Default::default()
@@ -508,13 +533,29 @@ mod tests {
             }
         }
 
-        gpui::Application::headless().run(move |cx| {
+        gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| root_for_test("online", "outside", cx));
             root.update(cx, |root, cx| {
                 let live = root.live_mut().unwrap();
                 live.route = Route::Home;
                 live.machines.list = vec![machine("online", true, true)].into();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
+                // Kept from when they had sessions.
+                root.sidebar.kept = worktree::Kept {
+                    worktrees: root
+                        .live_mut()
+                        .unwrap()
+                        .machines
+                        .list
+                        .worktrees()
+                        .iter()
+                        .filter(|e| e.path != "/repo")
+                        .map(worktree::Remembered::of)
+                        .collect(),
+                    parents: Vec::new(),
+                };
+                let kept = |root: &Root, path: &str| root.sidebar.kept.worktrees.iter().any(|r| r.path == path);
+                assert!(kept(root, "/first") && kept(root, "/second"));
                 let keys = ["/first", "/repo", "/second"].map(|path| worktree::key("online", path));
                 root.open_bulk_remove(&keys, cx);
                 root.confirm_bulk_remove(cx);
@@ -550,7 +591,12 @@ mod tests {
                 assert!(matches!(d.targets[0].outcome, Outcome::Failed(..)));
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
                 assert!(matches!(d.targets[2].outcome, Outcome::Removed(_)));
+                assert!(
+                    kept(root, "/first") && !kept(root, "/second"),
+                    "only the one removed is forgotten"
+                );
 
+                let d = root.bulk_remove_mut().unwrap();
                 d.delete_branch = false;
                 root.confirm_bulk_remove(cx);
                 let retry = wire_rx.recv_timeout(wait).unwrap();
@@ -563,10 +609,11 @@ mod tests {
                 assert_eq!(d.candidates().count(), 0);
                 assert!(matches!(d.targets[0].outcome, Outcome::Removed(_)));
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
+                assert!(!kept(root, "/first"));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
         server.join().unwrap();
     }

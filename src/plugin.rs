@@ -15,7 +15,7 @@ use crate::state::null_as_default;
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
-pub const PLUGIN_API: &str = "1.28";
+pub const PLUGIN_API: &str = "1.30";
 
 /// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
 pub fn api_supported(api: &str) -> bool {

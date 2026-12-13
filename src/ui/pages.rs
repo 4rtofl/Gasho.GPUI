@@ -1,13 +1,20 @@
-//! The worktree landing page and the connection banner.
+//! The worktree landing page and the bands above the page.
 
+use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
+use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::icons::icon;
-use super::session_tabs::icon_button;
+use super::parts::RootLayers;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
-use super::{Link, Live, OutsideBanner, Popover, Root, Route, session_tabs};
+use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of the window the page is drawn from"
+)]
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
@@ -15,6 +22,7 @@ pub(super) fn render_worktree(
     entry: Option<&WorktreeEntry>,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
+    layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -33,22 +41,21 @@ pub(super) fn render_worktree(
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
-            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().text_sm().text_color(rgb(MUTED_FG))
+            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(rgb(MUTED_FG))
                 .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()
-                    .text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
+                    .tw_text_xs().hover_now(|b| b.text_color(rgb(FOREGROUND)))
                     .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
                     .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
                 .when_none(&entry, |b| {
                     if machine.is_some() {
                         b.child(div().min_w_0()
-                            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
-                            .child(div().text_xs().child(fallback_place)))
+                            .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
+                            .child(div().tw_text_xs().child(fallback_place)))
                             .child("この worktree に開いているセッションはありません。")
                             .child(div().flex().flex_wrap().gap_2()
-                                .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
-                                    .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                                .child(launch_button(live, can_launch, layers.root, cx))
                                 .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
                                     .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
                     } else {
@@ -61,12 +68,11 @@ pub(super) fn render_worktree(
                 })
                 .when_some(entry, |b, entry| {
                     b.child(div().min_w_0()
-                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
-                        .child(div().text_xs().child(worktree_place(entry))))
+                        .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
+                        .child(div().tw_text_xs().child(worktree_place(entry))))
                         .child("この worktree にセッションはありません。")
                         .child(div().flex().flex_wrap().gap_2()
-                            .child(button("worktree-launch", if live.tab_launch.is_some() { "起動中…" } else { "この worktree で新しいセッションを起動" }, can_launch)
-                                .when(can_launch, |b| b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))))
+                            .child(launch_button(live, can_launch, layers.root, cx))
                             .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
                                 .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
                         .when_some(machine.and_then(|m| m.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))), |b, _| {
@@ -74,7 +80,22 @@ pub(super) fn render_worktree(
                             b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
                         })
                 })
-        ))
+        ).scrollbars())
+}
+
+/// 「この worktree で新しいセッションを起動」, which turns a loader before its label while a session starts (gasho-web's
+/// `NoSession`), laid out `over` the window's layer.
+fn launch_button(live: &Live, can_launch: bool, over: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+    let (label, mark) = match live.tab_launch {
+        Some(_) => {
+            let spinner = anim::spinner("worktree-launching", "loader-circle", 16., anim::dimmed(PRIMARY_FG));
+            ("起動中…", Some(spinner.over(over).into_any_element()))
+        }
+        None => ("この worktree で新しいセッションを起動", None),
+    };
+    button_marked("worktree-launch", label, mark, can_launch).when(can_launch, |b| {
+        b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
+    })
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
@@ -86,72 +107,121 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
     }
 }
 
-fn link_text(link: &Link) -> (String, u32) {
-    match link {
-        Link::Connecting => ("接続中…".to_owned(), AMBER),
-        Link::Online => ("オンライン".to_owned(), EMERALD),
-        Link::Reconnecting(error) => (format!("再接続中（{error}）"), DESTRUCTIVE),
-        Link::Stopped => ("切断".to_owned(), NEUTRAL_DOT),
-    }
-}
+/// Tailwind 4's amber-500 at 30%, 40% and 10%: the border, a button's border and the ground of a band above the page.
+const BAND_BORDER: u32 = 0xfe9a004d;
+const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
+const BAND_BG: u32 = 0xfe9a001a;
+/// amber-200: a band's text.
+const BAND_TEXT: u32 = 0xfee685;
+/// amber-100: a band's buttons.
+const BAND_BUTTON: u32 = 0xfef3c6;
+/// The releases of this app, where a newer one is got.
+const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
 
-/// What is said above the page while the connection is not up, or after something failed.
-pub(super) fn render_banner(live: &Live, message: Option<SharedString>) -> Option<impl IntoElement + use<>> {
-    let link = match &live.link {
-        Link::Online => None,
-        other => Some(link_text(other)),
-    };
-    if link.is_none() && message.is_none() {
-        return None;
-    }
-    Some(
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_6()
-            .py_2()
-            .border_b_1()
-            .border_color(border())
-            .text_xs()
-            .when_some(link, |b, (text, color)| {
-                b.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_color(rgb(MUTED_FG))
-                        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
-                        .child(div().flex_1().min_w_0().child(text)),
-                )
-            })
-            .when_some(message, |b, message| {
-                b.child(div().text_color(rgb(DESTRUCTIVE)).child(message))
-            })
-            .text_color(rgb(FOREGROUND)),
-    )
-}
-
-pub(super) fn render_notice(notice: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`.
+fn band(narrow: bool) -> Div {
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap_3()
-        .px_6()
+        .px(px(if narrow { 12. } else { 16. }))
         .py_2()
         .border_b_1()
-        .border_color(rgba(0xf59e0b4d))
-        .bg(rgba(0xf59e0b1a))
-        .text_xs()
-        .text_color(rgb(AMBER))
-        .child(div().flex_1().min_w_0().child(notice))
+        .border_color(rgba(BAND_BORDER))
+        .bg(rgba(BAND_BG))
+        .tw_text_xs()
+}
+
+/// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app is updated
+/// from its releases, not from the 端末 screen as gasho-web is.
+fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
+    match mismatch {
+        ProtocolMismatch::HubTooOld(_) => {
+            "Gasho サーバー（gasho-hub）が、このアプリより古いバージョンです。うまく動かないところがあります。「端末」の画面から Gasho サーバーを上げてください。"
+        }
+        ProtocolMismatch::HubTooNew(_) => {
+            "GPUI アプリ（gasho-gpui）が、Gasho サーバーより古いバージョンです。うまく動かないところがあります。GPUI アプリを上げてください。"
+        }
+    }
+}
+
+/// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
+/// the 端末 screen, where gasho-hub is updated (not shown there), or this app's releases.
+pub(super) fn render_protocol(
+    mismatch: ProtocolMismatch,
+    route: &Route,
+    narrow: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let button = |label: &'static str| {
+        div()
+            .id("protocol-action")
+            .debug_selector(|| "protocol-action".into())
+            .flex_none()
+            .px(px(10.))
+            .py_1()
+            .rounded(px(RADIUS_MD))
+            .border_1()
+            .border_color(rgba(BAND_BUTTON_BORDER))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(BAND_BUTTON))
+            .cursor_pointer()
+            .hover_now(|b| b.bg(rgba(BAND_BG)))
+            .child(label)
+    };
+    let action = match mismatch {
+        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
+            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))),
+        ProtocolMismatch::HubTooNew(_) => {
+            Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(RELEASES)))
+        }
+    };
+    band(narrow)
+        .flex_wrap()
+        .gap_y_1()
+        .debug_selector(|| "protocol".into())
         .child(
-            icon_button("notice-close", "x", 24., 14.).on_click(cx.listener(|this, _, _, cx| {
-                this.notice = None;
-                cx.notify();
-            })),
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(BAND_TEXT))
+                .debug_selector(|| "protocol-text".into())
+                .child(protocol_text(mismatch)),
+        )
+        .children(action)
+}
+
+/// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
+/// time, as gasho-web's `showNotice`.
+pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    band(narrow)
+        .debug_selector(|| "notice".into())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(BAND_TEXT))
+                .debug_selector(|| "notice-text".into())
+                .child(notice),
+        )
+        .child(
+            div()
+                .id("notice-close")
+                .debug_selector(|| "notice-close".into())
+                .flex_none()
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_MD))
+                .cursor_pointer()
+                .hover_now(|b| b.bg(rgba(BAND_BG)))
+                .child(icon("x", 14., rgb(BAND_BUTTON)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                })),
         )
 }
 

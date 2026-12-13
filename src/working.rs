@@ -1,15 +1,20 @@
 //! The work shown at the end of a conversation, using the same sources as gasho-web's Pondering.
 
+pub mod phrase;
+
 use crate::state::{
-    CLAUDE, MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use crate::usage::parse_iso;
+use phrase::Phrase;
 
 #[derive(Debug, PartialEq)]
 pub struct Working {
     pub started_at: Option<f64>,
     pub tokens: Option<u64>,
     pub tool: Option<String>,
+    /// What it is called: the same for the whole work, on every screen.
+    pub phrase: Phrase,
 }
 
 const SAME_MESSAGE_MS: f64 = 10_000.;
@@ -20,7 +25,8 @@ pub fn shown(
     hooks: &[MachineHookEvent],
     entries: &[TranscriptEntry],
 ) -> Option<Working> {
-    if !machine.connected || session.status != SessionStatus::Busy || session.agent() != CLAUDE {
+    // Any agent's, as gasho-web's `Pondering`: waiting for an answer, it is still the same work.
+    if !machine.connected || session.status != SessionStatus::Busy {
         return None;
     }
 
@@ -109,10 +115,14 @@ pub fn shown(
             format!("{name}({summary})")
         })
     });
+    // gasho-web picks the word from the start the Gasho server keeps alone: the start read from the hooks moves while
+    // the conversation catches up.
+    let start = work.map_or_else(String::new, |work| work.started_at.to_string());
     Some(Working {
         started_at,
         tokens,
         tool,
+        phrase: Phrase::pick(&format!("{}/{start}", session.session_id)),
     })
 }
 
@@ -262,12 +272,42 @@ mod tests {
                     "machine": "pc", "sessionId": "s", "event": event, "at": at + delta
                 }}),
             );
-            assert_eq!(open_work(&machines, &entries).unwrap().started_at, start);
+            let work = open_work(&machines, &entries).unwrap();
+            assert_eq!(work.started_at, start);
+            assert_eq!(
+                work.phrase,
+                Phrase::pick("s/"),
+                "the hooks' start leaves the word as it is"
+            );
         }
     }
 
     #[test]
-    fn hides_work_for_disconnected_machines_and_other_agents() {
+    fn the_word_is_picked_from_the_session_and_the_start_the_gasho_server_keeps() {
+        let mut machines = Machines::default();
+        let snapshot = |start: u64| {
+            json!({
+                "type": "snapshot",
+                "machines": [{"id": "pc", "name": "PC", "connected": true, "sessions": [
+                    {"sessionId": "s", "cwd": "/repo", "status": "busy", "work": {"startedAt": start}}
+                ]}],
+                "events": [{"machine": "pc", "sessionId": "s", "event": "UserPromptSubmit", "at": start + 230}]
+            })
+        };
+        apply(&mut machines, snapshot(1_731_580_000_000));
+        let first = open_work(&machines, &[]).unwrap().phrase;
+        assert_eq!(first, Phrase::pick("s/1731580000000"));
+        apply(&mut machines, snapshot(1_731_580_000_000));
+        assert_eq!(open_work(&machines, &[]).unwrap().phrase, first);
+        apply(&mut machines, snapshot(1_731_580_037_123));
+        assert_eq!(
+            open_work(&machines, &[]).unwrap().phrase,
+            Phrase::pick("s/1731580037123")
+        );
+    }
+
+    #[test]
+    fn shows_the_work_of_any_agent_busy_on_a_machine_connected() {
         let mut machine = MachineInfo::default();
         let mut session = SessionInfo {
             status: SessionStatus::Busy,
@@ -277,6 +317,8 @@ mod tests {
         machine.connected = true;
         assert_eq!(shown(&machine, &session, &[], &[]).unwrap().meta(5000.), None);
         session.agent = Some("codex".into());
+        assert!(shown(&machine, &session, &[], &[]).is_some());
+        session.status = SessionStatus::Waiting;
         assert_eq!(shown(&machine, &session, &[], &[]), None);
     }
 }

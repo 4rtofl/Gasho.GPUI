@@ -8,11 +8,16 @@ use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
 
+use super::super::anim::{FocusAlong, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::input::TextInput;
-use super::super::sidebar::{nav_row, slot};
+use super::super::scrollbar::ScrollbarsExt;
+use super::super::search_bar::search_bar;
+use super::super::sidebar::motion::{Drawn, Motion, Part};
+use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SECONDARY, SUBTLE_FG, SURFACE_RAISED, border,
+    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
+    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
@@ -123,7 +128,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Display,
             name: "表示",
             icon: "type",
-            tile: 0x0284c7,
+            tile: SKY_600,
             value: format!("会話の文字 {size}px"),
             default: false,
             scope: Some(THIS_DEVICE),
@@ -132,7 +137,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Notify,
             name: "通知",
             icon: "bell",
-            tile: 0xe11d48,
+            tile: ROSE_600,
             value: if notify.enabled {
                 format!("オン・{} 種類", notify.kinds.len())
             } else {
@@ -152,7 +157,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Claude,
             name: agent_name(CLAUDE),
             icon: "square-terminal",
-            tile: 0xc2410c,
+            tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE),
@@ -179,7 +184,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
                         id: Category::of_agent(agent),
                         name: agent_name(agent),
                         icon: "code-xml",
-                        tile: if agent == ANTIGRAVITY { 0x4f46e5 } else { 0x047857 },
+                        tile: if agent == ANTIGRAVITY { INDIGO_600 } else { EMERALD_700 },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
                         scope: Some(EVERY_DEVICE),
@@ -192,7 +197,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             id: Category::Sidebar,
             name: "サイドバー",
             icon: "panel-left",
-            tile: 0x7c3aed,
+            tile: VIOLET_600,
             value: if headings.is_empty() {
                 "worktree の見出し なし".to_owned()
             } else {
@@ -356,17 +361,12 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                         .items_center()
                         .gap_x_3()
                         .gap_y_1()
-                        .child(
-                            div()
-                                .text_xl()
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(shown.name),
-                        )
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
                         .children(shown.scope.map(scope_chip)),
                 )
                 .children(sections(page, Some(shown.id), cx)),
         )
+        .scrollbars()
         .into_any_element()
 }
 
@@ -397,12 +397,11 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                 .child(
                     div()
                         .px_1()
-                        .text_xl()
-                        .line_height(px(28.))
+                        .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("設定"),
                 )
-                .child(search_field(page.inputs))
+                .child(search_field(page.inputs, cx))
                 .children(
                     groups(&found, !query.trim().is_empty())
                         .into_iter()
@@ -412,13 +411,14 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when_some(title, |b, title| {
-                                    b.child(div().px_2().pb_1().text_xs().text_color(rgb(MUTED_FG)).child(title))
+                                    b.child(div().px_2().pb_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(title))
                                 })
                                 .children(rows.into_iter().map(|row| list_row(row, cx)))
                         }),
                 )
                 .when(found.is_empty(), |b| b.child(none_found().px_2())),
         )
+        .scrollbars()
         .into_any_element()
 }
 
@@ -434,17 +434,17 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
         .child(tile(row, 32., 18.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(name(row).text_sm().font_weight(FontWeight::MEDIUM))
+                .child(name(row).tw_text_sm().font_weight(FontWeight::MEDIUM))
                 .child(
                     div()
                         .truncate()
-                        .text_xs()
+                        .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .child(row.value.clone()),
                 ),
@@ -454,14 +454,17 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
 }
 
 /// The sidebar's content while the settings are open on a wide window with the Beta feature: 「戻る」 at its top, the
-/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for.
-pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -> AnyElement {
+/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for, which move as
+/// the sidebar's rows do.
+pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: &Context<Root>) -> AnyElement {
+    motion.draw(Drawn::Settings);
+    let labels = motion.labels();
     let rows = categories(page.live, page.size, page.notify);
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
     let shown = page.settings.nav.shown(&rows, false).map(|row| row.id);
     let header = div().h(px(56.)).flex_none().flex().items_center().px_2().child(
-        nav_row("settings-back", false, collapsed)
+        button_row("settings-back", false)
             .flex_1()
             .child(slot(icon("chevron-left", 18., rgb(MUTED_FG))))
             .when(!collapsed, |b| b.child("戻る"))
@@ -470,15 +473,16 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
     let item = |row: &Row| {
         let id = row.id;
         let active = shown == Some(id);
-        nav_row(("settings-category", id as usize), active, collapsed)
+        item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
             .py(px(6.))
-            .child(tile(row, 28., 16.))
-            .when(!collapsed, |b| {
+            // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
+            .child(tile(row, 28., 16.).mx(px(-4.)))
+            .when(!collapsed || labels > 0., |b| {
                 b.child(
-                    div().flex_1().min_w_0().child(name(row)).child(
+                    div().flex_1().min_w_0().opacity(labels).child(name(row)).child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .tw_text_xs()
                             .text_color(rgb(SUBTLE_FG))
                             .child(row.value.clone()),
                     ),
@@ -504,18 +508,17 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
                     .child(
                         div()
                             .px(px(10.))
-                            .text_lg()
+                            .tw_text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(FOREGROUND))
                             .child("設定"),
                     )
-                    .child(search_field(page.inputs))
+                    .child(search_field(page.inputs, cx))
                     .when(found.is_empty(), |b| b.child(none_found().px(px(10.)))),
             )
         })
         .child(
-            div()
-                .id("settings-categories")
+            list_area("settings-categories", false, cx)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -524,6 +527,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
                 .gap_3()
                 .px_2()
                 .pb_2()
+                .child(motion.marks(Part::List))
                 .children(
                     groups(&found, !query.trim().is_empty())
                         .into_iter()
@@ -537,7 +541,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -
                                         div()
                                             .px(px(10.))
                                             .py_1()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .text_color(rgb(SUBTLE_FG))
                                             .child(title),
                                     )
@@ -583,24 +587,22 @@ fn tile(row: &Row, size: f32, glyph: f32) -> Div {
         .child(icon(row.icon, glyph, rgb(0xffffff)))
 }
 
-fn search_field(inputs: &[Entity<TextInput>]) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(36.))
-        .px_3()
-        .rounded(px(RADIUS_LG))
-        .bg(rgb(SURFACE_RAISED))
-        .border_1()
-        .border_color(border())
-        .child(icon("search", 16., rgb(MUTED_FG)))
-        .child(div().flex_1().min_w_0().child(inputs[SETTINGS_QUERY].clone()))
+fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> FocusAlong {
+    search_bar(
+        "settings-search",
+        &inputs[SETTINGS_QUERY],
+        cx.listener(|this, _, window, cx| {
+            this.set_value(SETTINGS_QUERY, "", cx);
+            window.focus(&this.focus(SETTINGS_QUERY, cx), cx);
+            cx.notify();
+        }),
+        cx,
+    )
 }
 
 fn none_found() -> Div {
     div()
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child("当てはまる設定はありません。")
 }
@@ -614,7 +616,7 @@ fn scope_chip(scope: &'static str) -> Div {
         .rounded_full()
         .border_1()
         .border_color(border())
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .child(scope)
 }
@@ -637,9 +639,9 @@ fn back(
             .pr(px(10.))
             .rounded(px(RADIUS_MD))
             .cursor_pointer()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
-            .hover(|b| b.text_color(rgb(FOREGROUND)))
+            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
             .child(icon("chevron-left", 18., rgb(MUTED_FG)))
             .child(SharedString::from(label))
             .on_click(on_click),
@@ -741,7 +743,7 @@ mod tests {
         use super::super::super::{Screen, tests::root_for_test};
         use super::super::{render as render_page, sidebar};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -774,7 +776,7 @@ mod tests {
                     };
                     let page = root.settings_page(live);
                     render_page(&page, cx);
-                    sidebar(&page, false, cx).is_some()
+                    sidebar(&page, &root.sidebar, cx).is_some()
                 };
 
                 root.set_value(SETTINGS_QUERY, "前に探したもの", cx);
@@ -820,8 +822,255 @@ mod tests {
                 assert_eq!(root.visible_fields(cx), [HEADING_NEW]);
                 assert!(!draws(root, cx));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
+    /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_category_s_settings_fit_their_cards() {
+        use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, size};
+        use serde_json::json;
+
+        use super::super::super::{Screen, tests::root_for_test};
+        use super::super::Section;
+
+        fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+            let leaked: &'static str = selector.leak();
+            cx.debug_bounds(leaked)
+                .unwrap_or_else(|| panic!("{leaked} is not drawn"))
+        }
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.notify.enabled = true;
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server = Some(
+                serde_json::from_value(json!({
+                    "version": "1.0.0", "headings": [], "defaultAgent": "claude", "homeNotificationKinds": ["done"],
+                    "agentDefaults": {}, "releaseChannel": "beta"
+                }))
+                .unwrap(),
+            );
+            let models = json!([
+                {"id": "neon", "name": "Gemini 4 Neon", "efforts": ["low", "high"]},
+                {"id": "orchestrator", "name": "Orchestrator (Neon)", "efforts": ["low", "medium"]},
+                {"id": "flash", "name": "Gemini 4 Neon Flash", "efforts": []},
+                {"id": "sonnet", "name": "Claude Sonnet 5.5 (Thinking)", "efforts": []},
+                {"id": "opus", "name": "Claude Opus 5.5 (Thinking)", "efforts": []},
+                {"id": "gpt", "name": "GPT-OSS 240B (Medium)", "efforts": []}
+            ]);
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "作業用のとても長い名前のマシン", "connected": true, "agents": {
+                    "codex": {"canLaunch": true, "models": models},
+                    "antigravity": {"canLaunch": true, "models": models}
+                }
+            }]))
+            .unwrap();
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        let shown = [
+            (Category::Display, &[Section::Text][..]),
+            (Category::Notify, &[Section::Notify, Section::Home]),
+            (Category::Claude, &[Section::Agent, Section::Model, Section::Effort]),
+            (Category::Codex, &[Section::Agent, Section::Codex]),
+            (Category::Antigravity, &[Section::Antigravity]),
+            (Category::Sidebar, &[Section::Headings]),
+            (Category::About, &[Section::Versions, Section::Channel]),
+        ];
+        for width in [2464., 480.] {
+            cx.simulate_resize(size(px(width), px(1400.)));
+            for (category, sections) in shown {
+                root.update(cx, |root, cx| root.pick_settings_category(category, cx));
+                cx.run_until_parked();
+                let at = format!("{category:?} at {width}px");
+                for &section in sections {
+                    let index = section as usize;
+                    let card = bounds(cx, format!("settings-card-{index}"));
+                    let body = bounds(cx, format!("settings-body-{index}"));
+                    let action = bounds(cx, format!("settings-action-{index}"));
+                    // Also tells a card left from a wider window, which the bounds drawn keep.
+                    assert!(
+                        card.right() <= px(width),
+                        "{section:?}'s card runs out of the window in {at}"
+                    );
+                    // The card's border and padding are 1px and 16px on each side.
+                    assert_eq!(body.size.width, card.size.width - px(34.), "{section:?}'s body in {at}");
+                    assert!(
+                        action.right() <= card.right(),
+                        "{section:?}'s summary runs out of the card in {at}"
+                    );
+                }
+                let body = |cx: &mut VisualTestContext, section: Section| {
+                    bounds(cx, format!("settings-body-{}", section as usize))
+                };
+                // The Effort tabs' bar takes the whole width of the body, as gasho-web's in its block.
+                let tabs = match category {
+                    Category::Claude => Some(("effort-bar", Section::Effort)),
+                    Category::Codex => Some(("agent-effort-bar", Section::Codex)),
+                    Category::Antigravity => Some(("agent-effort-bar", Section::Antigravity)),
+                    _ => None,
+                };
+                if let Some((bar, section)) = tabs {
+                    let (bar, body) = (bounds(cx, bar.to_owned()), body(cx, section));
+                    assert_eq!(
+                        (bar.left(), bar.right()),
+                        (body.left(), body.right()),
+                        "the Effort tabs in {at}"
+                    );
+                }
+                match category {
+                    Category::Notify => {
+                        for (section, name) in [(Section::Notify, "notify-kind"), (Section::Home, "home-kind")] {
+                            let body = body(cx, section);
+                            for index in 0..gasho_gpui::notify::KINDS.len() {
+                                let kind = bounds(cx, format!("{name}-{index}"));
+                                // Beside its switch, and not squeezed to a letter a line.
+                                assert!(
+                                    kind.size.width > body.size.width / 2.,
+                                    "{name}-{index} in {at}: {kind:?}"
+                                );
+                                assert!(kind.size.height < px(60.), "{name}-{index} in {at}: {kind:?}");
+                                assert!(kind.right() <= body.right(), "{name}-{index} in {at}: {kind:?}");
+                            }
+                        }
+                    }
+                    Category::Sidebar => {
+                        let new = bounds(cx, "heading-new".to_owned());
+                        let body = body(cx, Section::Headings);
+                        assert!(
+                            new.size.width > body.size.width / 2.,
+                            "the new heading's field in {at}: {new:?}"
+                        );
+                        assert!(new.right() <= body.right(), "the new heading's field in {at}: {new:?}");
+                    }
+                    Category::Codex | Category::Antigravity => {
+                        let (agent, section) = if category == Category::Codex {
+                            (CODEX, Section::Codex)
+                        } else {
+                            (ANTIGRAVITY, Section::Antigravity)
+                        };
+                        let body = body(cx, section);
+                        for group in ["model", "effort"] {
+                            let choices = bounds(cx, format!("{agent}-{group}"));
+                            assert!(
+                                choices.right() <= body.right(),
+                                "{agent}'s {group}s run out in {at}: {choices:?}"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // gasho-web's category keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press
+    // until the pointer moved.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_category_under_the_pointer_stays_lit_as_keys_are_pressed() {
+        use gpui::{Modifiers, TestAppContext, size};
+        use serde_json::json;
+
+        use super::super::super::anim::hover_seen;
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server =
+                Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        // Narrow: the categories, as a list.
+        cx.simulate_resize(size(px(600.), px(900.)));
+        let lit = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            hover_seen::get("settings-category-0").expect("表示 is laid out")
+        };
+        let (off, at) = lit(&root, cx);
+        assert!(!off);
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        assert!(lit(&root, cx).0, "under the pointer");
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert!(lit(&root, cx).0, "a key leaves it lit");
+    }
+
+    // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn esc_in_the_search_box_clears_what_was_typed_then_leaves_the_box() {
+        use gpui::TestAppContext;
+        use serde_json::json;
+
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server =
+                Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        let in_settings = |root: &Root, _: &gpui::App| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings);
+        cx.run_until_parked();
+        let field = root.read_with(cx, |root, cx| root.focus(SETTINGS_QUERY, cx));
+        assert!(
+            !cx.update(|window, _| field.is_focused(window)),
+            "not in the box by itself"
+        );
+        cx.update(|window, cx| window.focus(&field, cx));
+        root.update(cx, |root, cx| root.set_value(SETTINGS_QUERY, "通知", cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(root.read_with(cx, |root, cx| root.value(SETTINGS_QUERY, cx)), "");
+        assert!(cx.update(|window, _| field.is_focused(window)), "still in the box");
+        assert!(root.read_with(cx, in_settings), "still in the settings");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!cx.update(|window, _| field.is_focused(window)), "out of the box");
+        assert!(root.read_with(cx, in_settings), "still in the settings");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use gasho_gpui::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
-    markdown::{Block, parse_basic},
+    markdown::{Block, Html, parse},
     state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
@@ -23,14 +23,18 @@ use gasho_gpui::{
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, Image, ImageFormat,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage,
-    ScrollHandle, ScrollWheelEvent, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*,
-    px, relative, rgb, rgba,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*, px,
+    relative, rgb, rgba,
 };
 
+use super::anim::{HoverColorsExt, Hovered};
+use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
+    anim::{self, Slots},
     detail::markdown_body,
-    dock_panel::back_to_session,
+    dock_panel::Heading,
+    fonts::{cjk_in_sans, mono_text},
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
@@ -140,7 +144,7 @@ impl Shown {
     /// The Markdown of the file's text: `text`, the one this was worked out from, as it was read.
     fn markdown(&self, text: &str) -> &[Block] {
         self.markdown
-            .get_or_init(|| parse_basic(text.strip_prefix('\u{feff}').unwrap_or(text)))
+            .get_or_init(|| parse(text.strip_prefix('\u{feff}').unwrap_or(text), Html::Skip))
     }
 }
 
@@ -172,7 +176,8 @@ impl Lines {
                 underline: None,
                 strikethrough: None,
             };
-            let width = window.text_system().layout_line(line, font_size, &[run], None).width;
+            let runs = cjk_in_sans(line, vec![run]);
+            let width = window.text_system().layout_line(line, font_size, &runs, None).width;
             if width > widest.0 {
                 widest = (width, i);
             }
@@ -498,9 +503,14 @@ impl Root {
         }
     }
 
-    fn zoom_panel_image(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn zoom_panel_image(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
-        self.move_panel_image(wheel_factor(up), event.position, Point::default(), cx);
+        self.move_panel_image(
+            wheel_factor(up, event.modifiers.control),
+            event.position,
+            Point::default(),
+            cx,
+        );
     }
 
     pub(super) fn drag_panel_image(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -568,12 +578,12 @@ impl Root {
         if std::mem::take(&mut self.files.focus_image)
             && let Some(focus) = &self.files.image_focus
         {
-            window.focus(focus);
+            window.focus(focus, cx);
         }
         if std::mem::take(&mut self.files.focus_editor)
             && let Some(input) = self.panel_file_input()
         {
-            window.focus(&input.read(cx).focus_handle(cx));
+            window.focus(&input.read(cx).focus_handle(cx), cx);
         }
     }
 
@@ -604,7 +614,7 @@ impl Root {
                 this.create_panel_file(cx);
             }
         });
-        window.focus(&input.read(cx).focus_handle(cx));
+        window.focus(&input.read(cx).focus_handle(cx), cx);
         self.files.create = Some(CreateForm {
             input,
             _submitted: submitted,
@@ -843,73 +853,86 @@ impl Root {
     }
 }
 
-pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Root>) -> AnyElement {
+/// The panel's title, what is said under it (the session's machine and folder), and its buttons.
+pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Heading> {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let (name, subtitle) = session.map_or(("セッション", None), |(machine, session)| {
-        (
-            basename(&session.cwd),
-            Some(format!("{} · {}", machine.name, session.cwd)),
-        )
-    });
+    let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
     let online = root.files_online();
-    let (title, actions, contents) = match &root.panel {
-        SidePanel::Folder { path } => (
-            "ファイル",
-            folder_actions(root, online, cx),
-            render_folder(&root.files, path, name, online, cx),
-        ),
+    let (title, actions) = match &root.panel {
+        SidePanel::Folder { .. } => ("ファイル".into(), folder_actions(root, online, layer, cx)),
         SidePanel::File { path } => (
-            base_name(path),
-            file_actions(&root.files, online, cx),
-            render_file(&root.files, detail, path, name, online, cx),
+            base_name(path).to_owned().into(),
+            file_actions(&root.files, online, layer, cx),
         ),
+        _ => return None,
+    };
+    Some(Heading {
+        title,
+        subtitle,
+        actions: Some(actions),
+    })
+}
+
+/// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
+pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+    let name = match &root.screen {
+        Screen::Connected(live) => live.open_session(),
+        _ => None,
+    }
+    .map_or("セッション", |(_, session)| basename(&session.cwd));
+    let online = root.files_online();
+    let contents = match &root.panel {
+        SidePanel::Folder { path } => render_folder(&root.files, path, name, online, cx),
+        SidePanel::File { path } => render_file(&root.files, detail, path, name, online, cx),
         _ => return div().into_any_element(),
     };
+    let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
     div()
         .size_full()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .border_b_1()
-                .border_color(border())
-                .when(alone, |b| {
-                    b.child(div().flex().child(back_to_session("files-panel-back", cx)))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(icon("file-text", 16., rgb(MUTED_FG)))
-                                        .child(div().flex_1().min_w_0().truncate().text_base().child(title.to_owned())),
-                                )
-                                .when_some(subtitle, |b, subtitle| {
-                                    b.child(div().truncate().text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
-                                }),
-                        )
-                        .child(actions)
-                        .when(!alone, |b| {
-                            b.child(
+        .children(heading.map(
+            |Heading {
+                 title,
+                 subtitle,
+                 actions,
+             }| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(border())
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(icon("file-text", 16., rgb(MUTED_FG)))
+                                            .child(div().flex_1().min_w_0().truncate().tw_text_base().child(title)),
+                                    )
+                                    .when_some(subtitle, |b, subtitle| {
+                                        b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle))
+                                    }),
+                            )
+                            .children(actions)
+                            .child(
                                 div()
                                     .id("close-files-panel")
                                     .size(px(28.))
@@ -919,13 +942,13 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Roo
                                     .justify_center()
                                     .rounded(px(RADIUS_MD))
                                     .cursor_pointer()
-                                    .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
                                     .child(icon("x", 16., rgb(MUTED_FG))),
-                            )
-                        }),
-                ),
-        )
+                            ),
+                    )
+            },
+        ))
         .child(
             div()
                 .id("files-panel-content")
@@ -939,7 +962,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, cx: &Context<Roo
         .into_any_element()
 }
 
-fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+fn panel_button(id: &'static str, enabled: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .h(px(28.))
@@ -953,15 +976,14 @@ fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(border())
-        .text_xs()
+        .tw_text_xs()
         .text_color(rgb(FOREGROUND))
-        .when(enabled, |b| {
-            b.cursor_pointer().hover(|b| b.border_color(border_hover()))
-        })
+        .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
+        .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
 }
 
-fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
+fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let can_create = online && root.files.create.is_none();
     div()
         .flex_none()
@@ -976,11 +998,11 @@ fn folder_actions(root: &Root, online: bool, cx: &Context<Root>) -> AnyElement {
                     b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
                 }),
         )
-        .child(reload_button(online && !root.files.loading, cx))
+        .child(reload_button(online, root.files.loading, layer, cx))
         .into_any_element()
 }
 
-fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
+fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let writable = files
         .file
         .as_ref()
@@ -1004,7 +1026,7 @@ fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
                 button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
                     .h(px(28.))
                     .px(px(10.))
-                    .text_xs()
+                    .tw_text_xs()
                     .when(can_save, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
                     }),
@@ -1027,15 +1049,23 @@ fn file_actions(files: &Files, online: bool, cx: &Context<Root>) -> AnyElement {
                     }),
             )
         })
-        .child(reload_button(online && !files.loading, cx))
+        .child(reload_button(online, files.loading, layer, cx))
         .into_any_element()
 }
 
-fn reload_button(enabled: bool, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+/// Reads the folder or the file again: its arrows turn while it is read (`animate-spin`).
+fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
         .w(px(28.))
         .px_0()
-        .child(icon("refresh-cw", 14., rgb(MUTED_FG)))
+        .child(if loading {
+            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+                .over(layer)
+                .into_any_element()
+        } else {
+            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+        })
         .when(enabled, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
         })
@@ -1049,7 +1079,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
         .flex_wrap()
         .items_center()
         .gap_1()
-        .text_sm()
+        .tw_text_sm()
         .children(crumbs.into_iter().map(|(name, path)| {
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
@@ -1071,9 +1101,15 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                         .rounded(px(RADIUS_MD))
                         .when(path.is_empty(), |b| b.child(icon("folder-open", 14., rgb(SKY))))
                         .text_color(rgb(if current { FOREGROUND } else { MUTED_FG }))
+                        .hover_now(move |b| {
+                            if !current {
+                                b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND))
+                            } else {
+                                b
+                            }
+                        })
                         .when(!current, |b| {
                             b.cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
                         .child(div().max_w_full().truncate().child(name.to_owned())),
@@ -1211,20 +1247,19 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
         .border_color(border())
         .px_2()
         .py_2()
-        .text_sm()
+        .tw_text_sm()
         .when(!open, |b| b.opacity(0.65))
+        .hover_now(move |b| if open { b.bg(rgb(SURFACE_HOVER)) } else { b })
         .when(open, |b| {
-            b.cursor_pointer()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if folder {
-                        this.open_folder(next_path.clone(), cx);
-                    } else {
-                        // As on gasho-web, ← → then go on to the next image.
-                        this.files.focus_image = is_previewed_image(&next_path);
-                        this.open_file(next_path.clone(), cx);
-                    }
-                }))
+            b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                if folder {
+                    this.open_folder(next_path.clone(), cx);
+                } else {
+                    // As on gasho-web, ← → then go on to the next image.
+                    this.files.focus_image = is_previewed_image(&next_path);
+                    this.open_file(next_path.clone(), cx);
+                }
+            }))
         })
         .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
         .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
@@ -1235,7 +1270,12 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
             b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
         })
         .when_some(metadata, |b, metadata| {
-            b.child(message(metadata, MUTED_FG).flex_none().whitespace_nowrap())
+            b.child(
+                message(metadata, MUTED_FG)
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .tabular_nums(),
+            )
         })
         .into_any_element()
 }
@@ -1280,12 +1320,14 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(message(format_bytes(file.size), MUTED_FG))
+                .child(message(format_bytes(file.size), MUTED_FG).tabular_nums())
                 .child(message(
                     format!("更新 {}", relative_time(file.mtime, now_ms())),
                     MUTED_FG,
                 ))
-                .when_some(lines, |b, lines| b.child(message(format!("{lines} 行"), MUTED_FG)))
+                .when_some(lines, |b, lines| {
+                    b.child(message(format!("{lines} 行"), MUTED_FG).tabular_nums())
+                })
                 .when(crlf, |b| b.child(message("CRLF", MUTED_FG)))
                 .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
                 .when(dirty, |b| b.child(message("未保存", AMBER)))
@@ -1331,7 +1373,7 @@ fn read_notice(files: &Files, online: bool, empty: bool) -> Vec<AnyElement> {
 }
 
 fn message(text: impl Into<SharedString>, color: u32) -> gpui::Div {
-    div().text_xs().text_color(rgb(color)).child(text.into())
+    div().tw_text_xs().text_color(rgb(color)).child(text.into())
 }
 
 fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -1470,11 +1512,11 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
         .border_color(border())
         .overflow_hidden()
         .when(!files.wrap, |b| b.overflow_x_scroll().whitespace_nowrap())
-        .text_xs()
+        .tw_text_xs()
         .font_family(MONO)
         .line_height(px(20.));
     if !numbered && files.wrap {
-        return viewer.p_2().child(shown.text.clone()).into_any_element();
+        return viewer.p_2().child(mono_text(shown.text.clone())).into_any_element();
     }
     let lines = shown.lines();
     if files.wrap {
@@ -1500,7 +1542,7 @@ fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx:
                 if numbered {
                     numbered_line(first + i, line.clone(), false)
                 } else {
-                    div().min_h(px(20.)).child(line.clone()).into_any_element()
+                    div().min_h(px(20.)).child(mono_text(line.clone())).into_any_element()
                 }
             })
             .collect()
@@ -1531,7 +1573,7 @@ fn numbered_line(i: usize, line: SharedString, wrap: bool) -> AnyElement {
                 .px_2()
                 .when(wrap, |b| b.flex_1().min_w_0())
                 .when(!wrap, |b| b.flex_none())
-                .child(line),
+                .child(mono_text(line)),
         )
         .into_any_element()
 }
@@ -1560,14 +1602,12 @@ mod svg_tests {
     /// The picture of the file at `path` once it is drawn: `None` when the panel shows no picture of it.
     async fn drawn(root: &Entity<Root>, path: &'static str, cx: &mut gpui::AsyncApp) -> Option<bool> {
         loop {
-            let picture = root
-                .read_with(cx, |root, _| match root.files.picture(path) {
-                    Some(PreviewImage::Loading) => None,
-                    Some(PreviewImage::Ready(_)) => Some(Some(true)),
-                    Some(PreviewImage::Failed(_)) => Some(Some(false)),
-                    None => Some(None),
-                })
-                .unwrap();
+            let picture = root.read_with(cx, |root, _| match root.files.picture(path) {
+                Some(PreviewImage::Loading) => None,
+                Some(PreviewImage::Ready(_)) => Some(Some(true)),
+                Some(PreviewImage::Failed(_)) => Some(Some(false)),
+                None => Some(None),
+            });
             if let Some(picture) = picture {
                 return picture;
             }
@@ -1585,7 +1625,7 @@ mod svg_tests {
 
     #[test]
     fn an_svg_shows_the_picture_drawn_from_its_text_or_the_text_and_a_png_only_its_picture() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 // gasho-daemon sends an SVG as text, and it may start with a BOM.
@@ -1593,16 +1633,15 @@ mod svg_tests {
             });
             cx.spawn(async move |cx| {
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 shows the picture");
-                root.update(cx, |root, _| root.files.source = true).unwrap();
+                root.update(cx, |root, _| root.files.source = true);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, None, "テキスト shows the text");
-                root.update(cx, |root, _| root.files.source = false).unwrap();
+                root.update(cx, |root, _| root.files.source = false);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 again");
                 // As a save leaves the text written in the file read.
                 root.update(cx, |root, cx| {
                     root.files.file.as_mut().unwrap().text = Some("<svg".into());
                     root.draw_panel_picture(None, cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "logo.svg", cx).await,
                     Some(false),
@@ -1611,14 +1650,12 @@ mod svg_tests {
 
                 root.update(cx, |root, cx| {
                     root.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(drawn(&root, "notes.md", cx).await, None, "Markdown has no picture");
 
                 root.update(cx, |root, cx| {
                     root.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx);
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "empty.svg", cx).await,
                     None,
@@ -1631,15 +1668,14 @@ mod svg_tests {
                         read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
                         cx,
                     );
-                })
-                .unwrap();
+                });
                 assert_eq!(
                     drawn(&root, "dot.png", cx).await,
                     Some(true),
                     "a PNG shows its picture whatever is picked"
                 );
 
-                cx.update(|cx| cx.quit()).unwrap();
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });
@@ -1716,7 +1752,7 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                     )
                 })
                 // The wheel zooms the image, and does not scroll the panel.
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_panel_image(event, cx);
                     cx.stop_propagation();
                 }))
@@ -1750,12 +1786,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                 .border_1()
                 .border_color(border())
                 .bg(rgba((BACKGROUND << 8) | 0xcc))
+                .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
                 .when(enabled, |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.step_panel_image(by, cx);
-                        }))
+                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.step_panel_image(by, cx);
+                    }))
                 })
                 .when(!enabled, |b| b.opacity(0.3))
                 .child(icon(name, 20., rgb(FOREGROUND)))
@@ -1778,9 +1813,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                 .gap_x_3()
                 .gap_y_2()
                 .when_some(natural, |b, natural| {
-                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG))
+                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG).tabular_nums())
                 })
-                .when_some(position, |b, position| b.child(message(position, MUTED_FG)))
+                .when_some(position, |b, position| {
+                    b.child(message(position, MUTED_FG).tabular_nums())
+                })
                 .when_some(scale, |b, scale| {
                     b.child(
                         div()
@@ -1788,7 +1825,7 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG))
+                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG).tabular_nums())
                             .child(
                                 panel_button("fit-panel-image", true)
                                     .child(icon("maximize", 14., rgb(MUTED_FG)))
@@ -1850,7 +1887,7 @@ mod tests {
 
     #[test]
     fn a_text_is_worked_out_as_it_is_read_and_saved_and_dropped_with_its_file() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("notes.md".into(), cx);
@@ -1862,7 +1899,7 @@ mod tests {
                 // Worked out once, however often the panel is drawn.
                 let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
                 assert!(std::ptr::eq(shown.markdown(&text), shown.markdown(&text)));
-                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n\r\n本文\r\n"));
+                assert_eq!(shown.markdown(&text), parse("# 見出し\r\n\r\n本文\r\n", Html::Skip));
                 assert!(Rc::ptr_eq(&shown.lines(), &shown.lines()));
                 let lines = shown.lines();
                 assert_eq!(lines.lines, ["# 見出し", "", "本文"]);
@@ -1896,7 +1933,7 @@ mod tests {
                 assert_eq!(shown.line_count, 1);
                 let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
                 assert_eq!(text, "\u{feff}# 見出し\r\n");
-                assert_eq!(shown.markdown(&text), parse_basic("# 見出し\r\n"));
+                assert_eq!(shown.markdown(&text), parse("# 見出し\r\n", Html::Skip));
 
                 root.open_file("other.md".into(), cx);
                 assert!(root.files.shown.is_none());
@@ -1918,13 +1955,13 @@ mod tests {
                 );
                 assert!(root.files.shown.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_folder_lists_its_folders_first_in_the_order_read() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_folder("src".into(), cx);
@@ -1967,7 +2004,7 @@ mod tests {
                     .collect();
                 assert_eq!(names, ["ui", "bin", "b.rs", "a.rs", "link"]);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1981,7 +2018,7 @@ mod tests {
     /// A gray BMP of `width` × `height`, as gasho-daemon would send one.
     #[test]
     fn an_image_goes_on_to_the_other_images_of_its_folder() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_folder("pics".into(), cx);
@@ -2011,13 +2048,13 @@ mod tests {
                 assert!(!root.step_panel_image(-1, cx));
                 assert_eq!(open_path(root), "solo/only.png");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_wheel_zooms_a_drag_moves_and_fitting_shows_the_whole_image() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
@@ -2036,7 +2073,7 @@ mod tests {
 
                 // Turned up hard over the stage's middle, the image is twice as large about that point.
                 root.zoom_panel_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 30.)),
                         ..Default::default()
@@ -2078,7 +2115,7 @@ mod tests {
 
                 // The next image is shown whole.
                 root.zoom_panel_image(
-                    &ScrollWheelEvent {
+                    &ScrollEvent {
                         position: point(px(120.), px(65.)),
                         delta: ScrollDelta::Lines(point(0., 3.)),
                         ..Default::default()
@@ -2089,7 +2126,7 @@ mod tests {
                 root.open_file("pics/b.bmp".into(), cx);
                 assert!(root.files.image_view.is_none());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

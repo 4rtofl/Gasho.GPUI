@@ -6,12 +6,13 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
         uuid: String::new(),
         ts: None,
         role,
-        blocks,
+        blocks: blocks.into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
         queued: false,
         stop_blocked: false,
+        unreadable: false,
     }
 }
 

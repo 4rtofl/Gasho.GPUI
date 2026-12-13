@@ -12,16 +12,19 @@ use gasho_gpui::plugin::{
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Subscription, Task, Window,
+    div, prelude::*, px, rgb,
 };
 use serde_json::Value;
 
+use super::anim::{self, Slots};
 use super::devices::{card, note, row, small_button};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{
-    AMBER, DESTRUCTIVE, EMERALD, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, border, button, quiet_button,
+    AMBER, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, PRIMARY_FG, RADIUS_MD, RADIUS_XL, SKY, SUBTLE_FG, TwText,
+    border, button, quiet_button,
 };
 use super::{Link, Live, Root, Route, Screen};
 
@@ -118,6 +121,12 @@ impl Plugins {
             self.finish(&request_id, false, Some("接続が切れました。".into()));
         }
         self.leave();
+    }
+
+    /// Whether the settings of `plugin` are open.
+    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    pub(super) fn settings_open(&self, plugin: &str) -> bool {
+        self.open.contains(plugin)
     }
 
     /// Leaving the screen: the plugin being updated by 「すべて更新」 goes on, the rest are not started.
@@ -356,6 +365,31 @@ impl Root {
         );
     }
 
+    /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
+    #[cfg(feature = "just-chat")]
+    pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
+        let (id, key) = (plugin.to_owned(), key.to_owned());
+        self.plugin_command(
+            plugin,
+            Op::Setting,
+            |request_id| ClientToHub::PluginShared {
+                request_id,
+                plugin: id,
+                key,
+                value,
+            },
+            cx,
+        );
+    }
+
+    /// Opens a plugin's settings on the plugins screen, leaving them open if they are.
+    #[cfg(feature = "just-chat")]
+    pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        if !self.plugins.open.contains(plugin) {
+            self.toggle_plugin_settings(plugin, cx);
+        }
+    }
+
     /// Saves what was typed for a text or number setting.
     fn save_plugin_text(&mut self, plugin: &str, key: &str, cx: &mut Context<Self>) {
         let Some(field) = self.plugins.fields.get(&(plugin.to_owned(), key.to_owned())) else {
@@ -514,7 +548,12 @@ pub(super) fn update_count(live: &Live) -> usize {
         .count()
 }
 
-pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// How many installed plugins the catalog no longer lists (the sidebar's badge counts them too).
+pub(super) fn not_in_catalog_count(live: &Live) -> usize {
+    plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).len()
+}
+
+pub(super) fn render(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
     let machines = &live.machines;
     let online = matches!(live.link, Link::Online);
     let catalog = machines.catalog.as_ref();
@@ -557,7 +596,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
+                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
                                 .child(catalog_status(catalog, now)),
                         )
                         .child(
@@ -566,18 +605,30 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                 .justify_end()
                                 .gap_2()
                                 .when(all_shown, |b| {
-                                    b.child(button("plugins-update-all", all_label, all_enabled).text_xs().when(
-                                        all_enabled,
-                                        |b| {
-                                            b.on_click(cx.listener(move |this, _, window, cx| {
-                                                this.confirm_plugin_action(
-                                                    Confirm::UpdateAll(targets.clone()),
-                                                    window,
-                                                    cx,
+                                    b.child(
+                                        button("plugins-update-all", all_label, all_enabled)
+                                            .tw_text_xs()
+                                            .when(progress.is_some(), |b| {
+                                                b.flex_row_reverse().gap(px(6.)).child(
+                                                    anim::spinner(
+                                                        "plugins-update-all-spin",
+                                                        "loader-circle",
+                                                        14.,
+                                                        anim::dimmed(PRIMARY_FG),
+                                                    )
+                                                    .over(layer),
                                                 )
-                                            }))
-                                        },
-                                    ))
+                                            })
+                                            .when(all_enabled, |b| {
+                                                b.on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.confirm_plugin_action(
+                                                        Confirm::UpdateAll(targets.clone()),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                }))
+                                            }),
+                                    )
                                 })
                                 .when_some(catalog, |b, catalog| {
                                     let enabled = online && !catalog.loading;
@@ -585,10 +636,21 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                         small_button(
                                             "plugins-reload",
                                             "再読み込み",
-                                            Some("refresh-cw"),
+                                            (!catalog.loading).then_some("refresh-cw"),
                                             false,
                                             enabled,
                                         )
+                                        .when(catalog.loading, |b| {
+                                            b.flex_row_reverse().child(
+                                                anim::spinner(
+                                                    "plugins-reload-spin",
+                                                    "refresh-cw",
+                                                    14.,
+                                                    anim::dimmed(FOREGROUND),
+                                                )
+                                                .over(layer),
+                                            )
+                                        })
                                         .when(enabled, |b| {
                                             b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
                                         }),
@@ -614,6 +676,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                 &machines.list,
                                 plugins,
                                 online,
+                                layer,
                                 cx,
                             )
                         }))
@@ -662,7 +725,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .text_xs()
+                                                    .tw_text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(MUTED_FG))
                                                     .child(name.clone().unwrap_or_else(|| "ジャンルなし".into())),
@@ -686,6 +749,7 @@ pub(super) fn render(live: &Live, plugins: &Plugins, cx: &Context<Root>) -> impl
                     "作っているプラグインは、Gasho サーバーで npm run hub:plugin -- add --link <dist フォルダー> を実行して入れます。ビルドするたびに、画面と gasho-daemon が新しいバージョンに入れ替わります。",
                 )),
         )
+        .scrollbars()
 }
 
 /// Two buttons, the one for the value now filled: gasho-web's switches.
@@ -706,7 +770,7 @@ fn choice_pair(
             quiet_button(id, label, enabled)
         };
         let pick = pick.clone();
-        button.h_7().text_xs().when(enabled && !on, |b| {
+        button.h_7().tw_text_xs().when(enabled && !on, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| pick(this, value, cx)))
         })
     }))
@@ -717,7 +781,7 @@ fn section(title: &'static str) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(title))
 }
 
 /// Which repository the catalog is read from, when it was last read, and why it could not be read.
@@ -760,15 +824,16 @@ fn title_line(name: &str, version: &str) -> Div {
         .flex_wrap()
         .gap_x_2()
         .gap_y_1()
-        .text_sm()
+        .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
         .child(icon("puzzle", 16., rgb(MUTED_FG)))
         .child(name.to_owned())
         .when(!version.is_empty(), |b| {
             b.child(
                 div()
-                    .text_xs()
+                    .tw_text_xs()
                     .font_weight(FontWeight::NORMAL)
+                    .tabular_nums()
                     .text_color(rgb(MUTED_FG))
                     .child(version.to_owned()),
             )
@@ -784,6 +849,7 @@ fn installed_card(
     machines: &[MachineInfo],
     plugins: &Plugins,
     online: bool,
+    layer: &Slots,
     cx: &Context<Root>,
 ) -> Div {
     let pending = plugins.pending.get(&info.id).map(|p| p.op);
@@ -796,7 +862,8 @@ fn installed_card(
     let id = info.id.clone();
     let name = info.name().to_owned();
     let can_update = update.filter(|u| plugin::api_supported(&u.api));
-    let has_settings = info.server_settings().next().is_some();
+    let own = own_settings(info, machines, enabled, cx);
+    let has_settings = info.server_settings().next().is_some() || own.is_some();
     let settings_open = plugins.open.contains(&info.id);
     let theme = info.manifest.theme.is_some();
     let button_id = |what: &str| SharedString::from(format!("plugin-{what}-{}", info.id));
@@ -816,7 +883,7 @@ fn installed_card(
                                 .when_some(update, |b, u| {
                                     b.child(
                                         div()
-                                            .text_xs()
+                                            .tw_text_xs()
                                             .font_weight(FontWeight::NORMAL)
                                             .text_color(rgb(if can_update.is_some() { SKY } else { MUTED_FG }))
                                             .child(if can_update.is_some() {
@@ -854,10 +921,21 @@ fn installed_card(
                                 small_button(
                                     button_id("update"),
                                     "更新",
-                                    Some("circle-arrow-up"),
+                                    (pending != Some(Op::Update)).then_some("circle-arrow-up"),
                                     false,
                                     update_enabled,
                                 )
+                                .when(pending == Some(Op::Update), |b| {
+                                    b.flex_row_reverse().child(
+                                        anim::spinner(
+                                            button_id("update-spin"),
+                                            "loader-circle",
+                                            14.,
+                                            anim::dimmed(FOREGROUND),
+                                        )
+                                        .over(layer),
+                                    )
+                                })
                                 .when(update_enabled, |b| {
                                     let id = id.clone();
                                     b.on_click(cx.listener(move |this, _, _, cx| this.update_plugin(&id, cx)))
@@ -924,7 +1002,7 @@ fn installed_card(
             b.child(daemon_states(info, machines))
         })
         .when(settings_open && info.enabled, |b| {
-            b.child(settings_panel(info, plugins, enabled, cx))
+            b.child(settings_panel(info, own, plugins, enabled, cx))
         })
 }
 
@@ -942,7 +1020,7 @@ fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
                 .flex_wrap()
                 .gap_x_4()
                 .gap_y_1()
-                .text_xs()
+                .tw_text_xs()
                 .child(div().text_color(rgb(MUTED_FG)).child("working server"))
                 .children(machines.iter().map(|m| {
                     let state = info.daemon.get(&m.id).map(|d| d.state);
@@ -972,7 +1050,24 @@ fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 }
 
 /// The settings gasho-hub keeps for the plugin (those of a browser are that browser's).
-fn settings_panel(info: &PluginInfo, plugins: &Plugins, enabled: bool, cx: &Context<Root>) -> Div {
+/// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
+fn own_settings(info: &PluginInfo, machines: &[MachineInfo], enabled: bool, cx: &Context<Root>) -> Option<AnyElement> {
+    #[cfg(feature = "just-chat")]
+    return super::just_chat::settings(info, machines, enabled, cx);
+    #[cfg(not(feature = "just-chat"))]
+    {
+        let _ = (info, machines, enabled, cx);
+        None
+    }
+}
+
+fn settings_panel(
+    info: &PluginInfo,
+    own: Option<AnyElement>,
+    plugins: &Plugins,
+    enabled: bool,
+    cx: &Context<Root>,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -982,6 +1077,7 @@ fn settings_panel(info: &PluginInfo, plugins: &Plugins, enabled: bool, cx: &Cont
         .bg(rgb(super::theme::BACKGROUND))
         .border_1()
         .border_color(border())
+        .children(own)
         .children(
             info.server_settings()
                 .map(|(key, setting)| setting_row(info, key, setting, plugins, enabled, cx)),
@@ -1028,7 +1124,7 @@ fn setting_row(
                         quiet_button(SharedString::from(format!("{id}-{i}")), label.clone(), enabled)
                     };
                     let (plugin_id, key, value) = (plugin_id.clone(), key_owned.clone(), option.value.clone());
-                    button.h_7().text_xs().when(enabled && !picked, |b| {
+                    button.h_7().tw_text_xs().when(enabled && !picked, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
                             this.set_plugin_setting(&plugin_id, &key, Value::String(value.clone()), cx)
                         }))
@@ -1081,7 +1177,7 @@ fn setting_row(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_sm().child(if setting.label.is_empty() {
+        .child(div().tw_text_sm().child(if setting.label.is_empty() {
             key.to_owned()
         } else {
             setting.label.clone()
@@ -1192,7 +1288,7 @@ mod tests {
 
     #[test]
     fn a_result_ends_the_wait_and_a_failure_is_kept_for_the_plugin() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "github", "r1", Op::Install, cx);
@@ -1213,13 +1309,13 @@ mod tests {
                 root.plugins_result("r3", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.pending.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_lost_connection_ends_every_wait_with_an_error() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "a", "r1", Op::Update, cx);
@@ -1229,26 +1325,26 @@ mod tests {
                 assert_eq!(root.plugins.errors["a"], "接続が切れました。");
                 assert_eq!(root.plugins.errors["b"], "接続が切れました。");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_command_that_cannot_be_sent_says_so_and_waits_for_nothing() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
                 assert!(root.plugins.errors["github"].starts_with("変えられませんでした。"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_plugin_waits_for_one_command_at_a_time() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 waiting(root, "github", "r1", Op::Update, cx);
@@ -1257,13 +1353,13 @@ mod tests {
                 assert_eq!(root.plugins.pending["github"].request_id, "r1");
                 assert!(root.plugins.errors.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn opening_the_settings_makes_inputs_for_the_text_and_number_settings_of_the_server() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
@@ -1284,13 +1380,13 @@ mod tests {
                 root.toggle_plugin_settings("github", cx);
                 assert!(!root.plugins.open.contains("github") && root.plugins.fields.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn removing_a_plugin_forgets_its_open_settings() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
@@ -1299,7 +1395,7 @@ mod tests {
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1332,7 +1428,7 @@ mod tests {
 
     #[test]
     fn update_all_goes_on_past_a_plugin_that_failed() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1347,13 +1443,13 @@ mod tests {
                 assert!(all.failures["c"].starts_with("1.3.0 に更新できませんでした。"));
                 assert!(all.is_finished());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn update_all_says_which_plugins_it_updated() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1363,13 +1459,13 @@ mod tests {
                 assert_eq!(all.done["a"], "1.1.0");
                 assert!(!all.failures.contains_key("a"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_lost_connection_fails_the_plugin_being_updated_and_starts_no_other() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1380,13 +1476,13 @@ mod tests {
                 assert!(all.is_finished() && all.failures.len() == 1);
                 assert!(root.plugins.errors.is_empty());
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn its_own_update_waits_for_update_all_and_then_forgets_how_the_run_went() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
@@ -1401,13 +1497,13 @@ mod tests {
                 // Its own update says on the card why it could not be sent.
                 assert!(root.plugins.errors["b"].starts_with("更新できませんでした。"));
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_sidebar_counts_the_updates_this_gasho_can_run() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1425,7 +1521,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(update_count(live), 1);
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

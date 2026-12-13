@@ -1,0 +1,1351 @@
+//! Markdown drawn as gasho-web's `MarkdownText` and `UserMarkdown` draw it (`components/markdown.tsx`), with its code
+//! blocks as `CodeBlock` (`components/ui/ai-response.tsx`): the blocks one under another with CSS's margins between
+//! them, the larger of two that meet. In a card of a reply (the Beta feature ai-response-cards), as the card's own
+//! `MarkdownBlocks` draws them ([`Look::Card`]).
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gasho_gpui::reply_image::{ReplyImage, reply_image};
+use gpui::{
+    AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle,
+    InspectorElementId, LayoutId, Pixels, RenderImage, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
+    Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
+};
+
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
+use super::detail::{place, render_visual};
+use super::fonts::{is_cjk, mono_text};
+use super::icons::icon;
+use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, Title, rich_text, runs_of};
+use super::theme::*;
+use super::{Detail, MediaEntry, Root};
+
+/// How long a copy button says it copied (`useCopy`).
+pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
+
+/// The body's line height (`leading-relaxed`), which its blocks keep unless they set their own.
+const LEADING: f32 = 1.625;
+
+/// The room on each side of a table's cell (`px-2.5`).
+const CELL_X: f32 = 10.;
+
+/// How Markdown looks where it is drawn: as gasho-web's `MarkdownText` draws it, or in a card of a reply, as the card's
+/// `MarkdownBlocks` does (`components/ui/ai-response.tsx`), which a card's parser reads ([`gasho_gpui::markdown::card`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Look {
+    #[default]
+    Text,
+    /// A list in a task's item has the margins of one in any item (`[&>ol]:my-1 [&>ul]:my-1`); bold text is in the
+    /// text's full color (`text-foreground`, over the card's `text-foreground/90`); links and the images that are links
+    /// are underlined in the muted color (`decoration-muted-foreground`), in the text's color under the pointer.
+    Card,
+}
+
+/// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
+const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
+
+/// Where a text's Markdown is drawn.
+pub(super) struct Md<'a> {
+    pub(super) detail: &'a Detail,
+    pub(super) scale: f32,
+    pub(super) look: Look,
+    /// An agent's reply, whose `gasho-ui` blocks are figures while the Beta feature reply-visuals is on.
+    pub(super) reply: bool,
+    /// Claude's reply in the conversation while the Beta feature reply-images is on: its images are pictures.
+    pub(super) pictures: Option<Pictures<'a>>,
+    pub(super) cx: &'a Context<'a, Root>,
+}
+
+/// Where Claude's images are drawn as pictures (gasho-web's `ReplyImage`).
+#[derive(Clone, Copy)]
+pub(super) struct Pictures<'a> {
+    /// The session's working server is connected: the images on it can be read. Those on the web are read without it.
+    pub(super) online: bool,
+    /// A picture is at most 70 % of it high (`max-h-[70vh]`).
+    pub(super) window_height: Pixels,
+    /// Where the box that stands for a picture read from the session's folder pulses, as [`place`] takes it.
+    pub(super) layer: Option<&'a Slots>,
+}
+
+/// What an image of Claude's Markdown shows as a picture, for now.
+struct Picture {
+    /// Once read.
+    image: Option<Arc<RenderImage>>,
+    /// It is read from the session's folder, as the files panel reads it: a pulsing box stands for it meanwhile.
+    folder: bool,
+    /// It was not asked for yet: it is, once drawn, as gasho-web reads it once on the page.
+    ask: Option<String>,
+}
+
+/// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
+pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
+    stack(
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false)),
+    )
+    .0
+    .text_size(px(14. * md.scale))
+    .line_height(relative(LEADING))
+    .into_any_element()
+}
+
+/// A block, and its margins above and under it.
+struct Flowed {
+    element: AnyElement,
+    top: f32,
+    bottom: f32,
+}
+
+impl Flowed {
+    fn new(element: impl IntoElement, top: f32, bottom: f32) -> Self {
+        Self {
+            element: element.into_any_element(),
+            top,
+            bottom,
+        }
+    }
+}
+
+/// Blocks one under another, two margins that meet collapsed to the larger: the first block's top margin and the last
+/// one's bottom margin are the stack's own, to collapse with those around it.
+fn stack(blocks: impl IntoIterator<Item = Flowed>) -> (Div, f32, f32) {
+    let blocks: Vec<Flowed> = blocks.into_iter().collect();
+    let (gaps, top, bottom) = collapse(blocks.iter().map(|block| (block.top, block.bottom)));
+    let mut column = div().min_w_0().flex().flex_col();
+    for (i, block) in blocks.into_iter().enumerate() {
+        if i > 0 {
+            column = column.child(div().flex_none().h(px(gaps[i - 1])));
+        }
+        column = column.child(block.element);
+    }
+    (column, top, bottom)
+}
+
+/// The room between blocks of these margins (above, under), and the margins of them all.
+fn collapse(margins: impl IntoIterator<Item = (f32, f32)>) -> (Vec<f32>, f32, f32) {
+    let mut gaps = Vec::new();
+    let mut first = None;
+    let mut under = 0f32;
+    for (above, below) in margins {
+        if first.is_none() {
+            first = Some(above);
+        } else {
+            gaps.push(under.max(above));
+        }
+        under = below;
+    }
+    (gaps, first.unwrap_or(0.), under)
+}
+
+/// Where a block is: a list's item gives its paragraphs and lists other margins.
+#[derive(Clone, Copy)]
+enum Place {
+    Flow,
+    Item {
+        /// An item of a task list (`task-list-item`): its paragraphs have no margins.
+        task: bool,
+        /// Its list has a blank line in it: its paragraphs are paragraphs, else only their text.
+        loose: bool,
+    },
+}
+
+impl Place {
+    fn paragraph_margin(self) -> f32 {
+        match self {
+            Self::Flow => 8.,
+            Self::Item {
+                task: false,
+                loose: true,
+            } => 4.,
+            Self::Item { .. } => 0.,
+        }
+    }
+
+    fn list_margin(self, look: Look) -> f32 {
+        match self {
+            Self::Item { task: false, .. } => 4.,
+            Self::Item { task: true, .. } if look == Look::Card => 4.,
+            _ => 8.,
+        }
+    }
+}
+
+/// How a heading of a level is drawn (`h1` to `h6` of `components/markdown.tsx`).
+#[derive(Debug, PartialEq)]
+struct Heading {
+    /// `text-lg`, `text-base` or `text-sm`: its size, and its line height to it.
+    size: f32,
+    leading: f32,
+    top: f32,
+    bottom: f32,
+    weight: FontWeight,
+    /// `text-muted-foreground` (`h6`).
+    muted: bool,
+}
+
+fn heading(level: u8) -> Heading {
+    let (size, leading, top, bottom) = match level {
+        1 => (18., 1.75 / 1.125, 20., 8.),
+        2 => (16., 1.5, 20., 8.),
+        3 => (14., 1.25 / 0.875, 16., 6.),
+        _ => (14., 1.25 / 0.875, 12., 4.),
+    };
+    Heading {
+        size,
+        leading,
+        top,
+        bottom,
+        weight: if level <= 4 {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        },
+        muted: level == 6,
+    }
+}
+
+/// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
+/// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
+/// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
+fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<u32>)> {
+    match (list.items[item].checked, list.ordered) {
+        (Some(_), _) => None,
+        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG))),
+        (None, false) if list.has_tasks() => None,
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG))),
+    }
+}
+
+impl Md<'_> {
+    /// `numbered`: the block is in an ordered list.
+    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool) -> Flowed {
+        match block {
+            Block::Paragraph(spans) => {
+                let margin = place.paragraph_margin();
+                Flowed::new(self.text(key, spans), margin, margin)
+            }
+            Block::Heading { level, spans } => {
+                let look = heading(*level);
+                let heading = div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_size(px(look.size * self.scale))
+                    .line_height(relative(look.leading))
+                    .font_weight(look.weight)
+                    .when(look.muted, |h| h.text_color(rgb(MUTED_FG)))
+                    .child(self.text(key, spans));
+                Flowed::new(heading, look.top, look.bottom)
+            }
+            Block::CodeBlock { lang, code } => {
+                if self.reply
+                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code)
+                {
+                    return Flowed::new(
+                        render_visual(key, &visual, code, self.detail, self.scale, self.cx),
+                        16.,
+                        16.,
+                    );
+                }
+                Flowed::new(self.code_block(key, lang, code), 16., 16.)
+            }
+            Block::List(list) => self.list(key, list, place, numbered),
+            Block::Quote(blocks) => {
+                let (quote, top, bottom) = stack(
+                    blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered)),
+                );
+                let quote = quote
+                    .border_l_2()
+                    .border_color(border())
+                    .pl(px(12.))
+                    .text_color(rgb(MUTED_FG));
+                Flowed::new(quote, top.max(8.), bottom.max(8.))
+            }
+            Block::Table(table) => Flowed::new(self.table(key, table), 12., 12.),
+            Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
+            Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
+        }
+    }
+
+    /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
+    /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
+    fn text(&self, key: &str, spans: &[Inline]) -> AnyElement {
+        let id = |i: usize| {
+            SharedString::from(if i == 0 {
+                format!("{key}-text")
+            } else {
+                format!("{key}-text-{i}")
+            })
+        };
+        let Some(pictures) = self.pictures else {
+            return rich_text(id(0), Rc::new(inlines_in(spans, self.look))).into_any_element();
+        };
+        let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
+        if let [Cut::Text(_)] = cuts.as_slice()
+            && let Some(Cut::Text(text)) = cuts.pop()
+        {
+            return rich_text(id(0), Rc::new(text)).into_any_element();
+        }
+        let mut column = div().min_w_0().flex().flex_col();
+        let mut row: Option<Div> = None;
+        for (i, cut) in cuts.into_iter().enumerate() {
+            match cut {
+                Cut::Text(text) => {
+                    column = column.children(row.take()).child(rich_text(id(i), Rc::new(text)));
+                }
+                Cut::Break => column = column.children(row.take()),
+                Cut::Picture(url) => {
+                    let picture = self
+                        .picture(&url, pictures.online)
+                        .map(|p| self.draw_picture(format!("{key}-picture-{i}"), &url, p, pictures));
+                    // Side by side, with a space's room between them, as far as the line goes.
+                    let line = row
+                        .take()
+                        .unwrap_or_else(|| div().flex().flex_wrap().items_center().gap(px(4.)));
+                    row = Some(line.children(picture));
+                }
+            }
+        }
+        column.children(row).into_any_element()
+    }
+
+    /// What the image at `src` shows as a picture, or none where it is its link: neither on the web nor an image on the
+    /// working server, one on the working server while it is not connected, or one that could not be read or shown.
+    fn picture(&self, src: &str, online: bool) -> Option<Picture> {
+        let at = reply_image(src, self.detail.cwd.as_deref())?;
+        let folder = matches!(at, ReplyImage::Local { rel: Some(_), .. });
+        if matches!(at, ReplyImage::Local { .. }) && !online {
+            return None;
+        }
+        let (image, ask) = match self.detail.media.get(at.key()) {
+            None => (None, Some(src.to_owned())),
+            Some(MediaEntry::Loading(_)) => (None, None),
+            Some(MediaEntry::Loaded(image)) => (Some(image.clone()), None),
+            Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+        };
+        Some(Picture { image, folder, ask })
+    }
+
+    /// A picture as large as it is, at most as wide as the text and 70 % of the window high, its corners rounded
+    /// (`IMG`). While it is read, nothing, as a browser draws an image not loaded yet; or, for one from the session's
+    /// folder, a pulsing box (`h-24 w-40`), so that what is under it moves less once it comes.
+    fn draw_picture(&self, id: String, src: &str, picture: Picture, pictures: Pictures) -> AnyElement {
+        let ask = picture.ask.map(|src| {
+            let root = self.cx.entity().downgrade();
+            canvas(
+                move |_, _, cx| {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| this.read_reply_image(&src, cx));
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        });
+        let shown = match picture.image {
+            Some(image) => {
+                let natural = image.size(0);
+                let (width, height) = (natural.width.0 as f32, natural.height.0 as f32);
+                let widest = width.min(width * f32::from(pictures.window_height) * 0.7 / height);
+                let src = src.to_owned();
+                div()
+                    .debug_selector(move || format!("reply-image:{src}"))
+                    .w_full()
+                    .max_w(px(widest))
+                    .aspect_ratio(width / height)
+                    .child(img(image).size_full().rounded(px(RADIUS_MD)))
+                    .into_any_element()
+            }
+            None if picture.folder => place(
+                anim::pulse(SharedString::from(format!("{id}-pulse")), 1., || {
+                    div().w(px(160.)).h(px(96.)).rounded(px(RADIUS_MD)).bg(rgba(0xfafafa0d))
+                }),
+                pictures.layer,
+            ),
+            None => div().into_any_element(),
+        };
+        let src = src.to_owned();
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || format!("reply-picture:{src}"))
+            .relative()
+            .w_full()
+            .flex()
+            .child(shown)
+            .children(ask)
+            .into_any_element()
+    }
+
+    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped.
+    fn code_block(&self, key: &str, lang: &str, code: &str) -> impl IntoElement + use<> {
+        let scale = self.scale;
+        let copied = self.detail.copied.as_deref() == Some(key);
+        let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
+        let group = SharedString::from(format!("{key}-copy"));
+        let color = if copied { EMERALD } else { MUTED_FG };
+        let button = div()
+            .id(SharedString::from(format!("copy-{key}")))
+            .debug_selector(|| "code-copy".into())
+            .hover_group(group.clone())
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(RADIUS_MD))
+            .whitespace_nowrap()
+            .text_size(px(11.5 * scale))
+            .text_color(rgb(color))
+            .when(!copied, |b| b.hover_now(|b| b.text_color(rgb(FOREGROUND))))
+            .on_click(self.cx.listener(move |this, _, _, cx| {
+                this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
+            }))
+            .child(
+                icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
+                    .group_hover_now(group, move |i| if copied { i } else { i.text_color(rgb(FOREGROUND)) }),
+            )
+            .child(if copied { "コピーしました" } else { "コピー" });
+        div()
+            .relative()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_XL))
+            .bg(alpha(FOREGROUND, 0x08))
+            // `ring-1`: a line around it, outside it, which takes no room.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(px(RADIUS_XL + 1.))
+                    .border_1()
+                    .border_color(border()),
+            )
+            .child(
+                div()
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(14.))
+                    .pr(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(11. * scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(mono_text(lang.to_owned())),
+                    )
+                    .child(button),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("{key}-code")))
+                    .flex()
+                    .overflow_x_scroll()
+                    .map(sideways_only)
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w_full()
+                            .px(px(14.))
+                            .pt(px(2.))
+                            .pb(px(14.))
+                            .whitespace_nowrap()
+                            .font_family(MONO)
+                            .text_size(px(12.5 * scale))
+                            .line_height(relative(1.7))
+                            .text_color(alpha(FOREGROUND, 0xe6))
+                            .child(mono_text(expand_tabs(code))),
+                    ),
+            )
+    }
+
+    fn list(&self, key: &str, list: &List, place: Place, numbered: bool) -> Flowed {
+        let numbered_in = numbered || list.ordered;
+        let count = list.items.len();
+        let items = list.items.iter().enumerate().map(|(i, item)| {
+            let task = item.checked.is_some();
+            let inside = Place::Item {
+                task,
+                loose: list.loose,
+            };
+            let (content, top, bottom) = stack(
+                item.blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside, numbered_in)),
+            );
+            // An item's marker sits left of it (`list-style-position: outside`); a task's box starts its first line.
+            let marker = marker(list, i, numbered);
+            let row = div()
+                .relative()
+                .min_w_0()
+                .flex()
+                .when_some(item.checked, |row, checked| row.child(task_box(checked, self.scale)))
+                .child(content.flex_1())
+                .when_some(marker, |row, (marker, color)| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right(relative(1.))
+                            .whitespace_nowrap()
+                            .when_some(color, |marker, color| marker.text_color(rgb(color)))
+                            .child(marker),
+                    )
+                });
+            // `space-y-1`: 4px under each item but the last.
+            Flowed::new(row, top, if i + 1 < count { bottom.max(4.) } else { bottom })
+        });
+        let (column, top, bottom) = stack(items);
+        let margin = place.list_margin(self.look);
+        let indent = if list.has_tasks() && !list.ordered { 4. } else { 20. };
+        Flowed::new(column.pl(px(indent)), top.max(margin), bottom.max(margin))
+    }
+
+    fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
+        let look = self.look;
+        let cells = |row: &[Vec<Inline>]| row.iter().map(|cell| Rc::new(inlines_in(cell, look))).collect();
+        div()
+            .id(SharedString::from(format!("{key}-table")))
+            .min_w_0()
+            .flex()
+            .overflow_x_scroll()
+            .map(sideways_only)
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(border())
+            .text_size(px(13. * self.scale))
+            .child(TableFit {
+                key: SharedString::from(key.to_owned()),
+                aligns: table.aligns.clone(),
+                head: cells(&table.head),
+                rows: table.rows.iter().map(|row| cells(row)).collect(),
+            })
+    }
+}
+
+/// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in.
+fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    scroll.style().restrict_scroll_to_axis = Some(true);
+    scroll
+}
+
+/// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
+/// its ground when not; its check.
+const TASK_BOX_EDGE: u32 = 0x9b9b9b;
+const TASK_BOX_GROUND: u32 = 0xaaaaaa;
+const TASK_BOX_CHECK: u32 = 0xd7d7d7;
+
+/// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
+const SPACE_EM: f32 = 0.28125;
+
+/// A task's box as Chromium draws a disabled checkbox in the dark (13px), in the middle of its item's first line, 6px
+/// and a space before its text.
+fn task_box(checked: bool, scale: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .h(px(14. * scale * LEADING))
+        .mr(px(6. + 14. * scale * SPACE_EM))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size(px(13.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(2.))
+                .border_1()
+                .border_color(rgb(TASK_BOX_EDGE))
+                .map(|b| {
+                    if checked {
+                        b.bg(rgb(TASK_BOX_EDGE))
+                            .child(icon("task-check", 13., rgb(TASK_BOX_CHECK)))
+                    } else {
+                        b.bg(rgb(TASK_BOX_GROUND))
+                    }
+                }),
+        )
+}
+
+/// A table laid out as the browser lays out one 100% wide (`table-layout: auto`): each column between the widest
+/// word of its cells and their widest line, the room beyond the widest lines shared by those widths, the room short of
+/// them taken from the columns by how much they can shrink. Its cells are measured as it is laid out.
+struct TableFit {
+    key: SharedString,
+    aligns: Vec<Option<Alignment>>,
+    head: Vec<Rc<Inlines>>,
+    rows: Vec<Vec<Rc<Inlines>>>,
+}
+
+/// A column's narrowest and widest, with its cells' room.
+#[derive(Clone, Copy, Default)]
+struct Fit {
+    min: f32,
+    max: f32,
+}
+
+impl TableFit {
+    fn fits(&self, window: &mut Window) -> Vec<Fit> {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let mut head_style = style.clone();
+        head_style.font_weight = FontWeight::MEDIUM;
+        let mut fits = vec![Fit::default(); self.aligns.len()];
+        let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
+        for (row, head) in rows {
+            for (fit, cell) in fits.iter_mut().zip(row) {
+                let runs = runs_of(cell, if head { &head_style } else { &style }, None);
+                let line = window.text_system().layout_line(&cell.text, font_size, &runs, None);
+                let max = f32::from(line.width);
+                // `whitespace-nowrap` for the heads.
+                let min = if head {
+                    max
+                } else {
+                    words(&cell.text)
+                        .into_iter()
+                        .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
+                        .fold(0., f32::max)
+                };
+                fit.min = fit.min.max(min + 2. * CELL_X);
+                fit.max = fit.max.max(max + 2. * CELL_X);
+            }
+        }
+        fits
+    }
+
+    fn build(&self, fits: &[Fit]) -> AnyElement {
+        let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
+        let row = |cells: &[Rc<Inlines>], head: bool, r: usize| {
+            div()
+                .flex()
+                .when(head, |row| {
+                    row.bg(rgb(SURFACE_RAISED))
+                        .rounded_t(px(RADIUS_LG - 1.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                })
+                .children(
+                    cells
+                        .iter()
+                        .zip(fits)
+                        .zip(&self.aligns)
+                        .enumerate()
+                        .map(|(c, ((cell, fit), align))| {
+                            let mut cell_box = div()
+                                .min_w(px(fit.min))
+                                .flex_basis(px(fit.max))
+                                .px(px(CELL_X))
+                                .py(px(6.))
+                                .border_b_1()
+                                .border_color(if head { border() } else { border_60() })
+                                .when_some(*align, |b, align| {
+                                    b.text_align(match align {
+                                        Alignment::Left => TextAlign::Left,
+                                        Alignment::Center => TextAlign::Center,
+                                        Alignment::Right => TextAlign::Right,
+                                    })
+                                })
+                                .child(rich_text(
+                                    SharedString::from(format!("{}-{r}-{c}", self.key)),
+                                    cell.clone(),
+                                ));
+                            cell_box.style().flex_grow = Some(fit.max);
+                            cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
+                            cell_box
+                        }),
+                )
+        };
+        div()
+            .flex_1()
+            .min_w(px(narrowest))
+            .flex()
+            .flex_col()
+            .child(row(&self.head, true, 0))
+            .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
+            .into_any_element()
+    }
+}
+
+/// `border-border/60`: a body row's line, white at 6%.
+fn border_60() -> gpui::Rgba {
+    alpha(0xffffff, 0x0f)
+}
+
+impl Element for TableFit {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let fits = self.fits(window);
+        let mut table = self.build(&fits);
+        (table.request_layout(window, cx), table)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        table: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        table.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        table: &mut AnyElement,
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        table.paint(window, cx);
+    }
+}
+
+/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
+fn words(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if c.is_whitespace() {
+            words.push(start..i);
+        } else if is_cjk(c) {
+            words.extend([start..i, i..end]);
+        } else if c == '-' {
+            words.push(start..end);
+        } else {
+            continue;
+        }
+        start = end;
+    }
+    words.push(start..text.len());
+    words
+}
+
+/// Tabs as `pre` shows them: to the next column of four (`tab-size: 4`).
+fn expand_tabs(code: &str) -> String {
+    if !code.contains('\t') {
+        return code.to_owned();
+    }
+    let mut out = String::with_capacity(code.len() + 16);
+    let mut column = 0;
+    for c in code.chars() {
+        match c {
+            '\t' => {
+                let spaces = 4 - column % 4;
+                out.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
+            }
+            '\n' => {
+                out.push(c);
+                column = 0;
+            }
+            _ => {
+                out.push(c);
+                column += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The text of `spans`, and how its parts are drawn.
+#[cfg(test)]
+fn inlines(spans: &[Inline]) -> Inlines {
+    inlines_in(spans, Look::Text)
+}
+
+/// The text of `spans` as it looks where it is drawn.
+fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
+    let mut built = Built {
+        look,
+        ..Built::default()
+    };
+    built.add(spans, HighlightStyle::default());
+    built.take()
+}
+
+/// A part of a text, as [`cut_at_pictures`] cuts it.
+#[derive(Debug)]
+pub(super) enum Cut {
+    Text(Inlines),
+    /// An image drawn as a picture, by its address as written.
+    Picture(String),
+    /// A line break right after a picture: what follows starts a line of its own.
+    Break,
+}
+
+/// `spans` cut where an image is a picture, as `picture` says by its address: the texts around them, without the line
+/// breaks before a picture nor the spaces between two pictures. An image in a link stays its link.
+pub(super) fn cut_at_pictures(spans: &[Inline], look: Look, picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
+    let mut built = Built {
+        look,
+        picture: Some(picture),
+        ..Built::default()
+    };
+    built.add(spans, HighlightStyle::default());
+    built.cut();
+    built.cuts
+}
+
+#[derive(Default)]
+struct Built<'p> {
+    text: String,
+    pieces: Vec<Piece>,
+    grounds: Vec<Range<usize>>,
+    links: Vec<Link>,
+    dotted: Vec<Range<usize>>,
+    /// Whether an image is a picture, cut out of the text, rather than its link.
+    picture: Option<&'p dyn Fn(&str) -> bool>,
+    cuts: Vec<Cut>,
+    in_link: bool,
+    /// The text ends with a line break, and nothing after it: a picture next takes a line of its own without it.
+    broken: bool,
+    look: Look,
+    titles: Vec<Title>,
+}
+
+impl Built<'_> {
+    fn take(&mut self) -> Inlines {
+        Inlines {
+            text: std::mem::take(&mut self.text).into(),
+            pieces: std::mem::take(&mut self.pieces),
+            grounds: std::mem::take(&mut self.grounds),
+            links: std::mem::take(&mut self.links),
+            dotted: std::mem::take(&mut self.dotted),
+            muted_decoration: self.look == Look::Card,
+            titles: std::mem::take(&mut self.titles),
+        }
+    }
+
+    /// Ends the text before a picture, or at the end.
+    fn cut(&mut self) {
+        if std::mem::take(&mut self.broken) {
+            self.text.pop();
+        }
+        if self.text.trim().is_empty() {
+            self.take();
+        } else {
+            let text = self.take();
+            self.cuts.push(Cut::Text(text));
+        }
+    }
+
+    fn push(&mut self, text: &str, style: HighlightStyle, mono: bool) {
+        let start = self.text.len();
+        self.text.push_str(text);
+        self.broken &= text.is_empty();
+        if !text.is_empty() && (mono || style != HighlightStyle::default()) {
+            self.pieces.push(Piece {
+                range: start..self.text.len(),
+                style,
+                mono,
+            });
+        }
+    }
+
+    fn add(&mut self, spans: &[Inline], style: HighlightStyle) {
+        for span in spans {
+            let start = self.text.len();
+            match span {
+                Inline::Text(text) => self.push(text, style, false),
+                Inline::Break if self.text.is_empty() && matches!(self.cuts.last(), Some(Cut::Picture(_))) => {
+                    self.cuts.push(Cut::Break);
+                }
+                Inline::Break => {
+                    self.text.push('\n');
+                    self.broken = true;
+                }
+                Inline::Code(code) => {
+                    self.push(CODE_ROOM, style, false);
+                    let code_style = HighlightStyle {
+                        color: Some(rgb(FOREGROUND).into()),
+                        ..style
+                    };
+                    self.push(code, code_style, true);
+                    self.push(CODE_ROOM, style, false);
+                    self.grounds.push(start..self.text.len());
+                }
+                Inline::Strong(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        color: match self.look {
+                            Look::Text => style.color,
+                            Look::Card => Some(rgb(FOREGROUND).into()),
+                        },
+                        ..style
+                    },
+                ),
+                Inline::Emphasis(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        font_style: Some(FontStyle::Italic),
+                        ..style
+                    },
+                ),
+                Inline::Strike(children) => self.add(
+                    children,
+                    HighlightStyle {
+                        color: Some(rgb(MUTED_FG).into()),
+                        strikethrough: Some(StrikethroughStyle {
+                            thickness: px(1.),
+                            color: None,
+                        }),
+                        ..style
+                    },
+                ),
+                Inline::Link { label, url } => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
+                    match markdown::safe_href(url) {
+                        Some(href) => {
+                            self.add(label, underlined(style, Some(self.decoration())));
+                            self.link(start, &href, true);
+                        }
+                        None => {
+                            self.add(label, style);
+                            if self.text.len() > start {
+                                self.dotted.push(start..self.text.len());
+                                self.title(start, DISABLED_LINK.into());
+                            }
+                        }
+                    }
+                    self.in_link = in_link;
+                    // The link ends where the text does, a line break in it included.
+                    self.broken = false;
+                }
+                Inline::Image { url, .. } if !self.in_link && self.picture.is_some_and(|picture| picture(url)) => {
+                    self.cut();
+                    self.cuts.push(Cut::Picture(url.clone()));
+                }
+                // `ImageLink`: underlined in the text's color; in a card, a link as any other (`Link`).
+                Inline::Image { alt, url } => {
+                    let label = markdown::image_label(alt, url);
+                    match markdown::safe_href(url) {
+                        Some(href) => {
+                            let card = self.look == Look::Card;
+                            let decoration = card.then(|| self.decoration());
+                            self.push(&label, underlined(style, decoration), false);
+                            self.link(start, &href, card);
+                        }
+                        None if self.look == Look::Card => {
+                            self.push(&label, style, false);
+                            if self.text.len() > start {
+                                self.dotted.push(start..self.text.len());
+                                self.title(start, DISABLED_LINK.into());
+                            }
+                        }
+                        None => self.push(&label, style, false),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The color links are underlined in (`decoration-neutral-500`, in a card `decoration-muted-foreground`).
+    fn decoration(&self) -> gpui::Hsla {
+        rgb(match self.look {
+            Look::Text => SUBTLE_FG,
+            Look::Card => MUTED_FG,
+        })
+        .into()
+    }
+
+    /// The `title` of the text from `start` on, in a card, whose links have one (`Link`).
+    fn title(&mut self, start: usize, text: SharedString) {
+        if self.look == Look::Card && self.text.len() > start {
+            self.titles.push(Title {
+                range: start..self.text.len(),
+                text,
+            });
+        }
+    }
+
+    fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
+        let host = markdown::host_of(href);
+        let title = if host.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{host} — {href}")
+        };
+        self.title(start, title.into());
+        if self.text.len() > start {
+            self.links.push(Link {
+                range: start..self.text.len(),
+                href: markdown::opens(href).then(|| href.to_owned().into()),
+                hover_underline,
+            });
+        }
+    }
+}
+
+fn underlined(style: HighlightStyle, color: Option<gpui::Hsla>) -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color,
+            wavy: false,
+        }),
+        ..style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gasho_gpui::markdown::{Html, ListItem, parse};
+    use gpui::{TextStyle, rgb};
+
+    use super::*;
+
+    fn spans_of(text: &str) -> Vec<Inline> {
+        match parse(text, Html::Skip).as_slice() {
+            [Block::Paragraph(spans)] => spans.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn margins_that_meet_collapse_to_the_larger_and_the_outer_ones_go_through() {
+        // h2 (20, 8), p (8, 8), code (16, 16), hr (16, 16)
+        assert_eq!(
+            collapse([(20., 8.), (8., 8.), (16., 16.), (16., 16.)]),
+            (vec![8., 16., 16.], 20., 16.)
+        );
+        assert_eq!(collapse([]), (vec![], 0., 0.));
+    }
+
+    #[test]
+    fn headings_have_gasho_web_s_sizes_line_heights_margins_and_weights() {
+        let h = |size, leading, top, bottom, weight, muted| Heading {
+            size,
+            leading,
+            top,
+            bottom,
+            weight,
+            muted,
+        };
+        assert_eq!(heading(1), h(18., 28. / 18., 20., 8., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(2), h(16., 24. / 16., 20., 8., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(3), h(14., 20. / 14., 16., 6., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(4), h(14., 20. / 14., 12., 4., FontWeight::SEMIBOLD, false));
+        assert_eq!(heading(5), h(14., 20. / 14., 12., 4., FontWeight::MEDIUM, false));
+        assert_eq!(heading(6), h(14., 20. / 14., 12., 4., FontWeight::MEDIUM, true));
+    }
+
+    #[test]
+    fn paragraphs_and_lists_in_an_item_have_the_item_s_margins() {
+        assert_eq!(Place::Flow.paragraph_margin(), 8.);
+        let item = |task, loose| Place::Item { task, loose };
+        assert_eq!(item(false, true).paragraph_margin(), 4.);
+        assert_eq!(item(false, false).paragraph_margin(), 0.);
+        assert_eq!(item(true, true).paragraph_margin(), 0.);
+        assert_eq!(Place::Flow.list_margin(Look::Text), 8.);
+        assert_eq!(item(false, false).list_margin(Look::Text), 4.);
+        assert_eq!(item(true, false).list_margin(Look::Text), 8.);
+        // A card's items give their lists `my-1`, a task's too.
+        assert_eq!(Place::Flow.list_margin(Look::Card), 8.);
+        assert_eq!(item(false, false).list_margin(Look::Card), 4.);
+        assert_eq!(item(true, false).list_margin(Look::Card), 4.);
+    }
+
+    #[test]
+    fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s_but_in_an_ordered_list() {
+        let item = |checked| ListItem {
+            checked,
+            blocks: vec![],
+        };
+        let list = |ordered, start, items| List {
+            ordered,
+            start,
+            loose: false,
+            items,
+        };
+        let numbered = list(true, 3, vec![item(None), item(Some(true)), item(None)]);
+        assert_eq!(marker(&numbered, 0, false), Some(("3. ".into(), Some(MUTED_FG))));
+        assert_eq!(marker(&numbered, 1, false), None);
+        assert_eq!(marker(&numbered, 2, false), Some(("5. ".into(), Some(MUTED_FG))));
+        let bullets = list(false, 1, vec![item(None)]);
+        assert_eq!(marker(&bullets, 0, false), Some(("• ".into(), None)));
+        // In an ordered list: its `marker:text-muted-foreground` is on its descendants' markers too.
+        assert_eq!(marker(&bullets, 0, true), Some(("• ".into(), Some(MUTED_FG))));
+        assert_eq!(
+            marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
+            None
+        );
+    }
+
+    #[test]
+    fn inline_code_has_room_on_each_side_on_its_ground_in_the_monospaced_font() {
+        let built = inlines(&spans_of("前`x`後"));
+        assert_eq!(built.text.as_ref(), format!("前{CODE_ROOM}x{CODE_ROOM}後"));
+        let start = "前".len();
+        assert_eq!(built.grounds.len(), 1);
+        assert_eq!(built.grounds[0], start..start + 2 * CODE_ROOM.len() + 1);
+        let code = &built.pieces[0];
+        assert_eq!(&built.text[code.range.clone()], "x");
+        assert!(code.mono);
+        assert_eq!(code.style.color, Some(rgb(FOREGROUND).into()));
+        // 6px at 14px: a thin and a four-per-em space of Gen Interface JP.
+        assert_eq!(CODE_ROOM, "\u{2009}\u{2005}");
+    }
+
+    #[test]
+    fn links_open_only_what_is_safe_and_are_drawn_as_gasho_web_draws_them() {
+        let built = inlines(&spans_of(
+            "[安全](HTTPS://Example.com/a) [相対](/docs) [危ない](javascript:alert(1)) ![図](https://example.com/x.png)",
+        ));
+        let text = |range: &Range<usize>| built.text[range.clone()].to_owned();
+        let links: Vec<_> = built
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    text(&link.range),
+                    link.href.as_ref().map(|h| h.to_string()),
+                    link.hover_underline,
+                )
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("安全".into(), Some("https://example.com/a".into()), true),
+                ("相対".into(), None, true),
+                ("画像：図".into(), Some("https://example.com/x.png".into()), false),
+            ]
+        );
+        assert_eq!(built.dotted.iter().map(text).collect::<Vec<_>>(), ["危ない"]);
+        let underline = |s: &str| {
+            built
+                .pieces
+                .iter()
+                .find(|piece| text(&piece.range) == s)
+                .and_then(|piece| piece.style.underline)
+        };
+        // `decoration-neutral-500`, and the image's in the text's color.
+        assert_eq!(underline("安全").and_then(|u| u.color), Some(rgb(SUBTLE_FG).into()));
+        assert_eq!(underline("画像：図").map(|u| u.color), Some(None));
+        assert_eq!(underline("危ない"), None);
+    }
+
+    #[test]
+    fn a_link_under_the_pointer_is_underlined_in_the_text_s_color() {
+        let built = inlines(&spans_of("前 [a](https://a.test) [b](https://b.test)"));
+        let colors = |over| {
+            runs_of(&built, &TextStyle::default(), over)
+                .iter()
+                .filter_map(|run| run.underline.map(|u| u.color.unwrap_or(run.color)))
+                .collect::<Vec<_>>()
+        };
+        let subtle = rgb(SUBTLE_FG).into();
+        let text_color = TextStyle::default().color;
+        assert_eq!(colors(None), [subtle, subtle]);
+        assert_eq!(colors(Some(1)), [subtle, text_color]);
+    }
+
+    #[test]
+    fn struck_text_is_muted_and_strong_text_semibold() {
+        let built = inlines(&spans_of("~~旧~~ **太**"));
+        assert_eq!(built.pieces[0].style.color, Some(rgb(MUTED_FG).into()));
+        assert!(built.pieces[0].style.strikethrough.is_some());
+        assert_eq!(built.pieces[1].style.font_weight, Some(FontWeight::SEMIBOLD));
+    }
+
+    #[test]
+    fn a_table_cell_breaks_between_words_after_hyphens_and_around_cjk() {
+        let text = "ab cd-ef 日本x";
+        let words: Vec<&str> = words(text).into_iter().map(|w| &text[w]).collect();
+        assert_eq!(words, ["ab", "cd-", "ef", "", "日", "", "本", "x"]);
+    }
+
+    #[test]
+    fn code_shows_tabs_to_the_next_column_of_four() {
+        assert_eq!(expand_tabs("\tx\n ab\ty"), "    x\n ab y");
+    }
+
+    #[test]
+    fn a_copy_button_says_it_copied_for_1_8_seconds() {
+        assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+
+    /// What `text` is cut into where each image is a picture: the texts as written, and the pictures' addresses.
+    fn cut(text: &str) -> Vec<String> {
+        cut_at_pictures(&spans_of(text), Look::Text, &|url| !url.ends_with(".md"))
+            .into_iter()
+            .map(|cut| match cut {
+                Cut::Text(text) => text.text.to_string(),
+                Cut::Picture(url) => format!("<{url}>"),
+                Cut::Break => "↵".into(),
+            })
+            .collect()
+    }
+
+    // gasho-web's pictures are in the line of text; here each starts a line, beside the pictures right before it. A line
+    // break parts them as it does there.
+    // A card's `Link`: `title={host ? `${host} — ${safe}` : safe}`, and over one not opened 「安全のためリンクを無効にしました」;
+    // gasho-web's other Markdown gives its links none.
+    #[test]
+    fn in_a_card_a_link_says_where_it_goes_and_one_not_opened_why_once_the_pointer_rests_on_it() {
+        let card = |text: &str| match markdown::card::parse(text).as_slice() {
+            [Block::Paragraph(spans)] => inlines_in(spans, Look::Card),
+            other => panic!("{other:?}"),
+        };
+        let titles = |inlines: &Inlines| -> Vec<(String, String)> {
+            inlines
+                .titles
+                .iter()
+                .map(|title| (inlines.text[title.range.clone()].to_owned(), title.text.to_string()))
+                .collect()
+        };
+        let links = card("[文書](https://www.example.com/a) と [メモ](./notes.md) と [悪い](javascript:alert(1))");
+        assert_eq!(
+            titles(&links),
+            [
+                ("文書".to_owned(), "example.com — https://www.example.com/a".to_owned()),
+                ("メモ".to_owned(), "./notes.md".to_owned()),
+                ("悪い".to_owned(), "安全のためリンクを無効にしました".to_owned()),
+            ]
+        );
+        let images = card("![図](https://example.com/a.png) ![x](javascript:alert(1))");
+        assert_eq!(
+            titles(&images),
+            [
+                (
+                    "画像：図".to_owned(),
+                    "example.com — https://example.com/a.png".to_owned()
+                ),
+                ("画像：x".to_owned(), "安全のためリンクを無効にしました".to_owned()),
+            ]
+        );
+        assert!(inlines(&spans_of("[文書](https://example.com/a)")).titles.is_empty());
+    }
+
+    #[test]
+    fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
+        assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
+        assert_eq!(
+            cut("![a](1.png) ![b](2.png)\n![c](3.png)"),
+            ["<1.png>", "<2.png>", "↵", "<3.png>"]
+        );
+        assert_eq!(cut("見て ![a](1.png) ここ"), ["見て ", "<1.png>", " ここ"]);
+        assert_eq!(
+            cut("[リンク](https://example.test)\n![a](1.png)"),
+            ["リンク", "<1.png>"]
+        );
+        // Not a picture, or in a link: its link, as before.
+        assert_eq!(cut("前 ![メモ](notes.md) 後"), ["前 画像：メモ 後"]);
+        assert_eq!(cut("[![a](1.png)](https://example.test)"), ["画像：a"]);
+    }
+
+    #[test]
+    fn the_text_after_a_picture_keeps_how_it_is_drawn_from_its_own_start() {
+        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, &|_| true);
+        let [Cut::Text(before), Cut::Picture(_), Cut::Text(after)] = cuts.as_slice() else {
+            panic!("{cuts:?}");
+        };
+        assert_eq!(before.text.as_ref(), "太");
+        assert_eq!(after.text.as_ref(), "字");
+        assert_eq!(after.pieces.len(), 1);
+        assert_eq!(after.pieces[0].range, 0.."字".len());
+        assert_eq!(after.pieces[0].style.font_weight, Some(FontWeight::SEMIBOLD));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+
+    const REPLY: &str = "# 見出し\n\n段落の `code` と [リンク](https://example.com) と [危ない](javascript:x) と [相対](/docs)\n\n\
+        - [x] 済んだ\n- [ ] まだ\n\n1. 一\n2. 二\n   - 入れ子\n\n> 引用\n\n| 名前 | 説明 |\n|:--|--:|\n| `a` | 長い説明の文 |\n\n\
+        ---\n\n```rust\nfn main() {\n\tprintln!(\"x\");\n}\n```\n\n脚注[^1]\n\n[^1]: 注";
+
+    fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            uuid: uuid.into(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+            unreadable: false,
+        }
+    }
+
+    #[test]
+    fn a_conversation_of_every_kind_of_block_is_drawn_and_its_code_copied_from_its_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            let entries = vec![
+                said("u", TranscriptRole::User, "<b>太字</b> と **太字**"),
+                said("a", TranscriptRole::Assistant, REPLY),
+                said("s", TranscriptRole::System, "\nそのまま *出す*\n"),
+            ];
+            detail.transcript.apply_page("m1", "s1", entries, 0, 3, None, false);
+            detail.transcript.loaded = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let button = cx
+            .debug_bounds("code-copy")
+            .expect("the code block's copy button is drawn");
+        cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("fn main() {\n\tprintln!(\"x\");\n}")
+        );
+        let copied = root.read_with(cx, |root, _| root.detail_ref().and_then(|detail| detail.copied.clone()));
+        assert!(copied.is_some(), "the button says it copied");
+    }
+}

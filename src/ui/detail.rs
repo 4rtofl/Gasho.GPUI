@@ -3,53 +3,86 @@
 
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
-use gasho_gpui::image_view::is_attached_image;
-use gasho_gpui::markdown::{self, Alignment, Block, Inline};
+use gasho_gpui::image_view::{self, is_attached_image};
+use gasho_gpui::markdown::{self, Block, Html};
+use gasho_gpui::motion::{CubicBezier, Tween, ease};
+use gasho_gpui::reply_turns::{self, Segment};
+use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, SentFileKind, SentFiles, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole,
+    ATTACHMENT_THUMBNAILS, REPLY_IMAGES, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
-use gasho_gpui::transcript_group::{self, Call, Item, ShellOutput};
-use gasho_gpui::usage::{parse_iso, relative_time, relative_time_changes};
+use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
+use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, ExternalPaths, FontStyle, FontWeight,
-    GlobalElementId, HighlightStyle, InspectorElementId, InteractiveText, LayoutId, MouseButton, ObjectFit, Pixels,
-    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, img, point,
-    prelude::*, px, relative, rgb, rgba, size,
+    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Element,
+    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
+    InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText,
+    TextAlign, TextRun, Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb,
+    rgba, size,
 };
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use super::anim::{
+    self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, Motion, Slots, TransitionExt, Turn,
+};
 use super::clock::Clock;
+use super::enter;
+use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::markdown_view::{self, Look, Md, Pictures};
+use super::parts::RootLayers;
 use super::theme::*;
+use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
-    composer, footer, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
 
 /// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
-/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails).
+/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails). And whether the
+/// session is at its work there, so that a tool call still without its result runs.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Files {
     pub(super) online: bool,
     pub(super) thumbnails: bool,
+    pub(super) at_work: bool,
+    /// The window is narrower than a computer's screen (gasho-web's `md:`): the images sent take smaller slots. Set
+    /// where the conversation is drawn: which images are read does not depend on it.
+    pub(super) narrow: bool,
+    /// The images of Claude's replies are pictures (the Beta feature reply-images).
+    pub(super) pictures: bool,
+    /// The window's height, of which a picture of Claude's is at most 70 % high. Set where the conversation is drawn,
+    /// as `narrow`.
+    pub(super) window_height: Pixels,
+    /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
+    /// texts are read by the card's parser.
+    pub(super) in_card: bool,
 }
 
 impl Files {
     pub(super) fn of(live: &Live) -> Self {
+        let session = live.open_session().filter(|(m, _)| m.connected);
         Self {
-            online: live.open_session().is_some_and(|(m, _)| m.connected),
+            online: session.is_some(),
             thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+            at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
+            narrow: false,
+            pictures: live.machines.beta_enabled(REPLY_IMAGES),
+            window_height: Pixels::ZERO,
+            in_card: false,
         }
     }
 }
@@ -59,8 +92,11 @@ impl Files {
 #[derive(Default)]
 pub(super) struct TranscriptCache {
     markdown: RefCell<MarkdownCache>,
-    /// The items of the whole transcript, with the instructions sent among them.
-    rows: RefCell<Option<(Version, Rc<Rows>)>>,
+    /// The items of the whole transcript, the rows they are drawn in and the instructions sent among them, as they were
+    /// laid out.
+    rows: RefCell<Option<(Version, Layout, Rc<Rows>)>>,
+    /// How the rows were last laid out, as they were drawn.
+    laid_out: Cell<Layout>,
     /// The items of the entries of the page shown, while the conversation shows a turn at a time.
     page: RefCell<Option<PageItems>>,
 }
@@ -90,10 +126,116 @@ struct PageItems {
     items: Rc<[Item]>,
 }
 
-/// The items of the transcript, and the instructions the person sent among them.
+/// The items of the transcript, the rows they are drawn in, and the instructions the person sent among them.
 struct Rows {
     items: Vec<Item>,
+    rows: Vec<Row>,
     sent: Rc<[SentPrompt]>,
+}
+
+/// Whether the conversation ends with the latest turn shown (in its card, or what the agent does in it), as laid out
+/// `layout`: the work in the background shows there with the Beta feature activity-while-working.
+pub(super) fn latest_turn_shown(detail: &Detail, layout: Layout) -> bool {
+    layout.cards
+        && detail.transcript.loaded
+        && matches!(
+            detail.transcript_cache.rows(&detail.transcript, layout).rows.last(),
+            Some(Row::Card { latest: true, .. })
+        )
+}
+
+/// How the conversation's rows are laid out: whether Claude's replies are in cards (the Beta feature
+/// ai-response-cards), and whether the session is at its work, which a turn with nothing in it yet shows as a card only
+/// while it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Layout {
+    pub(super) cards: bool,
+    pub(super) at_work: bool,
+}
+
+impl Layout {
+    pub(super) fn of(live: &Live) -> Self {
+        Self {
+            cards: reply_card::cards_of(live).is_some(),
+            at_work: Files::of(live).at_work,
+        }
+    }
+}
+
+/// A row of the conversation's scroll box, after its first: an item on a row of its own, or a turn in its card
+/// (`TurnRows`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Row {
+    Item(usize),
+    Card {
+        /// The entry of the message the turn answers, if it is loaded.
+        prompt: Option<usize>,
+        /// Its items.
+        items: Range<usize>,
+        /// It is the conversation's latest turn.
+        latest: bool,
+    },
+}
+
+/// The rows the items are drawn in: one each, or with Claude's replies in their turns' cards. A turn with nothing in it
+/// yet has its card only while the session works on it.
+fn rows_of(items: &[Item], entries: &[TranscriptEntry], layout: Layout) -> Vec<Row> {
+    if !layout.cards {
+        return (0..items.len()).map(Row::Item).collect();
+    }
+    let segments = reply_turns::segments(items, entries);
+    let last = segments.len().saturating_sub(1);
+    segments
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, segment)| match segment {
+            Segment::Row(item) => Some(Row::Item(item)),
+            Segment::Turn { prompt, items } => {
+                (!items.is_empty() || (i == last && layout.at_work)).then_some(Row::Card {
+                    prompt,
+                    items,
+                    latest: i == last,
+                })
+            }
+        })
+        .collect()
+}
+
+/// What a row is known by from one page to the next, by an entry among those it was drawn from: an item by the entry it
+/// starts at, and what it is; a card by its last item's entry, which an older page does not change (its first item's
+/// can join a tool call that comes with it), or by its message's while it has no item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowId {
+    Item(usize, std::mem::Discriminant<Item>),
+    Card(usize),
+}
+
+impl RowId {
+    fn after(self, added: usize) -> Self {
+        match self {
+            Self::Item(entry, kind) => Self::Item(entry + added, kind),
+            Self::Card(entry) => Self::Card(entry + added),
+        }
+    }
+}
+
+/// What the rows of `entries`, as they are laid out, are known by.
+pub(super) fn row_ids(entries: &[TranscriptEntry], layout: Layout) -> Vec<RowId> {
+    let items = transcript_group::group(entries);
+    rows_of(&items, entries, layout)
+        .iter()
+        .map(|row| match row {
+            Row::Item(i) => RowId::Item(items[*i].entry(), std::mem::discriminant(&items[*i])),
+            Row::Card {
+                prompt, items: range, ..
+            } => RowId::Card(
+                range
+                    .clone()
+                    .last()
+                    .map_or(prompt.unwrap_or(0), |last| items[last].entry()),
+            ),
+        })
+        .collect()
 }
 
 /// Parsed Markdown by its text, so that the same text keeps the same blocks wherever it is drawn, even in the entries
@@ -101,14 +243,28 @@ struct Rows {
 #[derive(Default)]
 struct MarkdownCache {
     hasher: RandomState,
-    /// By whether it was read as GFM, the text's length and its hash.
-    parsed: HashMap<(bool, usize, u64), Parsed>,
+    /// By how it was read, the text's length and its hash.
+    parsed: HashMap<(Reading, usize, u64), Parsed>,
     /// The frames swept, counted.
     frame: u64,
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
     /// not drawn anew.
     held: u64,
+    /// The `gasho-ui` blocks of the replies read, by the code's length and its hash: none for one not read.
+    visuals: HashMap<(usize, u64), ReadVisual>,
+    /// Whether the replies' `gasho-ui` blocks are tables (the Beta feature reply-visuals).
+    reply_visuals: bool,
 }
+
+/// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Reading {
+    Markdown(Html),
+    Card,
+}
+
+/// A `gasho-ui` block read (none when it does not read), and the frame it was last drawn in.
+type ReadVisual = (Option<Rc<Visual>>, u64);
 
 struct Parsed {
     blocks: Rc<[Block]>,
@@ -117,31 +273,60 @@ struct Parsed {
 }
 
 impl TranscriptCache {
-    /// `text` as the conversation's Markdown.
+    /// `text` as Claude's Markdown, a plan's or a file's (`MarkdownText`).
     pub(super) fn markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, true)
+        self.parsed(text, Reading::Markdown(Html::Skip))
     }
 
-    /// `text` as [`markdown::parse_basic`] reads it.
-    fn basic_markdown(&self, text: &str) -> Rc<[Block]> {
-        self.parsed(text, false)
+    /// `text` as what the user typed (`UserMarkdown`).
+    pub(super) fn user_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, Reading::Markdown(Html::Text))
     }
 
-    fn parsed(&self, text: &str, gfm: bool) -> Rc<[Block]> {
+    /// `text` as Claude's in a card of its reply (`MarkdownBlocks`), read by the card's parser.
+    pub(super) fn card_markdown(&self, text: &str) -> Rc<[Block]> {
+        self.parsed(text, Reading::Card)
+    }
+
+    fn parsed(&self, text: &str, reading: Reading) -> Rc<[Block]> {
         let mut cache = self.markdown.borrow_mut();
-        let key = (gfm, text.len(), cache.hasher.hash_one(text));
+        let key = (reading, text.len(), cache.hasher.hash_one(text));
         let frame = cache.frame;
         let parsed = cache.parsed.entry(key).or_insert_with(|| Parsed {
-            blocks: if gfm {
-                markdown::parse(text)
-            } else {
-                markdown::parse_basic(text)
+            blocks: match reading {
+                Reading::Markdown(html) => markdown::parse(text, html),
+                Reading::Card => markdown::card::parse(text),
             }
             .into(),
             drawn: frame,
         });
         parsed.drawn = frame;
         parsed.blocks.clone()
+    }
+
+    /// The `gasho-ui` block `code` of a reply as a title and a table, when the Beta feature reply-visuals is on and it
+    /// reads.
+    pub(super) fn visual(&self, lang: &str, code: &str) -> Option<Rc<Visual>> {
+        if lang != reply_visual::LANG {
+            return None;
+        }
+        let mut cache = self.markdown.borrow_mut();
+        if !cache.reply_visuals {
+            return None;
+        }
+        let key = (code.len(), cache.hasher.hash_one(code));
+        let frame = cache.frame;
+        let (visual, drawn) = cache
+            .visuals
+            .entry(key)
+            .or_insert_with(|| (reply_visual::read(code).map(Rc::new), frame));
+        *drawn = frame;
+        visual.clone()
+    }
+
+    /// Whether the replies' `gasho-ui` blocks are drawn as tables: once a frame, before anything is drawn in it.
+    pub(super) fn set_reply_visuals(&self, on: bool) {
+        self.markdown.borrow_mut().reply_visuals = on;
     }
 
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
@@ -154,6 +339,7 @@ impl TranscriptCache {
             cache.frame
         };
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
+        cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
         cache.frame += 1;
     }
 
@@ -163,19 +349,24 @@ impl TranscriptCache {
         cache.held = cache.frame;
     }
 
-    fn rows(&self, transcript: &Transcript) -> Rc<Rows> {
+    /// The rows as they were last drawn.
+    fn drawn_rows(&self, transcript: &Transcript) -> Rc<Rows> {
+        self.rows(transcript, self.laid_out.get())
+    }
+
+    fn rows(&self, transcript: &Transcript, layout: Layout) -> Rc<Rows> {
+        self.laid_out.set(layout);
         let version = Version::of(transcript);
         let mut rows = self.rows.borrow_mut();
-        match &*rows {
-            Some((of, kept)) if *of == version => kept.clone(),
-            _ => {
-                let items = transcript_group::group(&transcript.entries);
-                let sent = sent_prompts(&items, &transcript.entries).into();
-                let kept = Rc::new(Rows { items, sent });
-                *rows = Some((version, kept.clone()));
-                kept
-            }
-        }
+        let items = match &*rows {
+            Some((of, laid_out, kept)) if *of == version && *laid_out == layout => return kept.clone(),
+            // Laid out anew: grouped as they were.
+            Some((of, _, kept)) if *of == version => kept.items.clone(),
+            _ => transcript_group::group(&transcript.entries),
+        };
+        let kept = Rc::new(Rows::of(items, &transcript.entries, layout));
+        *rows = Some((version, layout, kept.clone()));
+        kept
     }
 
     /// The items of the entries in `range` (a page's), by their index among those.
@@ -197,9 +388,20 @@ impl TranscriptCache {
     }
 }
 
+impl Rows {
+    fn of(items: Vec<Item>, entries: &[TranscriptEntry], layout: Layout) -> Self {
+        let rows = rows_of(&items, entries, layout);
+        let sent = sent_prompts(&items, &rows, entries).into();
+        Self { items, rows, sent }
+    }
+}
+
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
+    /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
+    /// header's toggle (gasho-web's `md:hidden` top bar).
+    pub narrow: bool,
     pub popover: Option<Popover>,
     /// The skills the "/" list shows, while it shows.
     pub slash: Option<Vec<SkillInfo>>,
@@ -211,6 +413,11 @@ pub struct View<'a> {
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
     pub page_query: Option<Entity<TextInput>>,
+    /// The layers the parts of the tabs and the header that go on moving are laid out over.
+    pub(super) layers: RootLayers<'a>,
+    pub(super) tabs: &'a session_tabs::TabSort,
+    /// The window is at least 640px wide (Tailwind's `sm:`).
+    pub wide: bool,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -227,7 +434,31 @@ pub struct TranscriptView<'a> {
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
+    /// As [`Files::window_height`].
+    pub window_height: Pixels,
+    /// The layer that draws the parts of the transcript that go on moving, where the transcript is drawn in a cached
+    /// view: without one, they move where they are.
+    pub(super) layer: Option<&'a Slots>,
+    /// What the cards of Claude's replies say of the session, while they are shown (the Beta feature
+    /// ai-response-cards).
+    pub(super) cards: Option<reply_card::CardsOf>,
+    /// The window is at least 640px wide (Tailwind's `sm:`).
+    pub(super) wide: bool,
 }
+
+/// A part of the transcript that goes on moving, where it is laid out.
+pub(super) fn place(motion: Motion, layer: Option<&Slots>) -> AnyElement {
+    match layer {
+        Some(layer) => motion.over(layer).into_any_element(),
+        None => motion.into_any_element(),
+    }
+}
+
+/// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
+/// go (`transcript.tsx`): the opacity by easeOut, as framer-motion hands it to the browser.
+pub(super) const FADE: Tween = Tween::new(160, ease::FRAMER_EASE_OUT);
+/// The same `{ duration: 0.16 }` for a move or a scale, by easeInOut, as framer-motion makes them itself.
+pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
@@ -268,12 +499,21 @@ pub fn render(
         .child(session_tabs::render_tabs(
             live,
             detail,
-            view.header_open,
+            view.tabs,
+            (!view.narrow).then_some(view.header_open),
             view.popover,
+            view.layers,
             cx,
         ))
         .when(view.header_open, |b| {
-            b.child(session_tabs::render_header(live, detail, inputs[RENAME].clone(), cx))
+            b.child(session_tabs::render_header(
+                live,
+                detail,
+                inputs[RENAME].clone(),
+                view.layers.root,
+                view.narrow,
+                cx,
+            ))
         })
         .child(render_conversation(
             live,
@@ -288,7 +528,7 @@ pub fn render(
         })
 }
 
-/// The transcript over the message box.
+/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
@@ -297,13 +537,92 @@ pub(super) fn render_conversation(
     transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    div()
-        .flex_1()
-        .min_h_0()
+    let composer = composer::render(live, detail, input, view, cx);
+    let conversation = div().flex_1().min_h_0().flex().flex_col().child(transcript);
+    if view.page_query.is_some() && live.shown_turns().is_some() {
+        return conversation.child(composer);
+    }
+    let known = detail.composer_height;
+    let root = cx.entity().downgrade();
+    // gasho-web's footer, sticking to the bottom of the conversation, which scrolls on behind it: at most as tall as
+    // the conversation. The pointer goes through it to nothing behind it, but the wheel scrolls the conversation.
+    let footer = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .max_h_full()
         .flex()
         .flex_col()
-        .child(transcript)
-        .child(composer::render(live, detail, input, view, cx))
+        .block_mouse_except_scroll()
+        .child(behind_composer())
+        .child(composer)
+        .child(
+            gpui::canvas(
+                move |bounds, _, cx| {
+                    let height = bounds.size.height;
+                    if height != known {
+                        let root = root.clone();
+                        cx.defer(move |cx| {
+                            let _ = root.update(cx, |this, cx| this.composer_resized(height, cx));
+                        });
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+    conversation.relative().child(footer)
+}
+
+/// How far up from the message box the conversation behind it fades (`-top-10`), and how far down the fade comes in
+/// (`BLUR_MASK`: from transparent to black over 3.5rem).
+const BEHIND_ABOVE: f32 = 40.;
+const BEHIND_MASK: f32 = 56.;
+
+/// How dark the conversation behind the message box is, `y` down from where it starts to fade, of `height`: gasho-web's
+/// `bg-linear-to-b from-transparent to-background/85` under its `BLUR_MASK`.
+fn behind_alpha(y: f32, height: f32) -> f32 {
+    0.85 * (y / height) * (y / BEHIND_MASK).min(1.)
+}
+
+/// The conversation behind the message box, darkening from 40px above it. gpui draws nothing from what is drawn behind
+/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does.
+fn behind_composer() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |bounds, (), window, _| {
+            let height = f32::from(bounds.size.height);
+            let color = |y: f32| {
+                let mut color: Hsla = rgb(BACKGROUND).into();
+                color.a = behind_alpha(y, height);
+                color
+            };
+            // The fade comes in by a curve over its first 56px, drawn by 8px; it is straight below.
+            let mut edges: Vec<f32> = (0..7).map(|i| i as f32 * 8.).filter(|&y| y < height).collect();
+            edges.push(height);
+            for edge in edges.windows(2) {
+                let (top, bottom) = (edge[0], edge[1]);
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
+                        point(bounds.left(), bounds.top() + px(top)),
+                        size(bounds.size.width, px(bottom - top)),
+                    ),
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(color(top), 0.),
+                        gpui::linear_color_stop(color(bottom), 1.),
+                    ),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .top(px(-BEHIND_ABOVE))
+    .bottom_0()
 }
 
 /// The transcript, or the page of its turns where the Beta feature session-paging has them.
@@ -314,11 +633,19 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let files = Files::of(live);
+    let files = Files {
+        narrow: view.narrow,
+        window_height: view.window_height,
+        ..Files::of(live)
+    };
     let scale = chat_scale(view.chat_text_size);
-    match view.page_query.clone().zip(live.shown_turns()) {
-        Some((query, turns)) => {
-            session_pages::render(live, detail, turns, query, view.narrow, scale, clock, cx).into_any_element()
+    match view.page_query.as_ref().and(live.shown_turns()) {
+        Some(turns) => {
+            let cards = view.cards.as_ref();
+            session_pages::render(
+                live, detail, turns, files, cards, view.wide, view.layer, scale, clock, cx,
+            )
+            .into_any_element()
         }
         None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
     }
@@ -336,57 +663,145 @@ pub(super) fn near_transcript_top(offset: Pixels, viewport_height: Pixels) -> bo
     viewport_height > px(0.) && -offset <= viewport_height * 2.
 }
 
-fn older_error_message(detail: &Detail) -> Option<String> {
+/// Chromium's `ease-in-out`, by which it scrolls smoothly from code (`scrollTo({ behavior: "smooth" })`).
+const GLIDE_EASE: CubicBezier = CubicBezier::new(0.42, 0., 0.58, 1.);
+/// Chromium's longest smooth scroll from code, in 60ths of a second (`kDeltaBasedMaxDuration`): 0.7 seconds.
+const GLIDE_MAX_FRAMES: f32 = 42.;
+
+/// The transcript scrolling smoothly, as Chromium scrolls by `scrollTo({ behavior: "smooth" })`: by ease-in-out, over
+/// as many 60ths of a second as the square root of the pixels it goes, at most 0.7 seconds. Scrolled by anything else
+/// meanwhile (the wheel), it stops, as a browser's does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Glide {
+    /// Where it is scrolled, as gpui has it: 0 at the top, below it less than 0.
+    from: Pixels,
+    to: Pixels,
+    start: Instant,
+    duration: Duration,
+    /// Where it last put the transcript.
+    put: Pixels,
+}
+
+impl Glide {
+    pub(super) fn new(from: Pixels, to: Pixels, start: Instant) -> Self {
+        let frames = f32::from((to - from).abs()).sqrt().min(GLIDE_MAX_FRAMES);
+        Self {
+            from,
+            to,
+            start,
+            duration: Duration::from_secs_f32(frames / 60.),
+            put: from,
+        }
+    }
+
+    /// Where it has the transcript at `now`, and whether it goes on after.
+    fn at(&self, now: Instant) -> (Pixels, bool) {
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= self.duration {
+            return (self.to, false);
+        }
+        let along = GLIDE_EASE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32());
+        (self.from + (self.to - self.from) * along, true)
+    }
+}
+
+/// Scrolls the transcript on along its glide, if it glides. `true` while it goes on.
+fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) -> bool {
+    let Some(mut gliding) = glide.get() else {
+        return false;
+    };
+    let offset = scroll.offset();
+    if offset.y != gliding.put {
+        glide.set(None);
+        return false;
+    }
+    let (y, on) = gliding.at(now);
+    scroll.set_offset(point(offset.x, y));
+    gliding.put = y;
+    glide.set(on.then_some(gliding));
+    on
+}
+
+/// Moves the transcript along its glide at each frame while it glides, before the transcript is placed in the frame.
+fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            if glide_on(&glide, &scroll, cx.background_executor().now()) {
+                window.request_animation_frame();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+}
+
+/// What the conversation says in place of its entries, when it has none to show (gasho-web's `Transcript`).
+#[derive(Debug, PartialEq)]
+enum InPlace {
+    /// Why the latest page could not be read, with a button to ask for it again.
+    Failed(String),
+    Note(&'static str),
+}
+
+fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
+    let transcript = &detail.transcript;
+    let none = transcript.entries.is_empty();
+    if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
+        return Some(InPlace::Failed(format!("会話を読み込めませんでした：{error}")));
+    }
+    Some(InPlace::Note(
+        if !transcript.loaded && detail.loading.is_none() && !online {
+            // Not asked for while offline: it is read once the working server connects.
+            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
+        } else if !transcript.loaded || (detail.loading.is_some() && none) {
+            "読み込み中…"
+        } else if none && !pending {
+            "まだ会話がありません"
+        } else {
+            return None;
+        },
+    ))
+}
+
+/// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
+fn failed_message(detail: &Detail) -> Option<String> {
     detail
         .older_error
         .as_ref()
-        .filter(|_| detail.can_load_older())
+        .or(detail.transcript_error.as_ref())
+        .filter(|_| !detail.transcript.entries.is_empty())
         .map(|error| format!("会話を読み込めませんでした：{error}"))
 }
 
 pub(super) fn prepend_anchor(
     scroll: &ScrollHandle,
-    previous: &[Item],
-    items: &[Item],
+    previous: &[RowId],
+    rows: &[RowId],
     added: usize,
 ) -> Option<(usize, Pixels)> {
     // The rows are the scroll view's children after its first one, the row above them.
     let first = scroll.top_item().saturating_sub(1);
-    anchor_after_prepend(first, previous, items, added, |index| {
+    anchor_after_prepend(first, previous, rows, added, |index| {
         let bounds = scroll.bounds_for_item(index + 1)?;
         Some(bounds.top() + scroll.offset().y - scroll.bounds().top())
     })
 }
 
-/// The first row from `first` on that is still there once `added` older entries came, at its index among `items`,
+/// The first row from `first` on that is still there once `added` older entries came, at its index among `rows`,
 /// with how far below the top of the view it was (`top_of`).
 fn anchor_after_prepend(
     first: usize,
-    previous: &[Item],
-    items: &[Item],
+    previous: &[RowId],
+    rows: &[RowId],
     added: usize,
     top_of: impl Fn(usize) -> Option<Pixels>,
 ) -> Option<(usize, Pixels)> {
     // A row at the page boundary can disappear when its tool call or shell command arrives with the older page.
     previous.iter().enumerate().skip(first).find_map(|(index, old)| {
         let top = top_of(index)?;
-        let new_index = items.iter().position(|item| {
-            item.entry() == old.entry() + added
-                && std::mem::discriminant(item) == std::mem::discriminant(old)
-                && first_block(item) == first_block(old)
-        })?;
+        let new_index = rows.iter().position(|row| *row == old.after(added))?;
         Some((new_index, top))
     })
-}
-
-fn first_block(item: &Item) -> Option<usize> {
-    match item {
-        Item::Message { blocks, .. } => blocks.first().copied(),
-        Item::SingleTool(call) => Some(call.at.block),
-        Item::ToolRun { calls, .. } => calls.first().map(|call| call.at.block),
-        Item::SentFiles(at) | Item::OrphanResult(at) => Some(at.block),
-        Item::Shell { .. } | Item::Compaction { .. } => None,
-    }
 }
 
 fn render_transcript(
@@ -403,62 +818,85 @@ fn render_transcript(
         .prepend_anchor
         .take()
         .map(|(index, top)| (index, top, Rc::new(Cell::new(None))));
+    // `text-center text-sm text-muted-foreground`.
     let note = |text: &'static str| {
         div()
-            .flex()
-            .justify_center()
-            .text_size(chat_px(12., scale))
+            .text_center()
+            .tw_text_sm_by(scale)
             .text_color(rgb(MUTED_FG))
             .child(text)
     };
+    let failed = failed_message(detail);
     // Always the first child, so that the items keep their index for scrolling when it changes.
-    let top = if !transcript.loaded && detail.loading.is_some() {
-        note("読み込み中…")
-    } else if !transcript.loaded {
-        // The first ask failed, or the connection was lost before its answer.
-        div()
-            .flex()
-            .justify_center()
-            .items_center()
-            .gap_3()
-            .text_size(chat_px(12., scale))
-            .text_color(rgb(MUTED_FG))
-            .child("会話を読み込めていません")
-            .child(pill_button("reload", "再読み込み", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-    } else if transcript.start > 0 {
+    let top = if transcript.start > 0 || failed.is_some() {
+        // Always the same height, so that what is on screen does not move when it changes.
         let row = div()
             .flex()
             .flex_none()
-            .h(chat_px(26., scale))
+            .h_6()
             .justify_center()
             .items_center()
-            .gap_2();
-        if detail.loading == Some(Loading::Older) {
-            row.child(note("前の会話を読み込んでいます…"))
-        } else if let Some(message) = older_error_message(detail) {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(chat_px(12., scale))
-                    .text_color(rgb(0xf87171))
-                    .child(message),
-            )
-            .child(
-                pill_button("retry-older", "もう一度", scale)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
-            )
+            .gap_2()
+            .tw_text_xs_by(scale)
+            .text_color(rgb(MUTED_FG));
+        if let Some(error) = failed {
+            row.child(div().min_w_0().truncate().text_color(rgb(DESTRUCTIVE)).child(error))
+                .when(transcript.start > 0, |row| {
+                    row.child(
+                        pill_button("retry-older", "もう一度", scale)
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
+                    )
+                })
+        } else if detail.loading == Some(Loading::Older) {
+            row.child(place(
+                // `animate-spin` without `motion-reduce:animate-none`: it turns all the same.
+                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)),
+                view.layer,
+            ))
+            .child("前の会話を読み込んでいます…")
         } else {
             row
         }
-    } else if transcript.entries.is_empty() && pending.is_empty() {
-        note("まだ会話がありません")
     } else {
-        div()
+        match in_place_of_entries(detail, files.online, !pending.is_empty()) {
+            // The latest page is asked for once, as the session opens or its working server connects.
+            Some(InPlace::Failed(said)) => div()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .items_center()
+                .gap_2()
+                .tw_text_sm_by(scale)
+                .text_color(rgb(DESTRUCTIVE))
+                .child(said)
+                .child(
+                    pill_button("reload", "もう一度", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                ),
+            Some(InPlace::Note(said)) => note(said),
+            None => div(),
+        }
     };
     let entries = &transcript.entries;
-    let grouped = detail.transcript_cache.rows(transcript);
+    let layout = Layout {
+        cards: view.cards.is_some(),
+        at_work: files.at_work,
+    };
+    let grouped = detail.transcript_cache.rows(transcript, layout);
     let items = &grouped.items;
+    let item_row = |item: &Item, files: Files| {
+        render_item(
+            item,
+            transcript.start + item.entry() as u64,
+            entries,
+            transcript.start,
+            clock,
+            detail,
+            files,
+            view.layer,
+            scale,
+            cx,
+        )
+    };
     let rows = div()
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
             let root = cx.entity().downgrade();
@@ -484,35 +922,58 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt_4().child(top)))
-        .children(items.iter().enumerate().map(|(index, item)| {
-            let entry = &entries[item.entry()];
-            let number = transcript.start + item.entry() as u64;
-            let sidechain = entry.is_sidechain || matches!(item, Item::ToolRun { is_sidechain: true, .. });
-            let row = column(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .when(sidechain, |b| {
-                        b.child(
-                            div()
-                                .text_size(chat_px(10., scale))
-                                .text_color(rgb(MUTED_FG))
-                                .child("サブエージェント"),
-                        )
-                    })
-                    .child(render_item(
-                        item,
-                        number,
+        .children(grouped.rows.iter().enumerate().map(|(index, row)| {
+            let row = column(match (row, &view.cards) {
+                (
+                    Row::Card {
+                        prompt,
+                        items: range,
+                        latest,
+                    },
+                    Some(cards),
+                ) => {
+                    let turn_items = &items[range.clone()];
+                    let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
+                    let turn = reply_card::Turn {
+                        key: (transcript.start + first as u64).to_string(),
+                        of: reply_card::Of::Items(turn_items),
                         entries,
-                        transcript.start,
+                        start: transcript.start,
+                        prompt: prompt.map(|p| &entries[p]),
+                        latest: *latest,
+                        at_work: files.at_work,
+                        label: None,
+                        timestamp: None,
+                        title: None,
+                    };
+                    // While the agent works on it, the rows that are not steps, as rows of the conversation
+                    // (`WorkingTurn`); in its card, those under its activity (`InCard`).
+                    let (body, files) = if turn.shows_working(cards) {
+                        (reply_turns::working_body(turn_items, entries), files)
+                    } else {
+                        (
+                            reply_turns::activity_body(turn_items, entries),
+                            Files { in_card: true, ..files },
+                        )
+                    };
+                    let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
+                    let drawn = reply_card::Drawn {
+                        cards,
+                        state: &detail.reply_cards,
+                        copied: detail.copied.as_deref(),
+                        wide: view.wide,
+                        layer: view.layer,
+                        scale,
                         clock,
                         detail,
                         files,
-                        scale,
-                        cx,
-                    )),
-            );
+                    };
+                    reply_card::render(&turn, body, &drawn, cx)
+                }
+                (Row::Item(i), _) => item_row(&items[*i], files),
+                // Not laid out in cards without them.
+                (Row::Card { .. }, None) => div().into_any_element(),
+            });
             if let Some((anchor_index, _, layout)) = &anchor
                 && index == *anchor_index
             {
@@ -526,11 +987,20 @@ fn render_transcript(
                 row.into_any_element()
             }
         }))
-        .children(pending.iter().map(|p| column(render_pending(p, scale))))
+        .children(pending.iter().map(|p| {
+            column(render_pending(
+                &format!("pending-{}", p.request_id),
+                p,
+                detail,
+                scale,
+                cx,
+            ))
+        }))
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .child(div().flex_none().h(px(32.)))
+        // `pb-12` under the rows, and the message box over the end of the conversation.
+        .child(div().flex_none().h(px(32.) + detail.composer_height))
         .into_any_element();
     let rows = if let Some((_, top, layout)) = anchor {
         AnchorElement {
@@ -548,6 +1018,8 @@ fn render_transcript(
         .min_h_0()
         .flex()
         .flex_col()
+        // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
+        .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -561,6 +1033,8 @@ fn render_transcript(
 
 const READING_LINE: Pixels = px(120.);
 const SENT_GAP: Pixels = px(16.);
+/// The border the list of the messages sent keeps its place by, under its face's.
+const MENU_EDGE: Pixels = px(1.);
 
 struct SentPrompt {
     row: usize,
@@ -569,21 +1043,24 @@ struct SentPrompt {
     at: Option<f64>,
 }
 
-fn sent_prompts(items: &[Item], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
-    items
-        .iter()
+fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
+    rows.iter()
         .enumerate()
-        .filter_map(|(index, item)| {
-            let Item::Message { entry, blocks } = item else {
+        .filter_map(|(index, row)| {
+            let Row::Item(item) = row else {
+                return None;
+            };
+            let Item::Entry { entry, .. } = &items[*item] else {
                 return None;
             };
             let entry = &entries[*entry];
-            if entry.role != TranscriptRole::User || entry.is_sidechain || entry.interrupted {
+            if entry.unreadable || entry.interrupted || !sent_by_person(entry) {
                 return None;
             }
-            let label = blocks
+            let label = entry
+                .blocks
                 .iter()
-                .flat_map(|&index| match &entry.blocks[index] {
+                .flat_map(|block| match block {
                     TranscriptBlock::Text { text } => text.lines(),
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
@@ -626,143 +1103,245 @@ fn render_sent_prompts(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    // The list says how long ago each was sent, as it is laid out after this.
-    let now = clock.now;
-    if open {
-        for at in sent.iter().filter_map(|item| item.at) {
-            clock.changes_at(relative_time_changes(at, now));
-        }
-    }
+    // The list says when each was sent, as it is laid out after this.
+    let times: Vec<Option<String>> = sent
+        .iter()
+        .map(|item| item.at.map(|at| clock.time_of_day(at)))
+        .collect();
     let transcript = detail.scroll.clone();
     let list = detail.sent_prompts_scroll.clone();
+    let highlight = detail.sent_highlight;
+    let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
             let viewport = transcript.bounds();
-            let Some(active) = reading_prompt(&sent, -transcript.offset().y, open, |row| {
+            let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            }) else {
-                if open {
-                    cx.defer(move |cx| {
-                        let _ = root.update(cx, |this, cx| {
-                            if this.popover == Some(Popover::SentPrompts) {
-                                this.close_popover(cx);
-                            }
-                        });
+            });
+            if reading.is_none() && open {
+                let root = root.clone();
+                cx.defer(move |cx| {
+                    let _ = root.update(cx, |this, cx| {
+                        if this.popover == Some(Popover::SentPrompts) {
+                            this.close_popover(cx);
+                        }
                     });
-                }
-                return;
-            };
+                });
+            }
+            let (said, shown) = pill_said(reading.map(|i| sent[i].label.clone()), window);
+            // Shown only once it has come in.
+            let active = reading.filter(|_| shown);
 
             let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN - 48.));
-            let row_height = (chat_px(32., scale) + px(12.)).max(px(44.));
-            let list_height = (bounds.size.height - chat_px(20., scale) - px(54.)).clamp(px(0.), px(344.));
+            let pill_height = chat_px(20., scale);
             let toggle_root = root.clone();
-            let toggle_list = list.clone();
-            let list_index = sent.len() - 1 - active;
+            // `border-border`, `hover:border-border-hover` and `data-[state=open]:border-border-hover`.
+            let rest = if open { border_hover() } else { border() };
+            // Drawn while it is hidden as well, for it to come in from there: it takes no pointer then.
             let pill = div()
                 .id("sent-prompts-pill")
                 .flex()
                 .max_w_full()
-                .h(chat_px(20., scale))
+                .h(pill_height)
                 .items_center()
                 .gap_1p5()
-                .px_2()
+                .pl(px(10.))
+                .pr_2()
                 .rounded_full()
                 .border_1()
-                .border_color(border())
-                .bg(rgb(SURFACE))
-                .shadow_lg()
+                .border_color(rest)
+                .bg(alpha(SURFACE, 0xf2))
+                // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
+                .shadow(vec![
+                    BoxShadow {
+                        color: alpha(0xffffff, 0x0d).into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: alpha(0x000000, 0x99).into(),
+                        offset: point(px(0.), px(10.)),
+                        blur_radius: px(30.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                ])
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(FOREGROUND))
-                .cursor_pointer()
-                .block_mouse_except_scroll()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                .on_click(move |_, _, cx| {
-                    let _ = toggle_root.update(cx, |this, cx| {
-                        this.toggle_popover(Popover::SentPrompts, cx);
-                        if this.popover == Some(Popover::SentPrompts) {
-                            let centered = row_height * (list_index as f32 + 0.5) - list_height / 2.;
-                            toggle_list.set_offset(point(px(0.), -centered.max(px(0.))));
-                        }
-                    });
-                })
-                .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
-                .child(div().min_w_0().truncate().child(sent[active].label.clone()))
-                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., rgb(MUTED_FG)).flex_none());
-
-            let mut overlay = div().w(width).flex().flex_col().items_center().gap_1p5().child(pill);
-            if open {
-                let dismiss_root = root.clone();
-                overlay = overlay.child(
-                    div()
-                        .id("sent-prompts-menu")
-                        .w(width.min(px(576.)))
-                        .flex()
-                        .flex_col()
-                        .p_1p5()
-                        .rounded(px(RADIUS_XL))
-                        .border_1()
-                        .border_color(border())
-                        .bg(rgb(SURFACE))
-                        .shadow_lg()
-                        .text_size(chat_px(12., scale))
-                        .occlude()
-                        .on_mouse_down_out(move |_, _, cx| {
-                            let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
+                .when(active.is_some(), |pill| {
+                    // Radix opens it as the button goes down.
+                    pill.block_mouse_except_scroll()
+                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                            if event.modifiers.control {
+                                return;
+                            }
+                            let _ = toggle_root.update(cx, |this, cx| this.toggle_sent_prompts(window, cx));
                         })
-                        .child(div().px_2().py_1().text_color(rgb(MUTED_FG)).child("送った文"))
-                        .child(
-                            div()
-                                .id("sent-prompts-list")
-                                .max_h(list_height)
-                                .overflow_y_scroll()
-                                .track_scroll(&list)
-                                .children(sent.iter().enumerate().rev().map(|(index, item)| {
-                                    let root = root.clone();
-                                    let transcript = transcript.clone();
-                                    let row = item.row;
-                                    div()
-                                        .id(("sent-prompt", row))
-                                        .h(row_height)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .px_2()
-                                        .rounded(px(RADIUS_LG))
-                                        .cursor_pointer()
-                                        .when(index == active, |b| b.bg(rgb(SURFACE_RAISED)))
-                                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                                        .on_click(move |_, _, cx| {
-                                            if let Some(row) = transcript.bounds_for_item(row) {
-                                                let offset = transcript.bounds().top() + SENT_GAP - row.top();
-                                                transcript.set_offset(point(px(0.), offset));
-                                            }
-                                            let _ = root.update(cx, |this, cx| this.close_popover(cx));
-                                        })
-                                        .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
-                                        .children(item.at.map(|at| {
-                                            div()
-                                                .flex_none()
-                                                .text_color(rgb(MUTED_FG))
-                                                .child(relative_time(at, now))
-                                        }))
-                                })),
-                        ),
+                })
+                .hover_colors(HoverColors::default().border(rest, if active.is_some() { border_hover() } else { rest }))
+                .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
+                .child(div().min_w_0().truncate().child(said))
+                .child(div().flex_none().child(anim::chevron(
+                    "sent-prompts-chevron",
+                    Turn::Half,
+                    open,
+                    12.,
+                    rgb(MUTED_FG),
+                    Tween::TRANSITION,
+                )))
+                .with_transition(
+                    "sent-prompts-fade",
+                    if shown { 1. } else { 0. },
+                    FADE,
+                    |pill, opacity| pill.opacity(opacity),
                 );
-            }
-            let mut overlay = overlay.into_any_element();
+            let pill = div().flex().flex_col().max_w_full().child(pill).with_transition(
+                "sent-prompts-rise",
+                if shown { 0. } else { -4. },
+                RISE,
+                |pill, y| pill.relative().top(px(y)),
+            );
+            let mut overlay = div()
+                .w(width)
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(pill)
+                .into_any_element();
             overlay.layout_as_root(
                 size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
                 window,
                 cx,
             );
-            let origin = point(bounds.left() + (bounds.size.width - width) / 2., bounds.top() + px(6.));
-            window.defer_draw(overlay, origin, 1);
+            let pill_top = bounds.top() + px(6.);
+            window.defer_draw(
+                overlay,
+                point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
+                1,
+                None,
+            );
+
+            let Some(active) = active.filter(|_| open) else {
+                return;
+            };
+            // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
+            // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
+            // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
+            let window_size = window.viewport_size();
+            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let menu_top = pill_top + pill_height + px(6.);
+            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
+                .min(window_size.width - px(12.) - menu_width)
+                .max(px(12.));
+            let current = sent.len() - 1 - active;
+            let dismiss_root = root.clone();
+            let face = div()
+                .rounded(px(RADIUS_2XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(SURFACE))
+                .shadow_xl();
+            let centered_list = list.clone();
+            // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
+            let mut menu = enter::panel(
+                "sent-prompts-menu-enter",
+                div().w(menu_width).flex().flex_col(),
+                face,
+                div()
+                    .on_children_prepainted(move |_, window, _| {
+                        if center.replace(false)
+                            && let Some(item) = centered_list.bounds_for_item(current + 1)
+                        {
+                            let (top, client) = in_menu(&centered_list, item);
+                            centered_list.set_offset(point(px(0.), -centered(top, item.size.height, client)));
+                            window.request_animation_frame();
+                        }
+                    })
+                    .id("sent-prompts-menu")
+                    .flex()
+                    .flex_col()
+                    .max_h(max_height)
+                    .overflow_y_scroll()
+                    .track_scroll(&list)
+                    .p_1p5()
+                    // The face draws the border: this keeps its place.
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    // Out of the conversation's text (a portal): `text-xs` at its own size.
+                    .tw_text_xs()
+                    .text_color(rgb(FOREGROUND))
+                    .occlude()
+                    .on_mouse_down_out(move |_, _, cx| {
+                        let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
+                    })
+                    // It opens at the message being read, in its middle, once its items are laid out.
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .pt_1()
+                            .pb_1p5()
+                            .text_color(rgb(MUTED_FG))
+                            .child("送った文"),
+                    )
+                    .children(sent.iter().enumerate().rev().enumerate().map(|(shown, (index, item))| {
+                        let root = root.clone();
+                        let hover_root = root.clone();
+                        let leave_root = root.clone();
+                        let row = item.row;
+                        let current = index == active;
+                        div()
+                            .id(("sent-prompt", row))
+                            .debug_selector(move || format!("sent-prompt-{shown}"))
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .px(px(10.))
+                            .py_1p5()
+                            .rounded(px(RADIUS_XL))
+                            .border_1()
+                            .border_color(if current {
+                                border()
+                            } else {
+                                gpui::transparent_black().into()
+                            })
+                            .when(current, |b| b.bg(rgb(SURFACE_RAISED)))
+                            .when(highlight == Some(shown), |b| b.bg(rgb(SURFACE_HOVER)))
+                            // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
+                            .on_mouse_move(move |_, _, cx| {
+                                let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));
+                            })
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                            .on_hover(move |hovered, _, cx| {
+                                if !hovered {
+                                    let _ = leave_root.update(cx, |this, cx| this.unhighlight_sent(shown, cx));
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                let _ = root.update(cx, |this, cx| this.pick_sent_prompt(row, cx));
+                            })
+                            .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                            .children(
+                                times[index]
+                                    .clone()
+                                    .map(|time| div().flex_none().tabular_nums().text_color(rgb(MUTED_FG)).child(time)),
+                            )
+                    })),
+            )
+            .into_any_element();
+            menu.layout_as_root(
+                size(AvailableSpace::Definite(menu_width), AvailableSpace::MaxContent),
+                window,
+                cx,
+            );
+            window.defer_draw(menu, point(menu_left, menu_top), 1, None);
         },
         |_, (), _, _| {},
     )
@@ -770,11 +1349,116 @@ fn render_sent_prompts(
     .inset_0()
 }
 
+/// Where `item` of the list of the messages sent is, from the top of what it scrolls, and how tall the list shows.
+fn in_menu(list: &ScrollHandle, item: Bounds<Pixels>) -> (Pixels, Pixels) {
+    let shown = list.bounds();
+    (item.top() - shown.top() - MENU_EDGE, shown.size.height - MENU_EDGE * 2.)
+}
+
+/// Where a list is scrolled, from its top, for an item at `top`, `height` tall, to be in its middle, `client` tall: as
+/// the list of the messages sent opens at the one being read (gasho-web's `openAtActive`).
+fn centered(top: Pixels, height: Pixels, client: Pixels) -> Pixels {
+    top - (client - height) / 2.
+}
+
+/// Where a list scrolled at `scrolled` is scrolled for an item at `top`, `height` tall, to be seen, as Chromium scrolls
+/// to what takes the focus (`CenterIfNeeded`): not, when it is seen whole; to its nearest edge, when in part; to the
+/// middle, when not at all.
+fn revealed(top: Pixels, height: Pixels, scrolled: Pixels, client: Pixels) -> Option<Pixels> {
+    let bottom = top + height;
+    let seen = bottom.min(scrolled + client) - top.max(scrolled);
+    if seen >= height || seen >= client {
+        None
+    } else if seen > px(0.) {
+        let below = bottom > scrolled + client && height < client;
+        let above_and_taller = bottom < scrolled + client && height > client;
+        Some(if below || above_and_taller {
+            bottom - client
+        } else {
+            top
+        })
+    } else {
+        Some(centered(top, height, client))
+    }
+}
+
+/// The item of the list of the messages sent, of `len`, that `key` moves the highlight to from `from`, as Radix's menu
+/// moves it: from none, ↓ PageUp Home to the first and ↑ PageDown End to the last; from an item, ↑↓ to the one before
+/// or after it without going round, Home PageUp to the first and End PageDown to the last.
+fn sent_step(from: Option<usize>, key: &str, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match (from.map(|at| at.min(last)), key) {
+        (None, "down" | "pageup" | "home") | (Some(_), "home" | "pageup") => 0,
+        (None, "up" | "pagedown" | "end") | (Some(_), "end" | "pagedown") => last,
+        (Some(at), "down") => (at + 1).min(last),
+        (Some(at), "up") => at.saturating_sub(1),
+        _ => return None,
+    })
+}
+
+/// Moves the highlight of the open list of the messages sent as `key` moves it, and scrolls the list to it: whether
+/// the key moves it.
+pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
+    let len = detail.transcript_cache.drawn_rows(&detail.transcript).sent.len();
+    let Some(to) = sent_step(detail.sent_highlight, key, len) else {
+        return false;
+    };
+    detail.sent_highlight = Some(to);
+    let list = &detail.sent_prompts_scroll;
+    if let Some(item) = list.bounds_for_item(to + 1) {
+        let (top, client) = in_menu(list, item);
+        if let Some(scrolled) = revealed(top, item.size.height, -list.offset().y, client) {
+            list.set_offset(point(px(0.), -scrolled));
+        }
+    }
+    true
+}
+
+/// The row of the transcript of the message sent highlighted in the list of them.
+pub(super) fn highlighted_sent_row(detail: &Detail) -> Option<usize> {
+    let rows = detail.transcript_cache.drawn_rows(&detail.transcript);
+    let at = rows.sent.len().checked_sub(detail.sent_highlight? + 1)?;
+    Some(rows.sent[at].row)
+}
+
+/// Where the transcript is scrolled, as gpui has it, to show the row at `top` (from the top of what it scrolls)
+/// [`SENT_GAP`] under its top: gasho-web's `scrollToSent`.
+pub(super) fn sent_offset(top: Pixels, max: Pixels) -> Pixels {
+    -(top - SENT_GAP).clamp(px(0.), max)
+}
+
+/// What the pill over the conversation says, and whether it shows ([`pill_shown`]). It asks for the frame in which
+/// it comes in.
+fn pill_said(reading: Option<SharedString>, window: &mut Window) -> (SharedString, bool) {
+    window.with_global_id("sent-prompts-said".into(), |id, window| {
+        window.with_element_state(id, |said: Option<SharedString>, window| {
+            let first = said.is_none();
+            let (said, shown) = pill_shown(said, reading);
+            if first && said.is_some() {
+                window.request_animation_frame();
+            }
+            ((said.clone().unwrap_or_default(), shown), said.unwrap_or_default())
+        })
+    })
+}
+
+/// What the pill says, and whether it shows, from what it said in the last frame (`None` in the conversation's
+/// first): the instruction `reading` is, or while the pill goes, the one it said last. gasho-web finds what is read
+/// once the conversation is on screen, and its pill comes in then: here it is hidden in the conversation's first frame,
+/// and the instruction it is to say (`Some`) comes in in the next.
+fn pill_shown(said: Option<SharedString>, reading: Option<SharedString>) -> (Option<SharedString>, bool) {
+    match (said, reading) {
+        (None, reading) => (reading, false),
+        (Some(_), Some(reading)) => (Some(reading), true),
+        (Some(said), None) => (Some(said), false),
+    }
+}
+
 /// The work going on, laid out and not drawn: what is drawn over it takes the bounds it is laid out at.
 fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl IntoElement {
     div()
         .relative()
-        .child(render_working(work, now, scale).invisible())
+        .child(render_working(work, now, scale, Shown::Still).invisible())
         .child(
             gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, (), _, _| {})
                 .absolute()
@@ -782,7 +1466,16 @@ fn working_slot(work: &Working, now: f64, scale: f32, slot: WorkingSlot) -> impl
         )
 }
 
-pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div {
+/// Whether the work going on is drawn moving, or still, for the transcript to lay it out by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Still,
+    Moving,
+}
+
+/// The work going on, as gasho-web's Pondering draws it: a twinkling star, a word for it with light running over it,
+/// how long it has gone on and the tokens it wrote, and the tool running now.
+pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -790,17 +1483,19 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div 
         .child(
             div()
                 .flex()
+                .min_w_0()
                 .items_baseline()
                 .gap_2()
-                .text_size(chat_px(14., scale))
-                .child("✻")
-                .child(div().flex_none().child("作業中…"))
+                .tw_text_sm_by(scale)
+                .child(pondering_star(shown))
+                .child(pondering_word(format!("{}…", work.phrase.text).into(), shown))
                 .when_some(work.meta(now), |b, meta| {
                     b.child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(chat_px(12., scale))
+                            .tw_text_xs_by(scale)
+                            .tabular_nums()
                             .text_color(rgb(MUTED_FG))
                             .child(format!("({meta})")),
                     )
@@ -813,7 +1508,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div 
                     .min_w_0()
                     .gap_2()
                     .pl_7()
-                    .text_size(chat_px(12., scale))
+                    .tw_text_xs_by(scale)
                     .text_color(rgb(MUTED_FG))
                     .child("⎿")
                     .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
@@ -821,19 +1516,148 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32) -> gpui::Div 
         })
 }
 
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
+const PONDERING_INK: u32 = 0xd77757;
+const PONDERING_SHINE: u32 = 0xf6cbb7;
+
+/// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
+const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
+/// The star stands still as ✻, as gasho-web draws it without motion.
+const STILL_STAR: usize = 4;
+/// A round of the star's frames (`pondering-frame 1.2s linear infinite`, each frame 120ms after the last).
+const STAR_ROUND: Duration = Duration::from_millis(1200);
+
+/// The frame of the star `delta` of the way through its round: each shows for a tenth of it.
+fn star_frame(delta: f32) -> usize {
+    ((delta * STAR.len() as f32) as usize).min(STAR.len() - 1)
+}
+
+/// The star, as wide whichever frame it shows (`w-[1.25rem]`).
+fn pondering_star(shown: Shown) -> AnyElement {
+    let star = |frame: usize| {
+        div()
+            .flex_none()
+            .w(px(20.))
+            .flex()
+            .justify_center()
+            .text_color(rgb(PONDERING_INK))
+            .child(STAR[frame])
+            .into_any_element()
+    };
+    match shown {
+        Shown::Still => star(STILL_STAR),
+        Shown::Moving => Motion::new("pondering-star", Animation::new(STAR_ROUND).repeat(), move |delta| {
+            star(star_frame(delta))
+        })
+        .into_any_element(),
+    }
+}
+
+/// A round of the light over the word (`pondering-shine 2.2s linear infinite`).
+const SHINE_ROUND: Duration = Duration::from_millis(2200);
+/// How far either side of its middle the light reaches, of the word's width.
+const SHINE_REACH: f32 = 0.25;
+
+/// How lit the word is `x` of the way across it, `phase` of the way through a round of the light: 0 in ink, 1 at the
+/// light's middle. gasho-web fills the word with a gradient 2.5 times its width, ink to 40%, light at 50% and ink from
+/// 60%, which slides from its right end at the word's right to its left end at the word's left
+/// (`background-position` 100% → 0%): the light's middle goes from a quarter of the width before the word to a quarter
+/// after it, and lights a quarter of the width on either side.
+fn shine_at(phase: f32, x: f32) -> f32 {
+    (1. - (x - shine_middle(phase)).abs() / SHINE_REACH).max(0.)
+}
+
+/// Where the light's middle is, of the word's width from its left, `phase` of the way through a round.
+fn shine_middle(phase: f32) -> f32 {
+    -SHINE_REACH + (1. + 2. * SHINE_REACH) * phase
+}
+
+/// The word's color where it is `lit`, between the gradient's stops as CSS takes it: straight across sRGB.
+fn shine_color(lit: f32) -> Hsla {
+    let (ink, shine) = (rgb(PONDERING_INK), rgb(PONDERING_SHINE));
+    Rgba {
+        r: ink.r + (shine.r - ink.r) * lit,
+        g: ink.g + (shine.g - ink.g) * lit,
+        b: ink.b + (shine.b - ink.b) * lit,
+        a: 1.,
+    }
+    .into()
+}
+
+/// The word for the work, with the light running over it from left to right (`.pondering-phrase`).
+fn pondering_word(word: SharedString, shown: Shown) -> AnyElement {
+    match shown {
+        Shown::Still => div()
+            .flex_none()
+            .text_color(rgb(PONDERING_INK))
+            .child(word)
+            .into_any_element(),
+        Shown::Moving => Motion::new("pondering-shine", Animation::new(SHINE_ROUND).repeat(), move |phase| {
+            let painted = word.clone();
+            div()
+                .relative()
+                .flex_none()
+                .child(div().invisible().child(word.clone()))
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, (), window, cx| paint_shine(&painted, bounds, phase, window, cx),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element()
+        })
+        .into_any_element(),
+    }
+}
+
+/// Paints `word`, laid out at `bounds`, `phase` of the way through a round of the light. CSS fills the text with the
+/// gradient; gpui paints a run of text in one color, so the light is painted a pixel wide strip at a time, each cut to
+/// its strip and in its color, and the ink on either side of it in one strip each.
+fn paint_shine(word: &SharedString, bounds: Bounds<Pixels>, phase: f32, window: &mut Window, cx: &mut App) {
+    let style = window.text_style();
+    let rem = window.rem_size();
+    let font_size = style.font_size.to_pixels(rem);
+    let line_height = style.line_height_in_pixels(rem);
+    let clip = window.content_mask().bounds;
+    let paint = |from: Pixels, to: Pixels, color: Hsla, window: &mut Window, cx: &mut App| {
+        if to <= from {
+            return;
+        }
+        let run = TextRun {
+            color,
+            ..style.to_run(word.len())
+        };
+        let line = window.text_system().shape_line(word.clone(), font_size, &[run], None);
+        let strip = Bounds::from_corners(point(from, clip.top()), point(to, clip.bottom()));
+        window
+            .with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+                line.paint(bounds.origin, line_height, gpui::TextAlign::Left, None, window, cx)
+            })
+            .ok();
+    };
+    let width = f32::from(bounds.size.width);
+    let middle = shine_middle(phase);
+    let across = |x: f32| bounds.left() + px(width * x.clamp(0., 1.));
+    let (lit_from, lit_to) = (across(middle - SHINE_REACH), across(middle + SHINE_REACH));
+    let ink = shine_color(0.);
+    paint(clip.left(), lit_from, ink, window, cx);
+    paint(lit_to, clip.right(), ink, window, cx);
+    let mut x = lit_from;
+    while x < lit_to {
+        let next = (x + px(1.)).min(lit_to);
+        let lit = shine_at(phase, f32::from((x + next) / 2. - bounds.left()) / width);
+        paint(x, next, shine_color(lit), window, cx);
+        x = next;
+    }
+}
+
 // The new row bounds must be available before the scroll view prepaints its children and hitboxes.
 struct AnchorElement {
     child: AnyElement,
     layout: Rc<Cell<Option<LayoutId>>>,
     restore: Option<(ScrollHandle, Pixels)>,
-}
-
-impl IntoElement for AnchorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for AnchorElement {
@@ -898,15 +1722,19 @@ impl Element for AnchorElement {
 /// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
 pub(super) fn column(content: impl IntoElement) -> gpui::Div {
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(div().flex_1().min_w_0().max_w(px(COLUMN)).px_6().child(content))
+    centered_column(column_content().child(content))
+}
+
+fn column_content() -> gpui::Div {
+    div().flex_1().min_w_0().max_w(px(COLUMN)).px_6()
+}
+
+fn centered_column(content: gpui::Div) -> gpui::Div {
+    div().w_full().flex().justify_center().child(content)
 }
 
 /// A small round button of words, for loading the transcript.
-fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
+fn pill_button(id: &'static str, label: &'static str, scale: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex_none()
@@ -916,10 +1744,10 @@ fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::State
         .rounded_full()
         .border_1()
         .border_color(border())
-        .text_size(chat_px(12., scale))
+        .tw_text_xs_by(scale)
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
-        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
         .child(label)
 }
 
@@ -938,55 +1766,45 @@ pub(super) fn render_item(
     clock: &Clock,
     detail: &Detail,
     files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let key_of = |call: &Call| fold_key(start + call.at.entry as u64, call.at.block);
     match item {
-        Item::Message { entry, blocks } => {
-            render_message(&entries[*entry], blocks, number, clock, detail, files, scale, cx)
-        }
-        Item::SingleTool(call) => tool_fold(call, &key_of(call), entries, false, detail, scale, cx).into_any_element(),
-        Item::ToolRun { calls, error_count, .. } => {
-            tools_fold(calls, *error_count, entries, start, detail, scale, cx).into_any_element()
-        }
-        Item::SentFiles(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
-                render_sent(&fold_key(number, at.block), sent, detail, files.online, scale, cx).into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
-        Item::OrphanResult(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::ToolResult { content, is_error, .. } => {
-                let key = fold_key(number, at.block);
-                let open = *is_error != detail.toggled.contains(&key);
-                fold_box(
-                    &key,
-                    open,
-                    false,
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(icon("wrench", 14., rgb(if *is_error { DESTRUCTIVE } else { MUTED_FG })))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(*is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
-                                .child(if *is_error { "エラー" } else { "ツールの結果" }),
-                        ),
-                    vec![(if *is_error { "エラー" } else { "結果" }, content.as_str(), *is_error)],
-                    scale,
-                    cx,
-                )
-                .into_any_element()
-            }
-            _ => div().into_any_element(),
-        },
+        Item::Entry { entry, parts } => render_entry(
+            &entries[*entry],
+            parts,
+            number,
+            entries,
+            clock,
+            detail,
+            files,
+            layer,
+            scale,
+            cx,
+        ),
+        Item::ToolRun {
+            calls,
+            error_count,
+            is_sidechain,
+        } => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .tw_text_sm_by(scale)
+            .when(*is_sidechain, |b| b.child(sidechain_label(scale)))
+            .child(tools_fold(
+                calls,
+                *error_count,
+                entries,
+                start,
+                detail,
+                files,
+                layer,
+                scale,
+                cx,
+            ))
+            .into_any_element(),
         Item::Shell { entry, command, output } => shell_card(
             format!("shell-output-{number}").into(),
             command.as_deref(),
@@ -995,162 +1813,260 @@ pub(super) fn render_item(
             scale,
         )
         .into_any_element(),
-        Item::Compaction { summary, .. } => render_compaction(number, summary.as_deref(), detail, scale, cx),
+        Item::Compaction { entry, summary } => render_compaction(
+            number,
+            summary.as_deref(),
+            time_of(&entries[*entry], clock),
+            detail,
+            scale,
+            cx,
+        ),
     }
 }
 
-/// How long ago an entry was recorded.
-pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
-    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.relative(at))
+/// What Claude told a subagent, and what the subagent did, are marked so.
+fn sidechain_label(scale: f32) -> impl IntoElement {
+    div()
+        .text_size(chat_px(10., scale))
+        .text_color(rgb(MUTED_FG))
+        .child("サブエージェント")
 }
 
+/// Whether an entry is what the person sent, shown in a bubble of their own: not the results of Claude's tool calls,
+/// nor what Claude told a subagent (a user's entry of its sidechain).
+fn sent_by_person(entry: &TranscriptEntry) -> bool {
+    entry.role == TranscriptRole::User
+        && !entry.is_sidechain
+        && !entry
+            .blocks
+            .iter()
+            .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
+}
+
+/// The time of day an entry was recorded (gasho-web's `clockTime`).
+pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
+    entry.ts.as_deref().and_then(parse_iso).map(|at| clock.time_of_day(at))
+}
+
+/// An entry, as gasho-web's `EntryView` draws it: what the person sent in a bubble on the right, Claude Code's notes
+/// small and slanted, the rest on the left. One that cannot be read, or that marks an interruption, says so.
 #[allow(clippy::too_many_arguments)]
-fn render_message(
+fn render_entry(
     entry: &TranscriptEntry,
-    blocks: &[usize],
+    parts: &[Part],
     number: u64,
+    entries: &[TranscriptEntry],
     clock: &Clock,
     detail: &Detail,
     files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let shown = blocks.iter().map(|&b| (b, &entry.blocks[b]));
-    let body = |key: String| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(shown.clone().filter_map(move |(b, block)| {
-                match block {
-                    // The files sent from Gasho are in the user's text, which no one else's has.
-                    TranscriptBlock::Text { text } if entry.role != TranscriptRole::Assistant => {
-                        Some(user_text(&format!("{key}-{b}"), text, detail, files, scale, cx))
-                    }
-                    TranscriptBlock::Text { text } => Some(
-                        markdown_body(
-                            &format!("{key}-{b}"),
-                            &detail.transcript_cache.markdown(text),
-                            detail,
-                            scale,
-                            cx,
-                        )
-                        .into_any_element(),
-                    ),
-                    TranscriptBlock::Image => Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_size(chat_px(12., scale))
-                            .text_color(rgb(MUTED_FG))
-                            .child(icon("image", 14., rgb(MUTED_FG)))
-                            .child("画像")
-                            .into_any_element(),
-                    ),
-                    _ => None,
-                }
-            }))
-    };
-    let interrupted = entry.interrupted.then(|| {
+    let line = |color: u32, name: &'static str| {
         div()
             .flex()
             .items_center()
             .gap_2()
-            .text_size(chat_px(12., scale))
-            .text_color(rgb(0xfbbf24))
-            .child(icon("triangle-alert", 14., rgb(0xfbbf24)))
+            .tw_text_xs_by(scale)
+            .text_color(rgb(color))
+            .child(icon(name, 14., rgb(color)))
+    };
+    if entry.unreadable {
+        return line(DESTRUCTIVE, "circle-alert")
+            .child("この行を表示できません")
+            .into_any_element();
+    }
+    if entry.interrupted {
+        return line(AMBER_400, "triangle-alert")
             .child("割り込まれました")
             .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
-    });
+            .into_any_element();
+    }
     let key = format!("md-{number}");
-    match entry.role {
-        TranscriptRole::User if !blocks.is_empty() => div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
-                // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
-                div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
-                    div()
-                        .max_w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(16.))
-                        .rounded_br(px(6.))
-                        .bg(bubble_ground())
-                        .text_size(chat_px(14., scale))
-                        .child(body(key))
-                        .children(time_of(entry, clock).map(|t| {
-                            div()
-                                .flex()
-                                .justify_end()
-                                .text_size(chat_px(10., scale))
-                                .text_color(rgb(MUTED_FG))
-                                .child(div().whitespace_nowrap().child(t))
-                        })),
+    let system = entry.role == TranscriptRole::System;
+    // In a card, Claude's own tool calls are in its activity.
+    let own_calls_shown = !files.in_card || entry.is_sidechain;
+    let shown = parts
+        .iter()
+        .filter(|part| own_calls_shown || !matches!(part, Part::Call(_)))
+        .map(|part| match *part {
+            Part::Said(b) => match &entry.blocks[b] {
+                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant && files.in_card => {
+                    reply_body(
+                        &format!("{key}-{b}"),
+                        &detail.transcript_cache.card_markdown(text),
+                        Look::Card,
+                        detail,
+                        files,
+                        layer,
+                        scale,
+                        cx,
+                    )
+                }
+                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
+                    &format!("{key}-{b}"),
+                    &detail.transcript_cache.markdown(text),
+                    Look::Text,
+                    detail,
+                    files,
+                    layer,
+                    scale,
+                    cx,
                 ),
-            )
-            .children(interrupted)
-            .into_any_element(),
-        TranscriptRole::System | TranscriptRole::Unknown => div()
+                // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
+                // written.
+                TranscriptBlock::Text { text } => {
+                    user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
+                }
+                _ => div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .tw_text_xs_by(scale)
+                    .text_color(rgb(MUTED_FG))
+                    .child(icon("image", 14., rgb(MUTED_FG)))
+                    .child("画像")
+                    .into_any_element(),
+            },
+            Part::Call(call) => {
+                tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
+            }
+            Part::Sent { block, error } => match &entry.blocks[block] {
+                TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
+                    let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
+                        TranscriptBlock::ToolResult { content, .. } if content.is_empty() => {
+                            Some("（理由は記録されていません）")
+                        }
+                        TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
+                        _ => None,
+                    });
+                    render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+            Part::Result(b) => match &entry.blocks[b] {
+                TranscriptBlock::ToolResult { content, is_error, .. } => {
+                    orphan_result(&fold_key(number, b), content, *is_error, detail, scale, cx).into_any_element()
+                }
+                _ => div().into_any_element(),
+            },
+        });
+    if sent_by_person(entry) {
+        return div()
+            // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
+            // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
+            .debug_selector(|| "user-row".into())
+            .w_full()
+            .pl(relative(0.15))
             .flex()
             .flex_col()
-            .gap_2()
-            .text_size(chat_px(12., scale))
+            .items_end()
+            .child(
+                div()
+                    .debug_selector(|| "user-bubble".into())
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(16.))
+                    .rounded_br(px(6.))
+                    .bg(bubble_ground())
+                    .tw_text_sm_by(scale)
+                    .children(shown)
+                    .children(time_of(entry, clock).map(|t| {
+                        div()
+                            .debug_selector(|| "user-time".into())
+                            .flex()
+                            .justify_end()
+                            .text_size(chat_px(10., scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(div().whitespace_nowrap().child(t))
+                    })),
+            )
+            .into_any_element();
+    }
+    if system {
+        return div()
+            .flex()
+            .flex_col()
+            .tw_text_xs_by(scale)
             .italic()
             .text_color(rgb(MUTED_FG))
-            .child(body(key))
-            .children(interrupted)
-            .into_any_element(),
-        _ => div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_size(chat_px(14., scale))
-            .child(body(key))
-            .children(interrupted)
-            .into_any_element(),
+            .children(shown)
+            .into_any_element();
     }
+    let only_results = entry
+        .blocks
+        .iter()
+        .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .tw_text_sm_by(scale)
+        .when(only_results, |b| b.pl_5())
+        .when(entry.is_sidechain, |b| b.child(sidechain_label(scale)))
+        .children(shown)
+        .into_any_element()
 }
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
-/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it.
+/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it. Its parts are `gap`
+/// apart, as what they are drawn in spaces them (`space-y-2` in a bubble, nothing on a page), but the files: the 4px
+/// below them (their `mb-1`) takes the place of the gap after them.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn user_text(
     key: &str,
     text: &str,
+    markdown: bool,
     detail: &Detail,
     files: Files,
+    gap: Pixels,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(gap)
         .children(message_parts(text).into_iter().enumerate().map(|(i, part)| {
             // The first part keeps the key the whole text had, and the code blocks in it what was copied.
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
-                MessagePart::Text(typed) => {
-                    markdown_body(&key, &detail.transcript_cache.markdown(&typed), detail, scale, cx).into_any_element()
-                }
+                MessagePart::Text(typed) if markdown => div()
+                    .debug_selector(|| "user-said".into())
+                    .flex()
+                    .flex_col()
+                    .child(markdown_body(
+                        &key,
+                        &detail.transcript_cache.user_markdown(&typed),
+                        detail,
+                        scale,
+                        cx,
+                    ))
+                    .into_any_element(),
+                // A system entry's text, as written (`whitespace-pre-wrap`).
+                MessagePart::Text(typed) => div()
+                    .leading_relaxed()
+                    .child(typed.trim_matches('\n').to_owned())
+                    .into_any_element(),
                 MessagePart::Files(sent) => div()
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap(px(6.))
+                    .gap_x(px(6.))
+                    .gap_y(px(4.))
+                    .mb(px(4.) - gap)
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         match attachment_shown(file.name, detail.media.get(file.path), files) {
                             AttachmentShown::Chip => {
-                                attachment_chip(&id, file.path, file.name, scale, cx).into_any_element()
+                                attachment_chip(&id, file.path, file.name, files.online, scale, cx).into_any_element()
                             }
-                            shown => attachment_thumbnail(&id, file.path, file.name, shown, scale, cx),
+                            shown => attachment_thumbnail(&id, file.path, file.name, shown, cx),
                         }
                     }))
                     .into_any_element(),
@@ -1178,39 +2094,43 @@ fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> Att
     match entry {
         Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
         None | Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
-        Some(MediaEntry::Failed(_) | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
     }
 }
 
 /// An image the user sent as a small picture (gasho-web's `h-24 w-32`), cut to its box. It opens over the whole window,
 /// to be zoomed, as its chip does.
-fn attachment_thumbnail(
-    id: &str,
-    path: &str,
-    name: &str,
-    shown: AttachmentShown,
-    scale: f32,
-    cx: &Context<Root>,
-) -> AnyElement {
+fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown, cx: &Context<Root>) -> AnyElement {
     let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "attachment-thumbnail".into())
+        .tooltip(tooltip::text(format!("{path}（押すと表示）")))
+        // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
+        .flex()
         .flex_none()
-        .w(chat_px(128., scale))
-        .h(chat_px(96., scale))
+        .w(px(128.))
+        .h(px(96.))
         .overflow_hidden()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(rgba(0xffffff18))
+        .border_color(fold_border())
         .bg(rgba(0xffffff0f))
         .cursor_pointer()
-        .hover(|b| b.border_color(rgba(0xffffff33)))
+        .hover_now(|b| b.border_color(border()))
         .when_some(
             match shown {
                 AttachmentShown::Picture(image) => Some(image),
                 _ => None,
             },
-            |b, image| b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+            |b, image| {
+                b.child(
+                    img(image)
+                        .debug_selector(|| "attachment-thumbnail-image".into())
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
+            },
         )
         .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         .into_any_element()
@@ -1223,12 +2143,26 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
     move |root, cx| root.open_attached_image(path.clone(), name.clone(), cx)
 }
 
-/// A file the user sent, by its name. An image opens over the whole window, to be zoomed; the other files do nothing.
-fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let image = is_attached_image(name);
+/// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
+/// while the working server is connected (`online`); the other files do nothing.
+fn attachment_chip(
+    id: &str,
+    path: &str,
+    name: &str,
+    online: bool,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "attachment-chip".into())
+        .tooltip(tooltip::text(if image {
+            format!("{path}（押すと表示）")
+        } else {
+            path.to_owned()
+        }))
         .flex()
         .flex_none()
         .max_w_full()
@@ -1236,30 +2170,36 @@ fn attachment_chip(id: &str, path: &str, name: &str, scale: f32, cx: &Context<Ro
         .gap(px(6.))
         .px_2()
         .py_1()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
-        .text_size(chat_px(12., scale))
+        .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., rgb(FOREGROUND)))
         .child(div().min_w_0().truncate().child(name.to_owned()))
+        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
         .when(image, |b| {
             b.cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         })
 }
 
-/// An input sent and not in the transcript yet.
-fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
-    let shell = transcript_group::is_shell_input(&pending.text);
-    let state = match (pending.state, shell) {
+/// How far an input sent has got, under it (gasho-web's `PendingView`).
+fn pending_state(pending: &Pending, shell: bool) -> &'static str {
+    match (pending.state, shell) {
         (PendingState::Queued, true) => "送信待ち（作業が終わったら実行します）",
-        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
         (PendingState::Sent, true) => "実行中…",
-        (PendingState::Sent, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
+        (PendingState::Queued, false) => "送信待ち（作業が終わったら送ります）",
+        (_, false) if pending.while_working => "送信待ち（今の手順が終わったら届きます）",
         _ => "送信中…",
-    };
+    }
+}
+
+/// An input sent and not in the transcript yet, in the place and look of what the person sent.
+fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
+    let shell = transcript_group::is_shell_input(&pending.text);
+    let state = pending_state(pending, shell);
     if shell {
-        let command = pending.text.trim_start().trim_start_matches('!').trim_start();
+        let text = pending.text.trim_start();
+        let command = text.strip_prefix('!').unwrap_or(text);
         return shell_card(
             "shell-pending".into(),
             Some(command),
@@ -1286,16 +2226,24 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                 .rounded(px(16.))
                 .rounded_br(px(6.))
                 .bg(bubble_ground())
-                .text_size(chat_px(14., scale))
+                .tw_text_sm_by(scale)
                 .when(!pending.text.is_empty(), |b| {
-                    b.child(div().min_w_0().child(pending.text.clone()))
+                    b.child(markdown_body(
+                        key,
+                        &detail.transcript_cache.user_markdown(&pending.text),
+                        detail,
+                        scale,
+                        cx,
+                    ))
                 })
                 .when(!pending.files.is_empty(), |b| {
+                    // `FileChip`s, side by side (`mr-1.5 mb-1`).
                     b.child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
+                            .gap_x(px(6.))
+                            .gap_y_1()
                             .children(pending.files.iter().map(|name| {
                                 div()
                                     .flex()
@@ -1306,11 +2254,9 @@ fn render_pending(pending: &Pending, scale: f32) -> AnyElement {
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .border_1()
-                                    .border_color(fold_border())
-                                    .bg(rgba(0xffffff0f))
-                                    .text_size(chat_px(12., scale))
-                                    .child(icon("file-text", 14., rgb(FOREGROUND)))
+                                    .bg(alpha(0xffffff, 0x0f))
+                                    .tw_text_xs_by(scale)
+                                    .child(icon("paperclip", 14., rgb(FOREGROUND)))
                                     .child(div().min_w_0().truncate().child(name.clone()))
                             })),
                     )
@@ -1336,19 +2282,25 @@ fn shell_card(
     footer: Option<String>,
     scale: f32,
 ) -> impl IntoElement + use<> {
+    let has_command = command.is_some();
     let command = command.map(str::to_owned);
-    let output = output.cloned();
+    // What it printed, as a terminal leaves it: without the line ends after it.
+    let output = output.map(|output| {
+        (
+            output.stdout.trim_end_matches('\n').to_owned(),
+            output.stderr.trim_end_matches('\n').to_owned(),
+        )
+    });
     div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
         div()
             .w_full()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .rounded(px(16.))
             .rounded_br(px(6.))
-            .border_1()
-            .border_color(rgba(0xfbbf2466))
             .bg(bubble_ground())
-            .text_size(chat_px(14., scale))
+            .tw_text_sm_by(scale)
             .when_some(command, |b, command| {
                 b.child(
                     div()
@@ -1359,38 +2311,36 @@ fn shell_card(
                         .py(px(10.))
                         .font_family(MONO)
                         .text_size(chat_px(13., scale))
+                        .leading_relaxed()
                         .child(
                             div()
                                 .flex_none()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xfbbf24))
+                                .text_color(rgb(AMBER_400))
                                 .child("!"),
                         )
-                        .child(div().flex_1().min_w_0().child(command)),
+                        .child(div().flex_1().min_w_0().child(mono_text(command))),
                 )
             })
-            .when_some(output, |b, output| {
+            .when_some(output, |b, (stdout, stderr)| {
                 b.child(
                     div()
                         .id(key)
                         .max_h(px(320.))
                         .overflow_y_scroll()
                         .px(px(14.))
-                        .py_2()
-                        .border_t_1()
-                        .border_color(fold_border())
-                        .bg(rgba(0x0000004d))
+                        .py(px(10.))
+                        .when(has_command, |b| b.border_t_1().border_color(fold_border()))
+                        .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
-                        .text_size(chat_px(12., scale))
-                        .text_color(rgba(0xfafafacc))
-                        .when(!output.stdout.is_empty(), |b| {
-                            b.child(div().child(output.stdout.clone()))
-                        })
-                        .when(!output.stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(0xfca5a5)).child(output.stderr.clone()))
-                        })
-                        .when(output.stdout.is_empty() && output.stderr.is_empty(), |b| {
+                        .tw_text_xs_by(scale)
+                        .leading_relaxed()
+                        .when(stdout.is_empty() && stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
+                        })
+                        .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
+                        .when(!stderr.is_empty(), |b| {
+                            b.child(div().text_color(rgb(RED_300)).child(mono_text(stderr)))
                         }),
                 )
             })
@@ -1414,6 +2364,7 @@ fn shell_card(
 fn render_compaction(
     number: u64,
     summary: Option<&str>,
+    time: Option<String>,
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
@@ -1423,6 +2374,7 @@ fn render_compaction(
     let line = || div().h(px(1.)).flex_1().bg(fold_border());
     let toggle = key.clone();
     let summary = summary.filter(|s| !s.trim().is_empty());
+    let folds = summary.is_some();
     div()
         .flex()
         .flex_col()
@@ -1434,11 +2386,12 @@ fn render_compaction(
                 .items_center()
                 .gap_3()
                 .py_1()
-                .text_size(chat_px(12., scale))
+                .tw_text_xs_by(scale)
                 .text_color(rgb(MUTED_FG))
-                .when(summary.is_some(), |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(move |b| if folds { b.text_color(rgb(FOREGROUND)) } else { b })
+                .when(folds, |b| {
+                    b.hover_group(FOLD_LINE)
+                        .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 })
                 .child(line())
@@ -1448,15 +2401,10 @@ fn render_compaction(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("fold-vertical", 14., rgb(MUTED_FG)))
+                        .child(line_icon("fold-vertical", MUTED_FG))
                         .child("会話を要約しました")
-                        .when(summary.is_some(), |b| {
-                            b.child(icon(
-                                if open { "chevron-down" } else { "chevron-right" },
-                                14.,
-                                rgb(MUTED_FG),
-                            ))
-                        }),
+                        .children(time.map(|time| div().tabular_nums().child(time)))
+                        .when(summary.is_some(), |b| b.child(fold_chevron(open))),
                 )
                 .child(line()),
         )
@@ -1472,7 +2420,7 @@ fn render_compaction(
                     .border_1()
                     .border_color(fold_border())
                     .bg(fold_ground())
-                    .text_size(chat_px(12., scale))
+                    .tw_text_xs_by(scale)
                     .text_color(rgba(0xfafafacc))
                     .child(markdown_body(
                         &format!("{key}-md"),
@@ -1486,100 +2434,217 @@ fn render_compaction(
         .into_any_element()
 }
 
-/// The name and the summary of a tool call, in monospace.
-fn tool_label(name: &str, summary: Option<&str>) -> impl IntoElement + use<> {
-    div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap_2()
-        .font_family(MONO)
-        .child(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgba(0xfafafae6))
-                .child(name.to_owned()),
-        )
-        .when_some(summary.map(|s| clip(s, 200)), |b, summary| {
-            b.child(div().flex_1().min_w_0().truncate().child(summary))
-        })
-}
-
-fn call_parts<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<(&'a str, Option<&'a str>, &'a str)> {
-    match &entries[call.at.entry].blocks[call.at.block] {
-        TranscriptBlock::ToolUse {
-            name, input, summary, ..
-        } => Some((name, summary.as_deref(), input)),
-        _ => None,
+/// What a call worked on, when the working server did not say: the first of these in its input that is there, when it
+/// is text, or else the input as it is (gasho-web's `toolSummary`).
+pub(super) fn tool_summary(input: &str) -> Cow<'_, str> {
+    const KEYS: [&str; 8] = [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "description",
+        "prompt",
+    ];
+    // An input longer than gasho-daemon's limit is cut and no longer reads.
+    let Ok(serde_json::Value::Object(mut read)) = serde_json::from_str::<serde_json::Value>(input) else {
+        return input.into();
+    };
+    match KEYS.iter().find_map(|key| read.remove(*key).filter(|v| !v.is_null())) {
+        Some(serde_json::Value::String(picked)) => picked.into(),
+        _ => input.into(),
     }
 }
 
-fn result_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> Option<&'a str> {
-    let at = call.result?;
-    match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::ToolResult { content, .. } => Some(content),
-        _ => None,
+/// A call's input as JSON laid out two spaces deep, or as it is when it does not read (`JSON.stringify(…, null, 2)`).
+pub(super) fn pretty(input: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(input)
+        .ok()
+        .and_then(|read| serde_json::to_string_pretty(&read).ok())
+        .unwrap_or_else(|| input.to_owned())
+}
+
+/// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
+pub(super) fn result_label(content: &str, is_error: bool) -> String {
+    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
+    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+}
+
+/// A labelled part of a fold: a call's input, or its result.
+struct FoldPart<'a> {
+    label: String,
+    text: Cow<'a, str>,
+    error: bool,
+}
+
+impl<'a> FoldPart<'a> {
+    fn result(content: &'a str, is_error: bool) -> Self {
+        Self {
+            label: result_label(content, is_error),
+            text: if content.is_empty() {
+                "（出力なし）".into()
+            } else {
+                content.into()
+            },
+            error: is_error,
+        }
     }
 }
 
-/// The labelled parts a tool call opens on: its input and its result.
-fn call_body<'a>(call: &Call, input: &'a str, entries: &'a [TranscriptEntry]) -> Vec<(&'static str, &'a str, bool)> {
-    let mut parts = vec![("入力", input, false)];
-    if let Some(content) = result_of(call, entries) {
-        parts.push((if call.is_error { "エラー" } else { "結果" }, content, call.is_error));
-    }
-    parts
+/// A call's tool and what it worked on, on one line of a fold. A long name (an MCP tool's) is cut with "…" too: what it
+/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left.
+pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
+    [
+        div()
+            .min_w_0()
+            .truncate()
+            .font_family(MONO)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(alpha(FOREGROUND, 0xe6))
+            .child(name.to_owned()),
+        // A very long input would take long to lay out; the start of it fills the line.
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .font_family(MONO)
+            .child(mono_text(clip(summary, 200))),
+    ]
 }
 
-/// A tool call alone, in one line that a click opens on its input and its result.
+/// The call at `call`, and its result once it has come.
+struct CallShown<'a> {
+    name: &'a str,
+    summary: Cow<'a, str>,
+    input: &'a str,
+    result: Option<(&'a str, bool)>,
+}
+
+impl<'a> CallShown<'a> {
+    fn of(call: &Call, entries: &'a [TranscriptEntry]) -> Self {
+        let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
+            TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
+            _ => None,
+        });
+        match &entries[call.at.entry].blocks[call.at.block] {
+            TranscriptBlock::ToolUse {
+                name, input, summary, ..
+            } => Self {
+                name,
+                summary: summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                input,
+                result,
+            },
+            _ => Self {
+                name: "",
+                summary: "".into(),
+                input: "",
+                result,
+            },
+        }
+    }
+
+    /// What its fold shows: its input, and its result once it has come.
+    fn parts(&self) -> [FoldPart<'a>; 2] {
+        [
+            FoldPart {
+                label: "入力".into(),
+                text: pretty(self.input).into(),
+                error: false,
+            },
+            match self.result {
+                Some((content, is_error)) => FoldPart::result(content, is_error),
+                None => FoldPart {
+                    label: "結果".into(),
+                    text: "（まだありません）".into(),
+                    error: false,
+                },
+            },
+        ]
+    }
+
+    fn is_error(&self) -> bool {
+        self.result.is_some_and(|(_, is_error)| is_error)
+    }
+}
+
+/// A tool call and, once it has come, its result, in one fold.
 fn tool_fold(
     call: &Call,
     key: &str,
     entries: &[TranscriptEntry],
-    nested: bool,
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let (name, summary, input) = call_parts(call, entries).unwrap_or(("", None, ""));
-    let open = detail.toggled.contains(key);
+    let shown = CallShown::of(call, entries);
+    let error = shown.is_error();
     let title = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
         .gap_2()
-        .when(!nested, |b| {
-            b.child(icon(
-                "wrench",
-                14.,
-                rgb(if call.is_error { DESTRUCTIVE } else { MUTED_FG }),
-            ))
-        })
-        .child(tool_label(name, summary))
-        .when(call.is_error, |b| {
+        .child(line_icon("wrench", if error { DESTRUCTIVE } else { MUTED_FG }))
+        .children(tool_label(shown.name, &shown.summary))
+        .when(error, |b| {
             b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
         });
-    fold_box(key, open, nested, title, call_body(call, input, entries), scale, cx)
+    fold_box(
+        key,
+        detail.toggled.contains(key),
+        title,
+        shown.parts().into(),
+        scale,
+        cx,
+    )
 }
 
-/// Tool calls in a row: how many, with the latest while it is closed, opening on each of them.
+/// A result whose call is not loaded (on an older page), or that names none, in the same kind of fold as a call.
+fn orphan_result(
+    key: &str,
+    content: &str,
+    is_error: bool,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let part = FoldPart::result(content, is_error);
+    let title = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .child(line_icon("wrench", if is_error { DESTRUCTIVE } else { MUTED_FG }))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
+                .child(part.label.clone()),
+        );
+    fold_box(key, detail.toggled.contains(key), title, vec![part], scale, cx)
+}
+
+/// Tool calls in a row: how many, with the latest while it is closed, opening on a timeline of them.
+#[allow(clippy::too_many_arguments)]
 fn tools_fold(
     calls: &[Call],
     errors: usize,
     entries: &[TranscriptEntry],
     start: u64,
     detail: &Detail,
+    files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
     let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
-    let latest = calls.last().and_then(|c| call_parts(c, entries));
+    let latest = calls.last().map(|c| CallShown::of(c, entries));
     let toggle = key.clone();
     div()
         .flex()
@@ -1588,10 +2653,12 @@ fn tools_fold(
         .border_1()
         .border_color(fold_border())
         .bg(fold_ground())
-        .text_size(chat_px(12., scale))
+        .tw_text_xs_by(scale)
         .child(
             div()
+                .debug_selector(|| "tools-line".into())
                 .id(SharedString::from(key.clone()))
+                .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -1599,25 +2666,32 @@ fn tools_fold(
                 .py(px(6.))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    14.,
-                    rgb(MUTED_FG),
-                ))
-                .child(icon(
-                    "wrench",
-                    14.,
-                    rgb(if errors > 0 { DESTRUCTIVE } else { MUTED_FG }),
-                ))
-                .child(div().flex_none().child(format!("ツール {} 回", calls.len())))
-                .when_some(latest.filter(|_| !open), |b, (name, summary, _)| {
-                    b.child(div().min_w_0().flex_1().child(tool_label(name, summary)))
+                .child(fold_chevron(open))
+                .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE } else { MUTED_FG }))
+                .child(
+                    div()
+                        .debug_selector(|| "tools-count".into())
+                        .flex_none()
+                        .tabular_nums()
+                        .child(format!("ツール {} 回", calls.len())),
+                )
+                .when_some(latest.filter(|_| !open), |b, latest| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .children(tool_label(latest.name, &latest.summary)),
+                    )
                 })
                 .when(errors > 0, |b| {
                     b.child(
                         div()
+                            .debug_selector(|| "tools-errors".into())
                             .ml_auto()
                             .flex_none()
                             .text_color(rgb(DESTRUCTIVE))
@@ -1626,20 +2700,227 @@ fn tools_fold(
                 }),
         )
         .when(open, |b| {
-            b.children(calls.iter().map(|call| {
-                let key = fold_key(start + call.at.entry as u64, call.at.block);
-                tool_fold(call, &key, entries, true, detail, scale, cx)
-            }))
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(fold_border())
+                    .children(calls.iter().enumerate().map(|(i, call)| {
+                        let place = (i > 0, i + 1 < calls.len());
+                        let key = fold_key(start + call.at.entry as u64, call.at.block);
+                        let state = call.state(files.at_work);
+                        timeline_step(call, &key, place, state, entries, detail, layer, scale, cx)
+                    })),
+            )
         })
 }
 
-/// A fold: its line, and when open, its labelled parts, each scrolled on its own.
+/// The line that joins the steps of a timeline, through the middle of their icons (10px in, then half of 18).
+fn timeline_line() -> gpui::Div {
+    div().absolute().left(px(18.5)).w(px(1.)).bg(border())
+}
+
+/// A call's state as an icon on its line of a timeline (gasho-web's `StatusIcon` of `AgentActivity`): opaque, it hides
+/// the line behind it.
+fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoElement + use<> {
+    let mark = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .size(px(18.))
+        .items_center()
+        .justify_center()
+        .rounded_full();
+    let mark = match state {
+        CallState::Running => mark
+            .border_1()
+            .border_color(border())
+            // `ring-2`: a line outside it, that takes no room.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-3.))
+                    .left(px(-3.))
+                    .right(px(-3.))
+                    .bottom(px(-3.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(alpha(EMERALD, 0x33)),
+            )
+            // `motion-reduce:animate-none`.
+            .child(place(
+                anim::spinner(
+                    SharedString::from(format!("step-running-{key}")),
+                    "rotate-cw",
+                    12.,
+                    rgb(FOREGROUND),
+                )
+                .reduced_to(0.),
+                layer,
+            )),
+        CallState::Success => mark
+            .bg(alpha(EMERALD, 0x26))
+            .child(icon("check-thick", 12., rgb(EMERALD_400))),
+        CallState::Error => mark
+            .bg(alpha(RED_500, 0x33))
+            .child(icon("circle-alert", 14., rgb(DESTRUCTIVE))),
+        CallState::Stopped => {
+            mark.border_1()
+                .border_color(alpha(0xffffff, 0x14))
+                .child(icon("pause", 12., rgb(MUTED_FG)))
+        }
+    };
+    div().flex_none().rounded_full().bg(rgb(SURFACE)).child(mark)
+}
+
+/// A call on a timeline: its state and what it worked on, on a line that opens on its input and its result. `place`:
+/// whether steps come before it and after it, which the line joins it to.
+#[allow(clippy::too_many_arguments)]
+fn timeline_step(
+    call: &Call,
+    key: &str,
+    (after, before): (bool, bool),
+    state: CallState,
+    entries: &[TranscriptEntry],
+    detail: &Detail,
+    layer: Option<&Slots>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let shown = CallShown::of(call, entries);
+    let open = detail.toggled.contains(key);
+    let toggle = key.to_owned();
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id(SharedString::from(format!("step-{key}")))
+                .hover_group(FOLD_LINE)
+                .relative()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .text_color(rgb(MUTED_FG))
+                .cursor_pointer()
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .when(after, |b| b.child(timeline_line().top_0().bottom(relative(0.5))))
+                .when(before, |b| b.child(timeline_line().top(relative(0.5)).bottom_0()))
+                .child(status_icon(state, key, layer))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .when(state == CallState::Running, |b| b.text_color(rgb(FOREGROUND)))
+                        .children(tool_label(shown.name, &shown.summary)),
+                )
+                .child(anim::chevron(
+                    "step-chevron",
+                    Turn::Half,
+                    open,
+                    14.,
+                    alpha(MUTED_FG, 0x99),
+                    // `motion-reduce:transition-none`.
+                    if anim::motion_reduced(cx) {
+                        Tween::TRANSITION.lasting(0)
+                    } else {
+                        Tween::TRANSITION
+                    },
+                )),
+        )
+        .when(open, |b| {
+            b.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pr(px(10.))
+                    .pb_2()
+                    .pl_9()
+                    .when(before, |b| b.child(timeline_line().top_0().bottom_0()))
+                    .children(shown.parts().into_iter().enumerate().map(|(i, part)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(chat_px(10.5, scale))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                                    .child(part.label),
+                            )
+                            .child(
+                                fold_text(format!("step-body-{key}-{i}"), &part.text, scale)
+                                    .p(px(10.))
+                                    .rounded(px(RADIUS_MD))
+                                    .border_1()
+                                    .border_color(alpha(0xffffff, 0x0a))
+                                    .bg(alpha(SURFACE_RAISED, 0x80)),
+                            )
+                    })),
+            )
+        })
+}
+
+/// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
+/// break-all font-mono leading-relaxed text-foreground/80`).
+pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .font_family(MONO)
+        .text_size(chat_px(11., scale))
+        .leading_relaxed()
+        .text_color(alpha(FOREGROUND, 0xcc))
+        // A very long output would take long to lay out; the start of it says what it was.
+        .child(mono_text(clip(text, 20_000)))
+}
+
+/// The group of a fold's line, whose icons are drawn in its text's color as it is hovered.
+const FOLD_LINE: &str = "fold-line";
+
+/// An icon on a fold's line, lit with its text as the line is hovered.
+fn line_icon(name: &'static str, color: u32) -> GroupLit<gpui::Svg> {
+    icon(name, 14., rgb(color)).group_hover_now(FOLD_LINE, move |icon| {
+        if color == MUTED_FG {
+            icon.text_color(rgb(FOREGROUND))
+        } else {
+            icon
+        }
+    })
+}
+
+/// The chevron on a fold's line, turning a quarter as it opens (`transition-transform group-open:rotate-90`). It is
+/// drawn in the line, which has the fold's id: its own id need not tell the folds apart.
+fn fold_chevron(open: bool) -> impl IntoElement {
+    anim::chevron_lit(
+        "fold-chevron",
+        Turn::Quarter,
+        open,
+        14.,
+        rgb(MUTED_FG),
+        FOLD_LINE,
+        Tween::TRANSITION,
+    )
+}
+
+/// A fold, closed until it is opened: its line, and when open, its labelled parts, each scrolled on its own.
 fn fold_box(
     key: &str,
     open: bool,
-    nested: bool,
     title: gpui::Div,
-    parts: Vec<(&'static str, &str, bool)>,
+    parts: Vec<FoldPart<'_>>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1648,68 +2929,53 @@ fn fold_box(
     div()
         .flex()
         .flex_col()
-        .text_size(chat_px(12., scale))
-        .when(nested, |b| b.border_t_1().border_color(fold_border()))
-        .when(!nested, |b| {
-            b.rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .bg(fold_ground())
-        })
+        .tw_text_xs_by(scale)
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(fold_border())
+        .bg(fold_ground())
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
+                .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()
                 .px(px(10.))
                 .py(px(6.))
-                .when(nested, |b| b.pl(px(32.)))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
-                .child(icon(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    14.,
-                    rgb(MUTED_FG),
-                ))
+                .child(fold_chevron(open))
                 .child(title),
         )
         .when(open, |b| {
-            b.children(parts.into_iter().enumerate().map(|(i, (label, text, error))| {
+            b.children(parts.into_iter().enumerate().map(|(i, part)| {
                 div()
                     .border_t_1()
                     .border_color(fold_border())
-                    .when(nested, |b| b.ml(px(32.)))
                     .child(
                         div()
                             .px_3()
                             .pt_2()
                             .text_size(chat_px(10.5, scale))
-                            .text_color(rgb(if error { DESTRUCTIVE } else { MUTED_FG }))
-                            .child(label),
+                            .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                            .child(part.label),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("fold-body-{key}-{i}")))
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
+                        fold_text(format!("fold-body-{key}-{i}"), &part.text, scale)
                             .px_3()
                             .pt_1()
-                            .pb_2()
-                            .font_family(MONO)
-                            .text_size(chat_px(11., scale))
-                            .text_color(if error { rgb(DESTRUCTIVE) } else { rgba(0xfafafacc) })
-                            // A very long output would take long to lay out; the start of it says what it was.
-                            .child(clip(text, 20_000)),
+                            .pb_2(),
                     )
             }))
         })
 }
 
+/// A plan's Markdown (`MarkdownText`).
 pub(super) fn render_markdown(key: &str, text: &str, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
-    markdown_body(key, &detail.transcript_cache.basic_markdown(text), detail, 1., cx)
+    markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., cx)
 }
 
 pub(super) fn markdown_body(
@@ -1718,63 +2984,165 @@ pub(super) fn markdown_body(
     detail: &Detail,
     scale: f32,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    div().min_w_0().flex().flex_col().gap_3().children(
-        blocks
-            .iter()
-            .enumerate()
-            .map(|(i, block)| render_md_block(&format!("{key}-{i}"), block, detail, scale, cx)),
+) -> AnyElement {
+    markdown_view::body(
+        key,
+        blocks,
+        &Md {
+            detail,
+            scale,
+            look: Look::Text,
+            reply: false,
+            pictures: None,
+            cx,
+        },
     )
 }
 
-fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &Context<Root>) -> AnyElement {
-    match block {
-        Block::Paragraph(spans) => div()
-            .min_w_0()
-            .line_height(px(22. * scale))
-            .child(styled(key, spans))
-            .into_any_element(),
-        Block::Heading { level, spans } => div()
-            .min_w_0()
-            .font_weight(FontWeight::SEMIBOLD)
-            .map(|b| match level {
-                1 => b.text_size(px(20. * scale)),
-                2 => b.text_size(px(18. * scale)),
-                _ => b.text_size(px(16. * scale)),
-            })
-            .child(styled(key, spans))
-            .into_any_element(),
-        Block::CodeBlock { lang, code } => {
-            let copied = detail.copied.as_deref() == Some(key);
-            let (copy_key, copy_code) = (key.to_owned(), code.clone());
+/// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
+/// Its images are pictures while the Beta feature reply-images is on (`files.pictures`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reply_body(
+    key: &str,
+    blocks: &[Block],
+    look: Look,
+    detail: &Detail,
+    files: Files,
+    layer: Option<&Slots>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_view::body(
+        key,
+        blocks,
+        &Md {
+            detail,
+            scale,
+            look,
+            reply: true,
+            pictures: files.pictures.then_some(Pictures {
+                online: files.online,
+                window_height: files.window_height,
+                layer,
+            }),
+            cx,
+        },
+    )
+}
+
+/// How long the button of a `gasho-ui` block says it copied its JSON (`reply-visual.tsx`).
+const JSON_COPIED_FOR: Duration = Duration::from_millis(1600);
+
+/// A `gasho-ui` block as its title, caption and table, where it came from, and that the Web screen draws the chart.
+pub(super) fn render_visual(
+    key: &str,
+    visual: &Visual,
+    code: &str,
+    detail: &Detail,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let copied = detail.copied.as_deref() == Some(key);
+    let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
+    let table = &visual.table;
+    let columns = table.head.len().max(1);
+    let row = |cells: &[String], head: bool, last: bool| {
+        div()
+            .flex()
+            .when(head, |b| b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD))
+            .when(!last, |b| b.border_b_1().border_color(border()))
+            .children(cells.iter().enumerate().map(|(col, cell)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .when(col + 1 < columns, |b| b.border_r_1().border_color(border()))
+                    .when(table.numeric.get(col) == Some(&true), |b| {
+                        b.text_align(TextAlign::Right).when(!head, |b| b.tabular_nums())
+                    })
+                    .child(cell.clone())
+            }))
+    };
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(CARD))
+        .overflow_hidden()
+        .child(
             div()
-                .min_w_0()
                 .flex()
                 .flex_col()
-                .rounded(px(12.))
-                .border_1()
+                .gap(px(2.))
+                .px_3()
+                .py_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(14. * scale))
+                        .text_color(rgb(FOREGROUND))
+                        .child(visual.title.clone()),
+                )
+                .when_some(visual.caption.clone(), |b, caption| {
+                    b.child(
+                        div()
+                            .text_size(px(12. * scale))
+                            .text_color(rgb(MUTED_FG))
+                            .child(caption),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{key}-visual")))
+                .min_w_0()
+                .overflow_x_scroll()
+                .border_t_1()
                 .border_color(border())
-                .bg(rgb(CARD))
-                .overflow_hidden()
+                .child(
+                    div()
+                        .min_w(px(96. * scale * columns as f32))
+                        .flex()
+                        .flex_col()
+                        .text_size(px(13. * scale))
+                        .text_color(rgb(FOREGROUND))
+                        .child(row(&table.head, true, table.rows.is_empty()))
+                        .children(
+                            table
+                                .rows
+                                .iter()
+                                .enumerate()
+                                .map(|(i, cells)| row(cells, false, i + 1 == table.rows.len())),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(border())
+                .bg(rgb(SURFACE_RAISED))
+                .text_size(px(12. * scale))
+                .text_color(rgb(MUTED_FG))
+                .when_some(table.note.clone(), |b, note| b.child(note))
+                .when_some(visual.source.clone(), |b, source| {
+                    b.child(format!("出どころ：{source}"))
+                })
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .px_3()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(border())
-                        .bg(rgb(SURFACE_RAISED))
-                        .text_size(px(12. * scale))
-                        .text_color(rgb(MUTED_FG))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(lang.clone().unwrap_or_else(|| "text".into())),
-                        )
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(reply_visual::WEB_NOTICE))
                         .child(
                             div()
                                 .id(SharedString::from(format!("copy-{key}")))
@@ -1787,283 +3155,102 @@ fn render_md_block(key: &str, block: &Block, detail: &Detail, scale: f32, cx: &C
                                 .py(px(2.))
                                 .rounded(px(RADIUS_SM))
                                 .cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
-                                .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_key, &copy_code, cx)))
+                                .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
+                                }))
                                 .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
-                                .child(if copied { "コピーしました" } else { "コピー" }),
+                                .child(if copied {
+                                    "コピーしました"
+                                } else {
+                                    "JSON をコピー"
+                                }),
                         ),
-                )
-                // Long lines wrap: the pane may be narrow.
-                .child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .font_family(MONO)
-                        .text_size(px(12. * scale))
-                        .line_height(px(18. * scale))
-                        .text_color(rgb(FOREGROUND))
-                        .child(code.clone()),
-                )
-                .into_any_element()
-        }
-        Block::List { ordered, items } => div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .children(items.iter().enumerate().map(|(i, item)| {
-                let mark = match (ordered, item.number) {
-                    (true, Some(n)) => format!("{n}."),
-                    _ => "•".to_owned(),
-                };
-                let (marker, spans) = match item.spans.split_first() {
-                    Some((Inline::TaskMarker(true), rest)) => ("☑".to_owned(), rest),
-                    Some((Inline::TaskMarker(false), rest)) => ("☐".to_owned(), rest),
-                    _ => (mark, item.spans.as_slice()),
-                };
-                div()
-                    .flex()
-                    .gap_2()
-                    .pl(px(16. * item.depth.min(6) as f32))
-                    .child(div().flex_none().min_w(px(16.)).text_color(rgb(MUTED_FG)).child(marker))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(styled(&format!("{key}-item-{i}"), spans)),
-                    )
-            }))
-            .into_any_element(),
-        Block::Table { alignments, rows } => div()
-            .id(SharedString::from(format!("{key}-table")))
-            .min_w_0()
-            .overflow_x_scroll()
-            .rounded(px(RADIUS_MD))
-            .border_1()
-            .border_color(border())
-            .child(
-                div()
-                    .min_w(px(120. * scale * alignments.len() as f32))
-                    .flex()
-                    .flex_col()
-                    .text_size(px(13. * scale))
-                    .children(rows.iter().enumerate().map(|(row, cells)| {
-                        div()
-                            .flex()
-                            .when(row == 0, |b| {
-                                b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .when(row + 1 < rows.len(), |b| b.border_b_1().border_color(border()))
-                            .children(cells.iter().zip(alignments).enumerate().map(|(col, (spans, align))| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .py_1()
-                                    .when(col + 1 < alignments.len(), |b| b.border_r_1().border_color(border()))
-                                    .text_align(match align {
-                                        Alignment::Left => TextAlign::Left,
-                                        Alignment::Center => TextAlign::Center,
-                                        Alignment::Right => TextAlign::Right,
-                                    })
-                                    .child(styled(&format!("{key}-cell-{row}-{col}"), spans))
-                            }))
-                    })),
-            )
-            .into_any_element(),
-        Block::Quote(blocks) => div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pl_3()
-            .border_l_2()
-            .border_color(border_hover())
-            .text_color(rgb(MUTED_FG))
-            .children(
-                blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| render_md_block(&format!("{key}-{i}"), b, detail, scale, cx)),
-            )
-            .into_any_element(),
-    }
-}
-
-/// GPUI wraps the whole line and uses the same byte ranges to draw marks and hit-test links.
-fn styled(key: &str, spans: &[Inline]) -> AnyElement {
-    let mut runs = InlineRuns::default();
-    runs.append(spans, HighlightStyle::default());
-    let text = StyledText::new(runs.text).with_highlights(runs.highlights);
-    if runs.links.is_empty() {
-        return text.into_any_element();
-    }
-    let (ranges, urls): (Vec<_>, Vec<_>) = runs.links.into_iter().unzip();
-    InteractiveText::new(SharedString::from(format!("{key}-links")), text)
-        .on_click(ranges, move |i, _, cx| cx.open_url(&urls[i]))
+                ),
+        )
         .into_any_element()
 }
 
-#[derive(Default)]
-struct InlineRuns {
-    text: String,
-    highlights: Vec<(Range<usize>, HighlightStyle)>,
-    links: Vec<(Range<usize>, String)>,
+/// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
+/// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
+/// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
+/// gasho-web plays it in the conversation and in the viewer.
+fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
+    let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
+    let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
+    let listed = sent
+        .files
+        .iter()
+        .filter(|f| !shown.iter().any(|s| std::ptr::eq(*s, *f)))
+        .collect();
+    (shown, listed, images.map(|f| f.path.clone()).collect())
 }
 
-impl InlineRuns {
-    fn append(&mut self, spans: &[Inline], inherited: HighlightStyle) {
-        for span in spans {
-            let start = self.text.len();
-            let mut style = inherited;
-            let text = match span {
-                Inline::Text(text) => text,
-                Inline::Code(text) => {
-                    style.color = Some(rgb(FOREGROUND).into());
-                    style.background_color = Some(rgba(0xffffff14).into());
-                    text
-                }
-                Inline::Bold(text) => {
-                    style.font_weight = Some(FontWeight::SEMIBOLD);
-                    text
-                }
-                Inline::Strong(children) => {
-                    style.font_weight = Some(FontWeight::SEMIBOLD);
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Italic(children) => {
-                    style.font_style = Some(FontStyle::Italic);
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Strike(children) => {
-                    style.strikethrough = Some(StrikethroughStyle {
-                        thickness: px(1.),
-                        color: None,
-                    });
-                    style.color = Some(rgb(MUTED_FG).into());
-                    self.append(children, style);
-                    continue;
-                }
-                Inline::Link { label, url } => {
-                    style.underline = Some(UnderlineStyle {
-                        thickness: px(1.),
-                        ..UnderlineStyle::default()
-                    });
-                    self.append(label, style);
-                    if start < self.text.len() && conversation_url(url) {
-                        self.links.push((start..self.text.len(), url.clone()));
-                    }
-                    continue;
-                }
-                Inline::TaskMarker(_) => continue,
-            };
-            self.text.push_str(text);
-            if start < self.text.len() && style != HighlightStyle::default() {
-                self.highlights.push((start..self.text.len(), style));
-            }
-        }
+/// Why the files of a call are neither shown nor saved while the working server is offline (gasho-web's `notReadable`):
+/// `media`, there are images or videos to show; `files`, other files to save.
+fn not_readable(media: bool, files: bool) -> &'static str {
+    match (media, files) {
+        (true, true) => "working server がオフラインのため、画像と動画の表示とファイルの保存ができません。",
+        (true, false) => "working server がオフラインのため、画像と動画を表示できません。",
+        _ => "working server がオフラインのため、ファイルを保存できません。",
     }
 }
 
-fn conversation_url(url: &str) -> bool {
-    // Transcript text can provide a URL to the OS, but only for the protocols allowed by the Web conversation.
-    let Some((scheme, destination)) = url.split_once(':') else {
-        return false;
-    };
-    !url.contains(|c: char| c.is_control() || c.is_whitespace())
-        && (scheme.eq_ignore_ascii_case("mailto") && !destination.is_empty()
-            || (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
-                && destination.strip_prefix("//").is_some_and(|host| !host.is_empty()))
-}
-
-/// The files Claude sent with SendUserFile: one image large, several in a grid, the rest as chips.
+/// The files Claude sent with SendUserFile, as gasho-web's `SentFiles` (`sent-files.tsx`): its images (one alone large,
+/// several a grid), then the other files by name, Claude's caption, and why the call failed when it did. While the
+/// working server is offline, none is shown: they are all listed, and none can be pressed.
 fn render_sent(
     key: &str,
     sent: &SentFiles,
+    error: Option<&str>,
     detail: &Detail,
-    online: bool,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let images: Vec<&str> = sent
-        .files
-        .iter()
-        .filter(|f| f.kind == SentFileKind::Image && !sent.attach)
-        .map(|f| f.path.as_str())
-        .collect();
-    let shown_images: Vec<&str> = images
-        .iter()
-        .copied()
-        .filter(|p| online || matches!(detail.media.get(*p), Some(MediaEntry::Loaded(_))))
-        .collect();
-    let unshown_images: Vec<_> = sent
-        .files
-        .iter()
-        .filter(|f| {
-            f.kind == SentFileKind::Image
-                && !sent.attach
-                && !online
-                && !matches!(detail.media.get(f.path.as_str()), Some(MediaEntry::Loaded(_)))
-        })
-        .collect();
-    let others: Vec<_> = sent
-        .files
-        .iter()
-        .filter(|f| f.kind != SentFileKind::Image || sent.attach)
-        .collect();
-    // What the viewer goes through: the images already read (accessible even if the working server disconnects later).
-    let viewable: Vec<String> = shown_images
-        .iter()
-        .filter(|p| matches!(detail.media.get(**p), Some(MediaEntry::Loaded(_))))
-        .map(|p| (*p).to_owned())
-        .collect();
-    let picture = |i: usize, path: &str, cell: bool| {
-        let index = viewable.iter().position(|v| v == path);
-        render_image(
+    let online = files.online;
+    let (shown, listed, viewable) = sent_layout(sent);
+    let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
+    let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
+    let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
+    let picture = |i: usize, file: &SentFile, cell: bool| {
+        sent_picture(
             &format!("{key}-{i}"),
-            path,
-            detail.media.get(path),
+            &file.path,
+            detail.media.get(file.path.as_str()),
             cell,
-            viewable.clone(),
-            index,
+            files.narrow,
+            open(&file.path),
             scale,
             cx,
         )
     };
-    let has_saveable = !others.is_empty();
-    let has_unloaded_images = !unshown_images.is_empty();
-    let mut chips: Vec<_> = others;
-    chips.extend(unshown_images);
-    let offline_note = match (has_unloaded_images, has_saveable) {
-        (true, true) => Some("working server がオフラインのため、画像の表示とファイルの保存ができません。"),
-        (true, false) => Some("working server がオフラインのため、画像を表示できません。"),
-        (false, true) => Some("working server がオフラインのため、ファイルを保存できません。"),
-        (false, false) => None,
-    };
+    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .when(!online, |b| {
-            b.when_some(offline_note, |b, msg| {
-                b.child(
-                    div()
-                        .text_size(chat_px(12., scale))
-                        .text_color(rgb(MUTED_FG))
-                        .child(msg),
-                )
-            })
-        })
-        .when(shown_images.len() == 1, |b| b.child(picture(0, shown_images[0], false)))
-        .when(shown_images.len() > 1, |b| {
+        .when(!online && (media || downloadable), |b| {
             b.child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .tw_text_xs_by(scale)
+                    .text_color(rgb(MUTED_FG))
+                    .child(icon("image-off", 14., rgb(MUTED_FG)))
+                    .child(not_readable(media, downloadable)),
+            )
+        })
+        .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
+        .when(online && shown.len() > 1, |b| {
+            b.child(
+                div()
+                    .debug_selector(|| "sent-grid".into())
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(if files.narrow { 2 } else { 3 })
                     .gap_2()
-                    .children(shown_images.iter().enumerate().map(|(i, p)| picture(i, p, true))),
+                    .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
         .when(!chips.is_empty(), |b| {
@@ -2073,25 +3260,17 @@ fn render_sent(
                     .flex_wrap()
                     .gap(px(6.))
                     .children(chips.iter().enumerate().map(|(i, file)| {
-                        let kind_icon = match file.kind {
-                            SentFileKind::Image => "image",
-                            SentFileKind::Video => "film",
-                            SentFileKind::File => "file-text",
+                        let press = match file.kind {
+                            _ if !online => None,
+                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+                            _ => Some(ChipPress::Save {
+                                saving: detail
+                                    .saving_file
+                                    .as_ref()
+                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            }),
                         };
-                        let saving = detail
-                            .saving_file
-                            .as_ref()
-                            .is_some_and(|(_, p)| p.as_str() == file.path.as_str());
-                        let can_save = online && detail.saving_file.is_none();
-                        file_chip(
-                            &format!("{key}-file-{i}"),
-                            kind_icon,
-                            &file.path,
-                            can_save,
-                            saving,
-                            scale,
-                            cx,
-                        )
+                        file_chip(&format!("{key}-file-{i}"), file, press, scale, cx)
                     })),
             )
         })
@@ -2099,9 +3278,18 @@ fn render_sent(
             b.child(
                 div()
                     .text_size(chat_px(13., scale))
-                    .line_height(chat_px(22., scale))
+                    .leading_relaxed()
                     .text_color(rgba(0xfafafacc))
                     .child(caption),
+            )
+        })
+        // Why the call failed, as its result says.
+        .when_some(error, |b, error| {
+            b.child(
+                div()
+                    .tw_text_xs_by(scale)
+                    .text_color(rgb(DESTRUCTIVE))
+                    .child(format!("送れませんでした：{error}")),
             )
         })
 }
@@ -2110,17 +3298,28 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// A file Claude sent, by its name. Clicking it while the working server is online opens a save dialog.
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
+/// file, unless one is being saved already (`saving`: whether it is this one).
+enum ChipPress {
+    Open((Vec<String>, usize)),
+    Save { saving: Option<bool> },
+}
+
+/// A file Claude sent, by its name (gasho-web's `FileChip`). It is pressed only while the working server is online.
 fn file_chip(
     id: &str,
-    kind_icon: &'static str,
-    path: &str,
-    can_save: bool,
-    saving: bool,
+    file: &SentFile,
+    press: Option<ChipPress>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let target = path.to_owned();
+    let kind_icon = match file.kind {
+        SentFileKind::Image => "image",
+        SentFileKind::Video => "film",
+        SentFileKind::File => "file-text",
+    };
+    let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
+    let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
         .flex()
@@ -2130,19 +3329,27 @@ fn file_chip(
         .gap(px(6.))
         .px_2()
         .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(fold_border())
+        .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
-        .text_size(chat_px(12., scale))
-        .when(can_save, |b| {
-            b.cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)).border_color(border_hover()))
-                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx)))
+        .tw_text_xs_by(scale)
+        .hover_now({
+            let pressable = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+            move |b| if pressable { b.bg(rgba(0xffffff1a)) } else { b }
+        })
+        .map(|b| match press {
+            Some(ChipPress::Open((paths, index))) => b
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx))),
+            Some(ChipPress::Save { saving: None }) => b
+                .tooltip(tooltip::text(format!("{}（押すと保存）", file.path)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx))),
+            Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
         .when(saving, |b| b.opacity(0.6))
         .child(icon(kind_icon, 14., rgb(FOREGROUND)))
-        .child(div().min_w_0().truncate().child(file_name(path).to_owned()))
+        .child(div().min_w_0().truncate().child(file_name(&file.path).to_owned()))
         .when(saving, |b| {
             b.child(
                 div()
@@ -2153,132 +3360,296 @@ fn file_chip(
                     .child("保存中…"),
             )
         })
-        .when(can_save && !saving, |b| b.child(icon("download", 13., rgb(MUTED_FG))))
 }
 
+/// The height of an image's slot (gasho-web's `SLOT` and `CELL`): one alone takes a large slot, several a grid of
+/// cells, smaller where the window is narrow.
+fn slot_height(cell: bool, narrow: bool) -> f32 {
+    match (cell, narrow) {
+        (false, false) => 320.,
+        (false, true) => 240.,
+        (true, false) => 160.,
+        (true, true) => 128.,
+    }
+}
+
+/// Where an image goes in its slot (gasho-web's `MEDIA`): as large as it is, or as the slot holds it with its border of
+/// 1px, at the slot's left, or in the middle of a cell. The bounds are those of its border.
+fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -> Bounds<Pixels> {
+    let room = image_view::Size {
+        width: f32::from(slot.size.width) - 2.,
+        height: f32::from(slot.size.height) - 2.,
+    };
+    let scale = image_view::fit_scale(natural, room).max(0.);
+    let outer = size(px(natural.width * scale + 2.), px(natural.height * scale + 2.));
+    let left = if cell {
+        slot.left() + (slot.size.width - outer.width) / 2.
+    } else {
+        slot.left()
+    };
+    Bounds::new(point(left, slot.top() + (slot.size.height - outer.height) / 2.), outer)
+}
+
+/// An image Claude sent, in its slot (gasho-web's `Picture`), which opens it in the viewer when pressed. Before it has
+/// come, the slot is as high, and empty. When it cannot be shown, the slot says so instead (gasho-web's `Unavailable`).
 #[allow(clippy::too_many_arguments)]
-fn render_image(
+fn sent_picture(
     id: &str,
     path: &str,
     entry: Option<&MediaEntry>,
     cell: bool,
-    viewable: Vec<String>,
-    index: Option<usize>,
+    narrow: bool,
+    open: Option<(Vec<String>, usize)>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let height = if cell { 128. } else { 240. };
+    let slot = div()
+        .debug_selector(|| "sent-slot".into())
+        .h(px(slot_height(cell, narrow)))
+        .w_full()
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
     match entry {
-        None | Some(MediaEntry::Loading(_)) => div()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(RADIUS_MD))
-            .bg(rgba(0xffffff08))
-            .text_size(chat_px(12., scale))
-            .text_color(rgb(MUTED_FG))
-            .child("画像を読み込み中…")
-            .into_any_element(),
-        Some(MediaEntry::Loaded(image)) => div()
-            .id(SharedString::from(format!("picture-{id}")))
-            .h(px(height))
-            .flex()
-            .items_center()
-            .when(cell, |b| b.justify_center().rounded(px(RADIUS_MD)).bg(rgba(0xffffff08)))
-            .cursor_pointer()
-            .when_some(index, |b, index| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(viewable.clone(), index, cx)))
-            })
-            .child(
-                img(image.clone())
-                    .max_w_full()
-                    .max_h_full()
-                    .rounded(px(RADIUS_MD))
-                    .border_1()
-                    .border_color(rgba(0xffffff18))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
+        None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
+        Some(MediaEntry::Loaded(image)) => {
+            let image = image.clone();
+            slot.id(SharedString::from(format!("picture-{id}")))
+                .tooltip(tooltip::text(format!("{}（押すと大きく表示）", file_name(path))))
+                .cursor_pointer()
+                .when_some(open, |b, (paths, index)| {
+                    b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx)))
+                })
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |slot, _, window, _| {
+                            let natural = image.size(0);
+                            let natural = image_view::Size {
+                                width: natural.width.0 as f32,
+                                height: natural.height.0 as f32,
+                            };
+                            if natural.width <= 0. || natural.height <= 0. {
+                                return;
+                            }
+                            let frame = picture_bounds(natural, slot, cell);
+                            let inner = Bounds::new(
+                                point(frame.left() + px(1.), frame.top() + px(1.)),
+                                size(frame.size.width - px(2.), frame.size.height - px(2.)),
+                            );
+                            // Squares where it is transparent: 8px each, as gasho-web's `CHECKERS`.
+                            window.paint_quad(
+                                fill(frame, checkerboard(rgba(0x88888811), 8. * window.scale_factor()))
+                                    .corner_radii(px(RADIUS_LG)),
+                            );
+                            window
+                                .paint_image(inner, inner, Corners::all(px(RADIUS_LG - 1.)), image.clone(), 0, false)
+                                .ok();
+                            window.paint_quad(
+                                outline(frame, fold_border(), BorderStyle::Solid).corner_radii(px(RADIUS_LG)),
+                            );
+                        },
+                    )
+                    .size_full(),
+                )
+                .into_any_element()
+        }
         Some(MediaEntry::Unsupported(mime)) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .text_size(chat_px(12., scale))
-                .text_color(rgb(MUTED_FG))
-                .child(icon("image", 16., rgb(MUTED_FG)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(format!("{}（この形式は表示できません: {mime}）", file_name(path))),
-                )
-                .into_any_element()
+            unavailable(
+                id,
+                path,
+                &format!("：この形式は表示できません（{mime}）"),
+                cell,
+                narrow,
+                scale,
+            )
         }
-        Some(MediaEntry::Failed(error)) => {
-            let retry = path.to_owned();
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(fold_border())
-                .text_size(chat_px(12., scale))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(rgb(DESTRUCTIVE))
-                        .child(format!("{}: 画像を読み込めませんでした: {error}", file_name(path))),
-                )
-                .child(
-                    quiet_button(SharedString::from(format!("media-retry-{id}")), "再読み込み", true)
-                        .on_click(cx.listener(move |this, _, _, cx| this.retry_media(&retry, cx))),
-                )
-                .into_any_element()
-        }
+        Some(MediaEntry::Failed) => unavailable(
+            id,
+            path,
+            "：表示できません（ファイルが消えたか、移された可能性があります）",
+            cell,
+            narrow,
+            scale,
+        ),
     }
 }
 
-/// The images of a SendUserFile call over the whole window: ←→ go through them, Esc or a press beside closes.
+/// Says that an image could not be shown (gasho-web's `Unavailable`): on a line, or in its cell of a grid.
+fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale: f32) -> AnyElement {
+    let name = file_name(path);
+    let text = format!("{name}{why}");
+    let named = HighlightStyle {
+        color: Some(rgba(0xfafafacc).into()),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    div()
+        .id(SharedString::from(format!("unavailable-{id}")))
+        .tooltip(tooltip::text(path.to_owned()))
+        .flex()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(fold_border())
+        .tw_text_xs_by(scale)
+        .text_color(rgb(MUTED_FG))
+        .map(|b| {
+            if cell {
+                b.h(px(slot_height(true, narrow)))
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .text_center()
+                    .bg(rgba(0xffffff08))
+            } else {
+                b.items_center()
+            }
+        })
+        .child(div().flex_none().child(icon("image-off", 16., rgb(MUTED_FG))))
+        .child(
+            div()
+                .min_w_0()
+                .child(StyledText::new(text).with_highlights([(0..name.len(), named)])),
+        )
+        .into_any_element()
+}
+
+/// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
+/// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
+/// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
 pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
-    let image = match detail.media.get(&path) {
-        Some(MediaEntry::Loaded(image)) => Some(image.clone()),
-        _ => None,
-    };
     let several = viewer.paths.len() > 1;
-    let round = |id: &'static str, name: &'static str| {
+    let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
         div()
             .id(id)
+            .tooltip(tooltip::text(title))
             .size(px(36.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|b| b.bg(rgba(0xffffff1a)))
-            .child(icon(name, 20., rgba(0xffffffd9)))
+            .hover_now(|b| b.bg(rgba(0xffffff1a)))
+            .child(icon(name, size_px, rgba(0xffffffd9)))
     };
-    div()
-        .id("viewer")
-        .absolute()
-        .inset_0()
-        .occlude()
+    let root = cx.entity().downgrade();
+    let stage = div()
+        .id("viewer-stage")
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    cx.defer(move |cx| {
+                        let _ = root.update(cx, |this, cx| this.measure_viewer_stage(bounds, cx));
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+    let picture = |image: Arc<gpui::RenderImage>, width: f32, height: f32| {
+        div()
+            .id("viewer-picture")
+            .debug_selector(|| "viewer-picture".into())
+            .flex_none()
+            .p_2()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_viewer_size(cx);
+            }))
+            .child(img(image).w(px(width)).h(px(height)).object_fit(ObjectFit::Fill))
+    };
+    let said = |text: String| {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .text_center()
+            .tw_text_sm()
+            .text_color(rgba(0xffffffb3))
+            .child(text)
+    };
+    let stage = match (detail.media.get(&path), viewer.stage) {
+        (Some(MediaEntry::Loaded(image)), Some(bounds)) => {
+            let natural = image.size(0);
+            let natural = image_view::Size {
+                width: natural.width.0 as f32,
+                height: natural.height.0 as f32,
+            };
+            let room = image_view::Size {
+                width: f32::from(bounds.size.width),
+                height: f32::from(bounds.size.height),
+            };
+            if viewer.actual {
+                // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
+                stage.overflow_scroll().child(
+                    div()
+                        .w(px(room.width.max(natural.width + 16.)))
+                        .h(px(room.height.max(natural.height + 16.)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(picture(image.clone(), natural.width, natural.height)),
+                )
+            } else {
+                let fit = image_view::fit_scale(
+                    natural,
+                    image_view::Size {
+                        width: room.width - 16.,
+                        height: room.height - 16.,
+                    },
+                )
+                .max(0.);
+                stage.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(picture(image.clone(), natural.width * fit, natural.height * fit)),
+                )
+            }
+        }
+        (Some(MediaEntry::Failed), _) => stage.child(said(
+            "表示できません（ファイルが消えたか、移された可能性があります）".into(),
+        )),
+        (Some(MediaEntry::Unsupported(mime)), _) => {
+            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
+            stage.child(said(format!("この形式は表示できません（{mime}）")))
+        }
+        _ => stage,
+    };
+    // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
+    let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
+        div().absolute().top_0().bottom_0().flex().items_center().child(
+            round(id, name, 20., title)
+                .debug_selector(move || id.into())
+                .bg(rgba(0x00000066))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.step_viewer(by, cx);
+                })),
+        )
+    };
+    let shown = div()
+        .relative()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
-        .bg(rgba(0x000000e6))
-        .text_color(rgb(0xffffff))
         .child(
             div()
                 .flex_none()
@@ -2289,25 +3660,32 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 .py(px(6.))
                 .child(
                     div()
+                        .id("viewer-title")
+                        .tooltip(tooltip::text(path.clone()))
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .px_1()
-                        .text_sm()
+                        .tw_text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .child(file_name(&path).to_owned()),
                 )
                 .when(several, |b| {
-                    b.child(div().px_1().text_xs().text_color(rgba(0xffffff99)).child(format!(
-                        "{} / {}",
-                        viewer.index + 1,
-                        viewer.paths.len()
-                    )))
+                    b.child(
+                        div()
+                            .flex_none()
+                            .px_1()
+                            .tw_text_xs()
+                            .tabular_nums()
+                            .text_color(rgba(0xffffff99))
+                            .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
+                    )
                 })
                 .when(!path.is_empty() && online, |b| {
                     let save_path = path.clone();
                     let saving = detail.saving_file.is_some();
                     b.child(
-                        round("viewer-download", "download")
+                        round("viewer-download", "download", 18., "保存")
                             .when(saving, |b| b.opacity(0.5))
                             .when(!saving, |b| {
                                 b.on_click(
@@ -2316,53 +3694,95 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             }),
                     )
                 })
-                .child(round("viewer-close", "x").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))),
+                .child(
+                    round("viewer-close", "x", 20., "閉じる（Esc）")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
+                ),
         )
-        .child(
-            div()
-                .id("viewer-stage")
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_2()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_viewer(cx)))
-                .children(image.map(|image| img(image).max_w_full().max_h_full().object_fit(ObjectFit::Contain)))
-                .when(several, |b| {
-                    b.child(
-                        div()
-                            .absolute()
-                            .left_2()
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                round("viewer-previous", "chevron-left")
-                                    .bg(rgba(0x00000066))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(-1, cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right_2()
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                round("viewer-next", "chevron-right")
-                                    .bg(rgba(0x00000066))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(|this, _, _, cx| this.step_viewer(1, cx))),
-                            ),
-                    )
-                }),
-        )
+        .child(stage)
+        .when(several, |b| {
+            b.child(side("viewer-previous", "chevron-left", -1, "前へ（←）").left_2())
+                .child(side("viewer-next", "chevron-right", 1, "次へ（→）").right_2())
+        });
+    enter::backdrop(
+        "viewer-backdrop",
+        div()
+            .id("viewer")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .flex_col()
+            .text_color(rgb(0xffffff))
+            .child(enter::fade_in("viewer-enter", shown)),
+        rgba(0x000000e6),
+    )
+}
+
+#[cfg(test)]
+mod sent_tests {
+    use super::*;
+
+    fn sent(attach: bool) -> SentFiles {
+        serde_json::from_value(serde_json::json!({
+            "files": [
+                {"path": "/a.png", "kind": "image"},
+                {"path": "/b.mp4", "kind": "video"},
+                {"path": "/c.txt", "kind": "file"},
+                {"path": "/d.png", "kind": "image"}
+            ],
+            "attach": attach
+        }))
+        .expect("files sent")
+    }
+
+    fn paths(files: &[&SentFile]) -> Vec<String> {
+        files.iter().map(|f| f.path.clone()).collect()
+    }
+
+    // As gasho-web's `sentFilesLayout`, but for a video, which GPUI does not play: it is listed with the files.
+    #[test]
+    fn the_images_are_shown_and_the_rest_listed_unless_they_are_offered_as_files() {
+        let shown = sent(false);
+        let (images, listed, viewable) = sent_layout(&shown);
+        assert_eq!(paths(&images), ["/a.png", "/d.png"]);
+        assert_eq!(paths(&listed), ["/b.mp4", "/c.txt"]);
+        assert_eq!(viewable, ["/a.png", "/d.png"]);
+        let offered = sent(true);
+        let (images, listed, viewable) = sent_layout(&offered);
+        assert!(images.is_empty());
+        assert_eq!(paths(&listed), ["/a.png", "/b.mp4", "/c.txt", "/d.png"]);
+        assert_eq!(viewable, ["/a.png", "/d.png"], "the viewer still goes through them");
+    }
+
+    #[test]
+    fn what_cannot_be_done_offline_is_said_as_gasho_web_says_it() {
+        assert_eq!(
+            not_readable(true, true),
+            "working server がオフラインのため、画像と動画の表示とファイルの保存ができません。"
+        );
+        assert_eq!(
+            not_readable(true, false),
+            "working server がオフラインのため、画像と動画を表示できません。"
+        );
+        assert_eq!(
+            not_readable(false, true),
+            "working server がオフラインのため、ファイルを保存できません。"
+        );
+    }
+
+    // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
+    #[test]
+    fn an_image_keeps_its_size_or_fits_its_slot_at_the_left_or_in_the_middle_of_a_cell() {
+        let slot = Bounds::new(point(px(10.), px(20.)), size(px(600.), px(320.)));
+        let image = |width, height| image_view::Size { width, height };
+        let small = picture_bounds(image(40., 30.), slot, false);
+        assert_eq!(small, Bounds::new(point(px(10.), px(164.)), size(px(42.), px(32.))));
+        let wide = picture_bounds(image(1196., 100.), slot, false);
+        assert_eq!(wide, Bounds::new(point(px(10.), px(154.)), size(px(600.), px(52.))));
+        let tall = picture_bounds(image(318., 636.), slot, true);
+        assert_eq!(tall, Bounds::new(point(px(229.5), px(20.)), size(px(161.), px(320.))));
+    }
 }
 
 #[cfg(test)]
@@ -2382,12 +3802,13 @@ mod history_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks,
+            blocks: blocks.into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 
@@ -2422,42 +3843,172 @@ mod history_tests {
                 }],
             ),
         ];
-        let previous = transcript_group::group(&tail);
+        let previous = row_ids(&tail, Layout::default());
         let all: Vec<TranscriptEntry> = older.iter().chain(&tail).cloned().collect();
-        let items = transcript_group::group(&all);
+        let rows = row_ids(&all, Layout::default());
         let top_of = |index: usize| Some(px(index as f32 * 100. - 30.));
 
         // "done", 70 px below the top of the view, is the third row once the older page came.
         assert_eq!(
-            anchor_after_prepend(1, &previous, &items, older.len(), top_of),
+            anchor_after_prepend(1, &previous, &rows, older.len(), top_of),
             Some((2, px(70.)))
         );
         // The result at the top joined its call above: the row after it keeps its place.
         assert_eq!(
-            anchor_after_prepend(0, &previous, &items, older.len(), top_of),
+            anchor_after_prepend(0, &previous, &rows, older.len(), top_of),
             Some((2, px(70.)))
         );
-        assert_eq!(anchor_after_prepend(0, &previous, &items, older.len(), |_| None), None);
+        assert_eq!(anchor_after_prepend(0, &previous, &rows, older.len(), |_| None), None);
+
+        // In cards, the turn of "done" is a card, which keeps its place once its message came with the older page.
+        let cards = Layout {
+            cards: true,
+            at_work: false,
+        };
+        let previous = row_ids(&tail, cards);
+        let rows = row_ids(&all, cards);
+        // The message after "done" has nothing after it yet: no card while the session does not work.
+        assert_eq!(previous.len(), 2);
+        assert_eq!(previous[0], RowId::Card(1));
+        assert_eq!(
+            anchor_after_prepend(0, &previous, &rows, older.len(), top_of),
+            Some((1, px(-30.)))
+        );
     }
 
     #[test]
-    fn older_history_error_row_shows_the_reason_when_retry_is_available() {
+    fn a_page_that_could_not_be_read_is_said_above_the_entries_until_it_is_asked_for_again() {
         let mut detail = Detail::new("m1", "s1", false);
         detail.transcript.loaded = true;
         detail.transcript.start = 50;
-        assert_eq!(older_error_message(&detail), None);
+        detail.transcript.entries = vec![TranscriptEntry {
+            uuid: "u1".into(),
+            ..TranscriptEntry::default()
+        }];
+        assert_eq!(failed_message(&detail), None);
 
         detail.older_error = Some("履歴の取得がタイムアウトしました".into());
         assert_eq!(
-            older_error_message(&detail).as_deref(),
+            failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：履歴の取得がタイムアウトしました")
         );
+        // The latest page read again too; with no entries, it is said in their place instead.
+        detail.older_error = None;
+        detail.transcript_error = Some("見つかりません".into());
+        assert_eq!(
+            failed_message(&detail).as_deref(),
+            Some("会話を読み込めませんでした：見つかりません")
+        );
+        detail.transcript.entries.clear();
+        assert_eq!(failed_message(&detail), None);
+    }
 
-        detail.loading = Some(Loading::Older);
-        assert_eq!(older_error_message(&detail), None);
+    #[test]
+    fn the_conversation_darkens_behind_the_message_box_as_gasho_web_s_fade_under_its_mask() {
+        // 40px above a message box 120px tall: from nothing, darkening by a curve over 56px, then straight to 85%.
+        assert_eq!(behind_alpha(0., 160.), 0.);
+        assert!((behind_alpha(28., 160.) - 0.85 * 28. / 160. * 0.5).abs() < 1e-6);
+        assert!((behind_alpha(56., 160.) - 0.85 * 56. / 160.).abs() < 1e-6);
+        assert!((behind_alpha(160., 160.) - 0.85).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_keys_move_through_the_list_of_the_messages_sent_as_radix_s_menu() {
+        // From none, as the list opens: ↓ PageUp Home to the first, ↑ PageDown End to the last.
+        for key in ["down", "pageup", "home"] {
+            assert_eq!(sent_step(None, key, 5), Some(0), "{key}");
+        }
+        for key in ["up", "pagedown", "end"] {
+            assert_eq!(sent_step(None, key, 5), Some(4), "{key}");
+        }
+        // Not round the ends.
+        assert_eq!(sent_step(Some(2), "down", 5), Some(3));
+        assert_eq!(sent_step(Some(4), "down", 5), Some(4));
+        assert_eq!(sent_step(Some(2), "up", 5), Some(1));
+        assert_eq!(sent_step(Some(0), "up", 5), Some(0));
+        assert_eq!(sent_step(Some(2), "pageup", 5), Some(0));
+        assert_eq!(sent_step(Some(2), "end", 5), Some(4));
+        assert_eq!(sent_step(Some(2), "left", 5), None);
+        assert_eq!(sent_step(None, "down", 0), None);
+    }
+
+    #[test]
+    fn an_item_the_keys_go_to_is_scrolled_into_the_list_as_chromium_scrolls_to_the_focus() {
+        let at = |top: f32, height: f32, scrolled: f32| revealed(px(top), px(height), px(scrolled), px(100.));
+        // Seen whole: it stays.
+        assert_eq!(at(10., 30., 0.), None);
+        // Seen in part: to its nearest edge.
+        assert_eq!(at(90., 30., 0.), Some(px(20.)));
+        assert_eq!(at(40., 30., 50.), Some(px(40.)));
+        // Not seen: to the middle.
+        assert_eq!(at(300., 30., 0.), Some(px(265.)));
+        assert_eq!(centered(px(300.), px(30.), px(100.)), px(265.));
+    }
+
+    #[test]
+    fn a_message_sent_is_scrolled_to_16px_under_the_top_within_what_scrolls() {
+        assert_eq!(sent_offset(px(500.), px(1000.)), px(-484.));
+        assert_eq!(sent_offset(px(10.), px(1000.)), px(0.));
+        assert_eq!(sent_offset(px(1500.), px(1000.)), px(-1000.));
+    }
+
+    #[test]
+    fn an_input_sent_says_how_far_it_has_got_as_gasho_web_s() {
+        let mut pending = Pending {
+            text: "直して".into(),
+            files: vec![],
+            state: PendingState::Sending,
+            request_id: String::new(),
+            after: 0,
+            while_working: true,
+            sent_at: None,
+        };
+        assert_eq!(
+            pending_state(&pending, false),
+            "送信待ち（今の手順が終わったら届きます）"
+        );
+        pending.while_working = false;
+        assert_eq!(pending_state(&pending, false), "送信中…");
+        pending.state = PendingState::Sent;
+        assert_eq!(pending_state(&pending, false), "送信中…");
+        assert_eq!(pending_state(&pending, true), "実行中…");
+        pending.state = PendingState::Queued;
+        pending.while_working = true;
+        assert_eq!(pending_state(&pending, false), "送信待ち（作業が終わったら送ります）");
+        assert_eq!(pending_state(&pending, true), "送信待ち（作業が終わったら実行します）");
+        pending.state = PendingState::Sending;
+        assert_eq!(pending_state(&pending, true), "送信中…");
+    }
+
+    #[test]
+    fn without_entries_the_conversation_says_why_in_their_place() {
+        let mut detail = Detail::new("m1", "s1", false);
+        let said = |detail: &Detail, online, pending| in_place_of_entries(detail, online, pending);
+        let note = |text| Some(InPlace::Note(text));
+        assert_eq!(
+            said(&detail, false, false),
+            note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")
+        );
+        assert_eq!(said(&detail, true, false), note("読み込み中…"));
+        detail.loading = Some(Loading::Last);
+        assert_eq!(said(&detail, false, false), note("読み込み中…"));
+
         detail.loading = None;
-        detail.transcript.start = 0;
-        assert_eq!(older_error_message(&detail), None);
+        detail.transcript_error = Some("セッションが見つかりません".into());
+        assert_eq!(
+            said(&detail, true, false),
+            Some(InPlace::Failed(
+                "会話を読み込めませんでした：セッションが見つかりません".into()
+            ))
+        );
+
+        detail.transcript_error = None;
+        detail.transcript.loaded = true;
+        assert_eq!(said(&detail, true, false), note("まだ会話がありません"));
+        // A message sent is shown instead.
+        assert_eq!(said(&detail, true, true), None);
+        detail.transcript.entries = vec![TranscriptEntry::default()];
+        assert_eq!(said(&detail, false, false), None);
     }
 
     #[test]
@@ -2465,6 +4016,7 @@ mod history_tests {
         let mut detail = Detail::new("m1", "s1", false);
         detail.transcript.loaded = true;
         detail.transcript.start = 50;
+        detail.transcript.entries = vec![TranscriptEntry::default()];
         detail.loading = Some(Loading::Older);
 
         detail.connection_lost(false);
@@ -2475,7 +4027,7 @@ mod history_tests {
             Some("gasho-hub との接続が切れました")
         );
         assert_eq!(
-            older_error_message(&detail).as_deref(),
+            failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
         );
         assert!(detail.error.is_none());
@@ -2483,32 +4035,790 @@ mod history_tests {
 }
 
 #[cfg(test)]
-mod markdown_tests {
+mod motion_tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_glide_takes_a_60th_of_a_second_a_root_pixel_by_ease_in_out_and_at_most_0_7_seconds() {
+        let start = Instant::now();
+        // 400px: √400 = 20 sixtieths of a second.
+        let glide = Glide::new(px(-100.), px(-500.), start);
+        assert_eq!(glide.duration, Duration::from_secs_f32(20. / 60.));
+        assert_eq!(glide.at(start), (px(-100.), true));
+        for part in [0.25, 0.5, 0.75] {
+            let (y, on) = glide.at(start + glide.duration.mul_f32(part));
+            let want = -100. - 400. * GLIDE_EASE.at(part);
+            assert!(on && (f32::from(y) - want).abs() < 1e-3, "{part}: {y:?}");
+        }
+        assert_eq!(glide.at(start + glide.duration), (px(-500.), false));
+        // 10 000px would take √10 000 = 100 sixtieths.
+        let longest = Glide::new(px(0.), px(-10_000.), start).duration;
+        assert!((longest.as_secs_f32() - 0.7).abs() < 1e-6, "{longest:?}");
+        assert_eq!(Glide::new(px(-5.), px(-5.), start).at(start), (px(-5.), false));
+    }
+
+    #[test]
+    fn a_glide_scrolls_the_transcript_frame_by_frame_until_it_is_there_or_scrolled_elsewhere() {
+        let scroll = ScrollHandle::new();
+        let start = Instant::now();
+        let glide = Cell::new(Some(Glide::new(px(0.), px(-400.), start)));
+        assert!(glide_on(&glide, &scroll, start + 100 * MS));
+        let y = scroll.offset().y;
+        assert!(px(-400.) < y && y < px(0.), "{y:?}");
+        assert!(!glide_on(&glide, &scroll, start + 400 * MS));
+        assert_eq!(scroll.offset().y, px(-400.));
+        assert_eq!(glide.get(), None);
+        assert!(!glide_on(&glide, &scroll, start + 450 * MS));
+
+        // The wheel scrolled it meanwhile: it stops where the wheel put it.
+        let glide = Cell::new(Some(Glide::new(px(-400.), px(-800.), start)));
+        assert!(glide_on(&glide, &scroll, start + 50 * MS));
+        scroll.set_offset(point(px(0.), px(-300.)));
+        assert!(!glide_on(&glide, &scroll, start + 100 * MS));
+        assert_eq!(scroll.offset().y, px(-300.));
+        assert_eq!(glide.get(), None);
+    }
+
+    #[test]
+    fn the_pill_comes_in_once_the_conversation_is_on_screen_and_goes_saying_what_it_said() {
+        let said = |text: &str| Some(SharedString::from(text.to_owned()));
+        // The conversation's first frame: hidden, for the pill to come in in the next.
+        assert_eq!(pill_shown(None, said("一つ目")), (said("一つ目"), false));
+        assert_eq!(pill_shown(None, None), (None, false));
+        assert_eq!(pill_shown(said("一つ目"), said("一つ目")), (said("一つ目"), true));
+        assert_eq!(pill_shown(said("一つ目"), said("二つ目")), (said("二つ目"), true));
+        // Read no more: it goes, saying what it said.
+        assert_eq!(pill_shown(said("二つ目"), None), (said("二つ目"), false));
+        // It comes and goes over 160ms: its opacity by easeOut, its move by easeInOut.
+        assert_eq!((FADE.duration, FADE.ease), (160 * MS, ease::FRAMER_EASE_OUT));
+        assert_eq!((RISE.duration, RISE.ease), (160 * MS, ease::FRAMER_EASE_IN_OUT));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod layer_tests {
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    use super::super::Screen;
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// How many moving parts the conversation laid out for the layer over it.
+    fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+        root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
+    }
+
+    /// The open session, of a working server connected (`online`), with a SendUserFile call of `files` in its
+    /// conversation, and `media` read.
+    fn sending(root: &mut Root, online: bool, files: &[(&str, &str)], media: Vec<(&str, MediaEntry)>) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "m1", "name": "box", "connected": online,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+            }))
+            .expect("a machine"),
+        ]
+        .into();
+        let files: Vec<_> = files
+            .iter()
+            .map(|(path, kind)| serde_json::json!({"path": path, "kind": kind}))
+            .collect();
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.loaded = true;
+        detail.transcript.entries = vec![
+            serde_json::from_value(serde_json::json!({
+                "uuid": "a", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}}
+                ]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+        detail
+            .media
+            .make_mut()
+            .extend(media.into_iter().map(|(path, entry)| (path.to_owned(), entry)));
+    }
+
+    fn picture(width: u32, height: u32, cx: &mut VisualTestContext) -> MediaEntry {
+        let bytes = super::super::tests::bmp(width, height);
+        MediaEntry::Loaded(cx.update(|_, cx| {
+            gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes)
+                .to_image_data(cx.svg_renderer())
+                .expect("a picture")
+        }))
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // As gasho-web's `SLOT` and `CELL`: one image alone in a slot 320px high (240px in a narrow window), several in cells
+    // 160px high, three a row (128px, two a row).
+    #[test]
+    fn the_images_claude_sent_take_gasho_web_s_slots_one_alone_large_several_in_cells() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let one = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![("/repo/a.bmp", one)])
+        });
+        redraw(&root, cx);
+        let slot = cx.debug_bounds("sent-slot").expect("the slot is drawn");
+        assert_eq!(slot.size.height, px(320.));
+        cx.simulate_resize(size(px(700.), px(900.)));
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("sent-slot").expect("the slot is drawn").size.height,
+            px(240.)
+        );
+
+        let three = [
+            ("/repo/a.bmp", "image"),
+            ("/repo/b.bmp", "image"),
+            ("/repo/c.bmp", "image"),
+        ];
+        root.update(cx, |root, _| sending(root, true, &three, vec![]));
+        redraw(&root, cx);
+        let grid = cx.debug_bounds("sent-grid").expect("the grid is drawn");
+        let cell = cx.debug_bounds("sent-slot").expect("a cell is drawn");
+        // Laid out to the half pixel.
+        let width = (grid.size.width - px(8.)) / 2.;
+        assert!((cell.size.width - width).abs() <= px(0.5), "{cell:?} in {grid:?}");
+        assert_eq!(cell.size.height, px(128.));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        let grid = cx.debug_bounds("sent-grid").expect("the grid is drawn");
+        let cell = cx.debug_bounds("sent-slot").expect("a cell is drawn");
+        // Laid out to the half pixel.
+        let width = (grid.size.width - px(16.)) / 3.;
+        assert!((cell.size.width - width).abs() <= px(0.5), "{cell:?} in {grid:?}");
+        assert_eq!(cell.size.height, px(160.));
+    }
+
+    // As gasho-web's `Viewer`: the image fits the window; pressed, it is at its own size, and pressed again it fits. A
+    // press beside it closes the viewer; the buttons at its sides go to the others.
+    #[test]
+    fn the_viewer_shows_an_image_at_its_own_size_when_pressed_and_closes_when_pressed_beside() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let large = picture(2000, 1000, cx);
+        let small = picture(40, 30, cx);
+        root.update(cx, |root, cx| {
+            let files = [("/repo/a.bmp", "image"), ("/repo/b.bmp", "image")];
+            sending(root, true, &files, vec![("/repo/a.bmp", large), ("/repo/b.bmp", small)]);
+            root.open_viewer(vec!["/repo/a.bmp".into(), "/repo/b.bmp".into()], 0, cx);
+        });
+        redraw(&root, cx);
+        let viewer = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                root.detail_ref().unwrap().viewer.as_ref().map(|v| (v.index, v.actual))
+            })
+        };
+        // Fit within the window, with its margin of 8px.
+        let fit = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(fit.size.width, px(1400.), "as wide as the window");
+        assert!(
+            ((fit.size.width - px(16.)) / (fit.size.height - px(16.)) - 2.).abs() < 0.01,
+            "{fit:?}"
+        );
+
+        cx.simulate_click(fit.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((0, true)));
+        let own = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(own.size, size(px(2016.), px(1016.)));
+        cx.simulate_click(point(px(700.), px(450.)), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((0, false)), "pressed again, it fits");
+
+        let next = cx.debug_bounds("viewer-next").expect("the button is drawn");
+        cx.simulate_click(next.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), Some((1, false)));
+        let picture = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+        assert_eq!(picture.size, size(px(56.), px(46.)), "a small one is not enlarged");
+        cx.simulate_click(point(picture.right() + px(40.), picture.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(viewer(&root, cx), None, "pressed beside it, it closes");
+    }
+
+    // As gasho-web's `sentFilesLayout`: an image Claude offered as a file is read once the viewer shows it.
+    #[test]
+    fn an_image_offered_as_a_file_is_read_as_the_viewer_opens_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![]);
+            root.open_viewer(vec!["/repo/a.bmp".into()], 0, cx);
+            let media = &root.detail_ref().unwrap().media;
+            assert!(matches!(media.get("/repo/a.bmp"), Some(MediaEntry::Loading(_))));
+        });
+    }
+
+    // As gasho-web's `AttachmentChip`: an image the person sent opens only while its file can be read, over the whole
+    // window in a box 70 % of it high (`AttachedImage`).
+    #[test]
+    fn an_image_sent_opens_from_its_chip_only_online_in_a_box_of_seven_tenths_of_the_window() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let said = |root: &mut Root, online: bool| {
+            sending(root, online, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: "見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            }];
+            transcript.revision += 1;
+        };
+        let attached = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().attached.is_some())
+        };
+        root.update(cx, |root, _| said(root, false));
+        redraw(&root, cx);
+        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(!attached(&root, cx), "offline, it cannot be read");
+
+        root.update(cx, |root, _| said(root, true));
+        redraw(&root, cx);
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(attached(&root, cx));
+        let stage = cx.debug_bounds("attached-viewer-stage").expect("the box is drawn");
+        assert_eq!(stage.size.height, px(630.));
+        // Once read, its size and zoom below it, with 「全体を表示」 as gasho-web's `PANEL_BUTTON`: a line of `text-xs` and
+        // `py-1` in its border.
+        let read = picture(40, 30, cx);
+        root.update(cx, |root, _| {
+            let media = root.detail_mut().expect("the session is open").media.make_mut();
+            media.insert("/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(), read);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let fit = cx.debug_bounds("attached-viewer-fit").expect("「全体を表示」 is drawn");
+        assert_eq!(fit.size.height, px(26.));
+    }
+
+    // As gasho-web's `THUMBNAIL` (`h-24 w-32`, `object-cover`) and the margins around it: an image the person sent is
+    // cut to its box about its middle. Below it, 4px (its `mb-1`) to what comes next, which takes the place of the
+    // bubble's 8px (`space-y-2`) after the text; on a page, it is right under the text, which nothing spaces there.
+    #[test]
+    fn an_image_sent_is_cut_about_its_middle_4px_above_what_comes_next_and_on_a_page_right_under_the_text() {
+        const SHOT: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let square = picture(40, 40, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![(SHOT, square)]);
+            beta(root, &[ATTACHMENT_THUMBNAILS]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![
+                serde_json::from_value(serde_json::json!({
+                    "uuid": "u", "role": "user", "ts": "2026-12-10T12:34:56Z",
+                    "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
+                }))
+                .expect("an entry"),
+            ];
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        let thumbnail = cx
+            .debug_bounds("attachment-thumbnail")
+            .expect("the picture's box is drawn");
+        let image = cx
+            .debug_bounds("attachment-thumbnail-image")
+            .expect("the picture is drawn");
+        // The picture fills its box inside its 1px border, whatever its shape, for the square to be cut about the box's
+        // middle.
+        assert_eq!(
+            image,
+            Bounds::new(thumbnail.origin + point(px(1.), px(1.)), size(px(126.), px(94.)))
+        );
+        let said = cx.debug_bounds("user-said").expect("the text is drawn");
+        assert_eq!(thumbnail.origin.y - said.bottom(), px(8.));
+        let time = cx.debug_bounds("user-time").expect("the time is drawn");
+        assert_eq!(time.origin.y - thumbnail.bottom(), px(4.));
+
+        root.update(cx, |root, _| {
+            beta(root, &[ATTACHMENT_THUMBNAILS, gasho_gpui::state::SESSION_PAGING]);
+            root.detail_mut().expect("the session is open").transcript.turns =
+                serde_json::from_value(serde_json::json!([{"index": 0, "uuid": "u", "prompt": "見て"}]))
+                    .expect("the turns");
+        });
+        redraw(&root, cx);
+        let thumbnail = cx
+            .debug_bounds("attachment-thumbnail")
+            .expect("the picture's box is drawn");
+        let said = cx.debug_bounds("user-said").expect("the text is drawn");
+        assert_eq!(thumbnail.origin.y, said.bottom());
+    }
+
+    // gasho-web's `title`s: an image Claude sent, and one the person sent, say what they are and what pressing them does
+    // once the pointer has rested on them.
+    #[test]
+    fn the_images_sent_say_what_pressing_them_does_once_the_pointer_rests_on_them() {
+        const SHOT: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let rest_on = |cx: &mut VisualTestContext, selector: &'static str| {
+            let part = cx.debug_bounds(selector).expect("the part is drawn");
+            cx.simulate_mouse_move(part.center(), None, Modifiers::none());
+            cx.executor().advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            cx.debug_bounds("tooltip").is_some()
+        };
+        let (sent, attached) = (picture(40, 30, cx), picture(40, 40, cx));
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.bmp", "image")], vec![("/repo/a.bmp", sent)]);
+        });
+        redraw(&root, cx);
+        assert!(rest_on(cx, "sent-slot"));
+
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![(SHOT, attached)]);
+            beta(root, &[ATTACHMENT_THUMBNAILS]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![
+                serde_json::from_value(serde_json::json!({
+                    "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
+                }))
+                .expect("an entry"),
+            ];
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+        assert!(rest_on(cx, "attachment-thumbnail"));
+    }
+
+    /// The Beta features `ids` on, and no other.
+    fn beta(root: &mut Root, ids: &[&str]) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let features: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                serde_json::json!({
+                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#1", "status": "trial",
+                    "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true, "missing": []
+                })
+            })
+            .collect();
+        live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": features}))
+            .expect("the Beta features");
+    }
+
+    /// The Beta feature reply-images on or off.
+    fn reply_images(root: &mut Root, on: bool) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.beta = serde_json::from_value(serde_json::json!({
+            "channel": "beta",
+            "features": [{
+                "id": REPLY_IMAGES, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#576", "status": "trial",
+                "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on, "missing": []
+            }]
+        }))
+        .expect("the Beta features");
+        // The session's folder, from the list of sessions [`sending`] set.
+        live.follow_open_session();
+    }
+
+    /// Claude's reply, `text`, as the conversation.
+    fn replied(root: &mut Root, text: &str) {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.entries = vec![
+            serde_json::from_value(serde_json::json!({
+                "uuid": "r", "role": "assistant", "blocks": [{"type": "text", "text": text}]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+    }
+
+    // As gasho-web's `ReplyImage` (`IMG`): with the Beta feature reply-images, an image of Claude's is a picture as large
+    // as it is, at most as wide as the text and 70 % of the window high. Without the feature, once it cannot be read,
+    // and while the working server it is on is away, it is its link.
+    #[test]
+    fn claude_s_images_are_pictures_as_large_as_they_are_within_the_text_and_seven_tenths_of_the_window() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let said = |root: &mut Root, online: bool, media: Vec<(&str, MediaEntry)>| {
+            sending(root, online, &[], media);
+            replied(
+                root,
+                "縦長：\n![縦](https://example.test/tall.png)\n\n![横](https://example.test/wide.png) ![小](/tmp/small.png)\n\n![消えた](docs/gone.png)",
+            );
+        };
+        let (tall, wide, small) = (picture(200, 2000, cx), picture(4000, 300, cx), picture(40, 30, cx));
+        root.update(cx, |root, _| {
+            said(
+                root,
+                true,
+                vec![
+                    ("https://example.test/tall.png", tall),
+                    ("https://example.test/wide.png", wide),
+                    ("/tmp/small.png", small),
+                    ("/repo/docs/gone.png", MediaEntry::Failed),
+                ],
+            );
+            reply_images(root, true);
+        });
+        redraw(&root, cx);
+        let tall = cx
+            .debug_bounds("reply-image:https://example.test/tall.png")
+            .expect("a picture");
+        assert_eq!(tall.size, size(px(63.), px(630.)), "70 % of the window high");
+        let row = cx
+            .debug_bounds("reply-picture:https://example.test/wide.png")
+            .expect("a picture");
+        let wide = cx
+            .debug_bounds("reply-image:https://example.test/wide.png")
+            .expect("a picture");
+        assert!(wide.size.width < px(768.));
+        assert_eq!(wide.size.width, row.size.width, "as wide as the text");
+        assert!((wide.size.height - wide.size.width * 0.075).abs() < px(0.5));
+        let small = cx.debug_bounds("reply-image:/tmp/small.png").expect("a picture");
+        assert_eq!(small.size, size(px(40.), px(30.)), "as large as it is");
+        assert!(small.top() >= wide.bottom(), "on the next line");
+        assert!(cx.debug_bounds("reply-picture:docs/gone.png").is_none(), "its link");
+
+        // The images of the working server are not read while it is away; those on the web are.
+        root.update(cx, |root, _| said(root, false, vec![]));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("reply-image:https://example.test/tall.png").is_some());
+        assert!(cx.debug_bounds("reply-picture:/tmp/small.png").is_none());
+
+        root.update(cx, |root, _| reply_images(root, false));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("reply-picture:https://example.test/tall.png").is_none());
+    }
+
+    // As gasho-web's `FolderImage`: an image in the session's folder is read as the files panel reads its files, with a
+    // pulsing box as large as a small picture standing for it meanwhile.
+    #[test]
+    fn an_image_in_the_session_s_folder_is_read_with_file_get_and_a_box_stands_for_it_meanwhile() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![("/repo/docs/a.png", MediaEntry::Loading(7))]);
+            replied(root, "![図](./docs/a.png)");
+            reply_images(root, true);
+            let detail = root.detail_mut().unwrap();
+            detail
+                .asked_files
+                .insert("docs/a.png".into(), ("/repo/docs/a.png".into(), 7));
+        });
+        redraw(&root, cx);
+        let reading = cx.debug_bounds("reply-picture:./docs/a.png").expect("a box");
+        assert_eq!(reading.size.height, px(96.));
+
+        let answer = |path: &str| {
+            gasho_gpui::state::HubToClient::File {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+            file: Some(
+                serde_json::from_value(serde_json::json!({
+                    "path": path, "size": 1, "mtime": 0, "writable": false,
+                    "image": {"mime": "image/bmp", "data": gasho_gpui::attachment::base64_encode(&super::super::tests::bmp(40, 30))}
+                }))
+                .unwrap(),
+            ),
+            error: None,
+        }
+        };
+        root.update(cx, |root, cx| {
+            root.reply_file_received(&answer("docs/other.png"), cx);
+            root.reply_file_received(&answer("docs/a.png"), cx);
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        let read = cx.debug_bounds("reply-image:./docs/a.png").expect("a picture");
+        assert_eq!(read.size, size(px(40.), px(30.)));
+        root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
+    }
+
+    // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
+    // message wraps.
+    #[test]
+    fn a_bubble_of_the_person_is_as_wide_as_its_text_up_to_85_percent_of_the_column() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let width = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                transcript.loaded = true;
+                transcript.entries = vec![TranscriptEntry {
+                    uuid: "u".into(),
+                    role: TranscriptRole::User,
+                    blocks: [TranscriptBlock::Text { text: text.into() }].into(),
+                    ..TranscriptEntry::default()
+                }];
+                transcript.revision += 1;
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+            });
+            cx.run_until_parked();
+            let column = cx.debug_bounds("user-row").expect("the row is drawn");
+            let bubble = cx.debug_bounds("user-bubble").expect("the bubble is drawn");
+            (bubble.size.width, column.size.width)
+        };
+        let (long, column) = width(&"前置きも後書きも付けないでください。".repeat(8), cx);
+        assert_eq!(long, column * 0.85, "a long message wraps in 85% of the column");
+        let (short, column) = width("はい", cx);
+        assert!(short < column * 0.85, "a short one is as wide as it says: {short:?}");
+    }
+
+    #[test]
+    fn the_spinner_of_the_older_conversation_moves_over_the_conversation_and_not_in_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        assert_eq!(laid_out(&root, cx), 0);
+
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            detail.transcript.loaded = true;
+            detail.transcript.start = 50;
+            detail.loading = Some(Loading::Older);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 1, "the spinner is laid out for the layer to draw");
+
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").loading = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(laid_out(&root, cx), 0, "read, the conversation has nothing moving");
+    }
+
+    #[test]
+    fn the_line_of_the_tools_folded_is_as_tall_as_gasho_web_s_and_its_errors_end_it_open_or_shut() {
+        let entry = |role, blocks: Vec<TranscriptBlock>| TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks: blocks.into(),
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+            unreadable: false,
+        };
+        let call = |id: &str| TranscriptBlock::ToolUse {
+            id: Some(id.into()),
+            name: "Read".into(),
+            input: "{}".into(),
+            summary: Some("sample.md".into()),
+            sent: None,
+        };
+        let result = |id: &str, is_error| TranscriptBlock::ToolResult {
+            tool_use_id: Some(id.into()),
+            content: "out".into(),
+            is_error,
+        };
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.loaded = true;
+            transcript.entries = vec![
+                entry(TranscriptRole::Assistant, vec![call("t1"), call("t2")]),
+                entry(TranscriptRole::User, vec![result("t1", false), result("t2", true)]),
+            ];
+            transcript.revision += 1;
+            cx.notify();
+        });
+        let line = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            ["tools-line", "tools-count", "tools-errors"].map(|name| cx.debug_bounds(name).expect(name))
+        };
+        // `px-2.5`, the chevron and the wrench (`size-3.5`) and the `gap-2` after each.
+        let count_left = 10. + 14. + 8. + 14. + 8.;
+        let [shut, count, errors] = line(cx);
+        // `py-1.5` around a line of `text-xs`, 16px.
+        assert_eq!(shut.size.height, px(6. + 16. + 6.));
+        assert_eq!(count.left() - shut.left(), px(count_left), "shut");
+        assert_eq!(shut.right() - errors.right(), px(10.), "shut");
+
+        root.update(cx, |root, cx| root.toggle_fold("tools-0-0", cx));
+        let [open, count, errors] = line(cx);
+        assert_eq!(count.left() - open.left(), px(count_left), "open");
+        assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // As Radix's menu takes the focus from the field that had it.
+    #[test]
+    fn the_list_of_the_messages_sent_opened_from_its_pill_takes_the_keys_from_the_message_box() {
+        let entry = |role, text: &str| TranscriptEntry {
+            uuid: String::new(),
+            ts: None,
+            role,
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            interrupted: false,
+            is_sidechain: false,
+            compaction: None,
+            queued: false,
+            stop_blocked: false,
+            unreadable: false,
+        };
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            // A session gasho-daemon runs: the message box is drawn under the conversation.
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.loaded = true;
+            transcript.entries = std::iter::once(entry(TranscriptRole::User, "直して"))
+                .chain((0..100).map(|i| entry(TranscriptRole::Assistant, &format!("{i} 行目"))))
+                .collect();
+            transcript.revision += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Read at its end, the message sent is above: the pill says it.
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        root.update_in(cx, |root, window, cx| root.toggle_sent_prompts(window, cx));
+        cx.run_until_parked();
+        let state = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                (
+                    root.popover,
+                    root.detail_ref().expect("the session is open").sent_highlight,
+                    root.inputs[INPUT].read(cx).text().to_owned(),
+                )
+            })
+        };
+        assert_eq!(state(cx), (Some(Popover::SentPrompts), None, String::new()));
+
+        // The pointer on a message, a key that is none of the list's leaves it highlighted, as Radix's item keeps it
+        // until the pointer leaves (gpui's `on_hover` let it go from a key's press).
+        let sent = cx
+            .debug_bounds("sent-prompt-0")
+            .expect("the latest message sent is listed first");
+        cx.simulate_mouse_move(sent.center(), None, gpui::Modifiers::none());
+        assert_eq!(state(cx).1, Some(0));
+        cx.simulate_keystrokes("left");
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(
+            state(cx),
+            (Some(Popover::SentPrompts), Some(0), String::new()),
+            "a key leaves it"
+        );
+
+        cx.simulate_keystrokes("down");
+        assert_eq!(state(cx), (Some(Popover::SentPrompts), Some(0), String::new()));
+        cx.simulate_keystrokes("enter");
+        let (popover, _, written) = state(cx);
+        assert_eq!((popover, written), (None, String::new()), "picked, and nothing written");
+    }
+}
+
+#[cfg(test)]
+mod pondering_tests {
     use super::*;
 
     #[test]
-    fn link_click_ranges_follow_utf8_labels_and_allowed_protocols() {
-        let mut runs = InlineRuns::default();
-        runs.append(
-            &markdown::inlines("前 [*参照*](https://example.com) [禁止](file:///tmp/a) https://example.org"),
-            HighlightStyle::default(),
-        );
+    fn the_star_shows_each_frame_for_120ms_in_turn() {
+        let at = |ms: u64| STAR[star_frame(ms as f32 / STAR_ROUND.as_millis() as f32)];
+        assert_eq!(at(0), "·");
+        assert_eq!(at(119), "·");
+        assert_eq!(at(120), "✢");
+        assert_eq!(at(599), "✻");
+        assert_eq!(at(600), "✽");
+        assert_eq!(at(1199), "✢");
+        assert_eq!(at(1200), "✢", "a delta of 1 is the round's last frame");
+        assert_eq!(STAR[STILL_STAR], "✻");
+        assert!(STAR[1..].iter().eq(STAR[1..].iter().rev()), "there and back");
+    }
 
-        assert_eq!(runs.text, "前 参照 禁止 https://example.org");
-        assert_eq!(
-            runs.links
-                .iter()
-                .map(|(range, url)| (&runs.text[range.clone()], url.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("参照", "https://example.com"),
-                ("https://example.org", "https://example.org")
-            ]
+    #[test]
+    fn the_light_runs_over_the_word_from_a_quarter_before_it_to_a_quarter_after_it() {
+        // The round starts and ends with the word in ink.
+        for x in [0., 0.5, 1.] {
+            assert_eq!(shine_at(0., x), 0., "{x}");
+            assert_eq!(shine_at(1., x), 0., "{x}");
+        }
+        assert_eq!(shine_at(0., -0.25), 1.);
+        assert_eq!(shine_at(1., 1.25), 1.);
+        // Halfway through, the light is at the word's middle and fades out a quarter of the width either side.
+        assert_eq!(shine_at(0.5, 0.5), 1.);
+        assert!((shine_at(0.5, 0.375) - 0.5).abs() < 1e-6);
+        assert!((shine_at(0.5, 0.625) - 0.5).abs() < 1e-6);
+        assert_eq!(shine_at(0.5, 0.25), 0.);
+        assert_eq!(shine_at(0.5, 0.8), 0.);
+        // It goes at an even pace (linear).
+        let middle = |phase: f32| shine_middle(phase);
+        assert!((middle(0.2) - middle(0.1) - (middle(0.9) - middle(0.8))).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_word_is_ink_out_of_the_light_and_lighter_in_it() {
+        let (ink, shine) = (rgb(PONDERING_INK), rgb(PONDERING_SHINE));
+        let near = |lit: f32, want: Rgba| {
+            let got = Rgba::from(shine_color(lit));
+            let off = [got.r - want.r, got.g - want.g, got.b - want.b, got.a - want.a];
+            assert!(off.iter().all(|d| d.abs() < 1e-3), "{lit}: {got:?} for {want:?}");
+        };
+        near(0., ink);
+        near(1., shine);
+        let halfway = |a: f32, b: f32| f32::midpoint(a, b);
+        near(
+            0.5,
+            Rgba {
+                r: halfway(ink.r, shine.r),
+                g: halfway(ink.g, shine.g),
+                b: halfway(ink.b, shine.b),
+                a: 1.,
+            },
         );
-        let (range, style) = &runs.highlights[0];
-        assert_eq!(&runs.text[range.clone()], "参照");
-        assert_eq!(style.font_style, Some(FontStyle::Italic));
-        assert!(style.underline.is_some());
     }
 }
 
@@ -2526,7 +4836,9 @@ mod tests {
             ]},
             {"uuid": "answer", "role": "assistant", "blocks": [{"type": "text", "text": "回答"}]},
             {"uuid": "side", "role": "user", "isSidechain": true, "blocks": [{"type": "text", "text": "別の会話"}]},
-            {"uuid": "interrupted", "role": "user", "interrupted": true},
+            {"uuid": "interrupted", "role": "user", "interrupted": true, "blocks": [
+                {"type": "text", "text": "[Request interrupted by user]"}
+            ]},
             {"uuid": "result", "role": "user", "blocks": [{"type": "tool_result", "content": "結果"}]},
             {"uuid": "shell", "role": "user", "blocks": [
                 {"type": "text", "text": "<bash-input>pwd</bash-input>"}
@@ -2535,7 +4847,7 @@ mod tests {
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let sent = sent_prompts(&items, &entries);
+        let sent = sent_prompts(&items, &rows_of(&items, &entries, Layout::default()), &entries);
         assert_eq!(
             sent.iter()
                 .rev()
@@ -2543,6 +4855,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(7, "最後の指示"), (1, "最初の指示 二行目 notes.txt 画像")]
         );
+    }
+
+    // gasho-web's `replySegments` and `TurnRows`: a message on its row, what came after it in its turn's card; a shell
+    // command and a compaction on rows of their own. A message with nothing after it has a card only while the session
+    // works on it. The messages sent are found by their rows among the cards.
+    #[test]
+    fn in_cards_a_turn_is_a_row_after_its_message_and_the_messages_sent_keep_their_rows() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": "前のページの答え"}]},
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "質問"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "答え"}]},
+            {"uuid": "s1", "role": "user", "blocks": [{"type": "text", "text": "<bash-input>pwd</bash-input>"}]},
+            {"uuid": "u2", "role": "user", "blocks": [{"type": "text", "text": "次"}]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        assert_eq!(items.len(), 5);
+        let layout = |at_work| Layout { cards: true, at_work };
+        let card = |prompt, items, latest| Row::Card { prompt, items, latest };
+        let done = rows_of(&items, &entries, layout(false));
+        assert_eq!(
+            done,
+            [
+                card(None, 0..1, false),
+                Row::Item(1),
+                card(Some(1), 2..3, false),
+                Row::Item(3),
+                Row::Item(4),
+            ]
+        );
+        let working = rows_of(&items, &entries, layout(true));
+        assert_eq!(working.last(), Some(&card(Some(4), 5..5, true)));
+        assert_eq!(
+            rows_of(&items, &entries, Layout::default()),
+            (0..5).map(Row::Item).collect::<Vec<_>>()
+        );
+        let sent: Vec<_> = sent_prompts(&items, &done, &entries)
+            .iter()
+            .map(|sent| (sent.row, sent.label.to_string()))
+            .collect();
+        // The loading row is the first child of the scroll box.
+        assert_eq!(sent, [(2, "質問".to_owned()), (5, "次".to_owned())]);
     }
 
     #[test]
@@ -2569,35 +4923,72 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_call_s_parts_are_the_text_of_its_entries_not_copies() {
+    fn a_tool_call_s_fold_shows_its_input_laid_out_and_its_result_counted_as_javascript_does() {
         let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
             {"uuid": "a1", "role": "assistant", "blocks": [
-                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\"}"}
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "{\"path\":\"/repo/README.md\",\"a\":[1,2]}"},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": "{\"command\":\"ls\"}"},
+                {"type": "tool_use", "id": "t3", "name": "Bash", "input": "{\"command\":\"true\"}", "summary": "true"},
+                {"type": "tool_use", "id": "t4", "name": "Bash", "input": "{\"command\":\"cut"}
             ]},
-            {"uuid": "u1", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "# README"}]}
+            {"uuid": "u1", "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": "t1", "content": "# README😀"},
+                {"type": "tool_result", "toolUseId": "t2", "content": "x".repeat(1234)},
+                {"type": "tool_result", "toolUseId": "t3", "content": "", "isError": true}
+            ]}
         ]))
         .unwrap();
         let items = transcript_group::group(&entries);
-        let [Item::SingleTool(call)] = items.as_slice() else {
-            panic!("expected one tool call: {items:?}");
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
         };
-        let (_, _, input) = call_parts(call, &entries).unwrap();
-        let parts = call_body(call, input, &entries);
+        let parts = |i: usize| {
+            CallShown::of(&calls[i], &entries)
+                .parts()
+                .map(|p| (p.label, p.text.into_owned(), p.error))
+        };
 
+        // Its keys in their order, two spaces deep (`JSON.stringify(…, null, 2)`); a result's length in UTF-16 units.
         assert_eq!(
-            parts,
+            parts(0),
             [
-                ("入力", "{\"path\":\"/repo/README.md\"}", false),
-                ("結果", "# README", false)
+                (
+                    "入力".into(),
+                    "{\n  \"path\": \"/repo/README.md\",\n  \"a\": [\n    1,\n    2\n  ]\n}".into(),
+                    false
+                ),
+                ("結果（10 文字）".into(), "# README😀".into(), false),
             ]
         );
-        let (TranscriptBlock::ToolUse { input, .. }, TranscriptBlock::ToolResult { content, .. }) =
-            (&entries[0].blocks[0], &entries[1].blocks[0])
-        else {
+        assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
+        // An input cut short is shown as it is, and a call without its result says so.
+        assert_eq!(
+            parts(3),
+            [
+                ("入力".into(), "{\"command\":\"cut".into(), false),
+                ("結果".into(), "（まだありません）".into(), false),
+            ]
+        );
+        // The result is shown from its entry, not copied.
+        let shown = CallShown::of(&calls[0], &entries);
+        let TranscriptBlock::ToolResult { content, .. } = &entries[1].blocks[0] else {
             unreachable!();
         };
-        assert!(std::ptr::eq(parts[0].1, input.as_str()));
-        assert!(std::ptr::eq(parts[1].1, content.as_str()));
+        assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    #[test]
+    fn a_call_says_what_it_worked_on_from_its_input_when_the_working_server_did_not() {
+        assert_eq!(tool_summary(r#"{"description":"d","command":"ls"}"#), "ls");
+        assert_eq!(tool_summary(r#"{"command":null,"file_path":"/a"}"#), "/a");
+        assert_eq!(tool_summary(r#"{"prompt":"p","query":"q","url":"u"}"#), "u");
+        assert_eq!(tool_summary(r#"{"command":"a\"b"}"#), "a\"b");
+        // Not text, nothing of these, or not JSON: the input as it is.
+        assert_eq!(tool_summary(r#"{"command":3}"#), r#"{"command":3}"#);
+        assert_eq!(tool_summary(r#"{"other":"x"}"#), r#"{"other":"x"}"#);
+        assert_eq!(tool_summary(r#"{"command":"cut"#), r#"{"command":"cut"#);
+        assert_eq!(tool_summary("[1]"), "[1]");
     }
 }
 
@@ -2610,12 +5001,13 @@ mod cache_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }],
+            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
             queued: false,
             stop_blocked: false,
+            unreadable: false,
         }
     }
 
@@ -2628,6 +5020,42 @@ mod cache_tests {
 
     fn sent(rows: &Rows) -> Vec<(usize, &str)> {
         rows.sent.iter().map(|s| (s.row, s.label.as_ref())).collect()
+    }
+
+    #[test]
+    fn a_reply_s_gasho_ui_block_is_a_table_only_while_reply_visuals_is_on_and_it_reads() {
+        let cache = TranscriptCache::default();
+        let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
+        // Off: the code block it was.
+        assert!(cache.visual("gasho-ui", block).is_none());
+
+        cache.set_reply_visuals(true);
+        let visual = cache.visual("gasho-ui", block).unwrap();
+        assert_eq!(visual.title, "内訳");
+        // Read once while it is drawn.
+        assert!(Rc::ptr_eq(&visual, &cache.visual("gasho-ui", block).unwrap()));
+        // Another language, a block not JSON, a component a reply cannot use: the code block they were.
+        assert!(cache.visual("json", block).is_none());
+        assert!(cache.visual("text", block).is_none());
+        assert!(
+            cache
+                .visual("gasho-ui", r#"{"component": "donut-chart", "data": ["#)
+                .is_none()
+        );
+        assert!(
+            cache
+                .visual("gasho-ui", r#"{"component": "live-line-chart", "points": []}"#)
+                .is_none()
+        );
+
+        cache.set_reply_visuals(false);
+        assert!(cache.visual("gasho-ui", block).is_none());
+
+        // Forgotten once not drawn.
+        cache.set_reply_visuals(true);
+        cache.sweep(false);
+        cache.sweep(false);
+        assert!(cache.markdown.borrow().visuals.is_empty());
     }
 
     #[test]
@@ -2657,15 +5085,16 @@ mod cache_tests {
             false,
         );
         let grown = cache.markdown(text_of(&t.entries[0]));
-        assert_eq!(*grown, *markdown::parse("途中まで**書いた**"));
+        assert_eq!(*grown, *markdown::parse("途中まで**書いた**", Html::Skip));
         assert_ne!(*grown, *first);
 
-        // Texts are told apart by themselves, not by their entry's uuid (some have none), and a text read without GFM
-        // is parsed apart from the same text read with it.
-        let table = "| a |\n|---|\n| 1 |";
+        // Texts are told apart by themselves, not by their entry's uuid (some have none), and the user's text is parsed
+        // apart from the same text of Claude's, whose HTML is left out.
+        let html = "前 <b>太字</b>";
         assert_ne!(*cache.markdown("一つめ"), *cache.markdown("二つめ"));
-        assert!(matches!(*cache.markdown(table), [Block::Table { .. }]));
-        assert!(matches!(*cache.basic_markdown(table), [Block::Paragraph(_)]));
+        assert_eq!(*cache.markdown(html), *markdown::parse(html, Html::Skip));
+        assert_eq!(*cache.user_markdown(html), *markdown::parse(html, Html::Text));
+        assert_ne!(*cache.markdown(html), *cache.user_markdown(html));
     }
 
     #[test]
@@ -2723,17 +5152,17 @@ mod cache_tests {
             None,
             false,
         );
-        let rows = cache.rows(&t);
+        let rows = cache.rows(&t, Layout::default());
         assert_eq!(rows.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&rows), [(1, "最初")]);
-        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t, Layout::default())));
 
         // Entries seen already add nothing: the rows stay.
         t.apply_append("m1", "s1", vec![said("a1", TranscriptRole::Assistant, "答え")]);
-        assert!(Rc::ptr_eq(&rows, &cache.rows(&t)));
+        assert!(Rc::ptr_eq(&rows, &cache.rows(&t, Layout::default())));
 
         t.apply_append("m1", "s1", vec![said("u2", TranscriptRole::User, "次")]);
-        let added = cache.rows(&t);
+        let added = cache.rows(&t, Layout::default());
         assert!(!Rc::ptr_eq(&rows, &added));
         assert_eq!(added.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&added), [(1, "最初"), (3, "次")]);
@@ -2748,7 +5177,7 @@ mod cache_tests {
             None,
             true,
         );
-        let older = cache.rows(&t);
+        let older = cache.rows(&t, Layout::default());
         assert_eq!(older.items, transcript_group::group(&t.entries));
         assert_eq!(sent(&older), [(1, "前"), (2, "最初"), (4, "次")]);
 
@@ -2767,7 +5196,10 @@ mod cache_tests {
             false,
         );
         assert_eq!(t.entries.len(), 4);
-        assert_eq!(sent(&cache.rows(&t)), [(1, "前"), (2, "最初"), (4, "次の指示")]);
+        assert_eq!(
+            sent(&cache.rows(&t, Layout::default())),
+            [(1, "前"), (2, "最初"), (4, "次の指示")]
+        );
     }
 
     #[test]
@@ -2825,7 +5257,7 @@ mod attachment_tests {
 
     #[test]
     fn an_image_is_a_picture_only_with_the_beta_feature_and_its_chip_when_it_cannot_be_read() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                 .to_image_data(cx.svg_renderer())
                 .unwrap();
@@ -2833,6 +5265,11 @@ mod attachment_tests {
             let on = Files {
                 online: true,
                 thumbnails: true,
+                at_work: false,
+                narrow: false,
+                pictures: false,
+                window_height: Pixels::ZERO,
+                in_card: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -2851,7 +5288,7 @@ mod attachment_tests {
             assert_eq!(shown(away, Some(&loaded)), "chip");
             assert_eq!(shown(away, None), "chip");
             // Not read, or not in a form shown: its chip.
-            let failed = MediaEntry::Failed("ファイルを読めませんでした（404）: not found".into());
+            let failed = MediaEntry::Failed;
             assert_eq!(shown(on, Some(&failed)), "chip");
             assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
             // A file that is not an image is its chip whatever is known of its path.
@@ -2859,13 +5296,13 @@ mod attachment_tests {
                 attachment_shown("notes.txt", Some(&loaded), on),
                 AttachmentShown::Chip
             ));
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn the_images_sent_are_read_only_with_the_beta_feature_while_the_server_is_connected() {
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let set = |root: &mut Root, connected: bool, channel: &str, on: bool| {
@@ -2925,14 +5362,14 @@ mod attachment_tests {
                 root.fetch_media(cx);
                 assert!(asked(root).is_empty(), "nothing is asked of a server away");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
     #[test]
     fn a_click_on_a_picture_sent_opens_that_image_by_its_path_and_name() {
         const DIAGRAM: &str = "/home/me/gasho/attachments/s1/20261210T123456-3-diagram.png";
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
@@ -2949,6 +5386,11 @@ mod attachment_tests {
                 let files = Files {
                     online: true,
                     thumbnails: true,
+                    at_work: false,
+                    narrow: false,
+                    pictures: false,
+                    window_height: Pixels::ZERO,
+                    in_card: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
@@ -3002,7 +5444,7 @@ mod attachment_tests {
                 assert_eq!(opened(root), Some((DIAGRAM.into(), "diagram.png".into())));
                 assert_eq!(media(root, DIAGRAM), "loading");
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 }

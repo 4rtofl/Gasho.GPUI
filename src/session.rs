@@ -19,8 +19,8 @@ fn file_error(e: std::io::Error) -> Error {
 }
 
 /// Checks the saved token with gasho-hub. `Ok(None)` when the device has not paired. When the saved URL now leads
-/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept.
-/// A protocol mismatch is returned before checking the token or saving a new URL.
+/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept. A gasho-hub whose protocol
+/// this app cannot use is connected to all the same ([`hub::resolve`]).
 pub fn connect(agent: &ureq::Agent, path: &Path) -> Result<Option<Connected>, Error> {
     connect_via(agent, path, None)
 }
@@ -62,6 +62,8 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
         chat_text_size: saved.as_ref().and_then(|c| c.chat_text_size),
         notify: saved.as_ref().and_then(|c| c.notify.clone()),
         home_tile_order: saved.as_ref().map(|c| c.home_tile_order.clone()).unwrap_or_default(),
+        tab_order: saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default(),
+        panel_width: saved.as_ref().and_then(|c| c.panel_width),
         sidebar: saved.map(|c| c.sidebar).unwrap_or_default(),
     };
     config::save(path, &config).map_err(file_error)?;

@@ -1,0 +1,894 @@
+//! The Chat page, as gasho-web's Just Chat draws it (Gasho.Plugins' `just-chat/src/web`, 4b57207): the chats of every
+//! working server on the left, by the day they were last used (`page.tsx`), and on the right the one open
+//! (`chat-view.tsx`) or the first screen of a new one (`new-chat.tsx`). While the window is narrower than `md`
+//! (768px), the list and the right take the whole width in turn, and an arrow at the right's top left goes back to the
+//! list.
+
+use gasho_gpui::local_time;
+use gasho_gpui::state::agent_name;
+use gpui::Div;
+
+use super::*;
+use crate::ui::sidebar;
+
+/// The day a chat was last used, as the list groups them (gasho-web's Just Chat's `Day`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Day {
+    Today,
+    Yesterday,
+    Earlier,
+}
+
+impl Day {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Today => "今日",
+            Self::Yesterday => "昨日",
+            Self::Earlier => "それより前",
+        }
+    }
+}
+
+/// The day of `at` seen from `now` (milliseconds since the epoch), where the time zone is `offset` seconds east of UTC
+/// (gasho-web's Just Chat's `dayOf`, in the browser's time zone). Yesterday is the day before today's midnight: on the
+/// day summer time begins or ends, an hour off from where the browser puts it.
+pub(super) fn day_of(at: f64, now: f64, offset: i64) -> Day {
+    const DAY: f64 = 86_400_000.;
+    let shift = offset as f64 * 1000.;
+    let today = ((now + shift) / DAY).floor() * DAY - shift;
+    if at >= today {
+        Day::Today
+    } else if at >= today - DAY {
+        Day::Yesterday
+    } else {
+        Day::Earlier
+    }
+}
+
+/// `chats` (in the order given) by the day they were last used, today first, without the days that have none
+/// (gasho-web's Just Chat's `byDay`).
+pub(super) fn by_day<T>(chats: Vec<(f64, T)>, now: f64, offset: i64) -> Vec<(Day, Vec<T>)> {
+    let mut days: Vec<(Day, Vec<T>)> = [Day::Today, Day::Yesterday, Day::Earlier]
+        .map(|day| (day, Vec::new()))
+        .into();
+    for (at, chat) in chats {
+        let day = day_of(at, now, offset);
+        if let Some((_, group)) = days.iter_mut().find(|(d, _)| *d == day) {
+            group.push(chat);
+        }
+    }
+    days.retain(|(_, group)| !group.is_empty());
+    days
+}
+
+pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Context<Root>) -> AnyElement {
+    let state = &live.chat;
+    let enabled = JUST_CHAT.installed(&live.machines.plugins).is_some();
+    let online = state.snapshot && matches!(live.link, Link::Online);
+    let narrow = sidebar::is_narrow(window_width);
+    let wide = window_width >= reply_card::WIDE;
+    let starts_chats = || live.machines.list.iter().filter(|m| can_start(m));
+    // Every working server's list has come, or it has none to come: it is offline, or Just Chat's daemon part does
+    // not run there.
+    let all_read = starts_chats().all(|m| source_problem(live, m).is_some() || state.lists.contains_key(&m.id));
+    let open = match &state.page {
+        Page::Chat(key) => state.chat(key).map(|chat| (key, chat)),
+        _ => None,
+    };
+    let main = if !enabled && state.snapshot {
+        notice("Just Chat の組み込み画面を利用できません。")
+    } else if !online {
+        notice("Gasho サーバーへの接続を待っています…")
+    } else {
+        match (&state.page, open) {
+            (_, Some((key, chat))) => chat_view(root, live, key, chat, narrow, wide, cx),
+            (Page::Chat(key), None) => {
+                let waiting = machine(live, &key.machine)
+                    .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
+                    && !state.lists.contains_key(&key.machine);
+                notice(if waiting {
+                    "読み込み中…"
+                } else {
+                    "このチャットは見つかりません。削除されたか、その working server がオフラインです。"
+                })
+            }
+            (Page::New, _) => start_screen(live, online, narrow, cx),
+            (Page::Latest | Page::List, _) if !all_read => notice("読み込み中…"),
+            (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
+        }
+    };
+    // Narrow, the right is shown in the list's place while a chat is open or a new one is being started.
+    let main_alone = open.is_some() || state.page == Page::New;
+    let chats = if online && enabled { listed(live) } else { Vec::new() };
+    div()
+        .flex()
+        .size_full()
+        .min_h_0()
+        .when(!narrow || !main_alone, |b| {
+            b.child(chat_list(live, &chats, all_read, narrow, cx))
+        })
+        .when(!narrow || main_alone, |b| {
+            b.child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(main))
+        })
+        .into_any_element()
+}
+
+/// The list on the left: 「新しいチャット」, then every working server's chats by the day they were last used.
+fn chat_list(
+    live: &Live,
+    chats: &[(&MachineInfo, &Chat, Option<&SessionInfo>)],
+    all_read: bool,
+    narrow: bool,
+    cx: &Context<Root>,
+) -> Div {
+    let state = &live.chat;
+    let idle = !state.working;
+    let now = now_ms();
+    let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let errors = live.machines.list.iter().filter_map(|m| {
+        let error = state.lists.get(&m.id)?.as_ref().err()?;
+        Some(
+            div()
+                .px_2()
+                .py_1()
+                .tw_text_xs()
+                .text_color(rgb(DESTRUCTIVE))
+                .child(format!("{}：{error}", m.name)),
+        )
+    });
+    let days = by_day(
+        chats
+            .iter()
+            .map(|&(machine, chat, session)| (last_used(chat, session), (machine, chat, session)))
+            .collect(),
+        now,
+        offset,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .h_full()
+        .bg(rgb(SURFACE))
+        .border_r_1()
+        .border_color(border())
+        .when(narrow, |b| b.w_full())
+        .when(!narrow, |b| b.w(px(288.)))
+        .child(
+            div().p_2().child(
+                div()
+                    .id("chat-new")
+                    .debug_selector(|| "chat-new".into())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .h_9()
+                    .w_full()
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_color(border())
+                    .bg(rgb(BACKGROUND))
+                    .tw_text_sm()
+                    .text_color(rgb(FOREGROUND))
+                    .when(!idle, |b| b.opacity(0.5))
+                    .hover_now(move |b| if idle { b.bg(rgb(SURFACE_HOVER)) } else { b })
+                    .when(idle, |b| {
+                        b.cursor_pointer()
+                            .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
+                    })
+                    .child(icon("square-pen", 16., rgb(FOREGROUND)))
+                    .child("新しいチャット"),
+            ),
+        )
+        .child(
+            div()
+                .id("chat-list")
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .flex_1()
+                .overflow_y_scroll()
+                .px_2()
+                .pb_2()
+                .children(errors)
+                .when(chats.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .px_2()
+                            .py_3()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(if all_read {
+                                "チャットはまだありません。"
+                            } else {
+                                "読み込み中…"
+                            }),
+                    )
+                })
+                .children(days.into_iter().enumerate().map(|(i, (day, chats))| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(i > 0, |b| b.mt_2())
+                        .child(
+                            div()
+                                .debug_selector(move || format!("chat-day-{}", day.name()))
+                                .px_2()
+                                .py_1()
+                                .tw_text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(MUTED_FG))
+                                .child(day.name()),
+                        )
+                        .child(
+                            div().flex().flex_col().gap(px(2.)).children(
+                                chats
+                                    .into_iter()
+                                    .map(|(machine, chat, session)| chat_row(live, machine, chat, session, idle, cx)),
+                            ),
+                        )
+                })),
+        )
+}
+
+/// A chat in the list: its agent's mark and its name, lit while it is open.
+fn chat_row(
+    live: &Live,
+    machine: &MachineInfo,
+    chat: &Chat,
+    session: Option<&SessionInfo>,
+    idle: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let key = Key::new(&machine.id, &chat.id);
+    let current = live.chat.selected() == Some(&key);
+    let id = format!("chat-row/{}/{}", key.machine, key.chat);
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py(px(6.))
+        .rounded(px(RADIUS_MD))
+        .tw_text_sm()
+        .when(current, |b| {
+            b.bg(rgb(SURFACE_HOVER))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(FOREGROUND))
+        })
+        .when(!current, |b| b.text_color(rgb(MUTED_FG)))
+        .hover_now(move |b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+        .when(idle, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
+        })
+        .child(agent_mark(chat.options.agent, 16., true))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(title(chat, session).to_owned()),
+        )
+}
+
+/// The agent's mark, in its color (gasho-web's Just Chat's `AgentMark`): named on hover unless beside its name.
+fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
+    let (name, color) = crate::ui::session_tabs::agent_icon(agent.id()).expect("every agent of a chat has an icon");
+    let mark = div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(icon(name, size, rgb(color)))
+        .when(agent == Agent::Antigravity, |b| {
+            b.child(
+                icon("agent-antigravity-a", size, rgb(0xffffff))
+                    .absolute()
+                    .top_0()
+                    .left_0(),
+            )
+        });
+    if named {
+        mark.id(SharedString::from(format!("chat-mark-{}", agent.id())))
+            .tooltip(crate::ui::tooltip::text(agent_name(agent.id())))
+            .into_any_element()
+    } else {
+        mark.into_any_element()
+    }
+}
+
+/// gasho-web's Just Chat's `Notice`: a note in the middle of the right.
+fn notice(text: &'static str) -> AnyElement {
+    notice_of(text).into_any_element()
+}
+
+fn notice_of(child: impl IntoElement) -> Div {
+    div()
+        .mx_auto()
+        .w_full()
+        .max_w(px(512.))
+        .p_6()
+        .tw_text_sm()
+        .text_color(rgb(MUTED_FG))
+        .child(child)
+}
+
+/// The kinds of gasho-web's Just Chat's buttons (`ui.ts`).
+#[derive(Clone, Copy)]
+enum Kind {
+    /// `BUTTON`: on the ground, in small text.
+    Plain,
+    /// `PRIMARY`.
+    Primary,
+    /// `DANGER`: in red, its border at 40%.
+    Danger,
+}
+
+fn chat_button(
+    id: &'static str,
+    label: &'static str,
+    kind: Kind,
+    enabled: bool,
+    cx: &Context<Root>,
+    press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
+) -> impl IntoElement {
+    let base = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(RADIUS_MD))
+        .whitespace_nowrap();
+    let base = match kind {
+        Kind::Plain | Kind::Danger => base.h_7().px_2().border_1().bg(rgb(BACKGROUND)).tw_text_xs(),
+        Kind::Primary => base.h_8().px_3().bg(rgb(PRIMARY)).tw_text_sm(),
+    };
+    let base = match kind {
+        Kind::Plain => base.border_color(border()).text_color(rgb(FOREGROUND)),
+        Kind::Primary => base.text_color(rgb(PRIMARY_FG)),
+        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(rgb(DESTRUCTIVE)),
+    };
+    base.when(!enabled, |b| b.opacity(0.5))
+        .hover_now(move |b| match (enabled, kind) {
+            (false, _) => b,
+            (true, Kind::Plain) => b.bg(rgb(SURFACE_HOVER)),
+            (true, Kind::Primary) => b.opacity(0.9),
+            (true, Kind::Danger) => b.bg(alpha(RED_500, 0x1a)),
+        })
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
+        })
+        .child(label)
+}
+
+/// gasho-web's Just Chat's `ICON_BUTTON`: an icon in a square of 28, named on hover, that brightens under the pointer.
+fn icon_button(
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    enabled: bool,
+    cx: &Context<Root>,
+    press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
+) -> impl IntoElement {
+    let icon = icon(name, 16., rgb(MUTED_FG));
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_7()
+        .rounded(px(RADIUS_MD))
+        .tooltip(crate::ui::tooltip::text(label))
+        .when(!enabled, |b| b.opacity(0.5))
+        .hover_group(id)
+        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
+        })
+        .child(if enabled {
+            icon.group_hover_now(id, |s| s.text_color(rgb(FOREGROUND)))
+                .into_any_element()
+        } else {
+            icon.into_any_element()
+        })
+}
+
+/// The arrow back to the list, on a narrow window (`md:hidden`).
+fn back(id: &'static str, cx: &Context<Root>) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .cursor_pointer()
+        .hover_group(id)
+        .child(icon("arrow-left", 16., rgb(MUTED_FG)).group_hover_now(id, |s| s.text_color(rgb(FOREGROUND))))
+        .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::List, cx)))
+}
+
+/// A chat open on the right (gasho-web's Just Chat's `ChatView`): its name (which can be changed), its working server
+/// and agent, and its conversation with a chat box.
+/// A chat, in a window narrower than a computer's screen (`narrow`), or at least 640px `wide` (Tailwind's `sm:`).
+fn chat_view(
+    root: &Root,
+    live: &Live,
+    key: &Key,
+    chat: &Chat,
+    narrow: bool,
+    wide: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let state = &live.chat;
+    let machine = machine(live, &key.machine);
+    let connected = machine.is_some_and(|m| m.connected);
+    let ready = machine.is_some_and(|m| source_problem(live, m).is_none());
+    let busy = state.working;
+    let pending = |is: fn(&Operation) -> bool| state.pending.values().any(is);
+    let session = chat_session(live, key, chat);
+    let name = machine.map_or(key.machine.as_str(), |m| m.name.as_str());
+    let repair = state.unattached.contains_key(key);
+    let editing = state.editing;
+    let confirming = state.confirm_remove;
+    let header = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(border())
+        .when(narrow, |b| b.child(back("chat-back", cx)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(if editing {
+                    let saving = pending(|o| matches!(o, Operation::Rename(_)));
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .h_7()
+                                .min_w_0()
+                                .flex_1()
+                                .px_2()
+                                .rounded(px(RADIUS_MD))
+                                .border_1()
+                                .border_color(border())
+                                .bg(rgb(BACKGROUND))
+                                .tw_text_sm()
+                                .child(root.inputs[RENAME].clone()),
+                        )
+                        .child(chat_button(
+                            "chat-save-name",
+                            if saving { "保存しています…" } else { "保存" },
+                            Kind::Plain,
+                            ready && !busy,
+                            cx,
+                            |root, cx| root.chat_save_name(cx),
+                        ))
+                        .child(chat_button(
+                            "chat-cancel-name",
+                            "やめる",
+                            Kind::Plain,
+                            !busy,
+                            cx,
+                            |root, cx| {
+                                root.chat_cancel_rename(cx);
+                            },
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .truncate()
+                        .tw_text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title(chat, session).to_owned())
+                        .into_any_element()
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(agent_mark(chat.options.agent, 14., false))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(format!("{name} · {}", chat.options.agent.label())),
+                        ),
+                ),
+        )
+        .when(!editing && !confirming, |b| {
+            let enabled = ready && connected && !busy;
+            b.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(icon_button(
+                        "chat-rename",
+                        "pencil",
+                        "名前を変える",
+                        enabled,
+                        cx,
+                        |root, cx| root.chat_rename(cx),
+                    ))
+                    .child(icon_button(
+                        "chat-remove",
+                        "trash-2",
+                        "削除",
+                        enabled,
+                        cx,
+                        |root, cx| root.chat_confirm_remove(true, cx),
+                    )),
+            )
+        })
+        .when(confirming, |b| {
+            let removing = pending(|o| matches!(o, Operation::End(_) | Operation::Remove(_)));
+            b.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child("セッションも終了します。"),
+                    )
+                    .child(chat_button(
+                        "chat-remove-confirm",
+                        if removing {
+                            "削除しています…"
+                        } else {
+                            "削除する"
+                        },
+                        Kind::Danger,
+                        ready && !busy,
+                        cx,
+                        |root, cx| root.chat_end(cx),
+                    ))
+                    .child(chat_button(
+                        "chat-remove-cancel",
+                        "やめる",
+                        Kind::Plain,
+                        !busy,
+                        cx,
+                        |root, cx| root.chat_confirm_remove(false, cx),
+                    )),
+            )
+        });
+    let bar = |text: String, color: u32| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(6.))
+            .border_b_1()
+            .border_color(border())
+            .tw_text_xs()
+            .child(div().flex_1().min_w_0().text_color(rgb(color)).child(text))
+    };
+    let body = if !connected {
+        notice_of(format!("{name} はオフラインです。つながると、続きから会話できます。")).into_any_element()
+    } else if let Some(detail) = live
+        .detail
+        .as_ref()
+        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
+    {
+        conversation(root, live, detail, wide, cx)
+    } else if chat.session_id.is_none() && !repair {
+        let error = match &state.conversation.phase {
+            Phase::StartFailed(error) => Some(error.as_str()),
+            _ => state.start_errors.get(key).map(String::as_str),
+        };
+        let starting = state.conversation.phase == Phase::Starting;
+        notice_of(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child("このチャットのセッションは、まだ起動していません。")
+                .when_some(error, |b, error| {
+                    b.child(div().mt_1().text_color(rgb(DESTRUCTIVE)).child(error.to_owned()))
+                })
+                .child(div().mt_3().child(chat_button(
+                    "chat-launch",
+                    if starting {
+                        "起動しています…"
+                    } else {
+                        "起動する"
+                    },
+                    Kind::Primary,
+                    ready && !busy,
+                    cx,
+                    |root, cx| root.chat_retry_launch(cx),
+                ))),
+        )
+        .into_any_element()
+    } else if let Phase::OpenFailed(error) = &state.conversation.phase {
+        notice_of(
+            div()
+                .flex()
+                .flex_col()
+                .child("このチャットの会話を、続きから開けませんでした。")
+                .child(div().mt_1().text_color(rgb(DESTRUCTIVE)).child(error.clone()))
+                .child(
+                    div()
+                        .mt_3()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(chat_button(
+                            "chat-reopen",
+                            "もう一度開く",
+                            Kind::Primary,
+                            ready && !busy,
+                            cx,
+                            |root, cx| root.chat_retry_open(cx),
+                        ))
+                        .child(chat_button(
+                            "chat-start-new",
+                            "新しいチャットを始める",
+                            Kind::Plain,
+                            !busy,
+                            cx,
+                            |root, cx| root.chat_page(Page::New, cx),
+                        )),
+                ),
+        )
+        .into_any_element()
+    } else {
+        let fresh = state
+            .unattached
+            .get(key)
+            .or(chat.session_id.as_ref())
+            .is_some_and(|id| state.fresh.contains_key(&(key.machine.clone(), id.clone())));
+        notice(if fresh && state.conversation.phase != Phase::Opening {
+            "セッションを待っています…"
+        } else {
+            "会話を続きから開いています…"
+        })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(header)
+        .when_some(state.error.clone(), |b, error| {
+            b.child(bar(error, DESTRUCTIVE).when(repair, |b| {
+                b.child(chat_button(
+                    "chat-attach",
+                    "セッションを一覧に覚える",
+                    Kind::Plain,
+                    ready && !busy,
+                    cx,
+                    |root, cx| root.chat_retry_attach(cx),
+                ))
+            }))
+        })
+        .when_some(state.warning.clone(), |b, warning| b.child(bar(warning, MUTED_FG)))
+        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .into_any_element()
+}
+
+/// The conversation of a chat's session with its chat box, as the session screen draws them.
+fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Context<Root>) -> AnyElement {
+    let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+    let view = detail::View {
+        header_open: false,
+        narrow: root.sidebar.narrow,
+        popover: root.popover,
+        slash: root.slash_matches(cx),
+        emoji: root
+            .emoji_matches()
+            .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
+        pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
+        sending: root.sending_inputs.contains_key(&detail_key),
+        outside_banner: None,
+        page_query: None,
+        layers: root.parts.layers(),
+        tabs: &root.tab_sort,
+        wide,
+    };
+    let transcript = detail::TranscriptView {
+        popover: root.popover,
+        chat_text_size: root.chat_text_size,
+        pending: view.pending,
+        working: None,
+        page_query: None,
+        narrow: false,
+        window_height: px(root.sidebar.window_height),
+        layer: None,
+        cards: None,
+        wide,
+    };
+    let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
+    detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
+}
+
+/// The first screen of a new chat, as gasho-web's Just Chat draws it (`NewChat`): the chat icon, 「Just Chat」, and a
+/// button for each agent, which starts a chat of it at once on the working server of the settings. Below them, that
+/// working server with a link to the settings, and why a button cannot be pressed.
+fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> AnyElement {
+    let state = &live.chat;
+    let machine = live_chat_machine(live);
+    // Until the working server's chats are read (they are only where Just Chat's daemon part runs), whether a chat
+    // starts there is not known: the buttons wait, without a reason.
+    let loading = machine.is_some_and(|m| source_problem(live, m).is_none() && !state.lists.contains_key(&m.id));
+    let known = machine.filter(|_| !loading);
+    let problem = known.and_then(|m| machine_problem(live, m));
+    let problems = Agent::ALL.map(|agent| {
+        let problem = known
+            .filter(|_| problem.is_none())
+            .and_then(|m| agent_problem(m, agent));
+        (agent, problem)
+    });
+    let busy = state.working || state.starting.is_some();
+    let body = match machine {
+        None => vec![
+            div()
+                .tw_text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
+                .into_any_element(),
+        ],
+        Some(machine) => {
+            let buttons = div()
+                .debug_selector(|| "chat-start-buttons".into())
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_2()
+                .children(problems.iter().map(|&(agent, agent_problem)| {
+                    let enabled = online && !loading && problem.is_none() && agent_problem.is_none() && !busy;
+                    start_button(agent, state.starting == Some(agent), enabled, cx)
+                }));
+            let place = div()
+                .debug_selector(|| "chat-start-place".into())
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .tw_text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(format!("{} で動きます · ", machine.name))
+                .child(
+                    div()
+                        .id("chat-settings")
+                        .cursor_pointer()
+                        .underline()
+                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                        .on_click(cx.listener(|root, _, _, cx| root.chat_settings(cx)))
+                        .child("設定で変える"),
+                );
+            let reasons: Vec<String> = match &problem {
+                Some(problem) => vec![problem.clone()],
+                None => problems
+                    .iter()
+                    .filter_map(|(agent, problem)| problem.map(|p| format!("{}：{p}", agent.start_name())))
+                    .collect(),
+            };
+            let note = |text: &'static str| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
+            let mut body = vec![buttons.into_any_element(), place.into_any_element()];
+            body.extend(loading.then(|| note("読み込み中…").into_any_element()));
+            if !reasons.is_empty() {
+                body.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .children(reasons)
+                        .into_any_element(),
+                );
+            }
+            body.extend(state.error.as_ref().map(|error| {
+                div()
+                    .tw_text_sm()
+                    .text_color(rgb(DESTRUCTIVE))
+                    .child(error.clone())
+                    .into_any_element()
+            }));
+            body
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .when(narrow, |b| {
+            b.child(div().m_3().self_start().child(back("chat-new-back", cx)))
+        })
+        .child(
+            div()
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .max_w(px(672.))
+                .items_center()
+                .justify_center()
+                .gap_6()
+                .p_6()
+                .text_center()
+                .child(
+                    div()
+                        .debug_selector(|| "chat-start-head".into())
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .debug_selector(|| "chat-start-icon".into())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_12()
+                                .rounded(px(RADIUS_2XL))
+                                .border_1()
+                                .border_color(border())
+                                .bg(rgb(SURFACE))
+                                .child(icon("message-circle", 24., rgb(FOREGROUND))),
+                        )
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Just Chat")),
+                )
+                .children(body),
+        )
+        .into_any_element()
+}
+
+/// The first screen's button that starts a chat of `agent` (gasho-web's Just Chat's `START`), saying so while it does.
+fn start_button(agent: Agent, starting: bool, enabled: bool, cx: &Context<Root>) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("chat-start-{}", agent.id())))
+        .debug_selector(move || format!("chat-start-{}", agent.id()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h_10()
+        .px_4()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(SURFACE))
+        .tw_text_sm()
+        .text_color(rgb(FOREGROUND))
+        .when(!enabled, |b| b.opacity(0.5))
+        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(move |root, _, _, cx| root.chat_start(agent, cx)))
+        })
+        .child(agent_mark(agent, 16., false))
+        .child(if starting {
+            "起動しています…".to_owned()
+        } else {
+            format!("{} でチャットを始める", agent.start_name())
+        })
+}

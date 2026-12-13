@@ -1,7 +1,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use std::collections::HashSet;
-use std::f32::consts::PI;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
@@ -12,13 +12,19 @@ use gasho_gpui::state::{
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, FontWeight, PathBuilder, PromptButton, PromptLevel, SharedString,
-    Stateful, Task, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString,
+    Stateful, Task, Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
+use super::accordion::{unfold_body, unfold_title};
+use super::anim::{HoverColorsExt, Hovered};
 use super::composer::EFFORTS;
+use super::fonts::mono_text;
+use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
 use super::icons::icon;
 use super::input::TextInput;
+use super::scrollbar::ScrollbarsExt;
+use super::tabs::animated_tabs;
 use super::theme::*;
 use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
@@ -40,7 +46,7 @@ fn trim_heading_title(title: &str) -> &str {
     title.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Section {
     Text,
     Agent,
@@ -159,6 +165,8 @@ struct PendingChange {
 #[derive(Default)]
 pub(super) struct Settings {
     open: [bool; 11],
+    /// The sections opened once: what they hold is drawn from then on, folded too, as gasho-web keeps it.
+    drawn: [bool; 11],
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
     agent: Change,
@@ -226,7 +234,7 @@ impl Settings {
 
 impl Root {
     /// Writes what `update` changes into the saved file: the device's token and the other settings stay as they were.
-    fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
+    pub(super) fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
         let path = self.path.as_ref().map_err(Clone::clone)?;
         let mut saved = config::load(path)
             .map_err(|e| e.to_string())?
@@ -400,7 +408,7 @@ impl Root {
     fn start_heading_rename(&mut self, heading: &WorktreeHeading, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.renaming = Some(heading.id.clone());
         self.set_value(HEADING_TITLE, &heading.title, cx);
-        window.focus(&self.focus(HEADING_TITLE, cx));
+        window.focus(&self.focus(HEADING_TITLE, cx), cx);
         cx.notify();
     }
 
@@ -584,13 +592,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                 .gap_4()
                 .child(
                     div()
-                        .child(
-                            div()
-                                .text_xl()
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("設定"),
-                        )
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("設定"))
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -601,6 +603,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                 )
                 .children(sections(page, None, cx)),
         )
+        .scrollbars()
         .into_any_element()
 }
 
@@ -643,6 +646,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .items_center()
                 .gap_3()
+                .tabular_nums()
                 .child(format!(
                     "{size}px{}",
                     if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
@@ -715,7 +719,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                         .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
                 )
                 .into_any_element(),
-            || effort_gauge(effort, &settings.effort, cx),
+            || effort_gauge(effort, flat, &settings.effort, cx),
             cx,
         ));
     }
@@ -761,9 +765,13 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
 }
 
 /// The sidebar's content while the settings are open in categories on a wide window; none otherwise.
-pub(super) fn sidebar(page: &Page, collapsed: bool, cx: &Context<Root>) -> Option<AnyElement> {
-    (!page.narrow && page.live.route == super::Route::Settings && page.live.machines.beta_enabled(SETTINGS_SIDEBAR))
-        .then(|| nav::render_sidebar(page, collapsed, cx))
+pub(super) fn sidebar(page: &Page, state: &super::SidebarState, cx: &Context<Root>) -> Option<AnyElement> {
+    replaces_list(page).then(|| nav::render_sidebar(page, state.collapsed, &state.motion, cx))
+}
+
+/// Whether the settings' categories take the place of the sidebar's list.
+pub(super) fn replaces_list(page: &Page) -> bool {
+    !page.narrow && page.live.route == super::Route::Settings && page.live.machines.beta_enabled(SETTINGS_SIDEBAR)
 }
 
 /// Whether Fable can be the default model: some working server, or none known, is not on the Pro plan.
@@ -790,55 +798,63 @@ fn accordion(
     flat: bool,
     section: Section,
     action: AnyElement,
-    body: impl FnOnce() -> Div,
+    body_of: impl FnOnce() -> Div,
     cx: &Context<Root>,
 ) -> Div {
     let (glyph, title, description) = section.heading();
     let index = section as usize;
+    // Always open in a category: nothing to fold (gasho-web's `SettingsCard`).
     let open = flat || settings.open[index];
-    let heading = div()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(glyph, 16., rgb(FOREGROUND)))
-                .child(div().flex_1().min_w_0().child(title)),
-        )
-        .child(
-            div()
-                .mt_1()
-                .text_xs()
-                .line_height(px(16.))
-                .text_color(rgb(MUTED_FG))
-                .child(description),
-        );
-    // Always open in a category: nothing to fold.
     let title = if flat {
-        heading.into_any_element()
-    } else {
         div()
-            .id(("settings-section", index))
-            .flex_1()
-            .min_w_0()
             .flex()
-            .gap_2()
-            .cursor_pointer()
-            .hover(|b| b.text_color(rgb(PRIMARY)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.open[index] = !this.settings.open[index];
-                cx.notify();
-            }))
-            .child(icon(
-                if open { "chevron-down" } else { "chevron-right" },
-                16.,
-                rgb(MUTED_FG),
-            ))
-            .child(heading)
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .gap_y_1()
+                    .tw_text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon(glyph, 16., rgb(FOREGROUND)))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .mt(px(2.))
+                    .tw_text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(description),
+            )
+            .into_any_element()
+    } else {
+        unfold_title(
+            ("settings-section", index),
+            open,
+            glyph,
+            title.into(),
+            description.into(),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let open = !this.settings.open[index];
+            this.settings.open[index] = open;
+            this.settings.drawn[index] |= open;
+            cx.notify();
+        }))
+        .into_any_element()
+    };
+    // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
+    // so the rows were squeezed or ran out of the card.
+    let body = |body: Div| {
+        div()
+            .flex()
+            .flex_col()
+            .px_4()
+            .pb_4()
+            .child(body.debug_selector(move || format!("settings-body-{index}")))
             .into_any_element()
     };
     div()
@@ -848,16 +864,43 @@ fn accordion(
         .bg(rgba(0x12121266))
         .border_1()
         .border_color(border())
+        .debug_selector(move || format!("settings-card-{index}"))
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_start()
-                .gap_3()
+                .justify_between()
+                .gap_x_3()
+                .gap_y_2()
                 .p_4()
-                .child(title)
-                .child(div().flex_none().whitespace_nowrap().text_sm().child(action)),
+                // Wide enough for the title before what is beside it goes under it (`basis-60`).
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(240.))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .tw_text_sm()
+                        .debug_selector(move || format!("settings-action-{index}"))
+                        .child(action),
+                ),
         )
-        .when(open, |b| b.child(div().px_4().pb_4().child(body())))
+        .map(|card| {
+            if flat {
+                card.child(body(body_of()))
+            } else {
+                let drawn = (open || settings.drawn[index]).then(|| body(body_of()));
+                card.child(unfold_body(("settings-fold", index), open, drawn, cx))
+            }
+        })
 }
 
 /// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them.
@@ -895,7 +938,7 @@ fn heading_list(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .tw_text_sm()
                 .child(heading.title.clone()),
         )
         .child(
@@ -922,38 +965,45 @@ fn heading_list(
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div().text_xs().line_height(px(16.)).text_color(rgb(MUTED_FG)).child(concat!(
-                "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
-                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
-                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
-                "どの端末でも同じです。"
-            )),
-        )
+        .child(div().tw_text_xs().leading_relaxed().text_color(rgb(MUTED_FG)).child(concat!(
+            "サイドバーの worktree の一覧のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
+            "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
+            "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
+            "どの端末でも同じです。"
+        )))
         .child(if count == 0 {
             div()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child("見出しはありません。どの worktree も「その他」に並びます。")
         } else {
-            div().flex().flex_col().gap_2().children(headings.iter().enumerate().map(row))
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(headings.iter().enumerate().map(row))
         })
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(inputs[HEADING_NEW].clone()))
                 .child(
-                    quiet_button("heading-add", "見出しを足す", ready)
-                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))),
-                ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| "heading-new".into())
+                        .child(inputs[HEADING_NEW].clone()),
+                )
+                .child(quiet_button("heading-add", "見出しを足す", ready).when(ready, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.add_heading(cx)))
+                })),
         )
         .children(error(settings.headings.error.as_ref()))
 }
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
-    error.map(|e| div().text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
+    error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
 }
 
 fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Root>) -> Div {
@@ -989,36 +1039,21 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
                     .gap_2()
                     .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
                         let on = notify.kinds.iter().any(|k| k == kind);
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(div().text_sm().child(*label))
-                                    .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
-                            )
-                            .child(
-                                toggle(
-                                    ("notify-kind", index).into(),
-                                    if on { "通知する" } else { "通知しない" },
-                                    on,
+                        kind_row(("notify-kind-row", index), index, "notify-kind", label, note)
+                            .child(switch(("notify-kind", index), on, true))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_notify(
+                                    |n| {
+                                        if on {
+                                            n.kinds.retain(|k| k != kind);
+                                        } else {
+                                            n.kinds.push((*kind).to_owned());
+                                        }
+                                    },
+                                    cx,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_notify(
-                                        |n| {
-                                            if on {
-                                                n.kinds.retain(|k| k != kind);
-                                            } else {
-                                                n.kinds.push((*kind).to_owned());
-                                            }
-                                        },
-                                        cx,
-                                    )
-                                })),
-                            )
+                            }))
                     })),
             )
         })
@@ -1033,27 +1068,34 @@ fn home_kinds(kinds: &[String], change: &Change, cx: &Context<Root>) -> Div {
         .gap_2()
         .children(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
             let on = kinds.iter().any(|k| k == kind);
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(div().text_sm().child(*label))
-                        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(*note)),
-                )
-                .child(choice(
-                    ("home-kind", index),
-                    if on { "出す" } else { "出さない" },
-                    on,
-                    change,
-                    move |this, cx| this.set_home_kind(kind, !on, cx),
-                    cx,
-                ))
+            let enabled = change.pending.is_none();
+            kind_row(("home-kind-row", index), index, "home-kind", label, note)
+                .child(switch(("home-kind", index), on, enabled))
+                .when(enabled, |row| {
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_home_kind(kind, !on, cx)))
+                })
         }))
         .children(error(change.error.as_ref()))
+}
+
+/// A kind of notification, its name over its note, as a row that turns it on and off with the switch put at its end
+/// (gasho-web's `<label>` around a `Switch`). `list` and `index` name its words for the tests.
+fn kind_row(
+    id: impl Into<gpui::ElementId>,
+    index: usize,
+    list: &'static str,
+    label: &'static str,
+    note: &'static str,
+) -> Stateful<Div> {
+    div().id(id).flex().items_center().justify_between().gap_3().child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .debug_selector(move || format!("{list}-{index}"))
+            .child(div().tw_text_sm().child(label))
+            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(note)),
+    )
 }
 
 /// `kinds` with `kind` turned on or off, in the order the settings list them.
@@ -1095,13 +1137,14 @@ fn text_size(size: u16, cx: &Context<Root>) -> Div {
                 div().id(("chat-text-size", usize::from(value))).flex_1().h(px(24.)).flex().items_center()
                     .justify_center().cursor_pointer().rounded(px(RADIUS_SM))
                     .bg(rgb(if value == size { PRIMARY } else { SURFACE_RAISED }))
-                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).text_xs().child(value.to_string())
+                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).tw_text_xs().child(value.to_string())
                     .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(value, cx)))
             })))
             .child(step("+", size + 1, size < CHAT_TEXT_MAX)))
         .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
-            .flex().flex_col().gap_3().text_size(px(f32::from(size)))
-            .child(div().text_xs().text_color(rgb(MUTED_FG)).child("見本"))
+            // leading-relaxed, as gasho-web's conversation and its sample
+            .flex().flex_col().gap_3().text_size(px(f32::from(size))).leading_relaxed()
+            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
             .child(
                 div()
                     .w_full()
@@ -1156,7 +1199,7 @@ fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, chang
         )
         .when(has_pro, |b| {
             b.child(
-                div().text_xs().text_color(rgb(MUTED_FG)).child(
+                div().tw_text_xs().text_color(rgb(MUTED_FG)).child(
                     "Pro プランの working server では Fable の代わりに Claude Code の既定のモデルで起動します。",
                 ),
             )
@@ -1198,7 +1241,7 @@ fn choice(
     change: &Change,
     pick: impl Fn(&mut Root, &mut Context<Root>) + 'static,
     cx: &Context<Root>,
-) -> Stateful<Div> {
+) -> Hovered<Stateful<Div>> {
     (if selected {
         button(id, label, change.pending.is_none())
     } else {
@@ -1231,16 +1274,25 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
+/// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
+/// `components/session-controls.tsx`).
+const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
+    ("none", "None", "考えずに答える"),
+    ("minimal", "Minimal", "ほとんど考えずに答える"),
+    ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
+];
+
+/// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
+pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
+    EFFORTS
+        .iter()
+        .chain(&OTHER_EFFORTS)
+        .find(|(id, ..)| *id == effort)
+        .map_or((effort, ""), |(_, name, description)| (name, description))
+}
+
 fn agent_effort_name(effort: &str) -> &str {
-    match effort {
-        "none" => "None",
-        "minimal" => "Minimal",
-        "ultra" => "Ultra",
-        _ => EFFORTS
-            .iter()
-            .find(|(id, ..)| *id == effort)
-            .map_or(effort, |(_, name, _)| name),
-    }
+    agent_effort(effort).0
 }
 
 fn agent_defaults(
@@ -1279,6 +1331,10 @@ fn agent_defaults(
             .flex()
             .flex_wrap()
             .gap_2()
+            .debug_selector({
+                let group = group.clone();
+                move || group.to_string()
+            })
             .children(options.into_iter().enumerate().map(|(index, (value, label))| {
                 let selected = value == current;
                 let value = value.map(str::to_owned);
@@ -1310,33 +1366,37 @@ fn agent_defaults(
                 .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
                 .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
                 .collect();
+            let steps: Vec<&str> = levels.into_iter().chain(unlisted_effort).collect();
             let effort_options = std::iter::once((None, own.clone().into()))
                 .chain(
-                    levels
-                        .into_iter()
-                        .chain(unlisted_effort)
-                        .map(|id| (Some(id), agent_effort_name(id).to_owned().into())),
+                    steps
+                        .iter()
+                        .map(|&id| (Some(id), agent_effort_name(id).to_owned().into())),
                 )
                 .collect();
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().child(format!("{own}のモデル")))
+                .child(div().tw_text_sm().child(format!("{own}のモデル")))
                 .child(pick(AgentDefaultField::Model, "model", model_options, model))
                 .when(models.is_empty(), |b| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG))
                         .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
                 })
                 .when(show_efforts, |b| {
-                    b.child(div().text_sm().child(format!("{own}の Effort")))
-                        .child(pick(AgentDefaultField::Effort, "effort", effort_options, effort))
+                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if steps.is_empty() {
+                        pick(AgentDefaultField::Effort, "effort", effort_options, effort)
+                    } else {
+                        agent_effort_picker(agent, &own, &steps, effort, flat, change, cx)
+                            .debug_selector(move || format!("{agent}-effort"))
+                    })
                 })
                 .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
                 })
                 .when_some(unlisted_model.filter(|_| !models.is_empty()), |b, id| {
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
                         "既定のモデル「{id}」は、どの working server の {name} の一覧にもありません。起動時は {name} の既定のモデルを使います。"
                     )))
                 })
@@ -1353,7 +1413,7 @@ fn agent_defaults(
                             format!("既定の Effort「{id}」は、{on}選べません。起動時は {name} の既定の Effort を使います。")
                         }
                     };
-                    b.child(div().text_xs().text_color(rgb(MUTED_FG)).child(message))
+                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(message))
                 })
                 .children(error(change.error.as_ref()))
         },
@@ -1361,106 +1421,127 @@ fn agent_defaults(
     )
 }
 
-fn effort_gauge(current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
-    let selected = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
-    let (name, description) = selected.map_or(
-        (CLAUDE_DEFAULT, "working server の Claude Code の設定を使います。"),
-        |i| (EFFORTS[i].1, EFFORTS[i].2),
-    );
-    let span = PI / EFFORTS.len() as f32;
-    let at = |radius: f32, angle: f32| point(px(160. + radius * angle.sin()), px(138. - radius * angle.cos()));
+/// What is done with an effort level picked from tabs: a step by its index, or none for `既定`.
+type PickOrOwn = Rc<dyn Fn(&Option<usize>, &mut Window, &mut App)>;
+
+/// An effort level picked from tabs, `既定` first, with what the one picked does under them, `own` saying what `既定`
+/// does (gasho-web's `EffortTabs`, `views/settings-nav.tsx`). `pick` picks a step, or none for `既定`.
+fn effort_tabs(
+    id: &'static str,
+    steps: Vec<GaugeStep>,
+    at: Option<usize>,
+    own: SharedString,
+    pick: Option<PickOrOwn>,
+) -> Div {
+    let description = at
+        .and_then(|at| steps.get(at))
+        .map_or(own, |step| step.description.clone());
+    let tabs = std::iter::once("既定".into())
+        .chain(steps.into_iter().map(|step| step.name))
+        .collect();
+    let pick = pick.map(|pick| {
+        Rc::new(move |&i: &usize, window: &mut Window, cx: &mut App| pick(&i.checked_sub(1), window, cx)) as Pick
+    });
     div()
         .flex()
         .flex_col()
-        .items_center()
         .gap_2()
+        // gasho-web's are in a block (`space-y-2`), where the bar's `self-start` does nothing: it takes the whole width.
         .child(
-            div()
-                .relative()
-                .w(px(320.))
-                .h(px(150.))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            for i in 0..EFFORTS.len() {
-                                let width = if selected == Some(i) { 18. } else { 14. };
-                                let filled = selected.is_some_and(|index| i <= index);
-                                let start = -PI / 2. + i as f32 * span + 0.105;
-                                let length = span - 0.210;
-                                let mut path = PathBuilder::stroke(px(width));
-                                path.move_to(bounds.origin + at(100., start));
-                                for step in 1..=16 {
-                                    path.line_to(bounds.origin + at(100., start + length * step as f32 / 16.));
-                                }
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, if filled { rgb(PRIMARY) } else { rgba(0xffffff12) });
-                                }
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-                .children(EFFORTS.iter().enumerate().map(|(i, (id, label, _))| {
-                    let angle = -PI / 2. + (i as f32 + 0.5) * span;
-                    let label_position = at(128., angle);
-                    let hit_position = at(99., angle);
-                    let active = selected == Some(i);
-                    div()
-                        .absolute()
-                        .top(label_position.y - px(12.))
-                        .left(label_position.x - px(27.))
-                        .w(px(54.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            choice(
-                                ("effort-label", i),
-                                *label,
-                                active,
-                                change,
-                                move |this, cx| this.set_default(Section::Effort, Some(id), cx),
-                                cx,
-                            )
-                            .border_0()
-                            .bg(rgba(0x00000000))
-                            .text_color(rgb(if active { FOREGROUND } else { MUTED_FG })),
-                        )
-                        .child(
-                            div()
-                                .id(("effort-arc", i))
-                                .absolute()
-                                .size(px(36.))
-                                .left(hit_position.x - label_position.x + px(9.))
-                                .top(hit_position.y - label_position.y - px(6.))
-                                .when(change.pending.is_none(), |b| {
-                                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_default(Section::Effort, Some(id), cx);
-                                    }))
-                                }),
-                        )
-                }))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .w_full()
-                        .text_center()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                ),
+            animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick)
+                .self_stretch()
+                .debug_selector(move || format!("{id}-bar")),
         )
-        .child(div().text_xs().text_color(rgb(MUTED_FG)).child(description))
-        .child(choice(
-            "effort-default",
-            CLAUDE_DEFAULT,
-            selected.is_none(),
-            change,
-            |this, cx| this.set_default(Section::Effort, None, cx),
-            cx,
-        ))
+        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
+}
+
+fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context<Root>) -> Div {
+    let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
+    let steps = EFFORTS
+        .iter()
+        .map(|(_, name, description)| GaugeStep {
+            name: (*name).into(),
+            description: (*description).into(),
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: CLAUDE_DEFAULT.into(),
+        description: "working server の Claude Code の設定を使います。".into(),
+    };
+    let enabled = change.pending.is_none();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
+                this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
+            })) as PickOrOwn
+        });
+        return effort_tabs("effort", steps, at, empty.description, pick).children(error(change.error.as_ref()));
+    }
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(|this, &i: &usize, _, cx| {
+            this.set_default(Section::Effort, Some(EFFORTS[i].0), cx);
+        })) as Pick
+    });
+    semi_gauge("effort", steps, at, empty, pick, cx)
+        .child(
+            gauge_radio("effort-default", CLAUDE_DEFAULT, at.is_none()).when(enabled && at.is_some(), |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.set_default(Section::Effort, None, cx)))
+            }),
+        )
         .children(error(change.error.as_ref()))
+}
+
+/// The effort level a new session of `agent` starts with, one of `steps`: on a gauge on gasho-web's settings of one
+/// page, and from tabs on its settings in categories (`flat`).
+fn agent_effort_picker(
+    agent: &'static str,
+    own: &str,
+    steps: &[&str],
+    effort: Option<&str>,
+    flat: bool,
+    change: &Change,
+    cx: &Context<Root>,
+) -> Div {
+    let name = agent_name(agent);
+    let at = steps.iter().position(|&id| Some(id) == effort);
+    let gauge_steps = steps
+        .iter()
+        .map(|&id| {
+            let (name, description) = agent_effort(id);
+            GaugeStep {
+                name: name.to_owned().into(),
+                description: description.to_owned().into(),
+            }
+        })
+        .collect();
+    let empty = GaugeStep {
+        name: "既定".into(),
+        description: format!("{name} の設定のまま起動します").into(),
+    };
+    let enabled = change.pending.is_none();
+    let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
+    if flat {
+        let pick = enabled.then(|| {
+            Rc::new(cx.listener(move |this, &i: &Option<usize>, _, cx| {
+                let effort = i.map(|i| ids[i].as_str());
+                this.set_agent_default(agent, AgentDefaultField::Effort, effort, cx);
+            })) as PickOrOwn
+        });
+        let own = format!("{name} の設定のまま起動します。").into();
+        return effort_tabs("agent-effort", gauge_steps, at, own, pick);
+    }
+    let pick = enabled.then(|| {
+        Rc::new(cx.listener(move |this, &i: &usize, _, cx| {
+            this.set_agent_default(agent, AgentDefaultField::Effort, Some(&ids[i]), cx);
+        })) as Pick
+    });
+    semi_gauge("agent-effort", gauge_steps, at, empty, pick, cx).child(
+        gauge_radio("agent-effort-default", own.to_owned(), effort.is_none()).when(enabled && effort.is_some(), |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.set_agent_default(agent, AgentDefaultField::Effort, None, cx);
+            }))
+        }),
+    )
 }
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
@@ -1469,16 +1550,12 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
     let channel = release_channel::channel_of(live.machines.server.as_ref())?;
     let beta = channel == BETA;
     let enabled = matches!(live.link, Link::Online) && settings.channel.pending.is_none();
-    let action = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().text_color(rgb(MUTED_FG)).child(if beta { "On" } else { "Off" }))
-        .child(switch("release-channel", beta, enabled).when(enabled, |b| {
+    let action = switch("release-channel", beta, enabled)
+        .when(enabled, |b| {
             b.on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_release_channel(if beta { STABLE } else { BETA }, window, cx)
             }))
-        }))
+        })
         .into_any_element();
     let section = accordion(
         settings,
@@ -1488,7 +1565,7 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
         || {
             if beta {
                 div()
-                    .text_sm()
+                    .tw_text_sm()
                     .text_color(rgb(MUTED_FG))
                     .child("Beta です。公開された最新のバージョンを、更新として受け取ります。")
             } else {
@@ -1511,7 +1588,7 @@ fn stable_versions(live: &Live) -> Div {
         .filter(|l| release_channel::latest_on_stable(Some(l)))
     else {
         return div()
-            .text_sm()
+            .tw_text_sm()
             .text_color(rgb(MUTED_FG))
             .child("Stable のバージョンを調べています…");
     };
@@ -1527,14 +1604,14 @@ fn stable_versions(live: &Live) -> Div {
             release_channel::daemon_ahead(m, Some(latest)),
         )
     }));
-    let note = |text: &String| div().text_xs().text_color(rgb(MUTED_FG)).child(text.clone());
+    let note = |text: &String| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.clone());
     div()
         .flex()
         .flex_col()
         .gap_2()
         .child(
             div()
-                .text_xs()
+                .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .child("Stable の今のバージョン"),
         )
@@ -1556,17 +1633,17 @@ fn stable_versions(live: &Live) -> Div {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+                                .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(name))
                                 .child(
                                     div()
                                         .font_family(MONO)
-                                        .text_xs()
+                                        .tw_text_xs()
                                         .text_color(rgb(MUTED_FG))
-                                        .child(version.unwrap_or("まだ公開されていません").to_owned()),
+                                        .child(mono_text(version.unwrap_or("まだ公開されていません").to_owned())),
                                 ),
                         )
                         .when(ahead, |b| {
-                            b.child(div().mt_0p5().text_xs().text_color(rgb(MUTED_FG)).child(AHEAD_TEXT))
+                            b.child(div().mt_0p5().tw_text_xs().text_color(rgb(MUTED_FG)).child(AHEAD_TEXT))
                         })
                 })),
         )
@@ -1575,29 +1652,6 @@ fn stable_versions(live: &Live) -> Div {
 }
 
 /// A switch, on or off, as gasho-web's.
-fn switch(id: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .items_center()
-        .when(on, |b| b.justify_end())
-        .w(px(36.))
-        .h(px(20.))
-        .px(px(2.))
-        .rounded_full()
-        .bg(rgb(if on { PRIMARY } else { SURFACE_RAISED }))
-        .border_1()
-        .border_color(border())
-        .child(
-            div()
-                .size(px(14.))
-                .rounded_full()
-                .bg(rgb(if on { PRIMARY_FG } else { MUTED_FG })),
-        )
-        .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-}
-
 fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) -> Div {
     let hub = live.machines.server.as_ref();
     let rows = [
@@ -1639,13 +1693,13 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .items_center()
                 .gap_1()
                 .px_2()
-                .text_xs()
+                .tw_text_xs()
                 .h(px(30.))
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
                 .cursor_pointer()
-                .hover(|b| b.border_color(border_hover()))
+                .hover_now(|b| b.border_color(border_hover()))
                 .child(icon(if copied { "check" } else { "copy" }, 14., rgb(FOREGROUND)))
                 .child(if copied {
                     "コピーしました"
@@ -1671,11 +1725,11 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                         .items_center()
                         .gap_2()
                         .when(i != 0, |b| b.border_t_1().border_color(border()))
-                        .child(div().text_sm().child(name))
+                        .child(div().tw_text_sm().child(name))
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_xs()
+                                .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
                                 .child(version),
                         )
@@ -1707,7 +1761,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -1814,7 +1868,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1828,7 +1882,7 @@ mod tests {
 
         use super::super::{Route, tests::root_for_test};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -1928,7 +1982,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -1942,7 +1996,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2046,7 +2100,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2060,7 +2114,7 @@ mod tests {
 
         use super::super::tests::root_for_test;
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2099,15 +2153,13 @@ mod tests {
             cx.spawn(async move |cx| {
                 let confirm = |answer: Result<usize, ()>, cx: &mut gpui::AsyncApp| {
                     root.update(cx, |root, cx| root.stable_once_confirmed(async move { answer }, cx))
-                        .unwrap()
                 };
                 // 「キャンセル」, and the dialog closed unanswered: nothing is sent.
                 for answer in [Ok(1), Err(())] {
                     confirm(answer, cx).await;
                     root.read_with(cx, |root, _| {
                         assert!(root.settings.channel.pending.is_none(), "{answer:?}")
-                    })
-                    .unwrap();
+                    });
                 }
                 // 「Off にする」: Stable.
                 confirm(Ok(0), cx).await;
@@ -2115,7 +2167,6 @@ mod tests {
                     .read_with(cx, |root, _| {
                         root.settings.channel.pending.as_ref().map(|p| p.request_id.clone())
                     })
-                    .unwrap()
                     .expect("Stable is sent once Off is chosen");
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
@@ -2129,11 +2180,10 @@ mod tests {
                     {
                         client.join();
                     }
-                })
-                .unwrap();
+                });
                 server.join().unwrap();
                 assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
-                cx.update(|cx| cx.quit()).unwrap();
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });
@@ -2272,7 +2322,7 @@ mod tests {
 
         use super::super::{Route, tests::root_for_test};
 
-        gpui::Application::headless().run(|cx| {
+        gpui_platform::headless().run(|cx| {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let (sent_tx, sent_rx) = mpsc::channel();
@@ -2374,7 +2424,7 @@ mod tests {
                 }
             });
             server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit()).unwrap()).detach();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
