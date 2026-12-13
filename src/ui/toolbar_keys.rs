@@ -1,0 +1,387 @@
+//! The keys of the message box's toolbar, as gasho-web's take them: the buttons of the files, the model and the effort
+//! level are reached with Tab from the box (`focusRing`, Radix's trigger), and each list is worked with the keys.
+//!
+//! - The model button opens its list with ↑↓ as well as Enter and Space. In the list (`ModelPicker`'s `onListKey`),
+//!   ↑↓ go round, Home and End go to the ends, Enter and Space pick, Esc closes it back to the button, Tab closes it and
+//!   goes on, and letters typed within 600ms find a model by the start of its name.
+//! - The effort button opens its menu with Enter, Space and ↓, on its first item (Radix's `DropdownMenu`). In the menu,
+//!   ↑↓ stop at the ends, Home and End go to them, Enter and Space pick a level (closing it) or turn ultracode on or off
+//!   (keeping it open), Esc closes it back to the button, Tab does nothing, and letters typed within a second find an
+//!   item by the start of its name.
+//!
+//! Opened with the pointer, the model list lights the model picked, and the effort menu nothing; the pointer lights the
+//! row it comes onto, the model list's staying lit once it leaves.
+
+use std::time::{Duration, Instant};
+
+use gasho_gpui::attachment;
+use gasho_gpui::transcript_group::is_shell_input;
+use gpui::{App, FocusHandle, Keystroke, Window};
+
+use super::pickers::Pickers;
+use super::{INPUT, Popover, Root, Screen};
+
+/// The buttons of the toolbar that take the focus.
+pub(super) struct ToolbarFocus {
+    pub(super) attach: FocusHandle,
+    pub(super) model: FocusHandle,
+    pub(super) effort: FocusHandle,
+}
+
+impl ToolbarFocus {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            attach: cx.focus_handle(),
+            model: cx.focus_handle(),
+            effort: cx.focus_handle(),
+        }
+    }
+
+    /// One of the buttons has the focus.
+    pub(super) fn has(&self, window: &Window) -> bool {
+        [&self.attach, &self.model, &self.effort]
+            .into_iter()
+            .any(|focus| focus.is_focused(window))
+    }
+}
+
+/// A button of the toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stop {
+    Attach,
+    Model,
+    Effort,
+}
+
+/// The row of the open model list or effort menu that the keys or the pointer light, and the letters typed in it.
+#[derive(Default)]
+pub(super) struct ListKeys {
+    pub(super) active: Option<usize>,
+    typed: String,
+    typed_at: Option<Instant>,
+}
+
+impl ListKeys {
+    /// Opened with the row `active` lit.
+    fn open(&mut self, active: Option<usize>) {
+        *self = Self {
+            active,
+            ..Self::default()
+        };
+    }
+
+    /// The first of `names` that starts with what was typed, `key` after it while within `wait` of the last letter.
+    fn typeahead<'a>(&mut self, key: &str, names: impl Iterator<Item = &'a str>, wait: Duration) -> Option<usize> {
+        let now = Instant::now();
+        if self.typed_at.is_none_or(|at| now.duration_since(at) > wait) {
+            self.typed.clear();
+        }
+        self.typed.push_str(&key.to_lowercase());
+        self.typed_at = Some(now);
+        let typed = self.typed.clone();
+        names
+            .into_iter()
+            .position(|name| name.to_lowercase().starts_with(&typed))
+    }
+}
+
+/// How long the model list waits for the next letter (`setTimeout(…, 600)`).
+const MODEL_TYPEAHEAD: Duration = Duration::from_millis(600);
+/// How long Radix's menu waits for it.
+const MENU_TYPEAHEAD: Duration = Duration::from_millis(1000);
+
+/// One letter or other character typed, not a key with a name.
+fn typed(keystroke: &Keystroke) -> Option<&str> {
+    let key = keystroke.key.as_str();
+    (key.chars().count() == 1).then_some(key)
+}
+
+impl Root {
+    /// The model and effort buttons of the open session's message box, as drawn.
+    pub(super) fn box_pickers(&self) -> Option<Pickers> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let (machine, session) = live.open_session()?;
+        let detail = live.detail.as_ref()?;
+        super::composer::Buttons::of(live, machine, session, detail).pickers()
+    }
+
+    /// The buttons of the toolbar that the focus can come to, in their order: those drawn and not disabled.
+    pub(super) fn toolbar_stops(&self, cx: &App) -> Vec<Stop> {
+        let Screen::Connected(live) = &self.screen else {
+            return Vec::new();
+        };
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
+            return Vec::new();
+        };
+        let enabled = session.managed && machine.connected;
+        let text = self.inputs[INPUT].read(cx).text();
+        let shell = session.allows_shell(machine) && is_shell_input(text);
+        let mut stops = Vec::new();
+        if enabled
+            && attachment::allows_attachments(machine, session)
+            && !shell
+            && detail.attachments.len() < attachment::MAX_FILES
+        {
+            stops.push(Stop::Attach);
+        }
+        if let Some(pickers) = self.box_pickers().filter(|_| enabled) {
+            if !pickers.models.is_empty() {
+                stops.push(Stop::Model);
+            }
+            if pickers.efforts.is_some() {
+                stops.push(Stop::Effort);
+            }
+        }
+        stops
+    }
+
+    fn stop_focus(&self, stop: Stop) -> &FocusHandle {
+        match stop {
+            Stop::Attach => &self.toolbar_focus.attach,
+            Stop::Model => &self.toolbar_focus.model,
+            Stop::Effort => &self.toolbar_focus.effort,
+        }
+    }
+
+    /// The button of the toolbar that has the focus.
+    fn focused_stop(&self, window: &Window) -> Option<Stop> {
+        [Stop::Attach, Stop::Model, Stop::Effort]
+            .into_iter()
+            .find(|&stop| self.stop_focus(stop).is_focused(window))
+    }
+
+    /// Tab from the message box: to the first button of the toolbar. Whether there was one.
+    pub(super) fn tab_into_toolbar(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(&first) = self.toolbar_stops(cx).first() else {
+            return false;
+        };
+        window.focus(self.stop_focus(first), cx);
+        true
+    }
+
+    /// Tab from the button `from`: to the next one, or back to the box before the first; after the last, to where Tab
+    /// from the box went before the toolbar took it.
+    fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let stops = self.toolbar_stops(cx);
+        let at = stops.iter().position(|&s| s == from);
+        let next = match (at, back) {
+            (Some(0) | None, true) => None,
+            (Some(at), true) => stops.get(at - 1).copied(),
+            (Some(at), false) => stops.get(at + 1).copied(),
+            (None, false) => None,
+        };
+        match next {
+            Some(stop) => window.focus(self.stop_focus(stop), cx),
+            None if back => window.focus(&self.focus(INPUT, cx), cx),
+            None => self.tab_past_toolbar(window, cx),
+        }
+    }
+
+    /// Opens the model list or the effort menu (`by_keys`: on the keys' row), or closes it, giving the list the keys.
+    pub(super) fn toggle_list(
+        &mut self,
+        popover: Popover,
+        by_keys: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.toggle_popover(popover, cx);
+        if self.popover != Some(popover) {
+            return;
+        }
+        let active = match popover {
+            Popover::Model => self
+                .box_pickers()
+                .map(|p| p.models.iter().position(|m| m.id == p.model).unwrap_or(0)),
+            _ => by_keys.then_some(0),
+        };
+        self.list_keys.open(active);
+        window.focus(&self.focus, cx);
+    }
+
+    /// The pointer came onto the row `row` of the open list, or left it.
+    pub(super) fn hover_list_row(&mut self, row: usize, on: bool, cx: &mut gpui::Context<Self>) {
+        let before = self.list_keys.active;
+        if on {
+            self.list_keys.active = Some(row);
+        } else if self.popover == Some(Popover::Effort) && before == Some(row) {
+            // Radix's menu lights nothing once the pointer leaves its item; the model list keeps it lit.
+            self.list_keys.active = None;
+        }
+        if self.list_keys.active != before {
+            cx.notify();
+        }
+    }
+
+    /// Picks `pick` in the open list, which closes, the focus going back to its button (`hide()`, Radix's).
+    pub(super) fn pick_in_list(
+        &mut self,
+        pick: super::pickers::Pick,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let button = match self.popover {
+            Some(Popover::Effort) => Stop::Effort,
+            _ => Stop::Model,
+        };
+        self.pick(pick, true, cx);
+        window.focus(self.stop_focus(button), cx);
+    }
+
+    /// The keys of the toolbar's buttons and of their open lists: whether `keystroke` was one.
+    pub(super) fn toolbar_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let m = keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.function {
+            return false;
+        }
+        let key = keystroke.key.as_str();
+        match self.popover {
+            Some(Popover::Model) => return self.model_list_key(key, keystroke, m.shift, window, cx),
+            Some(Popover::Effort) => return self.effort_menu_key(key, keystroke, window, cx),
+            _ => {}
+        }
+        let Some(stop) = self.focused_stop(window) else {
+            return false;
+        };
+        let slider = || self.box_pickers().is_some_and(|p| !p.menu);
+        match (stop, key) {
+            (_, "tab") => self.tab_from_stop(stop, m.shift, window, cx),
+            (Stop::Attach, "enter" | "space") if !m.shift => self.pick_attachments(cx),
+            (Stop::Model, "enter" | "space" | "up" | "down") if !m.shift => {
+                self.toggle_list(Popover::Model, true, window, cx)
+            }
+            (Stop::Effort, "enter" | "space") if !m.shift && slider() => self.toggle_effort_slider(window, cx),
+            (Stop::Effort, "enter" | "space" | "down") if !m.shift && !slider() => {
+                self.toggle_list(Popover::Effort, true, window, cx)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn model_list_key(
+        &mut self,
+        key: &str,
+        keystroke: &Keystroke,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(pickers) = self.box_pickers() else {
+            return false;
+        };
+        let n = pickers.models.len();
+        if n == 0 {
+            return false;
+        }
+        let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let to = match key {
+            "down" => (at + 1) % n,
+            "up" => (at + n - 1) % n,
+            "home" => 0,
+            "end" => n - 1,
+            "enter" | "space" => {
+                let pick = pickers.pick_model(&pickers.models[at].id);
+                self.pick_in_list(pick, window, cx);
+                return true;
+            }
+            "escape" => {
+                self.close_popover(cx);
+                window.focus(&self.toolbar_focus.model, cx);
+                return true;
+            }
+            "tab" => {
+                self.close_popover(cx);
+                self.tab_from_stop(Stop::Model, shift, window, cx);
+                return true;
+            }
+            _ => {
+                let Some(letter) = typed(keystroke) else {
+                    return false;
+                };
+                match self
+                    .list_keys
+                    .typeahead(letter, pickers.models.iter().map(|m| m.name.as_str()), MODEL_TYPEAHEAD)
+                {
+                    Some(hit) => hit,
+                    None => return true,
+                }
+            }
+        };
+        self.list_keys.active = Some(to);
+        cx.notify();
+        true
+    }
+
+    fn effort_menu_key(
+        &mut self,
+        key: &str,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(pickers) = self.box_pickers() else {
+            return false;
+        };
+        let Some(slider) = &pickers.efforts else {
+            return false;
+        };
+        let levels = slider.levels.len();
+        let n = levels + usize::from(pickers.ultracode.is_some());
+        if n == 0 {
+            return false;
+        }
+        let active = self.list_keys.active.filter(|&a| a < n);
+        let to = match key {
+            "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
+            "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
+            "home" => 0,
+            "end" => n - 1,
+            "enter" | "space" => {
+                match active {
+                    Some(a) if a < levels => {
+                        let pick = pickers.pick_effort(slider.levels[a].id.clone());
+                        self.pick_in_list(pick, window, cx);
+                    }
+                    Some(_) => {
+                        let now = pickers.ultracode.is_some_and(|u| u.current);
+                        self.toggle_ultracode(now, cx);
+                    }
+                    None => {}
+                }
+                return true;
+            }
+            "escape" => {
+                self.close_popover(cx);
+                window.focus(&self.toolbar_focus.effort, cx);
+                return true;
+            }
+            // Radix's menu keeps the focus in it.
+            "tab" => return true,
+            _ => {
+                let Some(letter) = typed(keystroke) else {
+                    return false;
+                };
+                let names = slider
+                    .levels
+                    .iter()
+                    .map(|l| l.name.as_str())
+                    .chain(pickers.ultracode.map(|_| "Ultracode"));
+                match self.list_keys.typeahead(letter, names, MENU_TYPEAHEAD) {
+                    Some(hit) => hit,
+                    None => return true,
+                }
+            }
+        };
+        self.list_keys.active = Some(to);
+        cx.notify();
+        true
+    }
+}

@@ -9,15 +9,17 @@ use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
 use gpui::{
-    AnyElement, ClickEvent, FontWeight, SharedString, Transformation, Window, deferred, div, percentage, prelude::*,
-    px, rgb, rgba,
+    AnyElement, ClickEvent, FocusHandle, FontWeight, SharedString, Transformation, Window, deferred, div, percentage,
+    prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, PressExt, Pressed, TransitionExt as _};
 use super::composer::{EFFORTS, ModelRow, picker_face, render_models};
 use super::effort_slider::{self, Change, Level, Slider};
+use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::theme::*;
+use super::toolbar_keys::ToolbarFocus;
 use super::{Picks, Popover, Root};
 
 /// What picking a model or an effort level keeps in [`Picks`] for the next message.
@@ -337,6 +339,13 @@ fn note(model: Option<String>, effort: Option<String>) -> String {
     format!("送るときに {} に切り替えます", names.join("・"))
 }
 
+/// What the keys need of the buttons: the focus they take, and the row of their open list that is lit.
+#[derive(Clone, Copy)]
+pub(super) struct Keys<'a> {
+    pub(super) focus: &'a ToolbarFocus,
+    pub(super) active: Option<usize>,
+}
+
 /// The buttons, as gasho-web's `ModelPicker` (`components/ui/prompt-input.tsx`) and `EffortSlider` draw them: lower
 /// and narrower where the window is not `wide` (Tailwind's `sm:`).
 pub(super) fn render(
@@ -344,6 +353,7 @@ pub(super) fn render(
     enabled: bool,
     popover: Option<Popover>,
     wide: bool,
+    keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> Vec<AnyElement> {
     let mut buttons = Vec::new();
@@ -358,7 +368,9 @@ pub(super) fn render(
             pickers
                 .models
                 .iter()
-                .map(|m| ModelRow {
+                .enumerate()
+                .map(|(i, m)| ModelRow {
+                    lit: keys.active == Some(i),
                     name: m.name.clone(),
                     description: m.description.clone(),
                     on: m.id == pickers.model,
@@ -371,7 +383,7 @@ pub(super) fn render(
             div()
                 .relative()
                 .child(
-                    button("pick-model", enabled, false, wide, true)
+                    button("pick-model", enabled, false, wide, true, &keys.focus.model)
                         .pl_3()
                         .pr_2()
                         .child(
@@ -383,10 +395,12 @@ pub(super) fn render(
                         .child(model_chevron(open))
                         .when(pickers.model_pending, |b| b.child(pending_dot()))
                         .when(enabled, |b| {
-                            b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, _, cx| {
-                                this.toggle_popover(Popover::Model, cx)
+                            b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                                this.toggle_list(Popover::Model, false, window, cx)
                             }))
-                        }),
+                        })
+                        .focus_ring(enabled.then_some(&keys.focus.model))
+                        .ring_color(RING_WHITE),
                 )
                 .child(render_models(rows, true, on))
                 .into_any_element(),
@@ -399,6 +413,7 @@ pub(super) fn render(
             enabled,
             popover == Some(Popover::Effort),
             wide,
+            keys,
             on,
         ));
     } else if let Some(slider) = &pickers.efforts {
@@ -409,7 +424,7 @@ pub(super) fn render(
                 .relative()
                 .child(
                     // gasho-web's `EffortPicker`, which does not shrink.
-                    button("pick-effort", enabled, open, wide, false)
+                    button("pick-effort", enabled, open, wide, false, &keys.focus.effort)
                         .px(px(if wide { 10. } else { 8. }))
                         .tooltip(super::tooltip::text(if pending {
                             "送るときに切り替えます"
@@ -428,7 +443,9 @@ pub(super) fn render(
                             b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
                                 this.toggle_effort_slider(window, cx)
                             }))
-                        }),
+                        })
+                        .focus_ring(enabled.then_some(&keys.focus.effort))
+                        .ring_color(RING_WHITE),
                 )
                 .when(open, |b| b.child(effort_slider::render(slider, pickers.change(), on)))
                 .into_any_element(),
@@ -445,6 +462,7 @@ fn effort_menu_button(
     enabled: bool,
     open: bool,
     wide: bool,
+    keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> AnyElement {
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
@@ -459,7 +477,7 @@ fn effort_menu_button(
     div()
         .relative()
         .child(
-            button("pick-effort", enabled, open, wide, false)
+            button("pick-effort", enabled, open, wide, false, &keys.focus.effort)
                 .px(px(if wide { 10. } else { 8. }))
                 .tooltip(super::tooltip::text(title))
                 .child(lit_icon("gauge", 16., "pick-effort", open))
@@ -472,12 +490,14 @@ fn effort_menu_button(
                 .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-effort", open)))
                 .when(pending, |b| b.child(pending_dot()))
                 .when(enabled, |b| {
-                    b.on_click(
-                        on.listener(|this: &mut Root, _: &ClickEvent, _, cx| this.toggle_popover(Popover::Effort, cx)),
-                    )
-                }),
+                    b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                        this.toggle_list(Popover::Effort, false, window, cx)
+                    }))
+                })
+                .focus_ring(enabled.then_some(&keys.focus.effort))
+                .ring_color(RING_WHITE),
         )
-        .when(open, |b| b.child(effort_menu(pickers, slider, on)))
+        .when(open, |b| b.child(effort_menu(pickers, slider, keys.active, on)))
         .into_any_element()
 }
 
@@ -485,12 +505,17 @@ fn effort_menu_button(
 /// `ring-1` outside those 256px, as wide inside its border here): the
 /// title Effort, the levels with what each does (いま on the session's, a check on the one picked), and ultracode
 /// under a line, which keeps the menu open.
-fn effort_menu(pickers: &Pickers, slider: &Slider, on: &Listeners<Root>) -> impl IntoElement + use<> {
+fn effort_menu(
+    pickers: &Pickers,
+    slider: &Slider,
+    active: Option<usize>,
+    on: &Listeners<Root>,
+) -> impl IntoElement + use<> {
     let levels = slider.levels.iter().enumerate().map(|(i, level)| {
         let pick = pickers.pick_effort(level.id.clone());
         let picked = slider.value.as_ref() == Some(&level.id);
         let now = slider.current.as_ref() == Some(&level.id);
-        menu_item(("effort", i))
+        menu_item(("effort", i), active == Some(i), on)
             .debug_selector(move || format!("effort-row-{i}"))
             .child(
                 div()
@@ -509,8 +534,13 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, on: &Listeners<Root>) -> impl
                     .when_some(level.description.clone(), |b, d| b.child(menu_description(d.into()))),
             )
             .when(picked, |b| b.child(icon("check", 16., rgb(MENU_FG))))
-            .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.pick(pick.clone(), true, cx)))
+            .on_click(
+                on.listener(move |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                    this.pick_in_list(pick.clone(), window, cx)
+                }),
+            )
     });
+    let ultracode_row = slider.levels.len();
     let ultracode = pickers.ultracode.map(|u| {
         let description = if u.pending() {
             "送るときに切り替えます"
@@ -521,7 +551,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, on: &Listeners<Root>) -> impl
         div()
             .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
             .child(
-                menu_item("ultracode")
+                menu_item(("ultracode", ultracode_row), active == Some(ultracode_row), on)
                     .debug_selector(|| "ultracode-row".into())
                     .child(icon("workflow", 16., rgb(if u.value { VIOLET_300 } else { SUBTLE_FG })))
                     .child(
@@ -584,8 +614,19 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, on: &Listeners<Root>) -> impl
 /// The text of the menu's names (`text-neutral-100`).
 const MENU_FG: u32 = 0xf5f5f5;
 
-/// An item of the effort menu (gasho-web's `ITEM`): lit under the pointer (`data-[highlighted]:bg-white/[0.06]`).
-fn menu_item(id: impl Into<gpui::ElementId>) -> Hovered<gpui::Stateful<gpui::Div>> {
+/// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
+/// `focus-visible:ring-white/40`).
+const RING_WHITE: gpui::Rgba = gpui::Rgba {
+    r: 1.,
+    g: 1.,
+    b: 1.,
+    a: 0.4,
+};
+
+/// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
+/// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
+fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+    let row = id.1;
     div()
         .id(id)
         .w_full()
@@ -595,7 +636,8 @@ fn menu_item(id: impl Into<gpui::ElementId>) -> Hovered<gpui::Stateful<gpui::Div
         .rounded(px(12.))
         .px(px(10.))
         .py_2()
-        .hover_now(|b| b.bg(rgba(0xffffff0f)))
+        .when(lit, |b| b.bg(rgba(0xffffff0f)))
+        .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
 fn menu_name(name: String) -> impl IntoElement {
@@ -670,10 +712,13 @@ fn button(
     open: bool,
     wide: bool,
     shrinks: bool,
+    focus: &FocusHandle,
 ) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
     let lit = |b: gpui::StyleRefinement| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5));
     div()
         .id(id)
+        // Not reached by Tab while disabled (`disabled`).
+        .when(enabled, |b| b.track_focus(focus))
         .debug_selector(move || id.into())
         .relative()
         .flex_none()
@@ -1033,8 +1078,10 @@ mod window_tests {
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::input::InputEvent;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::toolbar_keys::Stop;
     use super::super::{INPUT, Screen};
     use super::*;
 
@@ -1319,6 +1366,123 @@ mod window_tests {
         });
         let kept = picks(&root, cx);
         assert_eq!((kept.model.as_deref(), kept.effort), (Some("sonnet"), None));
+    }
+
+    /// Whether the toolbar's button `which` has the focus.
+    fn focused(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            let focus = &root.read(cx).toolbar_focus;
+            match which {
+                Stop::Attach => focus.attach.is_focused(window),
+                Stop::Model => focus.model.is_focused(window),
+                Stop::Effort => focus.effort.is_focused(window),
+            }
+        })
+    }
+
+    fn active(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.list_keys.active)
+    }
+
+    // gasho-web's `focusRing` buttons: Tab goes from the message box to the files, the model and the effort level, and
+    // Shift+Tab back.
+    #[test]
+    fn tab_goes_from_the_message_box_through_the_toolbar_s_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None, true);
+        bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        cx.run_until_parked();
+        // The box's Tab (the tests' window does not hear its events).
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.input_event(INPUT, &InputEvent::Tab { back: false }, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(focused(&root, Stop::Attach, cx));
+        cx.simulate_keystrokes("tab");
+        assert!(focused(&root, Stop::Model, cx));
+        cx.simulate_keystrokes("tab");
+        assert!(focused(&root, Stop::Effort, cx));
+        cx.simulate_keystrokes("shift-tab shift-tab");
+        assert!(focused(&root, Stop::Attach, cx));
+        cx.simulate_keystrokes("shift-tab");
+        assert!(cx.update(|window, cx| root.read(cx).focus(INPUT, cx).is_focused(window)));
+    }
+
+    // gasho-web's `ModelPicker`: ↓ on the button opens the list on the model picked; ↑↓ go round, letters find a model,
+    // Enter picks it and gives the focus back to the button; Esc closes the list back to the button.
+    #[test]
+    fn the_model_list_takes_the_keys_as_gasho_web_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None, true);
+        bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        cx.update(|window, cx| {
+            let model = root.read(cx).toolbar_focus.model.clone();
+            window.focus(&model, cx);
+        });
+        cx.run_until_parked();
+        assert!(focused(&root, Stop::Model, cx));
+        cx.simulate_keystrokes("down");
+        assert!(bounds(&root, "model-picker", cx).is_some());
+        // 既定, Opus (used now), Sonnet, Haiku.
+        assert_eq!(active(&root, cx), Some(1));
+        cx.simulate_keystrokes("up up");
+        assert_eq!(active(&root, cx), Some(3));
+        cx.simulate_keystrokes("end home");
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("s");
+        assert_eq!(active(&root, cx), Some(2));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert!(focused(&root, Stop::Model, cx));
+        cx.simulate_keystrokes("space");
+        // Opened on the model picked.
+        assert_eq!(active(&root, cx), Some(2));
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert!(focused(&root, Stop::Model, cx));
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        // Tab closes it and goes on.
+        cx.simulate_keystrokes("enter tab");
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert!(focused(&root, Stop::Effort, cx));
+    }
+
+    // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and
+    // keeps it open, and picks a level, closing it back to the button. Opened with the pointer, nothing is lit.
+    #[test]
+    fn the_effort_menu_takes_the_keys_as_radix_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None, true);
+        let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+        click(effort, cx);
+        assert!(bounds(&root, "effort-picker", cx).is_some());
+        assert_eq!(active(&root, cx), None);
+        cx.simulate_keystrokes("escape");
+        assert!(focused(&root, Stop::Effort, cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("up");
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("end down");
+        // The levels, then ultracode.
+        assert_eq!(active(&root, cx), Some(5));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(picks(&root, cx).ultracode, Some(true));
+        assert!(bounds(&root, "effort-picker", cx).is_some());
+        cx.simulate_keystrokes("tab");
+        assert!(bounds(&root, "effort-picker", cx).is_some());
+        cx.simulate_keystrokes("m");
+        assert_eq!(active(&root, cx), Some(1));
+        cx.simulate_keystrokes("a");
+        assert_eq!(active(&root, cx), Some(4));
+        cx.simulate_keystrokes("space");
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("max"));
+        assert!(bounds(&root, "effort-picker", cx).is_none());
+        assert!(focused(&root, Stop::Effort, cx));
     }
 }
 

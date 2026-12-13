@@ -2050,18 +2050,25 @@ fn render_hibernation(
 
 /// The model and effort buttons of a message box: the session screen's, or a chat's, which has them only while the
 /// Beta feature just-chat-pickers is on (gasho-web's MessageInput, `pickers`).
-enum Buttons {
+pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
-    fn of(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
+    pub(super) fn of(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
         if session.profile != Some(SessionProfile::Chat) {
             return Self::Session(pickers::session_pickers(machine, session, &detail.picks, now_ms()));
         }
         let on = live.machines.beta_enabled(JUST_CHAT_PICKERS);
         Self::Chat(on.then(|| pickers::pickers(machine, session, &detail.picks)).flatten())
+    }
+
+    /// The buttons drawn, if any.
+    pub(super) fn pickers(self) -> Option<Pickers> {
+        match self {
+            Self::Session(pickers) | Self::Chat(pickers) => pickers,
+        }
     }
 
     /// What the chat's buttons switch when sending.
@@ -2132,6 +2139,10 @@ fn render_prompt(
             managed && machine.connected,
             view.popover,
             view.wide,
+            pickers::Keys {
+                focus: view.toolbar,
+                active: view.list_active,
+            },
             &Listeners::of(cx),
         ),
         _ => Vec::new(),
@@ -2257,6 +2268,7 @@ fn render_prompt(
                             b.child(
                                 div()
                                     .id("attach-files")
+                                    .when(can_attach, |b| b.track_focus(&view.toolbar.attach))
                                     .flex_none()
                                     .size(px(36.))
                                     .flex()
@@ -2275,7 +2287,10 @@ fn render_prompt(
                                         "paperclip",
                                         18.,
                                         rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                    ))),
+                                    )))
+                                    // `focusRing`: `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
+                                    .focus_ring(can_attach.then_some(&view.toolbar.attach))
+                                    .ring_color(alpha(0xffffff, 0x66)),
                             )
                         })
                         .children(pickers)
@@ -2660,7 +2675,7 @@ fn picker_row_now(
     description: Option<String>,
     on: bool,
     now: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
+) -> gpui::Stateful<gpui::Div> {
     let name = div()
         .min_w_0()
         .truncate()
@@ -2677,7 +2692,6 @@ fn picker_row_now(
         .py_2()
         .rounded(px(12.))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgba(0xffffff12)))
         .child(
             div()
                 .flex_1()
@@ -2723,6 +2737,8 @@ pub(super) struct ModelRow {
     pub(super) now: bool,
     /// What picking it keeps.
     pub(super) pick: Pick,
+    /// Lit by the keys or the pointer (`i === active`): on opening, the one picked.
+    pub(super) lit: bool,
 }
 
 /// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes. As
@@ -2761,7 +2777,14 @@ pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listen
                                 picker_row_now(("model", i), row.name.clone(), row.description.clone(), row.on, row.now)
                                     .debug_selector(move || format!("model-row-{i}"))
                                     .when(wide, |b| b.min_h(px(48.)))
-                                    .on_click(on.listener(move |this, _, _, cx| this.pick(pick.clone(), true, cx)))
+                                    // `i === active && bg-white/[0.07]`, `duration-100`.
+                                    .when(row.lit, |b| b.bg(rgba(0xffffff12)))
+                                    .on_hover(on.listener(move |this, hovered: &bool, _, cx| {
+                                        this.hover_list_row(i, *hovered, cx)
+                                    }))
+                                    .on_click(on.listener(move |this, _, window, cx| {
+                                        this.pick_in_list(pick.clone(), window, cx)
+                                    }))
                             })),
                     ),
             )

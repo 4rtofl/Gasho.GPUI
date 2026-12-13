@@ -91,6 +91,7 @@ mod terminal;
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
 mod theme;
+mod toolbar_keys;
 mod tooltip;
 mod trail;
 #[cfg_attr(
@@ -1918,6 +1919,10 @@ pub struct Root {
     inputs: [Entity<TextInput>; 21],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
+    /// The buttons of the message box's toolbar that take the focus.
+    toolbar_focus: toolbar_keys::ToolbarFocus,
+    /// The open model list's or effort menu's row lit, and the letters typed in it.
+    list_keys: toolbar_keys::ListKeys,
     sidebar: SidebarState,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
@@ -2088,6 +2093,8 @@ impl Root {
             screen: Screen::Connecting,
             inputs,
             focus: cx.focus_handle(),
+            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
+            list_keys: toolbar_keys::ListKeys::default(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
             palette: None,
@@ -3015,6 +3022,10 @@ impl Root {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
                 }
+                // From the message box, to the buttons under it (gasho-web's order).
+                if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
+                    return;
+                }
                 // Among the controls of the 「Beta 機能」 and settings screens, as a browser's.
                 if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE) {
                     if *back {
@@ -3032,6 +3043,16 @@ impl Root {
                 window.focus(&self.focus(visible[next], cx), cx);
             }
         }
+    }
+
+    /// Tab from the last button under the message box: to the field after the box, as Tab from the box went.
+    fn tab_past_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_fields(cx);
+        let Some(at) = visible.iter().position(|&i| i == INPUT) else {
+            window.focus(&self.focus(INPUT, cx), cx);
+            return;
+        };
+        window.focus(&self.focus(visible[(at + 1) % visible.len()], cx), cx);
     }
 
     fn submit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -4507,9 +4528,13 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
-            // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
-            && !(matches!(self.popover, Some(Popover::SentPrompts | Popover::EffortSlider))
-                && self.focus.is_focused(window))
+            // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
+            // from the field as it opened.
+            && !(matches!(
+                self.popover,
+                Some(Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort)
+            ) && self.focus.is_focused(window))
+            && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
@@ -4581,6 +4606,8 @@ impl Render for Root {
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
                     tall: window.viewport_size().height,
+                    toolbar: &self.toolbar_focus,
+                    list_active: self.list_keys.active,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -5739,6 +5766,8 @@ impl Root {
                     && !self.modal_open()
                     && self.panel_image_focused(window)
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
+            // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
+            _ if self.toolbar_key(keystroke, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
                 if !m.modified()
@@ -7943,6 +7972,8 @@ mod tests {
             screen: Screen::Connected(Box::new(live)),
             inputs,
             focus: cx.focus_handle(),
+            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
+            list_keys: toolbar_keys::ListKeys::default(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
             palette: None,
