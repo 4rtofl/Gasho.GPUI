@@ -28,6 +28,7 @@ use gpui::{
 
 use super::anim::{self, Slots, Transition, TransitionExt};
 use super::badge;
+use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
 use super::scrollbar::ScrollbarsExt;
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
@@ -61,9 +62,6 @@ const TOKEN_KINDS: [(&str, u32); 4] = [
     ("キャッシュからの読み込み", 0xc98500),
 ];
 
-/// The levels of the heatmap: none, then Tailwind 4's blue-900, -700, -500 and -300.
-const HEAT: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-
 const TILE_IDS: [&str; 12] = [
     "busy",
     "waiting",
@@ -73,21 +71,24 @@ const TILE_IDS: [&str; 12] = [
     "notifications",
     "tokens",
     "token-breakdown",
-    "token-heatmap",
+    HEATMAP,
     "operations",
     "machines",
     "memory",
 ];
 
-/// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend.
-const FOCUSED_TILES: [&str; 2] = ["sent", "tokens"];
+const HEATMAP: &str = "token-heatmap";
+
+/// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
+/// the heatmap.
+const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
 
 pub(super) struct TileOrder {
     ids: Vec<&'static str>,
     focus: HashMap<&'static str, ScrollFocus>,
     /// Of the tiles of [`FOCUSED_TILES`].
     cards: HashMap<&'static str, ScrollFocus>,
-    /// The step scrubbed to of each number tile's trend.
+    /// The step scrubbed to of each number tile's trend, and the day pointed at of the heatmap.
     scrub: HashMap<&'static str, usize>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
@@ -612,12 +613,30 @@ pub fn render_home(
             .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
+    let heat_scrub = cx.listener(|this, to: &Option<usize>, _, cx| this.scrub_stat(HEATMAP, *to, cx));
     tiles.push((
         Size::Large,
         false,
-        "token-heatmap",
+        HEATMAP,
         tile(Some(("calendar-days", "トークンのヒートマップ")))
-            .child(render_heatmap(live, totals, now, tile_inner(Size::Large)))
+            .child(render_heatmap(
+                live,
+                totals,
+                now,
+                tile_inner(Size::Large),
+                |map, width| {
+                    activity_heatmap(ActivityHeatmap {
+                        map,
+                        width,
+                        unit: "トークン",
+                        format: compact,
+                        focus: root.home_tiles.cards[HEATMAP].clone(),
+                        active: root.home_tiles.scrub.get(HEATMAP).copied(),
+                        on_scrub: Rc::new(move |to, window, cx| heat_scrub(&to, window, cx)),
+                        reduced,
+                    })
+                },
+            ))
             .into_any_element(),
     ));
     tiles.push((
@@ -1683,7 +1702,15 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> AnyElement {
+/// The heatmap of the tokens per day, `width` wide, which `draw` draws, with the note on how the days are told; or why
+/// there is none yet.
+fn render_heatmap(
+    live: &Live,
+    totals: &mut Totals,
+    now: f64,
+    width: f32,
+    draw: impl FnOnce(Rc<Heatmap>, f32) -> AnyElement,
+) -> AnyElement {
     let text = |t: &'static str| div().tw_text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
@@ -1695,116 +1722,22 @@ fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> Any
             "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
         });
     }
-    const LABEL: f32 = 20.;
-    const CELL_GAP: f32 = 3.;
-    const MIN_CELL: f32 = 11.;
-    let inner = (width - LABEL).max(40.);
-    let columns = (((inner + CELL_GAP) / (MIN_CELL + CELL_GAP)).floor() as usize).clamp(4, 53);
-    let cell = ((inner - (columns - 1) as f32 * CELL_GAP) / columns as f32).min(16.);
-    let map = totals.heatmap(days, token_day_of(now), columns);
-    let span = if columns >= 52 {
-        "過去1年".to_owned()
-    } else if columns >= 8 {
-        format!("過去 {} か月", (columns as f32 / 4.345).round())
-    } else {
-        format!("過去 {columns} 週間")
-    };
-    let summary = format!("{span}で {} トークン", compact(map.total));
-    let pitch = cell + CELL_GAP;
-    let months = div()
-        .relative()
-        .h(px(18.))
-        .children(map.months.iter().map(|(column, name)| {
-            div()
-                .absolute()
-                .left(px(LABEL + *column as f32 * pitch))
-                .top_0()
-                .text_size(px(11.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(name.clone())
-        }));
-    let weekdays =
-        div()
-            .w(px(LABEL))
-            .flex()
-            .flex_col()
-            .gap(px(CELL_GAP))
-            .children(["", "月", "", "水", "", "金", ""].map(|d| {
-                div()
-                    .h(px(cell))
-                    .flex()
-                    .items_center()
-                    .text_size(px(10.))
-                    .text_color(rgb(NEUTRAL_500))
-                    .child(d)
-            }));
-    let grid = div().flex().gap(px(CELL_GAP)).children((0..columns).map(|column| {
-        div().flex().flex_col().gap(px(CELL_GAP)).children(
-            map.cells
-                .iter()
-                .filter(|c| c.column == column)
-                .map(|c| div().size(px(cell)).rounded(px(2.)).bg(rgb(HEAT[c.level as usize]))),
-        )
-    }));
+    // As the browser measures it (`Math.round(clientWidth)`).
+    let width = width.round();
+    let map = totals.heatmap(days, token_day_of(now), heatmap::fit(width).0);
     div()
         .flex()
         .flex_col()
+        .child(draw(map, width))
         .child(
             div()
-                .mb_3()
-                .flex()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap_x_4()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .tabular_nums()
-                        .text_color(rgb(0xf5f5f5))
-                        .child(summary),
-                )
-                .when_some(map.best.clone(), |b, (date, value)| {
-                    b.child(
-                        div()
-                            .text_size(px(12.))
-                            .tabular_nums()
-                            .text_color(rgb(NEUTRAL_500))
-                            .child(format!("最も多い日 {} · {}", japanese_date(&date), compact(value))),
-                    )
-                }),
-        )
-        .child(months)
-        .child(div().flex().child(weekdays).child(grid))
-        .child(
-            div()
+                .debug_selector(|| "heatmap-note".into())
                 .mt_2()
-                .flex()
-                .items_center()
-                .gap_1()
                 .text_size(px(11.))
                 .text_color(rgb(MUTED_FG))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
-                )
-                .child(div().flex_none().whitespace_nowrap().child("少"))
-                .children(HEAT.map(|c| div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
-                .child(div().flex_none().whitespace_nowrap().child("多")),
+                .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
         )
         .into_any_element()
-}
-
-/// "2026-12-08" → "2026年12月8日".
-fn japanese_date(date: &str) -> String {
-    let mut parts = date.split('-').map(|p| p.trim_start_matches('0'));
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(y), Some(m), Some(d)) => format!("{y}年{m}月{d}日"),
-        _ => date.to_owned(),
-    }
 }
 
 fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
@@ -2641,12 +2574,14 @@ mod stat_card_tests {
     use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point};
     use serde_json::json;
 
+    use super::super::heatmap::tests::{self as heat, grown_at, placed_at};
     use super::super::parts::window_for_test;
     use super::super::stat_card::tests::{counted_up, entered, frame, number, sub};
     use super::super::tests::root_for_test;
     use super::*;
 
     const SENT: &str = "送った指示";
+    const DAY: f64 = 24. * HOUR;
 
     /// The home in a window: 4 instructions sent in the last 24 hours (1 in their first 2 hours, 3 in their last 2), 2
     /// in the 24 before; with less motion where `reduced`.
@@ -2661,6 +2596,13 @@ mod stat_card_tests {
             live.machines.list =
                 vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
             live.machines.sent = Some([40., 30., 23.5, 1., 0.5, 0.1].map(|hours| now - hours * HOUR).to_vec());
+            // Tokens on the latest day, the day before, and 8 days before.
+            live.machines.token_days = Some(HashMap::from([(
+                "m1".to_owned(),
+                [(0., 1_500), (1., 500), (8., 25_000)]
+                    .map(|(days, tokens)| TokenDay(token_day_of(now - days * DAY), tokens))
+                    .to_vec(),
+            )]));
             live.route = Route::Home;
             live.detail = None;
             root
@@ -2871,6 +2813,323 @@ mod stat_card_tests {
         assert_eq!(focused(&root, cx, "sent"), (false, true));
         cx.simulate_keystrokes("shift-tab");
         assert_eq!(focused(&root, cx, "sent"), (true, false));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    /// The heatmap's cells: where the first is, their pitch and size, and how many weeks.
+    struct Cells {
+        origin: Point<Pixels>,
+        width: f32,
+        cell: f32,
+        weeks: usize,
+    }
+
+    impl Cells {
+        fn of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Self {
+            let bounds = root.read_with(cx, |root, _| root.home_tiles.cards[HEATMAP].layout.bounds());
+            let width = heat::frame().width;
+            let (weeks, cell) = heatmap::fit(width);
+            Self {
+                origin: bounds.origin,
+                width,
+                cell,
+                weeks,
+            }
+        }
+
+        /// The left and top of the cell of `week` and `day`, from the heatmap's top left.
+        fn at(&self, week: usize, day: usize) -> (f32, f32) {
+            (
+                20. + week as f32 * (self.cell + 3.),
+                18. + day as f32 * (self.cell + 3.),
+            )
+        }
+
+        /// The middle of that cell in the window.
+        fn middle(&self, week: usize, day: usize) -> Point<Pixels> {
+            let (x, y) = self.at(week, day);
+            self.origin + point(px(x + self.cell / 2.), px(y + self.cell / 2.))
+        }
+    }
+
+    /// What the tooltip tells of the day `day`: its count of the fixture's tokens, and its date.
+    fn tip_of(day: usize) -> (String, String) {
+        let ago = heat::frame().cells.len() - 1 - day;
+        let count = match ago {
+            0 => "1,500",
+            1 => "500",
+            8 => "2.5万",
+            _ => "0",
+        };
+        let date = token_day_of(now() - ago as f64 * DAY);
+        (format!("{count} トークン"), heat::title(&date, day % 7))
+    }
+
+    fn pointed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get(HEATMAP).copied())
+    }
+
+    #[test]
+    fn the_cells_grow_in_down_each_week_and_along_the_weeks_as_the_heatmap_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 300, 400, 1000] {
+            sleep(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = heat::frame();
+            for (i, &grown) in drawn.cells.iter().enumerate() {
+                assert_eq!(
+                    grown,
+                    grown_at(drawn.since, i / 7, i % 7),
+                    "day {i} at {:?}",
+                    drawn.since
+                );
+            }
+            seen.push((drawn.cells[0], drawn.cells[drawn.cells.len() - 1]));
+        }
+        // The first Sunday grows in before the latest day sets off, and all are in at last.
+        assert!(seen[0].0 < 0.5, "{seen:?}");
+        assert!(seen[1].0 > 0.5 && seen[1].1 == 0., "{seen:?}");
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_cells_are_there_at_once_and_the_frame_jumps() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        let cells = Cells::of(&root, cx);
+        cx.simulate_mouse_move(cells.middle(cells.weeks - 3, 4), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(cells.weeks - 3, 4);
+        assert_eq!(heat::frame().cursor, ((x - 1., y - 1.), 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_puts_a_frame_round_the_day_and_a_tooltip_over_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        sleep(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let cells = Cells::of(&root, cx);
+        let (week, day) = (cells.weeks - 2, 3);
+        cx.simulate_mouse_move(cells.middle(week, day), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(week * 7 + day));
+        // The tooltip jumps to the first day it is on, over it; the frame comes from the first week's Sunday.
+        let (x, y) = cells.at(week, day);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        assert!(drawn.tip.0.1 < y, "{drawn:?}");
+        assert!(drawn.cursor.0.0 < x - 1. && drawn.cursor.1 < 1., "{drawn:?}");
+        // 54 high: two lines of 12px, 1.5 high, 2 apart, in 8 above and under; 112 wide at the least.
+        assert_eq!(drawn.tip_size.1, 54.);
+        assert!(drawn.tip_size.0 >= 112., "{drawn:?}");
+        sleep(Duration::from_millis(150));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!(drawn.cursor, ((x - 1., y - 1.), 1.));
+        assert_eq!(drawn.tip.1, 1.);
+
+        assert_eq!(heat::tip(), Some(tip_of(week * 7 + day)));
+
+        // To the latest Sunday, at the top: the tooltip springs to it, under the day, within the width.
+        let latest = (cells.weeks - 1, 0);
+        cx.simulate_mouse_move(cells.middle(latest.0, latest.1), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(latest.0, latest.1);
+        let to = placed_at((x + cells.cell / 2., y), heat::frame().tip_size, cells.width);
+        assert_eq!(to.1, y + 18.);
+        assert_eq!(heat::tip(), Some(tip_of(latest.0 * 7)));
+        assert!(heat::frame().tip.0 != to, "{:?}", heat::frame());
+        sleep(Duration::from_millis(1000));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert!(
+            near(drawn.tip.0.0, to.0, 0.01) && near(drawn.tip.0.1, to.1, 0.01),
+            "{drawn:?} to {to:?}"
+        );
+        assert!(to.0 + drawn.tip_size.0 <= cells.width);
+
+        // Onto the weekdays' names, off the cells: the day is let go, the tooltip fading where it was.
+        let off = cells.origin + point(px(5.), px(30.));
+        cx.simulate_mouse_move(off, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), None);
+        let fading = heat::frame();
+        assert!(fading.tip.1 > 0. && fading.tip.1 < 1., "{fading:?}");
+        assert_eq!(fading.tip.0, drawn.tip.0);
+        sleep(Duration::from_millis(200));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!((drawn.tip.1, drawn.cursor), (0., ((19., 17.), 0.)));
+        // Empty as it fades: its padding, 112 wide.
+        assert_eq!(drawn.tip_size, (112., 16.));
+
+        // Back on a day: the tooltip jumps to it again.
+        cx.simulate_mouse_move(cells.middle(3, 5), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(3, 5);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_step_the_focused_heatmap_and_esc_lets_the_day_go_once() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let weeks = Cells::of(&root, cx).weeks;
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.run_until_parked();
+        // From the latest Sunday.
+        cx.simulate_keystrokes("left");
+        assert_eq!(pointed(&root, cx), Some((weeks - 2) * 7));
+        cx.simulate_keystrokes("up down down right");
+        // To the latest week where it has a Tuesday.
+        let days = heat::frame().cells.len();
+        let tuesday = if (weeks - 1) * 7 + 2 < days {
+            weeks - 1
+        } else {
+            weeks - 2
+        };
+        assert_eq!(pointed(&root, cx), Some(tuesday * 7 + 2));
+        // In white at 30% (`dark:focus-visible:ring-white/30`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x4d)))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(pointed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn a_key_pressed_with_the_pointer_resting_over_the_heatmap_or_the_card_steps_from_where_it_points() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.simulate_mouse_move(cells.middle(10, 2), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(72));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(65));
+
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards["sent"].handle, cx)
+        });
+        cx.simulate_mouse_move(card.bottom_right() - point(px(2.), px(10.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(10));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn leaving_the_focus_or_a_press_elsewhere_lets_the_day_and_the_step_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, cx| {
+                window.focus(&root.home_tiles.cards[id].handle, cx)
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.focus["busy"].handle, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(pointed(&root, cx), None);
+
+        // A press elsewhere (`useDismissOutside`): on the note under the heatmap, the focus going to the window's root.
+        let key = bounds(cx, "heatmap-note".into());
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(pointed(&root, cx), None);
+        focus(&root, cx, "sent");
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_heatmaps_key_is_under_its_cells_and_the_note_under_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        let grid = bounds(cx, "heatmap".into());
+        // 18 for the months, 7 rows, 6 gaps, and 2 under them; to the pixel gpui lays out to.
+        let height = 18. + 7. * cells.cell + 6. * 3. + 2.;
+        assert!(near(f32::from(grid.size.height), height, 0.5), "{grid:?} for {height}");
+        let note = bounds(cx, "heatmap-note".into());
+        // mt-3, 11.5px 1.5 high, mt-2.
+        assert!(
+            near(f32::from(note.top() - grid.bottom()), 12. + 11.5 * 1.5 + 8., 0.5),
+            "{note:?} {grid:?}"
+        );
+        // The month names on their baseline 11 down, the middle of the weekdays' x-height in the middle of their rows.
+        let drawn = heat::frame();
+        // As wide as the browser measures it (`Math.round(clientWidth)`).
+        assert_eq!(drawn.width, drawn.width.round());
+        assert_eq!(drawn.baselines.0, 11.);
+        let middles: Vec<f32> = [1, 3, 5]
+            .iter()
+            .zip(&drawn.baselines.1)
+            .map(|(&day, &baseline)| baseline - (cells.at(0, day).1 + cells.cell / 2.))
+            .collect();
+        assert!(
+            middles.iter().all(|&m| m == middles[0] && m > 2. && m < 0.3 * 10.5),
+            "{middles:?}"
+        );
+        for i in 0..5 {
+            assert_eq!(
+                bounds(cx, format!("heatmap-swatch-{i}")).size,
+                gpui::size(px(11.), px(11.))
+            );
+        }
+        // A year of the fixture's 27,000 tokens; the most 8 days before the latest, written with its weekday.
+        let best = drawn.cells.len() - 9;
+        let date = token_day_of(now() - 8. * DAY);
+        assert_eq!(
+            heat::texts(),
+            (
+                "過去1年で 2.7万 トークン".into(),
+                Some(format!("最も多い日 {} · 2.5万", heat::title(&date, best % 7)))
+            )
+        );
+        let best = bounds(cx, "heatmap-best".into());
+        assert!(
+            f32::from(best.right()) <= f32::from(grid.right()) + 0.5,
+            "{best:?} {grid:?}"
+        );
         cx.update(|_, cx| cx.quit());
     }
 }

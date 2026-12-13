@@ -23,6 +23,7 @@ pub mod fonts;
 mod footer;
 mod gauge;
 mod graph_panel;
+mod heatmap;
 mod home;
 pub mod icons;
 mod input;

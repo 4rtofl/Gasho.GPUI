@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use gasho_gpui::dashboard::{compact, grouped};
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, LineCap,
-    LineJoin, MouseMoveEvent, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions, Style, Window,
-    div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
+    AnyElement, App, Bounds, Div, ElementId, FontWeight, GlobalElementId, HoverListenerMode, Hsla, InspectorElementId,
+    LayoutId, LineCap, LineJoin, MouseMoveEvent, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions,
+    Style, Window, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::ScrollFocus;
@@ -242,6 +242,8 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
                 left(None, window, cx);
             }
         })
+        // A key pressed with the pointer still over it leaves the step, as a browser's pointer events do.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() {
                 return;
