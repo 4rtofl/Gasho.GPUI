@@ -8,8 +8,8 @@
 
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::state::{
-    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus, SkillInfo,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{now_ms, parse_iso};
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::clock::Clock;
-use super::composer::{PROMPT_PLACEHOLDER, PermissionCard, permission_card};
+use super::composer::{CHAT_PLACEHOLDER, PROMPT_PLACEHOLDER, PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -214,6 +214,13 @@ impl Live {
     /// What the message box says while it is empty: on the pages, what sending does on the page shown (gasho-web's
     /// `placeholder`).
     pub(super) fn prompt_placeholder(&self) -> SharedString {
+        // Just Chat's box, gasho-web's MessageInput, asks for a message.
+        if self
+            .open_session()
+            .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat))
+        {
+            return CHAT_PLACEHOLDER.into();
+        }
         let (Some(turns), Some(detail)) = (self.shown_turns(), &self.detail) else {
             return PROMPT_PLACEHOLDER.into();
         };

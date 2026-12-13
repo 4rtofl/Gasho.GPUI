@@ -1,7 +1,8 @@
 //! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its
-//! model and effort pickers, and the line of hints under it.
+//! model and effort pickers, and the line of hints under it. A chat's box is gasho-web's `MessageInput`
+//! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
 use std::sync::Arc;
 
@@ -66,6 +67,10 @@ pub fn render(
     // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
     let in_conversation = reply_card::background_in_conversation(live, paged);
+    // Just Chat's box is gasho-web's MessageInput.
+    let chat = live
+        .open_session()
+        .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
@@ -81,6 +86,8 @@ pub fn render(
         Some((machine, session)) => {
             let buttons = Buttons::of(live, machine, session, detail);
             let note = buttons.note();
+            // The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
+            let background = !chat && !in_conversation;
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
             div()
                 .min_h_0()
@@ -90,7 +97,7 @@ pub fn render(
                     b.child(render_requests(session, detail, "", cx).mb_2())
                 })
                 .when(
-                    session.managed && detail.background_open && !session.background.is_empty() && !in_conversation,
+                    session.managed && detail.background_open && !session.background.is_empty() && background,
                     |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
                 )
                 .children(render_hibernation(machine, session, detail, cx))
@@ -99,7 +106,7 @@ pub fn render(
                     (_, top) => {
                         let toolbar = Toolbar {
                             buttons,
-                            background_in_conversation: in_conversation,
+                            background,
                             top,
                         };
                         b.child(render_prompt(
@@ -111,20 +118,12 @@ pub fn render(
                             toolbar,
                             cx,
                         ))
-                        .child(render_hints(machine, session, detail, input, cx))
+                        .when(!chat, |b| b.child(render_hints(machine, session, detail, input, cx)))
                     }
                 })
-                // gasho-web's MessageInput says under its box what the buttons switch when sending.
-                .when_some(note, |b, note| {
-                    b.child(
-                        div()
-                            .debug_selector(|| "picks-note".into())
-                            .mt(px(6.))
-                            .px_3()
-                            .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
-                            .child(note),
-                    )
+                .when(chat, |b| {
+                    b.children(render_send_failed(detail))
+                        .children(render_said(machine, session, detail, note))
                 })
                 .into_any_element()
         }
@@ -138,7 +137,84 @@ pub fn render(
             .flex()
             .flex_col()
             .child(to_latest(!near_end, cx))
-            .child(body),
+            // Just Chat gives its MessageInput `px-3 pb-3`.
+            .child(
+                div()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .when(chat, |b| b.px_3().pb_3())
+                    .child(body),
+            ),
+    )
+}
+
+/// What gasho-web's `PromptInput` says under a chat's box for [`super::SEND_FAILED_FOR`] once its input was not taken
+/// (`flashError`, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text `text-rose-500`, on the
+/// page's lines of 1.5).
+fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
+    detail.send_failed.as_ref()?;
+    Some(
+        div()
+            .debug_selector(|| "send-failed".into())
+            .min_h(px(24.))
+            .flex()
+            .items_center()
+            .pt_2()
+            .px_3()
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .text_color(rgb(ROSE_500))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child("送れませんでした。入力は欄に戻しました。"),
+            ),
+    )
+}
+
+/// What gasho-web's `MessageInput` says under a chat's box (`said ?? status ?? note`), and in which colour: what
+/// became of the last input or stop, the working server's state, or what the buttons switch when sending.
+fn said(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    note: Option<String>,
+) -> Option<(SharedString, u32)> {
+    Some(if let Some(error) = &detail.error {
+        (error.clone(), DESTRUCTIVE)
+    } else if let Some(notice) = &detail.notice {
+        (notice.clone(), AMBER_400)
+    } else if !machine.connected {
+        ("working server がオフラインです。".into(), MUTED_FG)
+    } else if session.pending_inputs > 0 {
+        let waiting = session.pending_inputs;
+        (
+            format!("送信待ち {waiting} 件。作業が終わったら順に送ります。").into(),
+            MUTED_FG,
+        )
+    } else {
+        (note?.into(), MUTED_FG)
+    })
+}
+
+/// The line of [`said`], `mt-1.5 px-3 text-xs`.
+fn render_said(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    note: Option<String>,
+) -> Option<impl IntoElement + use<>> {
+    let (text, color) = said(machine, session, detail, note)?;
+    Some(
+        div()
+            .debug_selector(|| "chat-said".into())
+            .mt(px(6.))
+            .px_3()
+            .tw_text_xs()
+            .text_color(rgb(color))
+            .child(text),
     )
 }
 
@@ -1534,14 +1610,17 @@ impl Buttons {
 /// What the row of buttons of the message box has, besides what the session itself tells.
 struct Toolbar {
     buttons: Buttons,
-    /// The conversation shows the work in the background, whose button is then not here.
-    background_in_conversation: bool,
+    /// The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
+    background: bool,
     /// The pages' parts at the top of the box ([`page_top`]).
     top: Option<AnyElement>,
 }
 
 /// What the message box says while it is empty, where the conversation is not shown in pages.
 pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
+
+/// What a chat's box says while it is empty (gasho-web's MessageInput).
+pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
 
 /// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
 fn top_edge(top: AnyElement) -> Div {
@@ -1572,7 +1651,6 @@ fn render_prompt(
         && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
-        && (session.profile != Some(SessionProfile::Chat) || !is_shell_input(&text))
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
@@ -1586,6 +1664,9 @@ fn render_prompt(
         .map(model_label)
         .or_else(|| session.model.clone());
     let session_buttons = matches!(toolbar.buttons, Buttons::Session);
+    // A chat's box has no hints under it: it says how long the text is beside its send button once near the limit.
+    let count = text.chars().count();
+    let near_limit = !session_buttons && count > MAX_INPUT * 85 / 100;
     let offers_model = session_buttons && claude && machine.can_do(agent, "model");
     let offers_effort = session_buttons && claude && machine.can_do(agent, "effort");
     let chat_pickers = match &toolbar.buttons {
@@ -1810,7 +1891,7 @@ fn render_prompt(
                                 managed
                                     && machine.can_do(agent, "background")
                                     && !session.background.is_empty()
-                                    && !toolbar.background_in_conversation,
+                                    && toolbar.background,
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
@@ -1826,7 +1907,25 @@ fn render_prompt(
                                 },
                             ),
                     )
-                    .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(near_limit, |b| {
+                                b.child(
+                                    div()
+                                        .debug_selector(|| "chat-count".into())
+                                        .text_size(px(11.5))
+                                        .line_height(px(17.25))
+                                        .tabular_nums()
+                                        .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
+                                        .child(format!("{count}/{MAX_INPUT}")),
+                                )
+                            })
+                            .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
+                    ),
             );
     div()
         .relative()
@@ -2389,14 +2488,7 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if session.profile == Some(SessionProfile::Chat) && is_shell_input(text) {
-        div()
-            .flex_1()
-            .min_w_0()
-            .text_color(rgb(DESTRUCTIVE))
-            .child("チャットではシェルを使えません。")
-            .into_any_element()
-    } else if let Some(error) = detail.error.clone() {
+    let left = if let Some(error) = detail.error.clone() {
         div()
             .flex_1()
             .min_w_0()
@@ -2436,6 +2528,7 @@ fn render_hints(
             .into_any_element()
     };
     div()
+        .debug_selector(|| "hints".into())
         .min_h(px(24.))
         .flex()
         .items_center()
@@ -2679,6 +2772,316 @@ mod send_tests {
             press(true, cx);
             press(false, cx);
             assert_eq!(notified.get(), 2);
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+}
+
+#[cfg(test)]
+mod said_tests {
+    use gasho_gpui::state::{MachineInfo, SessionInfo};
+    use serde_json::json;
+
+    use super::*;
+
+    // gasho-web's MessageInput: `said?.text ?? status ?? picked?.note`, said in red when it is an error and in amber
+    // when it is a warning.
+    #[test]
+    fn a_chat_says_what_became_of_its_input_before_the_working_server_s_state() {
+        let mut machine: MachineInfo =
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).expect("a machine");
+        let session: SessionInfo = serde_json::from_value(
+            json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy", "pendingInputs": 2}),
+        )
+        .expect("a session");
+        let mut detail = Detail::new("m1", "s1", false);
+        let line = |machine: &MachineInfo, detail: &Detail| {
+            said(machine, &session, detail, None).map(|(text, color)| (text.to_string(), color))
+        };
+        assert_eq!(
+            line(&machine, &detail),
+            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG))
+        );
+        machine.connected = false;
+        assert_eq!(
+            line(&machine, &detail),
+            Some(("working server がオフラインです。".into(), MUTED_FG))
+        );
+        detail.notice = Some("あとで送ります。".into());
+        assert_eq!(line(&machine, &detail), Some(("あとで送ります。".into(), AMBER_400)));
+        detail.error = Some("セッションが見つかりません。".into());
+        assert_eq!(
+            line(&machine, &detail),
+            Some(("セッションが見つかりません。".into(), DESTRUCTIVE))
+        );
+
+        let idle = SessionInfo {
+            pending_inputs: 0,
+            ..session.clone()
+        };
+        machine.connected = true;
+        assert_eq!(said(&machine, &idle, &Detail::new("m1", "s1", false), None), None);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod chat_box_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::state::{CommandResult, HubToClient};
+    use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
+    use super::super::{INPUT, Picks, SEND_FAILED_FOR, Screen, Sending};
+    use super::*;
+
+    /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
+    fn window(app: &mut TestAppContext, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            set_session(&mut root, &session);
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn set_session(root: &mut Root, session: &Value) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let mut info = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+        info.as_object_mut()
+            .expect("an object")
+            .extend(session.as_object().expect("an object").clone());
+        live.machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0", "sessions": [info]
+            }))
+            .expect("a machine"),
+        ]
+        .into();
+        live.follow_open_session();
+    }
+
+    /// Where `selector` is drawn, once what moves has come to rest.
+    fn bounds(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+    }
+
+    fn type_in(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+        });
+    }
+
+    // Just Chat's MessageInput: `PromptInput` with `hint={false}`, in `px-3 pb-3`; the count beside the send button
+    // once the text passes 85% of the limit.
+    #[test]
+    fn a_chat_s_box_has_no_hints_under_it_and_sits_in_just_chat_s_padding() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let session_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+        let hints = cx
+            .debug_bounds("hints")
+            .expect("the session screen's box has its hints");
+        assert_eq!(hints.top(), session_box.bottom());
+        type_in(&root, &"a".repeat(17_001), cx);
+        assert!(bounds(&root, "chat-count", cx).is_none());
+        assert!(cx.debug_bounds("chat-said").is_none());
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"profile": "chat"}));
+        let chat_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+        assert!(cx.debug_bounds("hints").is_none());
+        assert!(cx.debug_bounds("chat-said").is_none());
+        assert_eq!(chat_box.left(), session_box.left() + px(12.));
+        assert_eq!(chat_box.right(), session_box.right() - px(12.));
+        assert_eq!(chat_box.bottom(), hints.bottom() - px(12.));
+
+        type_in(&root, &"a".repeat(17_000), cx);
+        assert!(bounds(&root, "chat-count", cx).is_none());
+        type_in(&root, &"a".repeat(17_001), cx);
+        let count = bounds(&root, "chat-count", cx).expect("the count is drawn");
+        let send = cx.debug_bounds("send").expect("the send button is drawn");
+        assert_eq!(count.right() + px(8.), send.left());
+        // `text-[11.5px]` on the page's lines of 1.5 (17.25px), on whole pixels.
+        assert_eq!(count.size.height, px(17.));
+    }
+
+    // gasho-web's PromptInput says 「送れませんでした。入力は欄に戻しました。」 for 5 seconds on its line under the box,
+    // and MessageInput the error as the working server gave it under that.
+    #[test]
+    fn a_chat_s_input_not_taken_stays_in_its_box_and_is_said_under_it_for_5_seconds() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"profile": "chat"}));
+        type_in(&root, "hi", cx);
+        let failed: CommandResult =
+            serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
+        root.update(cx, |root, cx| {
+            root.sending_inputs.insert(
+                ("m1".into(), "s1".into()),
+                Sending {
+                    request_id: "r1".into(),
+                    text: "hi".into(),
+                    attachment_ids: vec![],
+                    picks: Picks::default(),
+                    browse_gen: 0,
+                },
+            );
+            root.handle_input_result("r1", &failed, cx);
+        });
+        let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+        let flash = cx.debug_bounds("send-failed").expect("said under the box");
+        let said = cx.debug_bounds("chat-said").expect("the error is said under that");
+        assert_eq!((flash.top(), flash.left()), (message_box.bottom(), message_box.left()));
+        assert_eq!(flash.size.height, px(26.));
+        assert_eq!((said.top(), said.size.height), (flash.bottom() + px(6.), px(16.)));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
+            let detail = root.detail_ref().expect("the session is open");
+            assert_eq!(detail.error.as_deref(), Some("セッションが見つかりません。"));
+        });
+
+        cx.executor().advance_clock(SEND_FAILED_FOR - Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("send-failed").is_some(), "4 seconds on");
+        assert!(bounds(&root, "send-failed", cx).is_none(), "5 seconds on");
+        assert!(cx.debug_bounds("chat-said").is_some());
+    }
+
+    #[test]
+    fn the_session_screen_says_an_input_not_taken_on_its_line_of_hints_as_before() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let failed: CommandResult =
+            serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
+        root.update(cx, |root, cx| {
+            root.sending_inputs.insert(
+                ("m1".into(), "s1".into()),
+                Sending {
+                    request_id: "r1".into(),
+                    text: "hi".into(),
+                    attachment_ids: vec![],
+                    picks: Picks::default(),
+                    browse_gen: 0,
+                },
+            );
+            root.handle_input_result("r1", &failed, cx);
+        });
+        assert!(bounds(&root, "send-failed", cx).is_none());
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            assert_eq!(
+                detail.error.as_deref(),
+                Some("gasho-hub が受け付けませんでした: セッションが見つかりません。")
+            );
+            assert_eq!(detail.send_failed, None);
+        });
+    }
+
+    // gasho-web's MessageInput takes no `shell`: "!ls" is a message, which gasho-daemon types so that the chat's
+    // agent gets it as one (4rtofl/Gasho.Epic#208).
+    #[test]
+    fn a_chat_sends_a_text_that_starts_with_an_exclamation_mark() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"profile": "chat"}));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        type_in(&root, "!ls", cx);
+        let send = bounds(&root, "send", cx).expect("the send button is drawn");
+        cx.simulate_click(send.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "!ls");
+    }
+
+    #[test]
+    fn a_chat_s_box_offers_no_work_in_the_background() {
+        for (profile, offered) in [(Value::Null, true), (json!("chat"), false)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(
+                &mut app,
+                json!({"profile": profile, "background": [{"id": "b1", "kind": "shell", "title": "npm test"}]}),
+            );
+            root.update(cx, |root, _| {
+                root.detail_mut().expect("the session is open").background_open = true;
+            });
+            assert_eq!(bounds(&root, "toggle-background", cx).is_some(), offered, "{profile}");
+            assert_eq!(cx.debug_bounds("background-tasks").is_some(), offered, "{profile}");
+        }
+    }
+
+    // gasho-web's MessageInput takes no `commands`.
+    #[test]
+    fn a_chat_s_box_lists_no_skills_after_a_slash() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                for (profile, listed) in [(Value::Null, true), (json!("chat"), false)] {
+                    set_session(root, &json!({"profile": profile}));
+                    root.detail_mut().expect("the session is open").skills = Some(vec![
+                        serde_json::from_value(json!({"name": "review"})).expect("a skill"),
+                    ]);
+                    root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                    assert_eq!(root.slash_matches(cx).is_some(), listed, "{profile}");
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's MessageInput asks for 「メッセージを入力…」; the session screen's box, for an instruction.
+    #[test]
+    fn a_chat_s_box_asks_for_a_message() {
+        for (profile, asks) in [(Value::Null, PROMPT_PLACEHOLDER), (json!("chat"), CHAT_PLACEHOLDER)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, json!({"profile": profile}));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
+            assert_eq!(placeholder, asks, "{profile}");
+        }
+    }
+
+    // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
+    #[test]
+    fn a_chat_says_only_what_went_wrong_with_a_stop() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let stop = |root: &mut Root, result: Value| {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        unreachable!("the tests' window is connected")
+                    };
+                    let detail = live.detail.as_mut().expect("the session is open");
+                    detail.interrupting = Some("r1".into());
+                    live.message_for_open_detail(HubToClient::CommandResult {
+                        request_id: "r1".into(),
+                        machine: "m1".into(),
+                        result: serde_json::from_value(result).expect("a result"),
+                    });
+                    let detail = live.detail.as_ref().expect("the session is open");
+                    (
+                        detail.error.clone().map(|e| e.to_string()),
+                        detail.notice.clone().map(|n| n.to_string()),
+                    )
+                };
+                set_session(root, &json!({"profile": "chat"}));
+                assert_eq!(stop(root, json!({"ok": true})), (None, None));
+                assert_eq!(
+                    stop(root, json!({"ok": false})),
+                    (Some("止められませんでした。".into()), None)
+                );
+                set_session(root, &json!({}));
+                assert_eq!(stop(root, json!({"ok": true})), (None, Some("中断しました".into())));
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }

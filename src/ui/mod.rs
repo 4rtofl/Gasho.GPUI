@@ -89,8 +89,8 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
     MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
-    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
+    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::working::{self, Working};
@@ -118,6 +118,9 @@ const FOLLOW: f32 = 120.;
 
 /// The most characters an input may have.
 pub const MAX_INPUT: usize = 20_000;
+
+/// How long a chat says under its box that its input was not taken (gasho-web's `PromptInput`, `flashError`).
+const SEND_FAILED_FOR: Duration = Duration::from_secs(5);
 
 /// Whether the message box holds more than can be sent: counted as written, as its counter shows it.
 pub fn over_limit(text: &str) -> bool {
@@ -878,6 +881,9 @@ struct Detail {
     /// What became of the last input or answer.
     notice: Option<SharedString>,
     error: Option<SharedString>,
+    /// The input of a chat that was not taken (its request), said for [`SEND_FAILED_FOR`] under the box, whose text is
+    /// still there (gasho-web's `PromptInput`).
+    send_failed: Option<String>,
     scroll: ScrollHandle,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
@@ -1015,6 +1021,7 @@ impl Detail {
             skills: None,
             skills_at: None,
             skills_request: None,
+            send_failed: None,
             slash_active: 0,
             slash_scroll: ScrollHandle::new(),
             slash_closed: None,
@@ -1135,6 +1142,18 @@ impl Detail {
             self.notice = None;
             self.error =
                 Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+        }
+    }
+
+    /// What gasho-web's `MessageInput` says of a command's result under a chat's box: the error as the working server
+    /// gave it, else `failed`, or the warning.
+    fn said(&mut self, result: &CommandResult, failed: &'static str) {
+        self.notice = None;
+        self.error = None;
+        if !result.ok {
+            self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
+        } else if let Some(warning) = &result.warning {
+            self.notice = Some(warning.clone().into());
         }
     }
 
@@ -1592,9 +1611,17 @@ impl Live {
                     detail.answering.remove(at);
                     detail.result(&result, "");
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if result.ok && detail.notice.is_none() {
-                        detail.notice = Some("中断しました".into());
+                    let chat = self
+                        .machines
+                        .session(&detail.transcript.machine, &detail.transcript.session_id)
+                        .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat));
+                    if chat {
+                        detail.said(&result, "止められませんでした。");
+                    } else {
+                        detail.result(&result, "");
+                        if result.ok && detail.notice.is_none() {
+                            detail.notice = Some("中断しました".into());
+                        }
                     }
                 } else if detail.renaming.take_if(|r| *r == request_id).is_some() {
                     detail.result(&result, "");
@@ -3275,9 +3302,6 @@ impl Root {
         if !session.managed || !machine.connected {
             return;
         }
-        if session.profile == Some(gasho_gpui::state::SessionProfile::Chat) && transcript_group::is_shell_input(&text) {
-            return;
-        }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
             if let Some(detail) = &mut live.detail {
                 detail.notice = None;
@@ -3455,12 +3479,11 @@ impl Root {
         let Some(sending) = self.sending_inputs.remove(&key) else {
             return;
         };
-        let session_busy = match &self.screen {
-            Screen::Connected(live) => live
-                .machines
-                .session(&key.0, &key.1)
-                .is_some_and(|(_, s)| s.status == SessionStatus::Busy),
-            _ => false,
+        let (session_busy, chat) = match &self.screen {
+            Screen::Connected(live) => live.machines.session(&key.0, &key.1).map_or((false, false), |(_, s)| {
+                (s.status == SessionStatus::Busy, s.profile == Some(SessionProfile::Chat))
+            }),
+            _ => (false, false),
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
@@ -3519,12 +3542,34 @@ impl Root {
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
-                    detail.result(result, "");
+                    if chat {
+                        detail.said(result, "送れませんでした。");
+                        detail.send_failed = Some(request_id.to_owned());
+                        Self::forget_send_failed(request_id.to_owned(), cx);
+                    } else {
+                        detail.result(result, "");
+                    }
                 }
             } else {
                 self.notice = Some(failed("送信できませんでした", result));
             }
         }
+    }
+
+    /// Stops saying that the input `request_id` was not taken once [`SEND_FAILED_FOR`] has passed.
+    fn forget_send_failed(request_id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEND_FAILED_FOR).await;
+            this.update(cx, |this, cx| {
+                if let Some(detail) = this.detail_mut()
+                    && detail.send_failed.take_if(|r| *r == request_id).is_some()
+                {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Forgets the transcripts kept for a session no longer open once [`KEEP_HIDDEN`] has passed.
@@ -6830,7 +6875,17 @@ impl Root {
     /// The skills the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query,
     /// the session takes no input, or Esc closed it.
     fn slash_matches(&self, cx: &App) -> Option<Vec<SkillInfo>> {
-        let detail = self.detail_ref()?;
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        // gasho-web's MessageInput, a chat's box, lists no skills after "/".
+        if live
+            .open_session()
+            .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat))
+        {
+            return None;
+        }
+        let detail = live.detail.as_ref()?;
         let text = self.inputs[INPUT].read(cx).text();
         let query = slash::query(text)?;
         if detail.slash_closed.as_deref() == Some(text) || detail.skills_request.is_none() && detail.skills.is_none() {
