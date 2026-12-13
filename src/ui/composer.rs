@@ -31,7 +31,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pick, Pickers};
 use super::reply_card;
-use super::session_pages::ComposerPages;
+use super::session_pages::{self, ComposerPages};
 use super::theme::*;
 use super::{
     Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, QuestionControls, Root, over_limit,
@@ -66,12 +66,6 @@ pub fn render(
     // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
     let in_conversation = reply_card::background_in_conversation(live, paged);
-    let toolbar = Toolbar {
-        buttons: live.open_session().map_or(Buttons::Session, |(machine, session)| {
-            Buttons::of(live, machine, session, detail)
-        }),
-        background_in_conversation: in_conversation,
-    };
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
@@ -84,65 +78,56 @@ pub fn render(
                     .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
             )
             .into_any_element(),
-        Some((machine, session)) => div()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .when(!carded && !session.permission_requests.is_empty(), |b| {
-                b.child(render_requests(session, detail, "", cx).mb_2())
-            })
-            .when(
-                session.managed && detail.background_open && !session.background.is_empty() && !in_conversation,
-                |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
-            )
-            .children(render_hibernation(machine, session, detail, cx))
-            .map(|b| match pages {
-                Some(pages) if carded => b.child(render_carded(machine, session, detail, view, pages, cx)),
-                Some(pages) => b
-                    .children(render_waiting(
-                        machine,
-                        session,
-                        view.pending,
-                        pages.next_number,
-                        detail,
-                        view.layers.root,
-                        cx,
-                    ))
-                    .child(render_prompt(
-                        machine,
-                        session,
-                        detail,
-                        input.clone(),
-                        view,
-                        &toolbar,
-                        cx,
-                    ))
-                    .child(render_hints(machine, session, detail, input, cx)),
-                None => b
-                    .child(render_prompt(
-                        machine,
-                        session,
-                        detail,
-                        input.clone(),
-                        view,
-                        &toolbar,
-                        cx,
-                    ))
-                    .child(render_hints(machine, session, detail, input, cx)),
-            })
-            // gasho-web's MessageInput says under its box what the buttons switch when sending.
-            .when_some(toolbar.buttons.note(), |b, note| {
-                b.child(
-                    div()
-                        .debug_selector(|| "picks-note".into())
-                        .mt(px(6.))
-                        .px_3()
-                        .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .child(note),
+        Some((machine, session)) => {
+            let buttons = Buttons::of(live, machine, session, detail);
+            let note = buttons.note();
+            let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
+            div()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(!carded && !session.permission_requests.is_empty(), |b| {
+                    b.child(render_requests(session, detail, "", cx).mb_2())
+                })
+                .when(
+                    session.managed && detail.background_open && !session.background.is_empty() && !in_conversation,
+                    |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
                 )
-            })
-            .into_any_element(),
+                .children(render_hibernation(machine, session, detail, cx))
+                .map(|b| match (pages, top) {
+                    (Some(pages), Some(top)) if carded => b.child(render_carded(session, detail, top, pages, cx)),
+                    (_, top) => {
+                        let toolbar = Toolbar {
+                            buttons,
+                            background_in_conversation: in_conversation,
+                            top,
+                        };
+                        b.child(render_prompt(
+                            machine,
+                            session,
+                            detail,
+                            input.clone(),
+                            view,
+                            toolbar,
+                            cx,
+                        ))
+                        .child(render_hints(machine, session, detail, input, cx))
+                    }
+                })
+                // gasho-web's MessageInput says under its box what the buttons switch when sending.
+                .when_some(note, |b, note| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "picks-note".into())
+                            .mt(px(6.))
+                            .px_3()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(note),
+                    )
+                })
+                .into_any_element()
+        }
     };
     div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
         div()
@@ -246,8 +231,40 @@ fn render_requests(
         }))
 }
 
-/// What was sent and has not reached Claude yet, over the pages' message box, as gasho-web's `WaitingInputs`: those
-/// waiting on the working server can be taken back.
+/// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
+/// the ticks' row, then what was sent and waits.
+fn page_top(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    view: &View<'_>,
+    next_number: usize,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let layer = view.layers.root;
+    div()
+        .flex()
+        .flex_col()
+        .children(
+            view.page_query
+                .clone()
+                .and_then(|query| session_pages::page_controls(live, detail, query, view.narrow, layer, cx)),
+        )
+        .children(render_waiting(
+            machine,
+            session,
+            view.pending,
+            next_number,
+            detail,
+            layer,
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// What was sent and has not reached Claude yet, at the top of the pages' message box, as gasho-web's
+/// `WaitingInputs`: those waiting on the working server can be taken back.
 fn render_waiting(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -264,16 +281,14 @@ fn render_waiting(
     let cancelling = detail.cancelling.as_ref().map(|(_, id)| id.clone());
     Some(
         div()
+            .debug_selector(|| "waiting-inputs".into())
             .flex()
             .flex_col()
             .gap(px(6.))
-            .mb_2()
             .px_3()
             .py_2()
-            .rounded(px(RADIUS_XL))
-            .border_1()
+            .border_b_1()
             .border_color(rgba(0xffffff0f))
-            .bg(rgb(SURFACE))
             .child(
                 div()
                     .tw_text_xs()
@@ -401,10 +416,9 @@ pub(super) fn waiting_rows(
 /// The pages' message box while Claude asks: the first request's card takes its place, until 指示を書く, as on
 /// gasho-web.
 fn render_carded(
-    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    view: &View<'_>,
+    top: AnyElement,
     pages: ComposerPages<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -424,6 +438,7 @@ fn render_carded(
         .flex_col()
         .child(
             div()
+                .debug_selector(|| "carded-box".into())
                 .min_h_0()
                 .flex()
                 .flex_col()
@@ -433,15 +448,7 @@ fn render_carded(
                 .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
                 .bg(rgb(SURFACE))
                 .shadow_lg()
-                .children(render_waiting(
-                    machine,
-                    session,
-                    view.pending,
-                    pages.next_number,
-                    detail,
-                    view.layers.root,
-                    cx,
-                ))
+                .child(top_edge(top).mb_2())
                 .child(render_requests(session, detail, &prefix, cx))
                 .child(
                     div()
@@ -1529,6 +1536,16 @@ struct Toolbar {
     buttons: Buttons,
     /// The conversation shows the work in the background, whose button is then not here.
     background_in_conversation: bool,
+    /// The pages' parts at the top of the box ([`page_top`]).
+    top: Option<AnyElement>,
+}
+
+/// What the message box says while it is empty, where the conversation is not shown in pages.
+pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
+
+/// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
+fn top_edge(top: AnyElement) -> Div {
+    div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
 }
 
 fn render_prompt(
@@ -1537,7 +1554,7 @@ fn render_prompt(
     detail: &Detail,
     input: Entity<TextInput>,
     view: &View<'_>,
-    toolbar: &Toolbar,
+    toolbar: Toolbar,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
@@ -1642,6 +1659,7 @@ fn render_prompt(
     let droppable = managed && machine.connected && allow_attachments && !shell;
     let message_box =
         div()
+            .debug_selector(|| "message-box".into())
             .relative()
             .flex()
             .flex_col()
@@ -1656,6 +1674,7 @@ fn render_prompt(
             })
             .shadow_lg()
             .when(!managed, |b| b.opacity(0.6))
+            .children(toolbar.top.map(|top| top_edge(top).mb_1()))
             .child(render_slash(slash, detail.slash_scroll.clone(), &on))
             .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
             .child(render_attachments(detail, &on))

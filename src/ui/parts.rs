@@ -132,7 +132,7 @@ pub(super) struct Parts {
     pub(super) terminal: Entity<Part>,
     /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
-    over_root: Entity<Layer>,
+    pub(super) over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
     /// The parts of [`Root`] that go on moving under it, where it shows what lies under it: drawn after the
     /// conversation and before [`Root`]. In [`Root`], such a part is laid out `.over(&root.parts.beneath_motion)`.
