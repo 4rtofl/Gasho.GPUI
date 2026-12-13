@@ -118,8 +118,10 @@ pub enum HistoryNav {
 pub enum Nav {
     Up,
     Down,
-    /// Tab or Enter: what is picked in the list.
-    Pick,
+    /// Tab: the row chosen in the list, or its first.
+    Tab,
+    /// Enter: the row chosen in the list (the "/" list sends what was typed while none is chosen).
+    Enter,
     Close,
 }
 
@@ -158,6 +160,12 @@ pub struct TextInput {
     editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
+    /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
+    enter_sends: bool,
+    /// Nothing can be typed or chosen in it (gasho-web's `disabled`: CodeMirror's `editable` off, while the working
+    /// server is offline).
+    read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -797,6 +805,8 @@ impl TextInput {
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
+            enter_sends: false,
+            read_only: false,
             question: false,
             intercept: false,
             markdown: false,
@@ -804,10 +814,10 @@ impl TextInput {
         }
     }
 
-    /// The message box of the session screen: no box of its own; Enter puts in a line break, Ctrl+Enter sends.
+    /// The message box of the session screen: no box of its own; Enter sends, Shift+Enter puts in a line break.
     pub fn prompt(mut self) -> Self {
         self.prompt = true;
-        self.send_with_modifier = true;
+        self.enter_sends = true;
         self.markdown = true;
         self
     }
@@ -871,6 +881,15 @@ impl TextInput {
     /// Whether the keys of a list over the field go to the screen.
     pub fn set_intercept(&mut self, on: bool) {
         self.intercept = on;
+    }
+
+    /// Whether nothing can be typed in it: it takes no focus, keys nor text then.
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Drawn without a box of its own.
@@ -1109,6 +1128,9 @@ impl TextInput {
         cx: &mut Context<Self>,
         shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
+        if self.read_only {
+            return;
+        }
         self.ensure_layout_with(shape);
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -1137,7 +1159,8 @@ impl TextInput {
             _ if !self.intercept || self.buffer.is_composing() => None,
             "up" if plain => Some(Nav::Up),
             "down" if plain => Some(Nav::Down),
-            "tab" | "enter" if plain => Some(Nav::Pick),
+            "tab" if plain => Some(Nav::Tab),
+            "enter" if plain => Some(Nav::Enter),
             "escape" if plain => Some(Nav::Close),
             _ => None,
         };
@@ -1158,6 +1181,8 @@ impl TextInput {
             // Holding the key that confirmed a conversion must not submit the answer.
             "enter" if self.question && secondary && event.is_held => {}
             "enter" if editor && !secondary => self.buffer.insert("\n"),
+            "enter" if self.enter_sends && (secondary || !shift && !modifiers.alt) => cx.emit(InputEvent::Submit),
+            "enter" if self.enter_sends && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" if shift && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
             "enter" if self.send_with_modifier && self.buffer.is_multiline() => self.buffer.insert("\n"),
@@ -1176,15 +1201,27 @@ impl TextInput {
             "left" => self.buffer.move_left(shift),
             "right" => self.buffer.move_right(shift),
             "up" | "down" if self.buffer.is_composing() => return,
-            "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_first_line => {
+            // gasho-web's: ↑ recalls only from the very start of the text, ↓ only from its very end. On the first (last)
+            // line, they first go to the start (end), as CodeMirror's.
+            "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && self.buffer.cursor() == 0 => {
                 cx.emit(InputEvent::History(HistoryNav::Up));
                 cx.stop_propagation();
                 return;
             }
-            "down" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_last_line => {
+            "down"
+                if self.prompt
+                    && plain
+                    && self.buffer.selected_range().is_empty()
+                    && self.buffer.cursor() == self.buffer.text().len() =>
+            {
                 cx.emit(InputEvent::History(HistoryNav::Down));
                 cx.stop_propagation();
                 return;
+            }
+            "up" if self.prompt && plain_or_shift && at_first_line => self.buffer.move_to(0, shift),
+            "down" if self.prompt && plain_or_shift && at_last_line => {
+                let end = self.buffer.text().len();
+                self.buffer.move_to(end, shift);
             }
             "up" | "down" if (editor || self.prompt || self.question) && plain_or_shift => {
                 if let Some(layout) = &self.layout {
@@ -1368,6 +1405,9 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
@@ -1480,6 +1520,9 @@ impl TextInput {
         (text, runs, false)
     }
     fn apply_replace_text(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let before = self.buffer.version();
         self.buffer.replace_text_in_range(range_utf16, text);
         if self.buffer.version() != before {
@@ -1497,6 +1540,9 @@ impl TextInput {
         new_selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let before = self.buffer.version();
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
@@ -2241,6 +2287,9 @@ mod tests {
                     InputEvent::History(HistoryNav::Down) => "history-down",
                     InputEvent::Nav(Nav::Up) => "nav-up",
                     InputEvent::Nav(Nav::Down) => "nav-down",
+                    InputEvent::Nav(Nav::Tab) => "nav-tab",
+                    InputEvent::Nav(Nav::Enter) => "nav-enter",
+                    InputEvent::Submit => "submit",
                     InputEvent::Edited => "edited",
                     _ => "other",
                 };
@@ -2253,24 +2302,101 @@ mod tests {
     }
 
     #[test]
-    fn prompt_arrows_recall_history_only_on_boundary_lines() {
+    fn prompt_arrows_recall_history_only_at_the_ends_of_the_text() {
         with_prompt("line1\nline2\nline3", |prompt, cx, events| {
-            // Cursor starts at end (last line): Down recalls history, Up moves up within text.
+            // The cursor starts at the end: ↓ recalls (gasho-web's `at.from === typed.length`).
             prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
             assert_eq!(*events.borrow(), vec!["history-down"]);
 
+            // ↑ goes up the lines, and from the first line to the start of the text, without recalling.
             events.borrow_mut().clear();
-            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
-            assert!(
-                events.borrow().is_empty(),
-                "middle line up must move cursor, not recall"
-            );
-
-            // One more Up reaches first line; next Up triggers history recall.
-            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
-            assert!(events.borrow().is_empty());
+            for _ in 0..3 {
+                prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            }
+            assert!(events.borrow().is_empty(), "lines above, then the start: no recall");
+            assert_eq!(prompt.read(cx).selected_range(), 0..0);
+            // At the very start, ↑ recalls (`at.head === 0`).
             prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
             assert_eq!(*events.borrow(), vec!["history-up"]);
+        });
+    }
+
+    #[test]
+    fn prompt_up_in_the_middle_of_its_only_line_goes_to_the_start() {
+        with_prompt("abc", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("abc", 2, cx);
+                p.key_down(&key("up"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "the issue's case: the cursor after \"b\", ↑ only goes to the start"
+            );
+            assert_eq!(prompt.read(cx).selected_range(), 0..0);
+            // ↓ from the start goes to the end of the only line, then recalls.
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert!(events.borrow().is_empty());
+            assert_eq!(prompt.read(cx).selected_range(), 3..3);
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+        });
+    }
+
+    #[test]
+    fn prompt_enter_sends_and_shift_enter_breaks_the_line() {
+        with_prompt("hi", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| p.key_down(&key("enter"), cx));
+            assert_eq!(*events.borrow(), vec!["submit"]);
+            assert_eq!(prompt.read(cx).text(), "hi");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("ctrl-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["submit"], "Ctrl+Enter sends too");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("shift-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("alt-enter"), cx));
+            assert_eq!(
+                *events.borrow(),
+                vec!["edited"],
+                "Alt+Enter breaks the line, as CodeMirror's"
+            );
+            assert_eq!(prompt.read(cx).text(), "hi\n\n");
+        });
+    }
+
+    #[test]
+    fn prompt_lists_tell_tab_from_enter() {
+        with_prompt("/re", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(true);
+                p.key_down(&key("tab"), cx);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["nav-tab", "nav-enter"]);
+        });
+    }
+
+    #[test]
+    fn read_only_prompt_takes_no_keys_nor_text() {
+        with_prompt("", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_read_only(true);
+                p.key_down(&key("enter"), cx);
+                p.apply_replace_text(None, "a", cx);
+                p.apply_replace_and_mark_text(None, "あ", None, cx);
+            });
+            assert!(events.borrow().is_empty());
+            assert_eq!(prompt.read(cx).text(), "");
+            prompt.update(cx, |p, cx| {
+                p.set_read_only(false);
+                p.apply_replace_text(None, "a", cx);
+            });
+            assert_eq!(prompt.read(cx).text(), "a");
         });
     }
 
@@ -2355,12 +2481,12 @@ mod tests {
             assert_eq!(*events.borrow(), vec!["edited"]);
             assert_eq!(prompt.read(cx).text(), "changed");
 
-            // Selecting a single newline and pressing Enter keeps text identical -> no Edited event.
+            // Selecting a single newline and pressing Shift+Enter keeps text identical -> no Edited event.
             events.borrow_mut().clear();
             prompt.update(cx, |p, cx| {
                 p.set_text_at("a\nb", 1, cx);
                 p.key_down(&key("shift-right"), cx);
-                p.key_down(&key("enter"), cx);
+                p.key_down(&key("shift-enter"), cx);
             });
             assert_eq!(prompt.read(cx).text(), "a\nb");
             assert!(

@@ -79,8 +79,16 @@ impl Root {
         if let Some(history) = self.prompt_histories.remove(from) {
             self.prompt_histories.insert(to.clone(), history);
         }
-        if let Some(sending) = self.sending_inputs.remove(from) {
-            self.sending_inputs.insert(to.clone(), sending);
+        for sending in self.sending_inputs.iter_mut().filter(|s| s.key == *from) {
+            sending.key = to.clone();
+            sending.after = 0;
+        }
+        if let Some(mut list) = self.unsent.remove(from) {
+            // Looked for in the new conversation from its first entry.
+            for unsent in &mut list {
+                unsent.after = 0;
+            }
+            self.unsent.entry(to.clone()).or_default().extend(list);
         }
         if let Some(list) = self.pending_inputs.remove(from) {
             // One typed in already is not looked for in the new conversation; the others are, from its first entry.

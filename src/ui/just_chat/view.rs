@@ -706,7 +706,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
             .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
             .filter(|_| !detail.left_box),
         pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
-        sending: root.sending_inputs.contains_key(&detail_key),
+        unsent: None,
         outside_banner: None,
         page_query: None,
         layers: root.parts.layers(),

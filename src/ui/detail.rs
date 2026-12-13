@@ -395,7 +395,15 @@ impl Rows {
     }
 }
 
-/// What the screen shows that the open session's state does not hold.
+/// What the message box says of the inputs that may not have been sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsentView {
+    pub count: usize,
+    /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
+    pub can_put_back: bool,
+    pub unread: bool,
+}
+
 /// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
 /// where in its name the typed text is, or what is said in their place while there are none.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -406,6 +414,7 @@ pub struct SlashView {
     pub note: Option<SharedString>,
 }
 
+/// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
     /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
@@ -417,7 +426,9 @@ pub struct View<'a> {
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
     pub pending: &'a [Pending],
-    pub sending: bool,
+    /// The inputs of the open session that may not have been sent ([`super::Unsent`]): how many, whether the first has
+    /// a text to put back, and whether it was sent before the first entry of the conversation read.
+    pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
@@ -4064,7 +4075,7 @@ mod history_tests {
         detail.transcript.entries = vec![TranscriptEntry::default()];
         detail.loading = Some(Loading::Older);
 
-        detail.connection_lost(false);
+        detail.connection_lost();
 
         assert!(detail.loading.is_none());
         assert_eq!(
