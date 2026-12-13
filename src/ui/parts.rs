@@ -1531,6 +1531,118 @@ mod tests {
         }
     }
 
+    /// The palette's row `row` and its highlight, as the window is drawn again now.
+    fn palette_now(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        row: &'static str,
+    ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let row = cx.debug_bounds(row).expect("drawn");
+        (row, super::super::palette::tests::HIGHLIGHT.get().expect("painted"))
+    }
+
+    // gasho-web's palette: `w-[min(36rem,calc(100vw-2rem))]`, `top-[3rem] sm:top-24`.
+    #[test]
+    fn the_palette_is_36rem_wide_or_the_window_but_2rem_and_6rem_down_or_3rem_in_a_window_narrower_than_sm() {
+        for (width, palette, top) in [(1400., 576., 96.), (600., 568., 48.)] {
+            let mut app = TestAppContext::single();
+            let (_, cx) = window(&mut app, width, |root| {
+                serving(root, idle());
+                root.palette = Some(0);
+            });
+            cx.run_until_parked();
+            let frame = cx.debug_bounds("palette-frame").expect("drawn");
+            assert_eq!(
+                (frame.size.width, frame.top()),
+                (px(palette), px(top)),
+                "{width}px wide"
+            );
+        }
+    }
+
+    // gasho-web's palette: 「esc」 by the search box is Radix's `Dialog.Close`.
+    #[test]
+    fn the_palette_closes_as_its_esc_is_pressed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.palette = Some(0);
+        });
+        cx.run_until_parked();
+        let esc = cx.debug_bounds("palette-esc").expect("drawn");
+        cx.simulate_click(esc.center(), gpui::Modifiers::none());
+        assert_eq!(root.read_with(cx, |root, _| root.palette), None);
+    }
+
+    // gasho-web's palette: one highlight, `inset-x-1.5` in the list, under the row picked; it glides to the next by
+    // framer-motion's spring 520/40/0.6, there at once where the OS asks for less motion.
+    #[test]
+    fn the_palette_s_highlight_glides_to_the_row_picked_or_is_there_at_once_with_less_motion() {
+        for reduce in [false, true] {
+            let mut app = TestAppContext::single();
+            app.update(|cx| anim::set_motion_reduced(cx, reduce));
+            let (root, cx) = window(&mut app, 1400., |root| {
+                serving(root, idle());
+                root.palette = Some(0);
+            });
+            let (first, highlight) = palette_now(&root, cx, "palette-row-0");
+            assert_eq!(highlight, first, "under the row picked as it opens");
+
+            root.update(cx, |root, cx| root.step_palette(1, cx));
+            let (second, highlight) = palette_now(&root, cx, "palette-row-1");
+            assert_ne!(
+                first.size.height, second.size.height,
+                "the second says why it cannot be used now"
+            );
+            if reduce {
+                assert_eq!(highlight, second, "there at once");
+                continue;
+            }
+            assert_eq!(highlight, first, "setting off");
+            cx.executor().advance_clock(Duration::from_millis(40));
+            let (_, highlight) = palette_now(&root, cx, "palette-row-1");
+            assert!(
+                first.top() < highlight.top() && highlight.top() < second.top(),
+                "{highlight:?}"
+            );
+            assert!(first.size.height < highlight.size.height && highlight.size.height < second.size.height);
+            cx.executor()
+                .advance_clock(gasho_gpui::motion::Spring::GLIDE.set_off(0., 1., 0.).duration());
+            assert_eq!(palette_now(&root, cx, "palette-row-1").1, second);
+        }
+    }
+
+    // gasho-web's palette scrolls as little as brings the row ↑↓ go to into view, 4px from the list's edge.
+    #[test]
+    fn the_palette_scrolls_the_row_picked_into_view_4px_from_the_list_s_edge() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            let sessions = &mut live(root).machines.list[0].sessions;
+            for i in 2..=40 {
+                let mut s = sessions[0].clone();
+                s.session_id = format!("s{i}");
+                sessions.push(s);
+            }
+            root.palette = Some(0);
+        });
+        let view = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.palette_scroll.viewport_bounds())
+        };
+        for _ in 0..20 {
+            root.update(cx, |root, cx| root.step_palette(1, cx));
+        }
+        let (row, _) = palette_now(&root, cx, "palette-row-20");
+        assert_eq!(row.bottom(), view(&root, cx).bottom() - px(4.));
+        for _ in 0..20 {
+            root.update(cx, |root, cx| root.step_palette(-1, cx));
+        }
+        let (row, _) = palette_now(&root, cx, "palette-row-0");
+        assert_eq!(row.top(), view(&root, cx).top() + px(4.));
+    }
+
     /// The ids of the parts the palette, open on what "repo" finds (s1's worktree, then s1), laid out over its layer.
     fn palette_found(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Entity<Layer>, Vec<String>) {
         // Their rows first, where the list shows them without being scrolled to.

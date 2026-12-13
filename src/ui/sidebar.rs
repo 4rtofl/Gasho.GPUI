@@ -3193,6 +3193,92 @@ mod tests {
         });
     }
 
+    // gasho-web's palette: every worktree, by last use, whatever the list is narrowed to or folds, then each session
+    // started from Gasho in them (`shownSessions`), each saying where it is (`worktreeOrigin`, and the working server
+    // of several).
+    #[test]
+    fn the_palette_offers_every_worktree_however_the_list_is_narrowed_or_folded_and_says_where_each_is() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                if let Screen::Connected(live) = &mut root.screen {
+                    let mut machines = repo_machines();
+                    machines[0].worktree_names.insert("/r1-wt".into(), "修正".into());
+                    for s in machines.iter_mut().flat_map(|m| &mut m.sessions) {
+                        s.managed = s.session_id != "s3";
+                    }
+                    live.machines.list = machines.into();
+                }
+                root.pick_repo(Some(&worktree::key("m1", "/r2")), cx);
+                root.toggle_fold_worktree(&worktree::key("m1", "/r1"), cx);
+                assert_eq!(shown(root), [("m1".to_owned(), "/r2".to_owned())]);
+
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                let rows: Vec<_> = root
+                    .palette_entries(live, &root.lists(live))
+                    .into_iter()
+                    .filter(|e| !["操作", "ページ"].contains(&e.item.group.as_str()))
+                    .map(|e| [e.item.group, e.item.label, e.item.description])
+                    .collect();
+                assert_eq!(
+                    rows,
+                    [
+                        ["worktree", "s1", "gasho · box"],
+                        ["worktree", "修正", "gasho · box · ブランチ s2"],
+                        ["worktree", "s3", "Tools · box"],
+                        ["worktree", "t1", "gasho · alpha"],
+                        ["セッション", "r1", "s1 · box"],
+                        ["セッション", "r1-wt", "修正 · box"],
+                        ["セッション", "r1", "t1 · alpha"],
+                    ]
+                    .map(|row| row.map(str::to_owned))
+                );
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's palette dims a move past either end of the list, saying why.
+    #[test]
+    fn moving_past_either_end_of_the_list_is_dimmed_in_the_palette_saying_why() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let unavailable = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    let entries = root.palette_entries(live, &root.lists(live));
+                    [super::super::Command::Previous, super::super::Command::Next].map(|command| {
+                        entries
+                            .iter()
+                            .find(|e| e.command == command)
+                            .and_then(|e| e.unavailable.clone())
+                    })
+                };
+                // On /b, between /a and /c.
+                assert_eq!(unavailable(root), [None, None]);
+                root.open_worktree(&worktree::key("m1", "/a"), cx);
+                assert_eq!(
+                    unavailable(root),
+                    [Some("サイドバーの一番上の worktree です。".to_owned()), None]
+                );
+                root.open_worktree(&worktree::key("m1", "/c"), cx);
+                assert_eq!(
+                    unavailable(root),
+                    [None, Some("サイドバーの一番下の worktree です。".to_owned())]
+                );
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn the_sidebar_command_opens_the_drawer_when_narrow_and_folds_or_unfolds_when_wide() {
         gpui_platform::headless().run(|cx| {
@@ -3203,8 +3289,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let (entries, rows) = root.sidebar_list(live);
-                    root.palette_entries(live, &entries, &rows)
+                    root.palette_entries(live, &root.lists(live))
                         .into_iter()
                         .find(|entry| matches!(entry.command, super::super::Command::Sidebar))
                         .unwrap()
