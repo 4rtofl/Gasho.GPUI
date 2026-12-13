@@ -257,7 +257,11 @@ fn text_at(at: At, entries: &[TranscriptEntry]) -> &str {
 /// sets the session's `awaiting`; 4rtofl/Gasho.Epic#548): a command run in a shell, its words joined when they come as
 /// a list (Codex's), or an input that is not JSON as the command itself; whatever came of it.
 pub fn is_wait_call(call: &Call, entries: &[TranscriptEntry]) -> bool {
-    let input = call_input(call, entries);
+    is_wait_input(call_input(call, entries))
+}
+
+/// Whether a call of `input` tells Gasho that the agent waits to go on by itself ([`is_wait_call`]).
+pub fn is_wait_input(input: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
         return wait_command(input);
     };

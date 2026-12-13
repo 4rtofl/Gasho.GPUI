@@ -50,6 +50,7 @@ mod settings;
 mod sidebar;
 mod sortable;
 mod stat_card;
+mod stepper;
 mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]

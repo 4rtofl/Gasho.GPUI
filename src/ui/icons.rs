@@ -70,6 +70,15 @@ const ICONS: &[(&str, &str)] = &[
     ("check", r#"<path d="M20 6 9 17l-5-5"/>"#),
     // `stroke-[2.5]`: the check of a step done, on a timeline of tool calls.
     ("check-thick", r#"<path d="M20 6 9 17l-5-5" stroke-width="2.5"/>"#),
+    // easyui's Stepper's check of a step done (`M5 12.5l4.5 4.5L19 7.5`, `strokeWidth={3}`).
+    ("step-check", r#"<path stroke-width="3" d="M5 12.5 9.5 17 19 7.5"/>"#),
+    // gasho-web's `ProgressRing` (`r=6` 2 wide in 16, in Lucide's 24): its circle, and the arc that turns on it
+    // (`strokeDasharray="10 27.7"`).
+    ("progress-ring", r#"<circle cx="12" cy="12" r="9" stroke-width="3"/>"#),
+    (
+        "progress-ring-arc",
+        r#"<circle cx="12" cy="12" r="9" stroke-width="3" stroke-dasharray="15 41.55"/>"#,
+    ),
     // gasho-web's `DrawCheckbox`'s own check, `M3.5 8.5 L6.5 11.5 L12.5 5` 2.4 wide in a box of 16, in Lucide's 24.
     (
         "draw-check",
