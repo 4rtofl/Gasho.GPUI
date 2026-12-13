@@ -811,6 +811,46 @@ pub struct Picks {
     agent_effort: Option<String>,
 }
 
+impl Picks {
+    /// What the session now runs with is no longer picked: the buttons follow the session again (gasho-web's effects
+    /// in `Composer`, `views/session.tsx`).
+    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo) {
+        let current = model::current(&machine.models, session.model.as_deref());
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|m| current == Some(model::Current::Model(m.clone())))
+        {
+            self.model = None;
+        }
+        if self.effort.is_some() && self.effort == session.effort {
+            self.effort = None;
+        }
+        if self.ultracode == Some(session.ultracode) {
+            self.ultracode = None;
+        }
+        if self.agent_model.is_some() && self.agent_model == session.model {
+            self.agent_model = None;
+        }
+        if self.agent_effort.is_some() && self.agent_effort == session.agent_effort {
+            self.agent_effort = None;
+        }
+    }
+
+    /// What `sent` asked to switch and the working server could not (`unapplied`) stays as the session has it: the
+    /// pick is dropped, unless another was picked since, for the next message.
+    fn unapplied(&mut self, sent: &Picks, fields: &[String]) {
+        for field in fields {
+            match field.as_str() {
+                "model" if self.model == sent.model => self.model = None,
+                "effort" if self.effort == sent.effort => self.effort = None,
+                "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The past conversations of the open session's worktree, read for the tabs' history.
 #[derive(Default)]
 struct History {
@@ -1935,6 +1975,9 @@ pub struct Root {
     emoji_seen: (String, bool),
     /// What was written (and attached) in the message box of each session (machine, session) left with it.
     drafts: HashMap<(String, String), Draft>,
+    /// What was picked in the message box of each session (machine, session) left with it, kept while Gasho is open
+    /// (gasho-web's `usePicks`, `lib/drafts.ts`).
+    kept_picks: HashMap<(String, String), Picks>,
     /// In-flight `session.input` requests keyed by `(machine, session_id)`, surviving tab switches.
     sending_inputs: HashMap<(String, String), Sending>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
@@ -2076,6 +2119,7 @@ impl Root {
             emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
+            kept_picks: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
@@ -2287,6 +2331,7 @@ impl Root {
                 this.palette = None;
                 this.notice = None;
                 this.drafts.clear();
+                this.kept_picks.clear();
                 this.sending_inputs.clear();
                 this.pending_inputs.clear();
                 this.prompt_histories.clear();
@@ -2398,6 +2443,7 @@ impl Root {
         if after.machines_changed {
             self.remember_worktrees();
             self.forget_stop_said();
+            self.settle_picks();
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -2661,6 +2707,7 @@ impl Root {
                 }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
+                    self.kept_picks.remove(&key);
                     self.pending_inputs.remove(&key);
                     self.sending_inputs.remove(&key);
                     self.prompt_histories.remove(&key);
@@ -2752,6 +2799,7 @@ impl Root {
                 self.palette = None;
                 self.notice = None;
                 self.drafts.clear();
+                self.kept_picks.clear();
                 self.sending_inputs.clear();
                 self.pending_inputs.clear();
                 self.prompt_histories.clear();
@@ -3030,15 +3078,21 @@ impl Root {
     /// Opens the session on the right and asks for the last entries of its transcript.
     /// Keeps what is written and attached in the message box with the open session, for when it opens again.
     fn keep_draft(&mut self, cx: &App) {
-        let Some((key, attachments, thumbs)) = self.detail_mut().map(|d| {
+        let Some((key, attachments, thumbs, picks)) = self.detail_mut().map(|d| {
             (
                 (d.transcript.machine.clone(), d.transcript.session_id.clone()),
                 std::mem::take(&mut d.attachments),
                 std::mem::take(&mut d.attachment_thumbs),
+                std::mem::take(&mut d.picks),
             )
         }) else {
             return;
         };
+        if picks == Picks::default() {
+            self.kept_picks.remove(&key);
+        } else {
+            self.kept_picks.insert(key.clone(), picks);
+        }
         let text = self.inputs[INPUT].read(cx).text().to_owned();
         if text.trim().is_empty() && attachments.is_empty() {
             self.drafts.remove(&key);
@@ -3126,9 +3180,14 @@ impl Root {
             Some(d) => (d.text, d.attachments, d.thumbs),
             None => (String::new(), AttachmentQueue::default(), HashMap::new()),
         };
+        let picks = self
+            .kept_picks
+            .remove(&(machine.to_owned(), session_id.to_owned()))
+            .unwrap_or_default();
         if let Some(detail) = self.detail_mut() {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
+            detail.picks = picks;
         }
         self.set_value(INPUT, &draft_text, cx);
         if ordinary {
@@ -3612,6 +3671,26 @@ impl Root {
         }
     }
 
+    /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
+    fn settle_picks(&mut self) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if let Some(detail) = &mut live.detail
+            && let Some((machine, session)) = live
+                .machines
+                .session(&detail.transcript.machine, &detail.transcript.session_id)
+        {
+            detail.picks.settle(machine, session);
+        }
+        self.kept_picks.retain(|(machine, session_id), picks| {
+            if let Some((machine, session)) = live.machines.session(machine, session_id) {
+                picks.settle(machine, session);
+            }
+            *picks != Picks::default()
+        });
+    }
+
     fn settle_open_pending(&mut self) {
         if self.pending_inputs.is_empty() {
             return;
@@ -3697,6 +3776,9 @@ impl Root {
                 pending.settle(result.queued, shell, session_busy, Instant::now());
                 page = pending.page;
             }
+            if !is_open && let Some(picks) = self.kept_picks.get_mut(&key) {
+                picks.unapplied(&sending.picks, &result.unapplied);
+            }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
                     detail.result(result, "");
@@ -3704,9 +3786,7 @@ impl Root {
                     for id in &sending.attachment_ids {
                         detail.attachment_thumbs.remove(id);
                     }
-                    if detail.picks == sending.picks {
-                        detail.picks = Picks::default();
-                    }
+                    detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 if !sending.text.is_empty() && !browsing_history && !self.inputs[INPUT].read(cx).is_composing() {
                     self.inputs[INPUT].update(cx, |input, cx| {
@@ -7894,6 +7974,7 @@ mod tests {
             emoji_found: Vec::new(),
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
+            kept_picks: HashMap::new(),
             sending_inputs: HashMap::new(),
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),

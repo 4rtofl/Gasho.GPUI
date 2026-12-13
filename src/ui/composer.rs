@@ -9,12 +9,10 @@ use std::sync::Arc;
 
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
-use gasho_gpui::model;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, ModelOption, PermissionDecision,
-    PermissionRequestInfo, PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name,
-    agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, PermissionDecision, PermissionRequestInfo,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -40,8 +38,8 @@ use super::session_pages::{self, ComposerPages};
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
-    input_len, over_limit,
+    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Pressed, QuestionControls, Root, input_len,
+    over_limit,
 };
 
 mod motion;
@@ -2050,22 +2048,17 @@ fn render_hibernation(
     )
 }
 
-/// Whether the machine switches what `feature` names with an input: an older gasho-daemon does not tell, and does.
-fn switches(machine: &MachineInfo, feature: &str) -> bool {
-    model::supports(&machine.features, feature)
-}
-
 /// The model and effort buttons of a message box: the session screen's, or a chat's, which has them only while the
 /// Beta feature just-chat-pickers is on (gasho-web's MessageInput, `pickers`).
 enum Buttons {
-    Session,
+    Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
     fn of(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session;
+            return Self::Session(pickers::session_pickers(machine, session, &detail.picks, now_ms()));
         }
         let on = live.machines.beta_enabled(JUST_CHAT_PICKERS);
         Self::Chat(on.then(|| pickers::pickers(machine, session, &detail.picks)).flatten())
@@ -2127,23 +2120,14 @@ fn render_prompt(
         && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
-    // The pickers list Claude Code's models and effort levels: another agent that can switch them has lists of its own.
-    let claude = agent == CLAUDE;
-    let picks = &detail.picks;
-    let model_name = picks
-        .model
-        .as_ref()
-        .and_then(|id| machine.models.iter().find(|m| m.id == *id))
-        .map(model_label)
-        .or_else(|| session.model.clone());
-    let session_buttons = matches!(toolbar.buttons, Buttons::Session);
+    let session_buttons = matches!(toolbar.buttons, Buttons::Session(_));
     // A chat's box has no hints under it: it says how long the text is beside its send button once near the limit.
     let count = input_len(&text);
     let near_limit = !session_buttons && count > MAX_INPUT * 85 / 100;
-    let offers_model = session_buttons && claude && machine.can_do(agent, "model");
-    let offers_effort = session_buttons && claude && machine.can_do(agent, "effort");
-    let chat_pickers = match &toolbar.buttons {
-        Buttons::Chat(Some(pickers)) => pickers::render(
+    // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
+    // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
+    let pickers = match &toolbar.buttons {
+        Buttons::Session(Some(pickers)) | Buttons::Chat(Some(pickers)) => pickers::render(
             pickers,
             managed && machine.connected,
             view.popover,
@@ -2152,19 +2136,6 @@ fn render_prompt(
         ),
         _ => Vec::new(),
     };
-    let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
-    let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
-    let effort_name = effort_now
-        .as_deref()
-        .and_then(|e| EFFORTS.iter().find(|(id, ..)| *id == e))
-        .map(|(_, name, _)| *name);
-    let can_effort = managed && switches(machine, "effort");
-    let model_pending = picks.model.is_some();
-    let effort_pending = picks
-        .effort
-        .as_ref()
-        .is_some_and(|e| Some(e) != session.effort.as_ref())
-        || picks.ultracode.is_some_and(|u| u != session.ultracode);
     // gasho-web's `softBtn`, which shrinks while pressed where it `shrinks` (`active:scale-[0.94]`).
     let tool = |id: &'static str, enabled: bool, shrinks: bool| {
         div()
@@ -2191,15 +2162,6 @@ fn render_prompt(
             })
             .when(!enabled, |b| b.opacity(0.4))
     };
-    let pending_dot = || {
-        div()
-            .absolute()
-            .top(px(6.))
-            .right(px(4.))
-            .size(px(6.))
-            .rounded_full()
-            .bg(rgb(AMBER_400))
-    };
     let on = Listeners::of(cx);
     let slash = view.slash.clone().map(|skills| SlashList {
         active: detail.slash_active.min(skills.len().saturating_sub(1)),
@@ -2211,211 +2173,153 @@ fn render_prompt(
         found,
         typed,
     });
-    let model_open = view.popover == Some(Popover::Model);
     let droppable = managed && machine.connected && allow_attachments && !shell;
-    let message_box =
-        div()
-            .debug_selector(|| "message-box".into())
-            .relative()
-            .flex()
-            .flex_col()
-            .p_2()
-            .rounded(px(RADIUS_COMPOSER))
-            .bg(rgb(SURFACE))
-            .border_1()
-            .border_color(if shell {
-                alpha(AMBER_400, 0x66)
-            } else {
-                rgba(0xffffff17)
-            })
-            // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
-            // the other.
-            .shadow(vec![
-                css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
-                css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
-            ])
-            .when(!managed, |b| b.opacity(0.6))
-            .children(toolbar.top.map(|top| top_edge(top).mb_1()))
-            .child(render_slash(slash, detail.slash_scroll.clone(), &on))
-            .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
-            .child(render_attachments(detail, &on))
-            .child(if managed {
-                fit_height(
-                    "prompt-height",
-                    DurationSpring::COMPOSER_HEIGHT,
-                    // gasho-web's `shellMode && "font-mono"`.
-                    div()
-                        .min_h(px(40.))
-                        .when(shell, |b| b.font_family(MONO))
-                        .capture_key_down(cx.listener(Root::flip_from_box))
-                        .child(input),
-                )
-                .into_any_element()
-            } else {
+    let message_box = div()
+        .debug_selector(|| "message-box".into())
+        .relative()
+        .flex()
+        .flex_col()
+        .p_2()
+        .rounded(px(RADIUS_COMPOSER))
+        .bg(rgb(SURFACE))
+        .border_1()
+        .border_color(if shell {
+            alpha(AMBER_400, 0x66)
+        } else {
+            rgba(0xffffff17)
+        })
+        // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
+        // the other.
+        .shadow(vec![
+            css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
+            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+        ])
+        .when(!managed, |b| b.opacity(0.6))
+        .children(toolbar.top.map(|top| top_edge(top).mb_1()))
+        .child(render_slash(slash, detail.slash_scroll.clone(), &on))
+        .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
+        .child(render_attachments(detail, &on))
+        .child(if managed {
+            fit_height(
+                "prompt-height",
+                DurationSpring::COMPOSER_HEIGHT,
+                // gasho-web's `shellMode && "font-mono"`.
                 div()
                     .min_h(px(40.))
-                    .px_3()
-                    .py_2()
-                    .text_size(px(15.))
-                    .text_color(rgb(NEUTRAL_500))
-                    .child("Gasho からは入力できません")
-                    .into_any_element()
-            })
-            .child(
-                div()
-                    .mt_1()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .when(shell, |b| {
+                    .when(shell, |b| b.font_family(MONO))
+                    .capture_key_down(cx.listener(Root::flip_from_box))
+                    .child(input),
+            )
+            .into_any_element()
+        } else {
+            div()
+                .min_h(px(40.))
+                .px_3()
+                .py_2()
+                .text_size(px(15.))
+                .text_color(rgb(NEUTRAL_500))
+                .child("Gasho からは入力できません")
+                .into_any_element()
+        })
+        .child(
+            div()
+                .mt_1()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .when(shell, |b| {
+                            b.child(
+                                div()
+                                    .flex_none()
+                                    .h(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px(px(10.))
+                                    .rounded(px(RADIUS_LG))
+                                    .bg(alpha(AMBER, 0x26))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(AMBER_300))
+                                    .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
+                                    .child("シェル"),
+                            )
+                        })
+                        .when(allow_attachments, |b| {
+                            b.child(
+                                div()
+                                    .id("attach-files")
+                                    .flex_none()
+                                    .size(px(36.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(12.))
+                                    // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
+                                    .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
+                                    .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
+                                    .when(can_attach, |b| {
+                                        b.cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
+                                    })
+                                    .when(!can_attach, |b| b.opacity(0.4))
+                                    .child(pressed_icon(icon(
+                                        "paperclip",
+                                        18.,
+                                        rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
+                                    ))),
+                            )
+                        })
+                        .children(pickers)
+                        .when(
+                            managed
+                                && machine.can_do(agent, "background")
+                                && !session.background.is_empty()
+                                && toolbar.background,
+                            |b| {
                                 b.child(
-                                    div()
-                                        .flex_none()
-                                        .h(px(32.))
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .px(px(10.))
-                                        .rounded(px(RADIUS_LG))
-                                        .bg(alpha(AMBER, 0x26))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(AMBER_300))
-                                        .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
-                                        .child("シェル"),
-                                )
-                            })
-                            .when(allow_attachments, |b| {
-                                b.child(
-                                    div()
-                                        .id("attach-files")
-                                        .flex_none()
-                                        .size(px(36.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(12.))
-                                        // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
-                                        .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
-                                        .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
-                                        .when(can_attach, |b| {
-                                            b.cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
-                                        })
-                                        .when(!can_attach, |b| b.opacity(0.4))
-                                        .child(pressed_icon(icon(
-                                            "paperclip",
-                                            18.,
-                                            rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                        ))),
-                                )
-                            })
-                            .when(offers_model, |b| {
-                                b.child(
-                                    div()
-                                        .relative()
-                                        .child(
-                                            tool("pick-model", can_model, true)
-                                                .child(
-                                                    div()
-                                                        .max_w(px(152.))
-                                                        .truncate()
-                                                        .child(model_name.unwrap_or_else(|| "モデル".into())),
-                                                )
-                                                .child(chevron(
-                                                    "model-chevron",
-                                                    Turn::Half,
-                                                    model_open,
-                                                    14.,
-                                                    rgb(NEUTRAL_500),
-                                                    Tween::TRANSITION.lasting(200),
-                                                ))
-                                                .when(model_pending, |b| b.child(pending_dot()))
-                                                .when(can_model, |b| {
-                                                    b.on_click(cx.listener(|this, _, _, cx| {
-                                                        this.toggle_popover(Popover::Model, cx)
-                                                    }))
-                                                }),
-                                        )
-                                        .child(render_models(
-                                            model_open.then(|| model_rows(machine, session, detail)),
-                                            false,
-                                            &on,
-                                        )),
-                                )
-                            })
-                            .when(offers_effort, |b| {
-                                b.child(
-                                    div()
-                                        .relative()
-                                        .child(
-                                            // gasho-web's `EffortPicker`, which does not shrink.
-                                            tool("pick-effort", can_effort, false)
-                                                .child(icon("gauge", 16., rgb(NEUTRAL_500)))
-                                                .child(effort_name.unwrap_or("Effort"))
-                                                .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
-                                                .when(effort_pending, |b| b.child(pending_dot()))
-                                                .when(can_effort, |b| {
-                                                    b.on_click(cx.listener(|this, _, _, cx| {
-                                                        this.toggle_popover(Popover::Effort, cx)
-                                                    }))
-                                                }),
-                                        )
-                                        .when(view.popover == Some(Popover::Effort), |b| {
-                                            b.child(render_efforts(machine, session, detail, cx))
-                                        }),
-                                )
-                            })
-                            .children(chat_pickers)
-                            .when(
-                                managed
-                                    && machine.can_do(agent, "background")
-                                    && !session.background.is_empty()
-                                    && toolbar.background,
-                                |b| {
-                                    b.child(
-                                        // The background tasks' button (`views/session.tsx`): it does not shrink.
-                                        tool("toggle-background", true, false)
-                                            .debug_selector(|| "toggle-background".into())
-                                            .tabular_nums()
-                                            .child(
-                                                spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
-                                                    .over(view.layers.root),
-                                            )
-                                            .child(format!("{}", session.background.len()))
-                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
-                                    )
-                                },
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(near_limit, |b| {
-                                b.child(
-                                    div()
-                                        .debug_selector(|| "chat-count".into())
-                                        .text_size(px(11.5))
-                                        .line_height(px(17.25))
+                                    // The background tasks' button (`views/session.tsx`): it does not shrink.
+                                    tool("toggle-background", true, false)
+                                        .debug_selector(|| "toggle-background".into())
                                         .tabular_nums()
-                                        .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
-                                        .child(format!("{count}/{MAX_INPUT}")),
+                                        .child(
+                                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                                .over(view.layers.root),
+                                        )
+                                        .child(format!("{}", session.background.len()))
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                 )
-                            })
-                            .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
-                    ),
-            );
+                            },
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(near_limit, |b| {
+                            b.child(
+                                div()
+                                    .debug_selector(|| "chat-count".into())
+                                    .text_size(px(11.5))
+                                    .line_height(px(17.25))
+                                    .tabular_nums()
+                                    .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
+                                    .child(format!("{count}/{MAX_INPUT}")),
+                            )
+                        })
+                        .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
+                ),
+        );
     div()
         .relative()
         .flex()
@@ -2740,24 +2644,6 @@ fn glide_top(row: usize) -> f32 {
     SUGGESTION_PAD + SUGGESTION_ROW * row as f32
 }
 
-/// A popover over a button of the message box's toolbar.
-fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
-    picker_face()
-        .id(id)
-        .debug_selector(move || id.into())
-        .absolute()
-        .bottom_full()
-        .left_0()
-        .mb_2()
-        .w(px(288.))
-        .p(px(6.))
-        .flex()
-        .flex_col()
-        .rounded(px(16.))
-        .occlude()
-        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-}
-
 /// The background, border and shadow of a popover (`shadow-xl`).
 pub(super) fn picker_face() -> gpui::Div {
     div()
@@ -2765,15 +2651,6 @@ pub(super) fn picker_face() -> gpui::Div {
         .border_1()
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
-}
-
-fn picker_row(
-    id: impl Into<gpui::ElementId>,
-    name: String,
-    description: Option<String>,
-    on: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    picker_row_now(id, name, description, on, false)
 }
 
 /// A row of a picker, marked いま where it is what the session uses `now`.
@@ -2848,25 +2725,6 @@ pub(super) struct ModelRow {
     pub(super) pick: Pick,
 }
 
-fn model_rows(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Vec<ModelRow> {
-    let current = detail.picks.model.as_ref();
-    let now = model::current(&machine.models, session.model.as_deref());
-    machine
-        .models
-        .iter()
-        .map(|m| ModelRow {
-            name: model_label(m),
-            description: None,
-            on: match current {
-                Some(id) => *id == m.id,
-                None => now == Some(model::Current::Model(m.id.clone())),
-            },
-            now: false,
-            pick: Pick::Model(Some(m.id.clone())),
-        })
-        .collect()
-}
-
 /// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes. As
 /// gasho-web's `ModelPicker` (the SDK's MessageInput, a chat's) where it is `wide`: 320px wide, its rows at least 48px
 /// tall.
@@ -2911,48 +2769,6 @@ pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listen
             .into_any_element()
         },
     )
-}
-
-/// A model of the picker by its name: the default with the model it is now ("既定（Sonnet 5.5）"), as on gasho-web.
-fn model_label(m: &ModelOption) -> String {
-    let name = if m.name.is_empty() { &m.id } else { &m.name };
-    if m.id == "default" {
-        format!("既定（{name}）")
-    } else {
-        name.clone()
-    }
-}
-
-fn render_efforts(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let current = detail.picks.effort.clone().or_else(|| session.effort.clone());
-    let ultracode = detail.picks.ultracode.unwrap_or(session.ultracode);
-    let now = session.ultracode;
-    let can_ultracode = switches(machine, "ultracode") && machine.can_do(session.agent(), "ultracode");
-    deferred(
-        picker("effort-picker", cx)
-            .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {
-                let on = current.as_deref() == Some(*id);
-                picker_row(("effort", i), (*name).to_owned(), Some((*description).to_owned()), on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick(Pick::Effort((*id).into()), true, cx)))
-            }))
-            .when(can_ultracode, |b| {
-                b.child(div().my_1().h(px(1.)).bg(border())).child(
-                    picker_row(
-                        "ultracode",
-                        "Ultracode".into(),
-                        Some("長い作業を最後まで自分で進める".into()),
-                        ultracode,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_ultracode(now, cx))),
-                )
-            }),
-    )
-    .with_priority(1)
 }
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.

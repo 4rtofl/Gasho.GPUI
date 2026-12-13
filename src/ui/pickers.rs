@@ -8,10 +8,13 @@
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
-use gpui::{AnyElement, ClickEvent, FontWeight, Transformation, Window, div, percentage, prelude::*, px, rgb, rgba};
+use gpui::{
+    AnyElement, ClickEvent, FontWeight, SharedString, Transformation, Window, deferred, div, percentage, prelude::*,
+    px, rgb, rgba,
+};
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, PressExt, Pressed, TransitionExt as _};
-use super::composer::{EFFORTS, ModelRow, render_models};
+use super::composer::{EFFORTS, ModelRow, picker_face, render_models};
 use super::effort_slider::{self, Change, Level, Slider};
 use super::icons::icon;
 use super::theme::*;
@@ -56,6 +59,25 @@ pub(super) struct Pickers {
     own: bool,
     /// The id of the model the session uses, as the list has it: picking it keeps the session's.
     current: Option<String>,
+    /// Ultracode in the effort menu, where the session screen's box switches it.
+    pub(super) ultracode: Option<Ultracode>,
+    /// The effort level is picked from a menu (the session screen's `EffortPicker`), not on a slider (a chat's).
+    pub(super) menu: bool,
+}
+
+/// Ultracode in the session screen's effort menu (gasho-web's `UltracodeChoice`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Ultracode {
+    /// What is picked for the next message, or the session's.
+    pub(super) value: bool,
+    /// What the session uses now.
+    pub(super) current: bool,
+}
+
+impl Ultracode {
+    pub(super) fn pending(self) -> bool {
+        self.value != self.current
+    }
 }
 
 impl Pickers {
@@ -98,51 +120,7 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         .map(|info| &info.models)
         .filter(|models| !models.is_empty());
     if let Some(own) = own {
-        let next = model::next_model(
-            own,
-            session,
-            picks.agent_model.as_deref(),
-            picks.agent_effort.as_deref(),
-        );
-        let models = if offers("model") {
-            model::own_choices(own, session.model.as_deref())
-        } else {
-            Vec::new()
-        };
-        // The session's own comes first where its model does not list it.
-        let levels: Vec<Level> = next
-            .efforts
-            .iter()
-            .filter(|efforts| !efforts.is_empty())
-            .flat_map(|efforts| {
-                let unlisted = next.effort.iter().filter(|e| !efforts.contains(e));
-                unlisted.chain(efforts.iter()).map(|id| Level::of(id))
-            })
-            .collect();
-        let switch = OwnSwitch::of(&next, session);
-        let model_name = models
-            .iter()
-            .find(|m| Some(&m.id) == next.model.as_ref())
-            .map(|m| m.name.clone())
-            .or_else(|| next.model.clone());
-        let effort_name = levels
-            .iter()
-            .find(|l| Some(&l.id) == next.effort.as_ref())
-            .map(|l| l.name.clone())
-            .or_else(|| next.effort.clone());
-        return Some(Pickers {
-            model: next.model.clone().unwrap_or_default(),
-            model_pending: switch.model.is_some(),
-            efforts: (offers("effort") && !levels.is_empty()).then(|| Slider {
-                levels,
-                value: next.effort.clone(),
-                current: session.agent_effort.clone(),
-            }),
-            note: (!switch.is_empty()).then(|| note(model_name, effort_name)),
-            models,
-            own: true,
-            current: session.model.clone(),
-        });
+        return Some(own_pickers(own, session, picks, offers));
     }
     if agent != CLAUDE {
         return None;
@@ -199,7 +177,155 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         models,
         own: false,
         current: current_id,
+        ultracode: None,
+        menu: false,
     })
+}
+
+/// The buttons of the session screen's message box (gasho-web's `Composer`, `views/session.tsx`): for Claude Code, its
+/// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
+/// that is not known), and its effort levels with ultracode in their menu; for an agent that lists its own models, as
+/// in a chat. None for another agent, or one whose list did not come through.
+pub(super) fn session_pickers(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picks: &Picks,
+    now: f64,
+) -> Option<Pickers> {
+    let agent = session.agent();
+    let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
+    if let Some(own) = machine
+        .agents
+        .get(agent)
+        .map(|info| &info.models)
+        .filter(|models| !models.is_empty())
+    {
+        // The session screen's model button has no dot (gasho-web's `Composer` gives no `modelPending`).
+        return Some(Pickers {
+            model_pending: false,
+            note: None,
+            menu: true,
+            ..own_pickers(own, session, picks, offers)
+        });
+    }
+    if agent != CLAUDE {
+        return None;
+    }
+    let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
+    let fable = Current::Model("fable".into());
+    let current = model::current(&machine.models, session.model.as_deref()).map(|current| {
+        if !can_pick_fable && current == fable {
+            Current::Keep
+        } else {
+            current
+        }
+    });
+    let current_id = match &current {
+        Some(Current::Model(id)) => Some(id.clone()),
+        _ => None,
+    };
+    let picked = picks.model.as_deref().filter(|m| can_pick_fable || *m != "fable");
+    let models = if offers("model") {
+        model::session_choices(
+            &machine.models,
+            machine.models_at,
+            now,
+            current.as_ref(),
+            session.model.as_deref(),
+            can_pick_fable,
+            picked,
+        )
+    } else {
+        Vec::new()
+    };
+    let shown = picked
+        .map(str::to_owned)
+        .or_else(|| {
+            current.as_ref().map(|c| match c {
+                Current::Model(id) => id.clone(),
+                Current::Keep => KEEP.into(),
+            })
+        })
+        .unwrap_or_else(|| "default".into());
+    let effort = picks.effort.clone().or_else(|| session.effort.clone());
+    let efforts = offers("effort").then(|| Slider {
+        levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
+        value: effort,
+        current: session.effort.clone(),
+    });
+    let ultracode = (efforts.is_some() && offers("ultracode")).then(|| Ultracode {
+        value: picks.ultracode.unwrap_or(session.ultracode),
+        current: session.ultracode,
+    });
+    Some(Pickers {
+        // No dot on the session screen's model button (gasho-web's `Composer` gives no `modelPending`).
+        model_pending: false,
+        model: shown,
+        efforts,
+        note: None,
+        models,
+        own: false,
+        current: current_id,
+        ultracode,
+        menu: true,
+    })
+}
+
+/// The buttons of a session of an agent that lists its own models (Codex's, Antigravity's): those models, and the
+/// effort levels of the one the next reply runs on (gasho-web's `ownModelOptions`, `nextModel`).
+fn own_pickers(
+    own: &[gasho_gpui::state::AgentModel],
+    session: &SessionInfo,
+    picks: &Picks,
+    offers: impl Fn(&str) -> bool,
+) -> Pickers {
+    let next = model::next_model(
+        own,
+        session,
+        picks.agent_model.as_deref(),
+        picks.agent_effort.as_deref(),
+    );
+    let models = if offers("model") {
+        model::own_choices(own, session.model.as_deref())
+    } else {
+        Vec::new()
+    };
+    // The session's own comes first where its model does not list it.
+    let levels: Vec<Level> = next
+        .efforts
+        .iter()
+        .filter(|efforts| !efforts.is_empty())
+        .flat_map(|efforts| {
+            let unlisted = next.effort.iter().filter(|e| !efforts.contains(e));
+            unlisted.chain(efforts.iter()).map(|id| Level::of(id))
+        })
+        .collect();
+    let switch = OwnSwitch::of(&next, session);
+    let model_name = models
+        .iter()
+        .find(|m| Some(&m.id) == next.model.as_ref())
+        .map(|m| m.name.clone())
+        .or_else(|| next.model.clone());
+    let effort_name = levels
+        .iter()
+        .find(|l| Some(&l.id) == next.effort.as_ref())
+        .map(|l| l.name.clone())
+        .or_else(|| next.effort.clone());
+    Pickers {
+        model: next.model.clone().unwrap_or_default(),
+        model_pending: switch.model.is_some(),
+        efforts: (offers("effort") && !levels.is_empty()).then(|| Slider {
+            levels,
+            value: next.effort.clone(),
+            current: session.agent_effort.clone(),
+        }),
+        note: (!switch.is_empty()).then(|| note(model_name, effort_name)),
+        models,
+        own: true,
+        current: session.model.clone(),
+        ultracode: None,
+        menu: false,
+    }
 }
 
 fn note(model: Option<String>, effort: Option<String>) -> String {
@@ -266,7 +392,16 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
-    if let Some(slider) = &pickers.efforts {
+    if let Some(slider) = pickers.efforts.as_ref().filter(|_| pickers.menu) {
+        buttons.push(effort_menu_button(
+            pickers,
+            slider,
+            enabled,
+            popover == Some(Popover::Effort),
+            wide,
+            on,
+        ));
+    } else if let Some(slider) = &pickers.efforts {
         let open = popover == Some(Popover::EffortSlider);
         let pending = slider.pending();
         buttons.push(
@@ -300,6 +435,231 @@ pub(super) fn render(
         );
     }
     buttons
+}
+
+/// The session screen's effort button and its menu (gasho-web's `EffortPicker`): the level picked, with the Workflow
+/// icon while ultracode is on, and the dot while either differs from what the session uses.
+fn effort_menu_button(
+    pickers: &Pickers,
+    slider: &Slider,
+    enabled: bool,
+    open: bool,
+    wide: bool,
+    on: &Listeners<Root>,
+) -> AnyElement {
+    let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
+    let pending = slider.pending() || pickers.ultracode.is_some_and(Ultracode::pending);
+    let title = if pending {
+        "送るときに切り替えます"
+    } else if pickers.ultracode.is_some() {
+        "Effort と Ultracode"
+    } else {
+        "Effort"
+    };
+    div()
+        .relative()
+        .child(
+            button("pick-effort", enabled, open, wide, false)
+                .px(px(if wide { 10. } else { 8. }))
+                .tooltip(super::tooltip::text(title))
+                .child(lit_icon("gauge", 16., "pick-effort", open))
+                .child(
+                    slider
+                        .selected()
+                        .map_or_else(|| "Effort".to_owned(), |level| level.name.clone()),
+                )
+                .when(ultra_on, |b| b.child(icon("workflow", 14., rgb(VIOLET_300))))
+                .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-effort", open)))
+                .when(pending, |b| b.child(pending_dot()))
+                .when(enabled, |b| {
+                    b.on_click(
+                        on.listener(|this: &mut Root, _: &ClickEvent, _, cx| this.toggle_popover(Popover::Effort, cx)),
+                    )
+                }),
+        )
+        .when(open, |b| b.child(effort_menu(pickers, slider, on)))
+        .into_any_element()
+}
+
+/// The effort menu over its button (gasho-web's `EffortPicker`'s `DropdownMenu.Content`, `w-64 p-1.5 text-sm`, its
+/// `ring-1` outside those 256px, as wide inside its border here): the
+/// title Effort, the levels with what each does (いま on the session's, a check on the one picked), and ultracode
+/// under a line, which keeps the menu open.
+fn effort_menu(pickers: &Pickers, slider: &Slider, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let levels = slider.levels.iter().enumerate().map(|(i, level)| {
+        let pick = pickers.pick_effort(level.id.clone());
+        let picked = slider.value.as_ref() == Some(&level.id);
+        let now = slider.current.as_ref() == Some(&level.id);
+        menu_item(("effort", i))
+            .debug_selector(move || format!("effort-row-{i}"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(menu_name(level.name.clone()))
+                            .when(now, |b| b.child(now_badge("いま"))),
+                    )
+                    .when_some(level.description.clone(), |b, d| b.child(menu_description(d.into()))),
+            )
+            .when(picked, |b| b.child(icon("check", 16., rgb(MENU_FG))))
+            .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.pick(pick.clone(), true, cx)))
+    });
+    let ultracode = pickers.ultracode.map(|u| {
+        let description = if u.pending() {
+            "送るときに切り替えます"
+        } else {
+            "どの作業も複数のエージェントで進める（このセッションだけ）"
+        };
+        let now = u.current;
+        div()
+            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
+            .child(
+                menu_item("ultracode")
+                    .debug_selector(|| "ultracode-row".into())
+                    .child(icon("workflow", 16., rgb(if u.value { VIOLET_300 } else { SUBTLE_FG })))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(menu_name("Ultracode".into()))
+                                    .when(u.current, |b| b.child(now_badge("いまオン"))),
+                            )
+                            .child(menu_description(description.into())),
+                    )
+                    .child(switch_look(u.value))
+                    // Stays open: the effort level can be picked after it.
+                    .on_click(
+                        on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_ultracode(now, cx)),
+                    ),
+            )
+    });
+    deferred(
+        picker_face()
+            .id("effort-picker")
+            .debug_selector(|| "effort-picker".into())
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .mb_2()
+            // `w-64` inside its ring, drawn outside it: the border here is inside.
+            .w(px(256. + 2.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .rounded(px(16.))
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .occlude()
+            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
+            .child(
+                div()
+                    .px(px(10.))
+                    .pt_1()
+                    .pb(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(rgb(SUBTLE_FG))
+                    .child("Effort"),
+            )
+            .children(levels)
+            .children(ultracode),
+    )
+    .with_priority(1)
+}
+
+/// The text of the menu's names (`text-neutral-100`).
+const MENU_FG: u32 = 0xf5f5f5;
+
+/// An item of the effort menu (gasho-web's `ITEM`): lit under the pointer (`data-[highlighted]:bg-white/[0.06]`).
+fn menu_item(id: impl Into<gpui::ElementId>) -> Hovered<gpui::Stateful<gpui::Div>> {
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(12.))
+        .px(px(10.))
+        .py_2()
+        .hover_now(|b| b.bg(rgba(0xffffff0f)))
+}
+
+fn menu_name(name: String) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(MENU_FG))
+        .child(name)
+}
+
+/// What an item does (`text-[12px] text-neutral-500`, at the menu's line height for `text-sm`).
+fn menu_description(text: SharedString) -> impl IntoElement {
+    div()
+        .text_size(px(12.))
+        .line_height(px(12. * 20. / 14.))
+        .text_color(rgb(SUBTLE_FG))
+        .child(text)
+}
+
+/// The effort menu's mark of what the session uses now (gasho-web's `NowBadge`): いま, or いまオン on ultracode.
+fn now_badge(text: &'static str) -> impl IntoElement {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .line_height(px(10.5 * 20. / 14.))
+        .text_color(rgb(NEUTRAL_400))
+        .child(text)
+}
+
+/// A switch drawn in ultracode's item, which itself is the checkbox (gasho-web's `SwitchLook`): a track 36 by 20 with
+/// 2 inside it, violet while on, and a knob 16 across that slides 16 to the right (both `duration-150`).
+fn switch_look(on: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(px(36.))
+        .h(px(20.))
+        .child(div().size_full().relative().rounded_full().with_transition(
+            "ultracode-switch",
+            if on { 1. } else { 0. },
+            Tween::TRANSITION,
+            |track, along| {
+                track
+                    .bg(super::anim::mix_oklab(
+                        rgba(0xffffff1f).into(),
+                        rgb(VIOLET).into(),
+                        along,
+                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .left(px(2. + 16. * along))
+                            .size(px(16.))
+                            .rounded_full()
+                            .bg(rgb(0xffffff))
+                            .shadow(TwShadow::Sm.layers()),
+                    )
+            },
+        ))
 }
 
 /// A button of the message box (gasho-web's `softBtn`): gray, lit under the pointer, and while what it opens is
@@ -537,6 +897,132 @@ mod tests {
         m.agents.get_mut("codex").unwrap().operations = Some(vec!["model".into()]);
         assert_eq!(pickers(&m, &s, &Picks::default()).unwrap().efforts, None);
     }
+
+    fn session(model: Option<&str>, effort: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            model: model.map(Into::into),
+            effort: effort.map(Into::into),
+            ..SessionInfo::default()
+        }
+    }
+
+    // gasho-web's `Composer`: the session screen lists the default among Claude Code's models, shows the one picked or
+    // used (the default while that is not known), puts no dot on the model button, and has ultracode in its effort
+    // menu.
+    #[test]
+    fn the_session_screen_lists_the_default_and_shows_what_is_picked_or_used_without_a_dot() {
+        let m = machine();
+        let now = gasho_gpui::usage::now_ms();
+        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &Picks::default(), now).unwrap();
+        assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
+        assert_eq!(p.models[0].name, "既定");
+        assert_eq!(p.model, "opus");
+        assert!(p.menu);
+        assert_eq!(
+            p.ultracode,
+            Some(Ultracode {
+                value: false,
+                current: false
+            })
+        );
+        assert_eq!(
+            names(p.efforts.as_ref().unwrap()),
+            ["Low", "Medium", "High", "xHigh", "Max"]
+        );
+        // Picked: shown, still without a dot; the effort button has one.
+        let picks = Picks {
+            model: Some("sonnet".into()),
+            effort: Some("max".into()),
+            ultracode: Some(true),
+            ..Picks::default()
+        };
+        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &picks, now).unwrap();
+        assert_eq!((p.model.as_str(), p.model_pending), ("sonnet", false));
+        assert!(p.efforts.as_ref().unwrap().pending());
+        assert!(p.ultracode.unwrap().pending());
+        // Not known yet: the default.
+        let p = session_pickers(&m, &session(None, None), &Picks::default(), now).unwrap();
+        assert_eq!(p.model, "default");
+        // The session's own name for the default names it.
+        let p = session_pickers(&m, &session(Some("Sonnet 5.5 (default)"), None), &Picks::default(), now).unwrap();
+        assert_eq!(
+            (p.models[0].name.as_str(), p.models[0].now),
+            ("既定（Sonnet 5.5）", true)
+        );
+        // On Pro, no Fable, and a session on it shows as a model the list does not have.
+        let mut pro = m.clone();
+        pro.models.push(ModelOption {
+            id: "fable".into(),
+            name: "Fable 5.2".into(),
+        });
+        pro.claude_subscription_type = Some("pro".into());
+        let p = session_pickers(&pro, &session(Some("Fable 5.2"), None), &Picks::default(), now).unwrap();
+        assert_eq!(
+            ids(&p.models),
+            [
+                KEEP.to_owned() + "*",
+                "default".into(),
+                "opus".into(),
+                "sonnet".into(),
+                "haiku".into()
+            ]
+        );
+        assert_eq!(p.model, KEEP);
+        // Without "model" among what the working server switches, no model button; without "ultracode", no ultracode.
+        let mut old = m.clone();
+        old.features = vec!["effort".into()];
+        let p = session_pickers(&old, &session(Some("Opus 5.5"), None), &Picks::default(), now).unwrap();
+        assert!(p.models.is_empty());
+        assert_eq!(p.ultracode, None);
+    }
+
+    // gasho-web's `Composer` for a session of an agent with its own models: its models and the effort levels of the one
+    // the next reply runs on, in a menu, without ultracode; none for an agent whose list did not come through.
+    #[test]
+    fn the_session_screen_of_codex_picks_among_its_own_models_and_their_effort_levels() {
+        let mut m = machine();
+        m.agents = serde_json::from_value(json!({
+            "codex": {
+                "status": "available", "canLaunch": true, "operations": ["model", "effort", "files"],
+                "models": [
+                    {"id": "a", "name": "A", "efforts": ["low", "medium"], "defaultEffort": "medium"},
+                    {"id": "b", "name": "B", "efforts": ["none", "minimal", "ultra"], "defaultEffort": "minimal"}
+                ]
+            },
+            "antigravity": {"status": "available", "canLaunch": true, "operations": ["model", "effort"]}
+        }))
+        .unwrap();
+        let s = SessionInfo {
+            agent: Some("codex".into()),
+            agent_effort: Some("low".into()),
+            ..session(Some("a"), None)
+        };
+        let now = gasho_gpui::usage::now_ms();
+        let p = session_pickers(&m, &s, &Picks::default(), now).unwrap();
+        assert_eq!(ids(&p.models), ["a*", "b"]);
+        assert!(p.menu);
+        assert_eq!(p.ultracode, None);
+        assert_eq!(names(p.efforts.as_ref().unwrap()), ["Low", "Medium"]);
+        let b = Picks {
+            agent_model: Some("b".into()),
+            ..Picks::default()
+        };
+        let p = session_pickers(&m, &s, &b, now).unwrap();
+        assert_eq!(
+            (p.model.as_str(), p.model_pending, p.note.as_deref()),
+            ("b", false, None)
+        );
+        let efforts = p.efforts.as_ref().unwrap();
+        assert_eq!(names(efforts), ["None", "Minimal", "Ultra"]);
+        assert_eq!(efforts.value.as_deref(), Some("minimal"));
+        assert_eq!(p.pick_effort("ultra".into()), Pick::AgentEffort("ultra".into()));
+        // Antigravity without its list: neither Claude Code's nor its own.
+        let agy = SessionInfo {
+            agent: Some("antigravity".into()),
+            ..session(Some("x"), None)
+        };
+        assert_eq!(session_pickers(&m, &agy, &Picks::default(), now), None);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -762,23 +1248,77 @@ mod window_tests {
         }
     }
 
-    // The session screen's message box is as it was: its model list 288px wide with rows as high as their names, the
-    // effort level in a list, and no line under the box.
+    // gasho-web's `Composer`: the session screen's model list is its ModelPicker, 320px wide and 8px over its button,
+    // its rows at least 48px high, the default first; its effort level is in a menu (`EffortPicker`, 256px wide), whose
+    // levels close it and whose ultracode keeps it open; no line under the box.
     #[test]
-    fn the_session_screen_s_buttons_stay_as_they_are_with_the_beta_feature_on() {
+    fn the_session_screen_s_model_list_and_effort_menu_are_gasho_web_s() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, None, true);
-        assert!(bounds(&root, "pick-model", cx).is_none(), "the chat's buttons");
-        root.update(cx, |root, _| root.popover = Some(Popover::Model));
-        let list = bounds(&root, "model-picker", cx).expect("the session screen's list is open");
-        assert_eq!(list.size.width, px(288.));
-        let row = cx.debug_bounds("model-row-0").expect("a model is listed");
-        assert!(row.size.height < px(48.), "{row:?}");
-        root.update(cx, |root, cx| root.pick(Pick::Model(Some("sonnet".into())), true, cx));
-        assert!(bounds(&root, "chat-said", cx).is_none());
-        root.update(cx, |root, _| root.popover = Some(Popover::Effort));
-        assert!(bounds(&root, "effort-picker", cx).is_some());
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let list = bounds(&root, "model-picker", cx).expect("the list is open");
+        assert_eq!(list.size.width, px(320.));
+        assert_eq!((list.left(), list.bottom()), (model.left(), model.top() - px(8.)));
+        let row = cx.debug_bounds("model-row-0").expect("the default is listed");
+        assert!(row.size.height >= px(48.), "{row:?}");
+        let sonnet = cx.debug_bounds("model-row-2").expect("Sonnet is listed");
+        click(sonnet, cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert!(cx.debug_bounds("chat-said").is_none());
+
+        let effort = cx.debug_bounds("pick-effort").expect("the effort button is drawn");
+        click(effort, cx);
+        let menu = bounds(&root, "effort-picker", cx).expect("the menu is open");
+        assert_eq!(menu.size.width, px(258.));
+        assert_eq!((menu.left(), menu.bottom()), (effort.left(), effort.top() - px(8.)));
         assert!(cx.debug_bounds("effort-slider").is_none());
+        let ultracode = cx.debug_bounds("ultracode-row").expect("ultracode is in the menu");
+        click(ultracode, cx);
+        assert_eq!(picks(&root, cx).ultracode, Some(true));
+        let max = bounds(&root, "effort-row-4", cx).expect("the menu stays open");
+        click(max, cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("max"));
+        assert!(bounds(&root, "effort-picker", cx).is_none());
+    }
+
+    // gasho-web's `usePicks` (`lib/drafts.ts`): what is picked stays with its session while another is open, and goes
+    // once the session runs with it (the effects in `Composer`).
+    #[test]
+    fn what_is_picked_stays_with_its_session_and_goes_once_the_session_runs_with_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None, true);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut other = live.machines.list[0].sessions[0].clone();
+            other.session_id = "s2".into();
+            live.machines.list[0].sessions.push(other);
+            root.pick(Pick::Effort("max".into()), true, cx);
+            root.pick(Pick::Model(Some("sonnet".into())), true, cx);
+            root.open_session("m1", "s2", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(picks(&root, cx), Picks::default());
+        root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+        cx.run_until_parked();
+        let kept = picks(&root, cx);
+        assert_eq!(
+            (kept.model.as_deref(), kept.effort.as_deref()),
+            (Some("sonnet"), Some("max"))
+        );
+        // The session now at Max: only the model stays picked.
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list[0].sessions[0].effort = Some("max".into());
+            root.settle_picks();
+        });
+        let kept = picks(&root, cx);
+        assert_eq!((kept.model.as_deref(), kept.effort), (Some("sonnet"), None));
     }
 }
 
