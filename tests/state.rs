@@ -3,9 +3,9 @@ use gasho_gpui::state::{
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
     MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
     PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles,
-    SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker,
-    display_name,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1377,7 +1377,8 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
             "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar",
-                "reply-visuals","reply-images","ai-response-cards"]})
+                "reply-visuals","reply-images","ai-response-cards",
+                "activity-while-working"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -2067,6 +2068,7 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
         "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
         "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
         "background": [{"id": "b1", "kind": "shell", "title": "npm test", "command": "npm test", "startedAt": 5}],
+        "awaiting": {"for": "CI の終わり", "then": "結果を伝える", "at": 1700000000000.0},
         "hibernation": "hibernated", "resumeError": "no claude",
         "launchedBy": {"sessionId": "p1", "cwd": "/r/app"},
         "previousSessionIds": ["s0"]
@@ -2099,6 +2101,14 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
     assert_eq!(limits.five_hour.as_ref().unwrap().percent, 28.);
     assert!(limits.seven_day.is_none());
     assert_eq!(session.background[0].command.as_deref(), Some("npm test"));
+    assert_eq!(
+        session.awaiting,
+        Some(SessionAwaiting {
+            waits_for: "CI の終わり".into(),
+            then: "結果を伝える".into(),
+            at: 1700000000000.0,
+        })
+    );
     assert_eq!(session.hibernation.as_deref(), Some("hibernated"));
     assert_eq!(session.resume_error.as_deref(), Some("no claude"));
     assert_eq!(session.launched_by.as_ref().unwrap().cwd, "/r/app");
@@ -2111,7 +2121,8 @@ fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
     let null: SessionInfo = serde_json::from_value(json!({
         "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
         "effort": null, "ultracode": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
-        "background": null, "hibernation": null, "resumeError": null, "launchedBy": null, "previousSessionIds": null
+        "background": null, "awaiting": null, "hibernation": null, "resumeError": null, "launchedBy": null,
+        "previousSessionIds": null
     }))
     .unwrap();
     for session in [absent, null] {

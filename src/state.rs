@@ -495,7 +495,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
 /// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
 /// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], the images of the replies as pictures with
-/// [`REPLY_IMAGES`], and the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`].
+/// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], and what the agent does while
+/// it works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -506,6 +507,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REPLY_VISUALS,
     REPLY_IMAGES,
     AI_RESPONSE_CARDS,
+    ACTIVITY_WHILE_WORKING,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -533,6 +535,11 @@ pub const REPLY_IMAGES: &str = "reply-images";
 /// The agent's replies in cards, a turn to a card, with what it did in the turn on a timeline in it, and buttons to copy
 /// the reply and to send the message again (4rtofl/Gasho.Epic#361, #471): [`crate::reply_turns`].
 pub const AI_RESPONSE_CARDS: &str = "ai-response-cards";
+
+/// With [`AI_RESPONSE_CARDS`]: while the agent works on a turn, or has said it waits to go on
+/// ([`SessionInfo::awaiting`]), only what it does shows, in the conversation itself; once the turn is done, only the card
+/// of its answer, with the work that runs on (4rtofl/Gasho.Epic#548).
+pub const ACTIVITY_WHILE_WORKING: &str = "activity-while-working";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1458,6 +1465,20 @@ pub struct BackgroundTask {
     pub started_at: Option<f64>,
 }
 
+/// What an agent waits for before it goes on by itself ([`SessionInfo::awaiting`]), as `gasho-daemon session wait` was
+/// told.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SessionAwaiting {
+    /// What the agent waits for (`--for`).
+    #[serde(rename = "for")]
+    pub waits_for: String,
+    /// What it does once that ends (`--then`).
+    pub then: String,
+    /// When it said so (ms).
+    #[serde(default)]
+    pub at: f64,
+}
+
 /// The session whose Claude Code started a session with `gasho-daemon session launch`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1812,6 +1833,11 @@ pub struct SessionInfo {
     /// Work run in the background for it, oldest first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub background: Vec<BackgroundTask>,
+    /// The agent said it ends its turn to go on later by itself (`gasho-daemon session wait --for … --then …`): what it
+    /// waits for and what it does then. Cleared when the next turn starts. Sent only while the Beta feature
+    /// activity-while-working is enabled, and not by an older gasho-hub.
+    #[serde(default)]
+    pub awaiting: Option<SessionAwaiting>,
     /// "hibernated" while its Claude Code does not run, "resuming" while it starts again.
     #[serde(default)]
     pub hibernation: Option<String>,

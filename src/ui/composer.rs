@@ -14,10 +14,10 @@ use gasho_gpui::state::{
     PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
-use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, HoverListenerMode, MouseButton, ObjectFit, RenderImage,
-    ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, Entity, FontWeight, HighlightStyle, HoverListenerMode, MouseButton, ObjectFit,
+    RenderImage, ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{
@@ -28,6 +28,7 @@ use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::reply_card;
 use super::session_pages::ComposerPages;
 use super::theme::*;
 use super::{
@@ -60,6 +61,8 @@ pub fn render(
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
     let near_end = detail.near_end() || pages.is_some();
     let carded = pages.is_some_and(|p| p.card.is_some());
+    // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
+    let in_conversation = pages.is_none() && reply_card::background_in_conversation(live);
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
@@ -80,7 +83,7 @@ pub fn render(
                 b.child(render_requests(session, detail, "", cx).mb_2())
             })
             .when(
-                session.managed && detail.background_open && !session.background.is_empty(),
+                session.managed && detail.background_open && !session.background.is_empty() && !in_conversation,
                 |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
             )
             .children(render_hibernation(machine, session, detail, cx))
@@ -96,10 +99,26 @@ pub fn render(
                         view.layers.root,
                         cx,
                     ))
-                    .child(render_prompt(machine, session, detail, input.clone(), view, cx))
+                    .child(render_prompt(
+                        machine,
+                        session,
+                        detail,
+                        input.clone(),
+                        view,
+                        in_conversation,
+                        cx,
+                    ))
                     .child(render_hints(machine, session, detail, input, cx)),
                 None => b
-                    .child(render_prompt(machine, session, detail, input.clone(), view, cx))
+                    .child(render_prompt(
+                        machine,
+                        session,
+                        detail,
+                        input.clone(),
+                        view,
+                        in_conversation,
+                        cx,
+                    ))
                     .child(render_hints(machine, session, detail, input, cx)),
             })
             .into_any_element(),
@@ -1286,6 +1305,7 @@ fn render_background(
         .child(
             div()
                 .id("background-tasks")
+                .debug_selector(|| "background-tasks".into())
                 .max_h(px(176.))
                 .overflow_y_scroll()
                 .px(px(6.))
@@ -1330,13 +1350,7 @@ fn render_background(
                                         .text_color(rgb(0xf5f5f5))
                                         .child(task.title.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .tw_text_xs()
-                                        .text_color(rgb(NEUTRAL_500))
-                                        .child(task_line(task, now)),
-                                ),
+                                .child(task_line(task, now).tw_text_xs().text_color(rgb(NEUTRAL_500))),
                         )
                         .child(
                             stop_button(
@@ -1351,7 +1365,18 @@ fn render_background(
                             }),
                         )
                 })),
-        );
+        )
+        // What the last stop said (`border-t border-white/[0.06] px-3.5 py-2 text-xs`).
+        .children(detail.stop_said.as_ref().map(|(said, error)| {
+            div()
+                .border_t_1()
+                .border_color(rgba(0xffffff0f))
+                .px(px(14.))
+                .py_2()
+                .tw_text_xs()
+                .text_color(rgb(if *error { DESTRUCTIVE } else { AMBER_400 }))
+                .child(said.clone())
+        }));
     motion::panel(
         "background-panel",
         div().mb_2().flex().flex_col().p(px(1.)),
@@ -1370,22 +1395,24 @@ fn task_icon(task: &BackgroundTask) -> &'static str {
     }
 }
 
-/// Its kind, since when it runs, and its command when that is not its title.
-fn task_line(task: &BackgroundTask, now: f64) -> String {
-    let kind = match task.kind.as_str() {
-        "monitor" => "監視",
-        "agent" => "サブエージェント",
-        "workflow" => "ワークフロー",
-        _ => "シェル",
-    };
-    let mut parts = vec![kind.to_owned()];
-    if let Some(at) = task.started_at {
-        parts.push(format!("{}から", relative_time(at, now).trim_end_matches('前')));
-    }
-    if let Some(command) = task.command.as_ref().filter(|c| **c != task.title) {
-        parts.push(command.clone());
-    }
-    parts.join(" · ")
+/// Its kind, since when it runs, and its command when that is not its title, in the monospaced font (`TaskLine`).
+fn task_line(task: &BackgroundTask, now: f64) -> Div {
+    let (said, command) = reply_card::task_words(task, now);
+    div()
+        .flex()
+        .min_w_0()
+        .items_baseline()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(div().flex_none().child(said))
+        .children(command.map(|command| {
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .child(command)
+        }))
 }
 
 /// A hibernated session coming back, or why it could not, with a button to try again.
@@ -1451,12 +1478,14 @@ fn switches(machine: &MachineInfo, feature: &str) -> bool {
     model::supports(&machine.features, feature)
 }
 
+/// `background_in_conversation`: the conversation shows the work in the background, whose button is then not here.
 fn render_prompt(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
     view: &View<'_>,
+    background_in_conversation: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
@@ -1694,10 +1723,14 @@ fn render_prompt(
                                 )
                             })
                             .when(
-                                managed && machine.can_do(agent, "background") && !session.background.is_empty(),
+                                managed
+                                    && machine.can_do(agent, "background")
+                                    && !session.background.is_empty()
+                                    && !background_in_conversation,
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
+                                            .debug_selector(|| "toggle-background".into())
                                             .tabular_nums()
                                             .child(
                                                 spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))

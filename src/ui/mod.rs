@@ -908,6 +908,9 @@ struct Detail {
     forking: Option<String>,
     /// The `requestId` of the `session.stopTask` not answered yet, with the task (none: all of them).
     stopping: Option<(String, Option<String>)>,
+    /// What the last `session.stopTask` said, and whether it failed (`useStopTasks`' `message`): under the list of the
+    /// work in the background, until a stop starts again or nothing runs.
+    stop_said: Option<(SharedString, bool)>,
     /// Whether the background tasks are listed over the message box.
     background_open: bool,
     /// The pointer is over the send button (framer-motion's `whileHover`).
@@ -1000,6 +1003,7 @@ impl Detail {
             attached: None,
             forking: None,
             stopping: None,
+            stop_said: None,
             background_open: true,
             send_hovered: false,
             send_pressed: false,
@@ -1545,8 +1549,14 @@ impl Live {
                     } else if result.ok && detail.notice.is_none() {
                         detail.notice = Some("フォークしました".into());
                     }
-                } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some()
-                    || detail.waking.take_if(|r| *r == request_id).is_some()
+                } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
+                    detail.stop_said = if result.ok {
+                        result.warning.clone().map(|warning| (warning.into(), false))
+                    } else {
+                        let error = result.error.as_deref().unwrap_or("止められませんでした。");
+                        Some((error.to_owned().into(), true))
+                    };
+                } else if detail.waking.take_if(|r| *r == request_id).is_some()
                     || detail.cancelling.take_if(|(r, _)| *r == request_id).is_some()
                 {
                     detail.result(&result, "");
@@ -2190,6 +2200,7 @@ impl Root {
         }
         if after.machines_changed {
             self.remember_worktrees();
+            self.forget_stop_said();
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -6501,6 +6512,20 @@ impl Root {
         );
         if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
             detail.stopping = Some((request_id, task_id));
+            detail.stop_said = None;
+        }
+    }
+
+    /// What the last stop said is of the work in the background then: once none runs, it is no longer said.
+    fn forget_stop_said(&mut self) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let idle = live
+            .open_session()
+            .is_none_or(|(_, session)| session.background.is_empty());
+        if let Some(detail) = live.detail.as_mut().filter(|_| idle) {
+            detail.stop_said = None;
         }
     }
 

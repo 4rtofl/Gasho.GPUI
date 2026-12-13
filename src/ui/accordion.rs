@@ -137,10 +137,6 @@ pub(super) fn unfold_body(
 /// it sets its own), and a chevron at its right, turned 180° by springSnappy while it is open; `body`, drawn while it is
 /// open and while it folds, opens and folds its height and opacity by springGentle. `bare`, it has no frame, to sit in
 /// what holds it. `on_toggle` opens and folds it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "「いまの様子」 (4rtofl/Gasho.Epic#670) comes to it")
-)]
 pub(super) fn smooth_accordion(
     id: impl Into<ElementId>,
     title: impl IntoElement,
@@ -161,17 +157,19 @@ pub(super) fn smooth_accordion(
     };
     let button = div()
         .id("button")
+        .debug_selector(|| "accordion-button".into())
         .flex()
-        .w_full()
         .items_center()
         .justify_between()
         .gap_2()
         .cursor_pointer()
         .map(|button| {
             if bare {
+                // `-mx-1.5 w-[calc(100%+0.75rem)]`: stretched across what holds it, 6px past it on each side.
                 button.mx(px(-6.)).px(px(6.)).py_1().rounded(px(RADIUS_LG))
             } else {
                 button
+                    .w_full()
                     .p_4()
                     .rounded_t(px(inner))
                     .when(!open, |b| b.rounded_b(px(inner)))
@@ -461,6 +459,14 @@ mod tests {
             cx.run_until_parked();
             let item = cx.debug_bounds("item").expect("drawn");
             assert_eq!(item.size, gpui::size(px(400.), px(closed)), "bare: {bare}");
+            // Framed, inside its border; bare, 6px past its place on each side.
+            let (x, width) = if bare { (-6., 412.) } else { (1., 398.) };
+            let button = cx.debug_bounds("accordion-button").expect("drawn");
+            assert_eq!(
+                (button.origin.x - item.origin.x, button.size.width),
+                (px(x), px(width)),
+                "bare: {bare}"
+            );
             assert_eq!(cx.debug_bounds("content"), None);
             cx.simulate_click(item.center(), Modifiers::none());
             for _ in 0..2 {
