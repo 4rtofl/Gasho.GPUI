@@ -8,7 +8,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::state::{
-    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    MachineHookEvent, SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    TranscriptTurn,
 };
 use crate::usage::parse_iso;
 
@@ -148,11 +149,15 @@ pub struct PageParts {
     pub tools: usize,
     /// The tool call made last (its entry and block), while the turn is at work.
     pub last_tool: Option<(usize, usize)>,
+    /// The files Claude sent in the turn (its calls of SendUserFile, not a subagent's, by entry and block), shown with
+    /// the answer as the conversation shows them: those sent before the answer, and those sent with it or after it.
+    pub sent: Vec<(usize, usize)>,
+    pub sent_after: Vec<(usize, usize)>,
 }
 
 /// `typed`: the turn began with a skill typed after "/" ([`typed_skill`]), whose note is its instruction.
 pub fn page_parts(entries: &[TranscriptEntry], uuid: &str, typed: bool) -> PageParts {
-    let own = |e: &TranscriptEntry| !e.is_sidechain;
+    let own = |e: &TranscriptEntry| !e.is_sidechain && !e.unreadable;
     let prompt = entries.iter().position(|e| e.uuid == uuid).filter(|&i| {
         let first = &entries[i];
         let message = first.role == TranscriptRole::User
@@ -204,6 +209,18 @@ pub fn page_parts(entries: &[TranscriptEntry], uuid: &str, typed: bool) -> PageP
         }
     }
     parts.steps = steps;
+    let mut past = false;
+    for (i, e) in entries.iter().enumerate() {
+        past |= Some(i) == parts.answer;
+        if !own(e) || e.role != TranscriptRole::Assistant {
+            continue;
+        }
+        for (b, block) in e.blocks.iter().enumerate() {
+            if let TranscriptBlock::ToolUse { sent: Some(_), .. } = block {
+                if past { &mut parts.sent_after } else { &mut parts.sent }.push((i, b));
+            }
+        }
+    }
     parts
 }
 
@@ -289,6 +306,11 @@ pub struct SkillUse<'a> {
     pub skill: &'a SkillInfo,
     pub args: String,
     pub by: SkillBy,
+    /// When it began.
+    pub ts: Option<String>,
+    /// The tool calls from it to the next skill (or the end of the turn): Claude Code records no end of a skill, so
+    /// the calls after one began are counted as its own until another begins.
+    pub tools: usize,
 }
 
 /// The skill a note of a typed slash command ("/impl-review 245") ran, with its arguments; none for one not listed.
@@ -308,37 +330,100 @@ pub fn typed_skill<'a>(entry: &TranscriptEntry, skills: &'a [SkillInfo]) -> Opti
         skill: find_skill(skills, name)?,
         args: args.trim().to_owned(),
         by: SkillBy::Person,
+        ts: entry.ts.clone(),
+        tools: 0,
     })
 }
 
 /// The skills used in a turn's entries, in order: typed after "/" by the person, or run by Claude.
 pub fn skill_uses<'a>(entries: &[TranscriptEntry], skills: &'a [SkillInfo]) -> Vec<SkillUse<'a>> {
-    let mut uses = vec![];
-    for e in entries.iter().filter(|e| !e.is_sidechain) {
-        if let Some(typed) = typed_skill(e, skills) {
+    let mut uses: Vec<SkillUse<'a>> = vec![];
+    for e in entries.iter().filter(|e| !e.unreadable) {
+        if !e.is_sidechain
+            && let Some(typed) = typed_skill(e, skills)
+        {
             uses.push(typed);
             continue;
         }
         for block in &e.blocks {
-            if let TranscriptBlock::ToolUse {
+            let TranscriptBlock::ToolUse {
                 name,
                 input,
                 sent: None,
                 ..
             } = block
-                && name == SKILL_TOOL
-                && let Some((skill, args)) = skill_call(input)
-                && let Some(skill) = find_skill(skills, &skill)
-            {
-                uses.push(SkillUse {
+            else {
+                continue;
+            };
+            // A subagent's calls of skills are its own: they count as tools of the skill Claude is at.
+            let skill = (name == SKILL_TOOL && !e.is_sidechain)
+                .then(|| skill_call(input))
+                .flatten()
+                .and_then(|(skill, args)| Some((find_skill(skills, &skill)?, args)));
+            match skill {
+                Some((skill, args)) => uses.push(SkillUse {
                     skill,
                     args,
                     by: SkillBy::Claude,
-                });
+                    ts: e.ts.clone(),
+                    tools: 0,
+                }),
+                None => {
+                    if let Some(last) = uses.last_mut() {
+                        last.tools += 1;
+                    }
+                }
             }
         }
     }
     uses
+}
+
+/// The event gasho-hub records for an answer to a permission request sent from Gasho.
+const ANSWER_EVENT: &str = "Gasho:permission.answer";
+
+/// The answers sent from Gasho to the permission requests of session `session_id` on `machine` from `from` to `to` (ms
+/// since the epoch), in words, each with its time: under a page's instruction, the turn's, until the next one began.
+/// None while the turn's time is not known.
+pub fn answered_lines(
+    operations: &[MachineHookEvent],
+    machine: &str,
+    session_id: &str,
+    from: Option<f64>,
+    to: Option<f64>,
+) -> Vec<(f64, String)> {
+    let Some(from) = from else {
+        return Vec::new();
+    };
+    operations
+        .iter()
+        .filter(|o| o.machine == machine && o.session_id == session_id && o.event == ANSWER_EVENT)
+        .filter(|o| o.at >= from && to.is_none_or(|to| o.at <= to))
+        .filter_map(|o| Some((o.at, answer_text(o.summary.as_deref().unwrap_or(""))?)))
+        .collect()
+}
+
+/// The Gasho server's summary of an answer ("[allow] Bash git push", " (by …)" after it) in words.
+pub fn answer_text(summary: &str) -> Option<String> {
+    let (kind, rest) = summary.trim().strip_prefix('[')?.split_once(']')?;
+    // Who answered, after it.
+    let by = rest.strip_suffix(')').and_then(|body| {
+        let open = body.rfind(')').map_or(0, |close| close + 1);
+        body[open..]
+            .match_indices("(by ")
+            .map(|(at, _)| open + at)
+            .find(|&at| rest[..at].ends_with(char::is_whitespace))
+    });
+    let what = by.map_or(rest, |at| &rest[..at]).trim();
+    Some(match kind {
+        "allow" => format!("{what} を許可"),
+        "always" => format!("{what} を今後も許可"),
+        "deny" => format!("{what} を拒否"),
+        "answer" => format!("質問に答えた: {what}"),
+        "approve" => "計画を承認".to_owned(),
+        "revise" => format!("計画の直しを頼んだ: {what}"),
+        _ => return None,
+    })
 }
 
 /// The text of an answer to show, without its first line when that is the mark its title was taken from
@@ -567,6 +652,91 @@ mod tests {
         assert!(parts.stops.is_empty());
     }
 
+    // gasho-web's `PageParts`' `sent` and `sentAfter`: Claude's own, around its answer.
+    #[test]
+    fn the_files_claude_sent_are_shown_before_or_after_the_answer() {
+        let sent = |uuid: &str| {
+            entry(
+                uuid,
+                TranscriptRole::Assistant,
+                vec![TranscriptBlock::ToolUse {
+                    id: None,
+                    name: "SendUserFile".into(),
+                    input: "{}".into(),
+                    summary: None,
+                    sent: Some(Box::new(crate::state::SentFiles {
+                        files: Vec::new(),
+                        caption: None,
+                        attach: false,
+                    })),
+                }],
+            )
+        };
+        let mut subagent = sent("sub");
+        subagent.is_sidechain = true;
+        let mut unreadable = text("u", TranscriptRole::Assistant, "読めない");
+        unreadable.unreadable = true;
+        let entries = vec![
+            text("p", TranscriptRole::User, "図にして"),
+            sent("s1"),
+            subagent,
+            text("a", TranscriptRole::Assistant, "描きました"),
+            sent("s2"),
+            unreadable,
+        ];
+        let parts = page_parts(&entries, "p", false);
+        // An unreadable entry is no answer.
+        assert_eq!(parts.answer, Some(3));
+        assert_eq!((parts.sent, parts.sent_after), (vec![(1, 0)], vec![(4, 0)]));
+        // A call that sent files is not a tool of the work.
+        assert_eq!(parts.tools, 0);
+    }
+
+    // gasho-web's `answeredLines`: what was answered from Gasho while the turn went on.
+    #[test]
+    fn the_answers_sent_from_gasho_in_a_turn_are_said_in_words() {
+        let answer = |at: f64, session: &str, summary: &str| MachineHookEvent {
+            machine: "m1".into(),
+            session_id: session.into(),
+            event: ANSWER_EVENT.into(),
+            at,
+            summary: Some(summary.into()),
+            ..MachineHookEvent::default()
+        };
+        let operations = [
+            answer(5., "s1", "[allow] Bash git push"),
+            answer(10., "s1", "[allow] Bash gh pr create (by 大石)"),
+            answer(15., "s2", "[deny] Edit"),
+            MachineHookEvent {
+                event: "Gasho:session.input".into(),
+                ..answer(16., "s1", "[allow] x")
+            },
+            answer(17., "s1", "[always] Read (by x) (by y)"),
+            answer(18., "s1", "[answer] 色 → 青"),
+            answer(19., "s1", "[approve] 計画 (by x)"),
+            answer(20., "s1", "[revise] もっと短く"),
+            answer(21., "s1", "[cancel] x"),
+            answer(30., "s1", "[allow] Bash ls"),
+        ];
+        let lines = answered_lines(&operations, "m1", "s1", Some(10.), Some(21.));
+        assert_eq!(
+            lines,
+            [
+                (10., "Bash gh pr create を許可".to_owned()),
+                (17., "Read (by x) を今後も許可".to_owned()),
+                (18., "質問に答えた: 色 → 青".to_owned()),
+                (19., "計画を承認".to_owned()),
+                (20., "計画の直しを頼んだ: もっと短く".to_owned()),
+            ]
+        );
+        // The latest turn, till now; a turn whose time is not known has none.
+        assert_eq!(answered_lines(&operations, "m1", "s1", Some(20.), None).len(), 2);
+        assert!(answered_lines(&operations, "m1", "s1", None, None).is_empty());
+        assert_eq!(answer_text("  [deny]  Edit  ").as_deref(), Some("Edit を拒否"));
+        assert_eq!(answer_text("[allow] a(by x)").as_deref(), Some("a(by x) を許可"));
+        assert_eq!(answer_text("allow x"), None);
+    }
+
     #[test]
     fn a_shell_command_has_no_instruction_and_a_stop_hook_keeps_the_answer_before_it() {
         let entries = vec![text("p", TranscriptRole::User, "<bash-input>ls</bash-input>")];
@@ -722,23 +892,47 @@ mod tests {
         let skills = [skill("impl-review"), skill("gasho:launch-gasho-session"), skill("pdf")];
         let mut sidechain = call("x", SKILL_TOOL, r#"{"skill":"pdf"}"#);
         sidechain.is_sidechain = true;
+        let mut unreadable = call("u", SKILL_TOOL, r#"{"skill":"pdf"}"#);
+        unreadable.unreadable = true;
+        let at = |mut e: TranscriptEntry, ts: &str| {
+            e.ts = Some(ts.into());
+            e
+        };
         let entries = vec![
-            text("p", TranscriptRole::System, "/impl-review  245 "),
-            call("c1", SKILL_TOOL, r#"{"skill":"launch-gasho-session","args":"--cwd ."}"#),
+            at(
+                text("p", TranscriptRole::System, "/impl-review  245 "),
+                "2026-01-02T03:00:00Z",
+            ),
+            at(
+                call("c1", SKILL_TOOL, r#"{"skill":"launch-gasho-session","args":"--cwd ."}"#),
+                "2026-01-02T03:01:00Z",
+            ),
             tool("t1"),
+            // A subagent's: a tool of the skill Claude is at.
             sidechain,
-            // Not one of the session's skills, nor a skill's call.
+            unreadable,
+            // Not one of the session's skills, nor a skill's call: tools too.
             call("c2", SKILL_TOOL, r#"{"skill":"unknown"}"#),
             call("c3", "Bash", r#"{"skill":"pdf"}"#),
             call("c4", SKILL_TOOL, r#"{"skill":"pdf"}"#),
             text("a", TranscriptRole::Assistant, "終わりました"),
         ];
+        let uses = skill_uses(&entries, &skills);
         assert_eq!(
-            names(&skill_uses(&entries, &skills)),
+            names(&uses),
             [
                 ("impl-review", "245", SkillBy::Person),
                 ("gasho:launch-gasho-session", "--cwd .", SkillBy::Claude),
                 ("pdf", "", SkillBy::Claude),
+            ]
+        );
+        let told: Vec<_> = uses.iter().map(|u| (u.ts.as_deref(), u.tools)).collect();
+        assert_eq!(
+            told,
+            [
+                (Some("2026-01-02T03:00:00Z"), 0),
+                (Some("2026-01-02T03:01:00Z"), 4),
+                (None, 0)
             ]
         );
         // A turn that used none.
