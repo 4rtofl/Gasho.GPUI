@@ -3,6 +3,7 @@ use std::time::Duration;
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult};
 use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgb};
 
+use super::anim::HoverColorsExt;
 use super::scrollbar::ScrollbarsExt;
 use super::theme::TwText;
 use super::{
@@ -275,10 +276,13 @@ fn issue(id: &'static str, label: &str, issue: Option<&str>) -> impl IntoElement
     let url = issue.and_then(issue_url);
     detail(format!("{label}　{}", issue.unwrap_or("まだありません")))
         .id(id)
+        .hover_now({
+            let opens = url.is_some();
+            move |link| if opens { link.text_color(rgb(FOREGROUND)) } else { link }
+        })
         .when_some(url, |link, url| {
             link.cursor_pointer()
                 .underline()
-                .hover(|link| link.text_color(rgb(FOREGROUND)))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
 }

@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use super::accordion::{unfold_body, unfold_title};
-use super::anim::Hovered;
+use super::anim::{HoverColorsExt, Hovered};
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
@@ -1699,7 +1699,7 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .border_1()
                 .border_color(border())
                 .cursor_pointer()
-                .hover(|b| b.border_color(border_hover()))
+                .hover_now(|b| b.border_color(border_hover()))
                 .child(icon(if copied { "check" } else { "copy" }, 14., rgb(FOREGROUND)))
                 .child(if copied {
                     "コピーしました"

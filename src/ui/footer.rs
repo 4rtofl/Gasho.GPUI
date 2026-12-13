@@ -8,6 +8,7 @@ use gasho_gpui::usage::{
 };
 use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
 
+use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::{Link, Live, Popover, Root};
@@ -129,7 +130,7 @@ pub fn render(
             .px_1()
             .rounded(px(4.))
             .cursor_pointer()
-            .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+            .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
             .when(popover == Some(Popover::Usage), |b| b.text_color(rgb(FOREGROUND)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Usage, cx)))
     };
@@ -393,9 +394,9 @@ fn render_details(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(FOREGROUND))
                             .when(reading, |b| b.opacity(0.5))
+                            .hover_now(move |b| if !reading { b.bg(rgba(0xffffff24)) } else { b })
                             .when(!reading, |b| {
                                 b.cursor_pointer()
-                                    .hover(|b| b.bg(rgba(0xffffff24)))
                                     .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
                             })
                             .child(if reading {

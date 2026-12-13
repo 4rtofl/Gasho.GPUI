@@ -15,7 +15,7 @@ use gasho_gpui::usage::account_usage_line;
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
-use super::anim::{self, Slots};
+use super::anim::{self, HoverColorsExt, Slots};
 use super::dialogs::{field_label, modal, notice_box};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -177,9 +177,9 @@ fn close_button(
         .p_1()
         .rounded(px(RADIUS_SM))
         .when(busy, |b| b.opacity(0.4))
+        .hover_now(move |b| if !busy { b.bg(rgb(SURFACE_HOVER)) } else { b })
         .when(!busy, |b| {
             b.cursor_pointer()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                 .on_click(cx.listener(move |this, _, _, cx| close(this, cx)))
         })
         .child(icon("x", 16., rgb(MUTED_FG)))
@@ -238,9 +238,9 @@ fn agent_picker(machine: &MachineInfo, picked: &str, busy: bool, cx: &Context<Ro
                 .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
                 .tw_text_sm()
                 .when(problem.is_some(), |b| b.opacity(0.5))
+                .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_agent(agent, cx)))
                 })
                 .child(agent_name(agent)),
@@ -287,9 +287,9 @@ fn account_picker(
                         .border_color(if on { border_hover() } else { border() })
                         .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
                         .tw_text_sm()
+                        .hover_now(move |b| if !busy { b.bg(rgb(SURFACE_HOVER)) } else { b })
                         .when(!busy, |b| {
                             b.cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick_launch_account(&id, cx)))
                         })
                         .child(if account.is_default {
@@ -364,9 +364,15 @@ fn render_form(
                 .font_family(MONO)
                 .tw_text_xs()
                 .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                .hover_now(move |b| {
+                    if !busy {
+                        b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND))
+                    } else {
+                        b
+                    }
+                })
                 .when(!busy, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(&picked, cx)))
                 })
                 .child(mono_text(clip(path, 80)))
@@ -390,9 +396,15 @@ fn render_form(
                 .tw_text_xs()
                 .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
                 .when(!enabled, |b| b.opacity(0.5))
+                .hover_now(move |b| {
+                    if enabled {
+                        b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
+                    } else {
+                        b
+                    }
+                })
                 .when(enabled, |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx)))
                 })
                 .child(icon(name, 14., rgb(if on { FOREGROUND } else { MUTED_FG })))

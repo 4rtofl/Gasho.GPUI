@@ -7,6 +7,7 @@ use gpui::{
     prelude::*, px, rgb, rgba,
 };
 
+use super::anim::{HoverColorsExt, Hovered};
 use super::icons::icon;
 use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, TwText, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel};
@@ -301,13 +302,14 @@ impl Root {
                         .text_color(rgb(MUTED_FG))
                         .child("セッションを読み込めませんでした")
                         .child(if alone {
-                            back_to_session("back-from-unavailable-graph", cx)
+                            back_to_session("back-from-unavailable-graph", cx).into_any_element()
                         } else {
                             div()
                                 .id("close-unavailable-graph")
                                 .cursor_pointer()
                                 .child("閉じる ×")
                                 .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+                                .into_any_element()
                         })
                         .into_any_element()
                 }
@@ -350,7 +352,7 @@ impl Root {
                         .h_full()
                         .w(px(6.))
                         .cursor(CursorStyle::ResizeLeftRight)
-                        .hover(|b| b.bg(rgba(0xffffff14)))
+                        .hover_now(|b| b.bg(rgba(0xffffff14)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -386,7 +388,7 @@ impl Root {
 }
 
 /// The link back to the conversation atop a panel that takes its place, as gasho-web's.
-pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Stateful<Div> {
+pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .flex()
@@ -396,7 +398,7 @@ pub(super) fn back_to_session(id: &'static str, cx: &Context<Root>) -> Stateful<
         .tw_text_xs()
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
-        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
         .child(icon("arrow-left", 14., rgb(MUTED_FG)))
         .child("セッションに戻る")
         .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))

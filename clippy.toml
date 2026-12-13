@@ -8,4 +8,8 @@ disallowed-methods = [
     { path = "gpui::Styled::text_xl", reason = "sets no line height: use TwText::tw_text_xl (Tailwind's text-xl)" },
     { path = "gpui::Styled::text_2xl", reason = "sets no line height: add Tailwind's text-2xl (24px on lines of 32px) to TwText" },
     { path = "gpui::Styled::text_3xl", reason = "sets no line height: use TwText::tw_text_3xl (Tailwind's text-3xl)" },
+    # gpui's hover styles drop from a key's press until the pointer moves; Chromium's `:hover` stays on what is under
+    # the pointer. The hover parts in src/ui/anim/hover.rs keep it.
+    { path = "gpui::InteractiveElement::hover", reason = "drops on a key's press: use HoverColorsExt::hover_now" },
+    { path = "gpui::InteractiveElement::group_hover", reason = "drops on a key's press: use GroupHoverExt::group_hover_now in an element given HoverColorsExt::hover_group" },
 ]

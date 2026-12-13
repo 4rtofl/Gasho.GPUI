@@ -16,9 +16,10 @@ use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Element,
-    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, Hsla, InspectorElementId, LayoutId,
-    MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextAlign, TextRun, Window, canvas,
-    checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb, rgba, size,
+    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
+    InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText,
+    TextAlign, TextRun, Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb,
+    rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -29,7 +30,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::anim::{self, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
+use super::anim::{
+    self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, Motion, Slots, TransitionExt, Turn,
+};
 use super::clock::Clock;
 use super::enter;
 use super::fonts::mono_text;
@@ -1082,6 +1085,7 @@ fn render_sent_prompts(
                         let current = index == active;
                         div()
                             .id(("sent-prompt", row))
+                            .debug_selector(move || format!("sent-prompt-{shown}"))
                             .flex()
                             .items_start()
                             .gap_3()
@@ -1100,6 +1104,7 @@ fn render_sent_prompts(
                             .on_mouse_move(move |_, _, cx| {
                                 let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));
                             })
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                             .on_hover(move |hovered, _, cx| {
                                 if !hovered {
                                     let _ = leave_root.update(cx, |this, cx| this.unhighlight_sent(shown, cx));
@@ -1515,7 +1520,7 @@ fn centered_column(content: gpui::Div) -> gpui::Div {
 }
 
 /// A small round button of words, for loading the transcript.
-fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::Stateful<gpui::Div> {
+fn pill_button(id: &'static str, label: &'static str, scale: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex_none()
@@ -1528,7 +1533,7 @@ fn pill_button(id: &'static str, label: &'static str, scale: f32) -> gpui::State
         .tw_text_xs_by(scale)
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
-        .hover(|b| b.text_color(rgb(FOREGROUND)))
+        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
         .child(label)
 }
 
@@ -1880,7 +1885,7 @@ fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown
         .border_color(fold_border())
         .bg(rgba(0xffffff0f))
         .cursor_pointer()
-        .hover(|b| b.border_color(border()))
+        .hover_now(|b| b.border_color(border()))
         .when_some(
             match shown {
                 AttachmentShown::Picture(image) => Some(image),
@@ -1938,9 +1943,9 @@ fn attachment_chip(
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., rgb(FOREGROUND)))
         .child(div().min_w_0().truncate().child(name.to_owned()))
+        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
         .when(image, |b| {
             b.cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         })
 }
@@ -2137,6 +2142,7 @@ fn render_compaction(
     let line = || div().h(px(1.)).flex_1().bg(fold_border());
     let toggle = key.clone();
     let summary = summary.filter(|s| !s.trim().is_empty());
+    let folds = summary.is_some();
     div()
         .flex()
         .flex_col()
@@ -2150,10 +2156,10 @@ fn render_compaction(
                 .py_1()
                 .tw_text_xs_by(scale)
                 .text_color(rgb(MUTED_FG))
-                .when(summary.is_some(), |b| {
-                    b.group(FOLD_LINE)
+                .hover_now(move |b| if folds { b.text_color(rgb(FOREGROUND)) } else { b })
+                .when(folds, |b| {
+                    b.hover_group(FOLD_LINE)
                         .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 })
                 .child(line())
@@ -2420,7 +2426,7 @@ fn tools_fold(
             div()
                 .debug_selector(|| "tools-line".into())
                 .id(SharedString::from(key.clone()))
-                .group(FOLD_LINE)
+                .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2428,7 +2434,7 @@ fn tools_fold(
                 .py(px(6.))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .child(fold_chevron(open))
                 .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE } else { MUTED_FG }))
@@ -2560,7 +2566,7 @@ fn timeline_step(
         .child(
             div()
                 .id(SharedString::from(format!("step-{key}")))
-                .group(FOLD_LINE)
+                .hover_group(FOLD_LINE)
                 .relative()
                 .flex()
                 .items_center()
@@ -2569,7 +2575,7 @@ fn timeline_step(
                 .py(px(6.))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .when(after, |b| b.child(timeline_line().top_0().bottom(relative(0.5))))
                 .when(before, |b| b.child(timeline_line().top(relative(0.5)).bottom_0()))
@@ -2653,13 +2659,14 @@ fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
 const FOLD_LINE: &str = "fold-line";
 
 /// An icon on a fold's line, lit with its text as the line is hovered.
-fn line_icon(name: &'static str, color: u32) -> gpui::Svg {
-    let icon = icon(name, 14., rgb(color));
-    if color == MUTED_FG {
-        icon.group_hover(FOLD_LINE, |icon| icon.text_color(rgb(FOREGROUND)))
-    } else {
-        icon
-    }
+fn line_icon(name: &'static str, color: u32) -> GroupLit<gpui::Svg> {
+    icon(name, 14., rgb(color)).group_hover_now(FOLD_LINE, move |icon| {
+        if color == MUTED_FG {
+            icon.text_color(rgb(FOREGROUND))
+        } else {
+            icon
+        }
+    })
 }
 
 /// The chevron on a fold's line, turning a quarter as it opens (`transition-transform group-open:rotate-90`). It is
@@ -2698,7 +2705,7 @@ fn fold_box(
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
-                .group(FOLD_LINE)
+                .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2706,7 +2713,7 @@ fn fold_box(
                 .py(px(6.))
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .child(fold_chevron(open))
                 .child(title),
@@ -2912,7 +2919,7 @@ pub(super) fn render_visual(
                                 .py(px(2.))
                                 .rounded(px(RADIUS_SM))
                                 .cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
                                 }))
@@ -3089,16 +3096,18 @@ fn file_chip(
         .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
         .tw_text_xs_by(scale)
+        .hover_now({
+            let pressable = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+            move |b| if pressable { b.bg(rgba(0xffffff1a)) } else { b }
+        })
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => b
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx))),
             Some(ChipPress::Save { saving: None }) => b
                 .tooltip(tooltip::text(format!("{}（押すと保存）", file.path)))
                 .cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff1a)))
                 .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx))),
             Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
@@ -3288,7 +3297,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|b| b.bg(rgba(0xffffff1a)))
+            .hover_now(|b| b.bg(rgba(0xffffff1a)))
             .child(icon(name, size_px, rgba(0xffffffd9)))
     };
     let root = cx.entity().downgrade();
@@ -4476,6 +4485,22 @@ mod layer_tests {
             })
         };
         assert_eq!(state(cx), (Some(Popover::SentPrompts), None, String::new()));
+
+        // The pointer on a message, a key that is none of the list's leaves it highlighted, as Radix's item keeps it
+        // until the pointer leaves (gpui's `on_hover` let it go from a key's press).
+        let sent = cx
+            .debug_bounds("sent-prompt-0")
+            .expect("the latest message sent is listed first");
+        cx.simulate_mouse_move(sent.center(), None, gpui::Modifiers::none());
+        assert_eq!(state(cx).1, Some(0));
+        cx.simulate_keystrokes("left");
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(
+            state(cx),
+            (Some(Popover::SentPrompts), Some(0), String::new()),
+            "a key leaves it"
+        );
 
         cx.simulate_keystrokes("down");
         assert_eq!(state(cx), (Some(Popover::SentPrompts), Some(0), String::new()));

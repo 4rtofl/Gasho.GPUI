@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::accounts::account_name;
-use super::anim::{self, Slots};
+use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
@@ -194,8 +194,9 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
                         .border_color(border())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
+                        .hover_now(move |b| if usable { b.bg(rgb(SURFACE_RAISED)) } else { b })
                         .when(usable, |b| {
-                            b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))).on_click(
+                            b.cursor_pointer().on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     this.ask_end_outside(&machine_id, &worktree_path, cx)
                                 }),
@@ -219,12 +220,12 @@ pub fn icon_button(
     name: &'static str,
     box_px: f32,
     icon_px: f32,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     icon_box(id, box_px).child(icon(name, icon_px, rgb(MUTED_FG)))
 }
 
 /// [`icon_button`] without its icon.
-fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui::Div> {
+fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex_none()
@@ -235,7 +236,7 @@ fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui:
         .rounded(px(RADIUS_MD))
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
-        .hover(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
+        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
@@ -513,7 +514,7 @@ fn render_tab(
     unread: &Unread,
     over: &Slots,
     cx: &Context<Root>,
-) -> Stateful<gpui::Div> {
+) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
@@ -537,7 +538,7 @@ fn render_tab(
         .items_center()
         .tw_text_xs()
         .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
-        .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+        .hover_now(move |b| if !active { b.text_color(rgb(FOREGROUND)) } else { b })
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -603,14 +604,26 @@ fn render_tab(
                 .justify_center()
                 .rounded_full()
                 .opacity(close_opacity)
+                .hover_now(move |b| {
+                    if can_close {
+                        b.opacity(1.).bg(rgba(0xffffff26))
+                    } else {
+                        b
+                    }
+                })
+                .hover_now(move |b| {
+                    if can_close {
+                        b.opacity(1.).bg(rgba(0xffffff26))
+                    } else {
+                        b
+                    }
+                })
                 .when(can_close, |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.opacity(1.).bg(rgba(0xffffff26)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.tab_sort.sort.swallows_click() {
-                                this.close_tab(&close_m, &close_s, cx);
-                            }
-                        }))
+                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.tab_sort.sort.swallows_click() {
+                            this.close_tab(&close_m, &close_s, cx);
+                        }
+                    }))
                 })
                 .child(if removing {
                     loader(
@@ -697,9 +710,12 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                     .px_2()
                     .py(px(6.))
                     .rounded(px(RADIUS_MD))
+                    .hover_now({
+                        let usable = resuming.is_none();
+                        move |b| if usable { b.bg(rgb(SURFACE_HOVER)) } else { b }
+                    })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
-                            .hover(|b| b.bg(rgb(SURFACE_HOVER)))
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
                     .child(
@@ -828,7 +844,7 @@ pub fn render_header(
                 .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
                 .child(icon("arrow-left", 14., rgb(MUTED_FG)))
                 .child("ホーム"),
@@ -986,9 +1002,12 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
             b.child(
                 item()
                     .id("meta-repo")
+                    .hover_now({
+                        let opens = !url.is_empty();
+                        move |b| if opens { b.text_color(rgb(FOREGROUND)) } else { b }
+                    })
                     .when(!url.is_empty(), |b| {
                         b.cursor_pointer()
-                            .hover(|b| b.text_color(rgb(FOREGROUND)))
                             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     })
                     .child(format!("{}/{}", g.owner, g.name)),
@@ -1001,7 +1020,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                         item()
                             .id("meta-branch-graph")
                             .cursor_pointer()
-                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                             .child(icon("git-branch", 14., rgb(MUTED_FG)))
                             .child(branch)
                             .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx))),
@@ -1016,7 +1035,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                                 .justify_center()
                                 .rounded(px(4.))
                                 .cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                                 .child(icon("external-link", 12., rgb(MUTED_FG))),
                         )
@@ -1027,7 +1046,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
             item()
                 .id("meta-files")
                 .cursor_pointer()
-                .hover(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
                 .child(icon("folder-open", 14., rgb(MUTED_FG)))
                 .child("ファイル"),
@@ -1036,9 +1055,12 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
             let url = pr.url.clone();
             item()
                 .id(("meta-pr", i))
+                .hover_now({
+                    let opens = !url.is_empty();
+                    move |b| if opens { b.text_color(rgb(FOREGROUND)) } else { b }
+                })
                 .when(!url.is_empty(), |b| {
                     b.cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 })
                 .child(icon("git-pull-request", 14., rgb(MUTED_FG)))
@@ -1318,6 +1340,29 @@ mod dragging {
 
     fn ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
+    // gasho-web's tab keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press until
+    // the pointer moved.
+    #[test]
+    fn a_tab_under_the_pointer_stays_lit_as_keys_are_pressed() {
+        use super::super::anim::hover_seen;
+
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let lit = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            hover_seen::get("tab-s2").expect("the tab is laid out").0
+        };
+        assert!(!lit(&root, cx));
+        let s2 = tab(cx, "s2");
+        cx.simulate_mouse_move(s2.center(), None, Modifiers::none());
+        assert!(lit(&root, cx), "under the pointer");
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert!(lit(&root, cx), "a key leaves it lit");
     }
 
     #[test]

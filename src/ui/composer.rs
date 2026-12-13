@@ -16,13 +16,13 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, MouseButton, ObjectFit, RenderImage, ScrollHandle,
-    SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, HoverListenerMode, MouseButton, ObjectFit, RenderImage,
+    ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{
-    Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height, pinging_dot, presence,
-    presence_list, spinner,
+    HoverColorsExt, Hovered, Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height,
+    pinging_dot, presence, presence_list, spinner,
 };
 use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
@@ -137,9 +137,9 @@ fn to_latest(shown: bool, cx: &Context<Root>) -> impl IntoElement {
         .border_1()
         .border_color(rgba(0xffffff26))
         .shadow_lg()
+        .hover_now(move |b| if shown { b.bg(rgba(0x404040cc)) } else { b })
         .when(shown, |b| {
             b.cursor_pointer()
-                .hover(|b| b.bg(rgba(0x404040cc)))
                 .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
         })
         .child(arrow)
@@ -458,7 +458,7 @@ fn card_button(
     label: impl IntoElement,
     look: Look,
     enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     let b = div()
         .id(id)
         .flex_none()
@@ -470,21 +470,18 @@ fn card_button(
         .font_weight(FontWeight::MEDIUM)
         .child(label);
     let b = match look {
-        Look::Primary => b
-            .bg(rgb(PRIMARY))
-            .text_color(rgb(PRIMARY_FG))
-            .when(enabled, |b| b.hover(|b| b.bg(alpha(PRIMARY, 0xe6)))),
-        Look::Secondary => b
-            .bg(rgba(0xffffff14))
-            .text_color(rgb(FOREGROUND))
-            .when(enabled, |b| b.hover(|b| b.bg(rgba(0xffffff24)))),
-        Look::Quiet => b.text_color(rgb(MUTED_FG)).when(enabled, |b| {
-            b.hover(|b| b.bg(rgba(0xffffff0f)).text_color(rgb(FOREGROUND)))
-        }),
-        Look::Deny => b
-            .text_color(rgb(DESTRUCTIVE))
-            .when(enabled, |b| b.hover(|b| b.bg(soft(RED_500)))),
+        Look::Primary => b.bg(rgb(PRIMARY)).text_color(rgb(PRIMARY_FG)),
+        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(rgb(FOREGROUND)),
+        Look::Quiet => b.text_color(rgb(MUTED_FG)),
+        Look::Deny => b.text_color(rgb(DESTRUCTIVE)),
     };
+    let b = b.hover_now(move |b| match look {
+        _ if !enabled => b,
+        Look::Primary => b.bg(alpha(PRIMARY, 0xe6)),
+        Look::Secondary => b.bg(rgba(0xffffff24)),
+        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(rgb(FOREGROUND)),
+        Look::Deny => b.bg(soft(RED_500)),
+    });
     b.when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
 }
@@ -638,7 +635,7 @@ fn render_terminal_answer(
                             .gap_1()
                             .cursor_pointer()
                             .text_color(rgb(FOREGROUND))
-                            .hover(|b| b.underline())
+                            .hover_now(|b| b.underline())
                             .on_click(move |_, _, cx| cx.open_url(&url))
                             .child(icon("external-link", 14., rgb(FOREGROUND)))
                             .child("公式アプリで開く"),
@@ -728,7 +725,7 @@ fn render_permission(
                         .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&input_key, cx)))
                         .child(chevron(
                             SharedString::from(format!("perm-input-chevron-{}", request.id)),
@@ -998,7 +995,7 @@ fn render_question(
                         .id(SharedString::from(format!("option-{index}-{q}-{o}")))
                         .py_2()
                         .cursor_pointer()
-                        .when(!picked, |b| b.hover(|b| b.border_color(border_hover())))
+                        .hover_now(move |b| if picked { b } else { b.border_color(border_hover()) })
                         .when_some(
                             controls.options.get(q).and_then(|options| options.get(o)),
                             |b, focus| {
@@ -1229,7 +1226,8 @@ fn render_background(
             .rounded(px(RADIUS_LG))
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
-            .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgba(0xffffff14))))
+            .when(enabled, |b| b.cursor_pointer())
+            .hover_now(move |b| if enabled { b.bg(rgba(0xffffff14)) } else { b })
             .when(!enabled, |b| b.opacity(0.4))
             .child(label)
     };
@@ -1437,10 +1435,9 @@ fn render_hibernation(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(FOREGROUND))
                         .when(waking, |b| b.opacity(0.5))
+                        .hover_now(move |b| if waking { b } else { b.bg(rgba(0xffffff24)) })
                         .when(!waking, |b| {
-                            b.cursor_pointer()
-                                .hover(|b| b.bg(rgba(0xffffff24)))
-                                .on_click(cx.listener(|this, _, _, cx| this.wake(cx)))
+                            b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.wake(cx)))
                         })
                         .child("もう一度再開"),
                 )
@@ -1519,9 +1516,13 @@ fn render_prompt(
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(NEUTRAL_500))
-            .when(enabled, |b| {
-                b.cursor_pointer()
-                    .hover(|b| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5)))
+            .when(enabled, |b| b.cursor_pointer())
+            .hover_now(move |b| {
+                if enabled {
+                    b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5))
+                } else {
+                    b
+                }
             })
             .when(!enabled, |b| b.opacity(0.4))
     };
@@ -1625,9 +1626,9 @@ fn render_prompt(
                                         .items_center()
                                         .justify_center()
                                         .rounded(px(12.))
+                                        .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
                                         .when(can_attach, |b| {
                                             b.cursor_pointer()
-                                                .hover(|b| b.bg(rgba(0xffffff12)))
                                                 .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
                                         })
                                         .when(!can_attach, |b| b.opacity(0.4))
@@ -1742,6 +1743,7 @@ fn send_button(
     let colors = Timing::from(Tween::TRANSITION.lasting(200));
     div()
         .id("send")
+        .debug_selector(|| "send".into())
         .relative()
         .flex_none()
         .size(px(40.))
@@ -1749,6 +1751,7 @@ fn send_button(
             b.cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
         })
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
             point_at_send(this, |detail| &mut detail.send_hovered, *hovered, cx)
         }))
@@ -2057,7 +2060,7 @@ fn picker_row(
     name: String,
     description: Option<String>,
     on: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex()
@@ -2067,7 +2070,7 @@ fn picker_row(
         .py_2()
         .rounded(px(12.))
         .cursor_pointer()
-        .hover(|b| b.bg(rgba(0xffffff12)))
+        .hover_now(|b| b.bg(rgba(0xffffff12)))
         .child(
             div()
                 .flex_1()
@@ -2422,7 +2425,7 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .justify_center()
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover(|b| b.bg(rgba(0xffffff14)))
+                .hover_now(|b| b.bg(rgba(0xffffff14)))
                 .on_click(on.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
                 .child(icon("x", 14., rgb(NEUTRAL_500))),
         )
@@ -2452,6 +2455,50 @@ mod send_tests {
 
     use super::super::tests::root_for_test;
     use super::*;
+
+    // gasho-web's stop button keeps its `whileHover` as a message is written under it; gpui's `on_hover` let it go
+    // from a key's press.
+    #[test]
+    fn the_stop_button_under_the_pointer_stays_grown_as_a_message_is_written() {
+        use gpui::{Modifiers, TestAppContext};
+
+        use super::super::parts::window_for_test;
+        use super::super::{INPUT, Screen};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            root
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        let hovered = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| {
+                root.detail_ref().expect("the session is open").send_hovered
+            })
+        };
+        let send = cx.debug_bounds("send").expect("the stop button is drawn");
+        cx.simulate_mouse_move(send.center(), None, Modifiers::none());
+        assert!(hovered(cx));
+        cx.simulate_keystrokes("a");
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
+            "a"
+        );
+        assert!(hovered(cx), "a key leaves it");
+    }
 
     #[test]
     fn a_button_let_go_draws_the_window_s_state_again_only_where_it_held_the_send_button_down() {

@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::super::Root;
-use super::super::anim::{self, Timing, TransitionExt, mix_oklab};
+use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
 use super::super::enter;
 use super::super::icons::icon;
 use super::super::theme::{
@@ -109,7 +109,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+            .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
             .child(mark)
             .child(div().flex_1().min_w_0().truncate().child(text))
     };

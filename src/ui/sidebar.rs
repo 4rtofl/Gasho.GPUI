@@ -10,14 +10,14 @@ use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored, canvas, deferred, div, point, prelude::*,
-    px, rgb, rgba,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, CursorStyle, Div, ElementId, FontWeight,
+    HoverListenerMode, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored, canvas,
+    deferred, div, point, prelude::*, px, rgb, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
 
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
+use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
@@ -163,7 +163,7 @@ fn fold_chevron(folded: bool) -> impl IntoElement {
 /// An icon of a row of the sidebar, lit with its text under the pointer, and while its row is `active`.
 fn row_icon(name: &'static str, active: bool) -> impl IntoElement {
     icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))
-        .group_hover(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
+        .group_hover_now(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
 }
 
 /// How the rows of the list are drawn in this frame.
@@ -595,6 +595,7 @@ pub fn render(
                         .inset_0()
                 })
                 // gasho-web's `AccountsButton`: not while its menu is open.
+                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     let tip = &mut this.sidebar.tip;
                     if *over && collapsed && !accounts_open {
@@ -652,7 +653,7 @@ pub fn render(
                     .h_full()
                     .w(px(6.))
                     .cursor(CursorStyle::ResizeLeftRight)
-                    .hover(|b| b.bg(rgba(0xffffff14)))
+                    .hover_now(|b| b.bg(rgba(0xffffff14)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -688,7 +689,7 @@ pub fn render_top_bar(connected: bool, cx: &Context<Root>) -> impl IntoElement +
                 .justify_center()
                 .rounded(px(RADIUS_MD))
                 .cursor_pointer()
-                .hover(|b| b.bg(rgb(SECONDARY)))
+                .hover_now(|b| b.bg(rgb(SECONDARY)))
                 .child(icon("panel-left", 18., rgb(ROW_TEXT)))
                 .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx))),
         )
@@ -773,10 +774,10 @@ fn route_page(route: &Route) -> Option<&'static str> {
 /// The group a row of the sidebar is: its icons light up with its text under the pointer.
 pub(super) const ROW: &str = "sidebar-row";
 
-fn nav_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
-        .group(ROW)
+        .hover_group(ROW)
         .min_h(px(36.))
         .flex()
         .items_center()
@@ -789,11 +790,15 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
 
 /// A row of the sidebar's top or foot, the open one and the hovered one on the same ground of their own (gasho-web's
 /// `AccountsButton`, `data-[state=open]:bg-neutral-900`).
-pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     nav_row(id, active)
         .when(active, |b| b.bg(rgb(ROW_HOVER)))
-        .when(!active, |b| {
-            b.hover(|b| b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND)))
+        .hover_now(move |b| {
+            if !active {
+                b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND))
+            } else {
+                b
+            }
         })
 }
 
@@ -807,13 +812,14 @@ pub(super) fn item_row(
     tip: Option<SharedString>,
     motion: &Motion,
     cx: &Context<Root>,
-) -> Stateful<Div> {
+) -> Hovered<Stateful<Div>> {
     let id = id.into();
     let gliding = active && motion.pick(&id);
     let hovered = id.clone();
     nav_row(id.clone(), active)
         .when(active && !gliding, |b| b.bg(rgb(SECONDARY)))
-        .when(!active, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+        .hover_now(move |b| if !active { b.text_color(rgb(FOREGROUND)) } else { b })
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         // Not while a row is dragged, as gasho-web's.
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let sidebar = &mut this.sidebar;
@@ -899,17 +905,20 @@ impl Tip {
 /// The sidebar's list, `id`, of the rows of [`item_row`]: the mouse leaving it fades the highlights where they are.
 /// With `holds`, the worktrees in it keep their order while the mouse is over it ([`Root::sorting_frame`]).
 pub(super) fn list_area(id: &'static str, holds: bool, cx: &Context<Root>) -> Stateful<Div> {
-    div().id(id).on_hover(cx.listener(move |this, over: &bool, _, cx| {
-        if holds && this.sidebar.over_list != *over {
-            this.sidebar.over_list = *over;
-            cx.notify();
-        }
-        if !*over {
-            this.sidebar.motion.hover(None);
-            this.sidebar.tip.go();
-            cx.notify();
-        }
-    }))
+    div()
+        .id(id)
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            if holds && this.sidebar.over_list != *over {
+                this.sidebar.over_list = *over;
+                cx.notify();
+            }
+            if !*over {
+                this.sidebar.motion.hover(None);
+                this.sidebar.tip.go();
+                cx.notify();
+            }
+        }))
 }
 
 pub(super) fn slot(child: impl IntoElement) -> impl IntoElement {
@@ -942,7 +951,6 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
 fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
-        .group(id)
         .flex_none()
         .size(px(24.))
         .flex()
@@ -952,12 +960,13 @@ fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -
         .cursor_pointer()
         .child(
             icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG }))
-                .when(!still, |b| b.group_hover(id, |b| b.text_color(rgb(FOREGROUND)))),
+                .group_hover_now(id, move |b| if still { b } else { b.text_color(rgb(FOREGROUND)) }),
         )
         .hover_colors(HoverColors::default().bg(
             alpha(SECONDARY, 0),
             if still { alpha(SECONDARY, 0) } else { rgb(SECONDARY) },
         ))
+        .hover_group(id)
 }
 
 fn status_color(status: WorktreeStatus) -> u32 {
@@ -1104,7 +1113,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .group(FOLD)
+            .hover_group(FOLD)
             .child(fold_chevron(row.folded))
             .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1759,6 +1768,59 @@ mod tests {
         let folded = laid(&root, cx, row("m1", "/r2"));
         over(cx, folded.center());
         assert_eq!(tip(&root, cx).as_deref(), Some("tools-name · Tools · box"));
+    }
+
+    // As gasho-web's `:hover`, a key leaves the row under the pointer lit, with its tip, and the list holding it;
+    // gpui's `hover` and `on_hover` let them go from a key's press until the pointer moved.
+    #[test]
+    fn the_row_under_the_pointer_keeps_its_light_its_tip_and_the_list_s_hold_as_keys_are_pressed() {
+        use super::super::anim::hover_seen;
+        use gpui::Modifiers;
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let row = format!("worktree-{}", worktree::key("m1", "/r2"));
+        let at = laid(&root, cx, row.clone());
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        let seen = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            laid(root, cx, row.clone());
+            let lit = hover_seen::get(&row).expect("the row is laid out").0;
+            (lit, tip(root, cx), root.read_with(cx, |root, _| root.sidebar.over_list))
+        };
+        let before = seen(&root, cx);
+        assert_eq!(before, (true, Some("ブランチ s3".into()), true), "under the pointer");
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(seen(&root, cx), before, "a key leaves them");
+
+        // As keys are pressed, the rows move under the pointer: the one that comes there tells its own, as Chromium
+        // hovers what comes under a pointer that stays.
+        let unnamed = laid(&root, cx, format!("worktree-{}", worktree::key("m2", "/r1")));
+        let pointer = unnamed.origin + point(px(20.), px(4.));
+        cx.simulate_mouse_move(pointer, None, Modifiers::none());
+        cx.simulate_keystrokes("a");
+        assert_eq!(tip(&root, cx), None, "an unnamed row tells nothing besides");
+        root.update(cx, |root, _| root.sidebar.grouping = Grouping::Repo);
+        assert!(
+            laid(&root, cx, row.clone()).contains(&pointer),
+            "the named row came under it"
+        );
+        assert_eq!(tip(&root, cx).as_deref(), Some("ブランチ s3"));
+
+        // Folded, the アカウント button tells its name; a key leaves it.
+        root.update(cx, |root, cx| root.toggle_sidebar(cx));
+        cx.simulate_mouse_move(point(px(900.), px(450.)), None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        laid(&root, cx, row.clone());
+        let accounts = root
+            .read_with(cx, |root, _| root.sidebar.tip.accounts.get())
+            .expect("laid out");
+        cx.simulate_mouse_move(accounts.center(), None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(tip(&root, cx).as_deref(), Some("アカウント"));
+        cx.simulate_keystrokes("a");
+        cx.run_until_parked();
+        assert_eq!(tip(&root, cx).as_deref(), Some("アカウント"), "a key leaves it");
     }
 
     // gasho-web's heading of a category (`renderGroup`, open).

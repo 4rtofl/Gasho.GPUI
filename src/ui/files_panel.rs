@@ -27,6 +27,7 @@ use gpui::{
     relative, rgb, rgba,
 };
 
+use super::anim::{HoverColorsExt, Hovered};
 use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
@@ -935,7 +936,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                                     .justify_center()
                                     .rounded(px(RADIUS_MD))
                                     .cursor_pointer()
-                                    .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+                                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx)))
                                     .child(icon("x", 16., rgb(MUTED_FG))),
                             )
@@ -955,7 +956,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
         .into_any_element()
 }
 
-fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
+fn panel_button(id: &'static str, enabled: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .h(px(28.))
@@ -971,9 +972,8 @@ fn panel_button(id: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
         .border_color(border())
         .tw_text_xs()
         .text_color(rgb(FOREGROUND))
-        .when(enabled, |b| {
-            b.cursor_pointer().hover(|b| b.border_color(border_hover()))
-        })
+        .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
+        .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
 }
 
@@ -1048,7 +1048,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
 }
 
 /// Reads the folder or the file again: its arrows turn while it is read (`animate-spin`).
-fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
+fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<gpui::Stateful<gpui::Div>> {
     let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
         .w(px(28.))
@@ -1095,9 +1095,15 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                         .rounded(px(RADIUS_MD))
                         .when(path.is_empty(), |b| b.child(icon("folder-open", 14., rgb(SKY))))
                         .text_color(rgb(if current { FOREGROUND } else { MUTED_FG }))
+                        .hover_now(move |b| {
+                            if !current {
+                                b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND))
+                            } else {
+                                b
+                            }
+                        })
                         .when(!current, |b| {
                             b.cursor_pointer()
-                                .hover(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
                         .child(div().max_w_full().truncate().child(name.to_owned())),
@@ -1237,18 +1243,17 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
         .py_2()
         .tw_text_sm()
         .when(!open, |b| b.opacity(0.65))
+        .hover_now(move |b| if open { b.bg(rgb(SURFACE_HOVER)) } else { b })
         .when(open, |b| {
-            b.cursor_pointer()
-                .hover(|b| b.bg(rgb(SURFACE_HOVER)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if folder {
-                        this.open_folder(next_path.clone(), cx);
-                    } else {
-                        // As on gasho-web, ← → then go on to the next image.
-                        this.files.focus_image = is_previewed_image(&next_path);
-                        this.open_file(next_path.clone(), cx);
-                    }
-                }))
+            b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                if folder {
+                    this.open_folder(next_path.clone(), cx);
+                } else {
+                    // As on gasho-web, ← → then go on to the next image.
+                    this.files.focus_image = is_previewed_image(&next_path);
+                    this.open_file(next_path.clone(), cx);
+                }
+            }))
         })
         .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
         .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
@@ -1775,12 +1780,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                 .border_1()
                 .border_color(border())
                 .bg(rgba((BACKGROUND << 8) | 0xcc))
+                .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
                 .when(enabled, |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.step_panel_image(by, cx);
-                        }))
+                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.step_panel_image(by, cx);
+                    }))
                 })
                 .when(!enabled, |b| b.opacity(0.3))
                 .child(icon(name, 20., rgb(FOREGROUND)))

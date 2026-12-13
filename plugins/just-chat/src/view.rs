@@ -146,6 +146,10 @@ pub struct Page {
 }
 
 impl Page {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the app's hover parts are out of the plugin's reach: its hover drops on a key's press until 4rtofl/Gasho.Epic#695"
+    )]
     pub fn render(self, theme: &Theme, dispatch: Dispatch) -> impl IntoElement + use<> {
         let view = View {
             theme,
@@ -283,6 +287,10 @@ impl View<'_> {
             .child(text.into())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the app's hover parts are out of the plugin's reach: its hover drops on a key's press until 4rtofl/Gasho.Epic#695"
+    )]
     fn button(&self, label: &'static str, action: Action, enabled: bool, kind: Button) -> Stateful<gpui::Div> {
         let enabled = self.idle && enabled;
         let click = self.dispatch.clone();
@@ -364,6 +372,10 @@ impl View<'_> {
             .into_any_element()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the app's hover parts are out of the plugin's reach: its hover drops on a key's press until 4rtofl/Gasho.Epic#695"
+    )]
     fn field(&self, picker: Picker, open: Option<Field>) -> impl IntoElement + use<> {
         let label = picker.field.label();
         let current = picker

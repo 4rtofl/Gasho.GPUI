@@ -8,7 +8,7 @@ use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
 
-use super::super::anim::FocusAlong;
+use super::super::anim::{FocusAlong, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::scrollbar::ScrollbarsExt;
@@ -434,7 +434,7 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover(|b| b.bg(rgb(SURFACE_RAISED)))
+        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
         .child(tile(row, 32., 18.))
         .child(
             div()
@@ -641,7 +641,7 @@ fn back(
             .cursor_pointer()
             .tw_text_sm()
             .text_color(rgb(MUTED_FG))
-            .hover(|b| b.text_color(rgb(FOREGROUND)))
+            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
             .child(icon("chevron-left", 18., rgb(MUTED_FG)))
             .child(SharedString::from(label))
             .on_click(on_click),
@@ -981,6 +981,52 @@ mod tests {
 
     // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
     #[cfg(target_os = "linux")]
+    // gasho-web's category keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press
+    // until the pointer moved.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_category_under_the_pointer_stays_lit_as_keys_are_pressed() {
+        use gpui::{Modifiers, TestAppContext, size};
+        use serde_json::json;
+
+        use super::super::super::anim::hover_seen;
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server =
+                Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        // Narrow: the categories, as a list.
+        cx.simulate_resize(size(px(600.), px(900.)));
+        let lit = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            hover_seen::get("settings-category-0").expect("表示 is laid out")
+        };
+        let (off, at) = lit(&root, cx);
+        assert!(!off);
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        assert!(lit(&root, cx).0, "under the pointer");
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert!(lit(&root, cx).0, "a key leaves it lit");
+    }
+
     #[test]
     fn esc_in_the_search_box_clears_what_was_typed_then_leaves_the_box() {
         use gpui::TestAppContext;
