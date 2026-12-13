@@ -107,6 +107,17 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// A session in `cwd` on `machine`, of the default agent and account, unnamed.
+    pub fn at(machine: impl Into<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+            cwd: cwd.into(),
+            name: None,
+            agent: None,
+            account: None,
+        }
+    }
+
     /// The launch, `trust` only when the person agreed to trust the folder.
     pub fn message(&self, request_id: &str, trust: bool) -> ClientToHub {
         ClientToHub::SessionLaunch {

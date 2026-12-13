@@ -1,6 +1,8 @@
 //! Sessions started outside Gasho in the same worktree and the banner dismissal state,
 //! matching gasho-web's `components/outside-sessions.tsx` and `lib/outside-dismissed.ts`.
 
+use serde::{Deserialize, Serialize};
+
 use crate::state::{MachineInfo, SessionInfo};
 
 /// Maximum number of worktrees kept in the dismissed list (`MAX = 100` on gasho-web).
@@ -30,17 +32,27 @@ pub fn outside_sessions<'a>(machine: &'a MachineInfo, worktree_path: &str) -> Ve
 
 /// Tracks which outside-session ids were open when a worktree's banner was dismissed.
 /// While only those sessions remain open, the banner stays hidden; a newly opened outside session makes it reappear.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Kept in the app's file, as gasho-web keeps it in localStorage (`gasho.outsideSessions.dismissed`), the worktree
+/// closed last first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct OutsideDismissed {
-    entries: Vec<(String, Vec<String>)>,
+    entries: Vec<Dismissed>,
+}
+
+/// The conversations open in a worktree, by its key, when its banner was closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Dismissed {
+    worktree: String,
+    sessions: Vec<String>,
 }
 
 impl OutsideDismissed {
     pub fn dismissed(&self, worktree_key: &str) -> &[String] {
         self.entries
             .iter()
-            .find(|(k, _)| k == worktree_key)
-            .map_or(&[], |(_, ids)| ids.as_slice())
+            .find(|d| d.worktree == worktree_key)
+            .map_or(&[], |d| d.sessions.as_slice())
     }
 
     pub fn is_visible(&self, worktree_key: &str, outside_ids: &[String]) -> bool {
@@ -52,8 +64,14 @@ impl OutsideDismissed {
     }
 
     pub fn dismiss(&mut self, worktree_key: &str, outside_ids: Vec<String>) {
-        self.entries.retain(|(k, _)| k != worktree_key);
-        self.entries.insert(0, (worktree_key.to_owned(), outside_ids));
+        self.entries.retain(|d| d.worktree != worktree_key);
+        self.entries.insert(
+            0,
+            Dismissed {
+                worktree: worktree_key.to_owned(),
+                sessions: outside_ids,
+            },
+        );
         self.entries.truncate(MAX_DISMISSED);
     }
 

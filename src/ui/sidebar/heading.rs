@@ -379,7 +379,7 @@ impl Root {
     }
 
     /// The launcher, for `launch` that did not start: with `error`, or asking to trust its folder (`warnings`).
-    fn open_failed_launch(
+    pub(in crate::ui) fn open_failed_launch(
         &mut self,
         launch: Launch,
         error: Option<String>,
@@ -433,7 +433,7 @@ impl Root {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(in crate::ui) mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::thread;
@@ -450,7 +450,7 @@ mod tests {
 
     /// The working server m1 that registers /app, its main worktree, with a session in it (s2) and one in /app-wt
     /// (s1, used last), and /app-old without one; Codex and a second account of Claude Code can be picked there.
-    fn machine() -> MachineInfo {
+    pub(in crate::ui) fn machine() -> MachineInfo {
         let session = |id: &str, path: &str, branch: &str, last: f64| {
             json!({"sessionId": id, "managed": true, "cwd": path, "status": "idle", "lastActivityAt": last,
                 "worktree": {"path": path, "repo": "/app", "branch": branch}})
@@ -470,7 +470,7 @@ mod tests {
         .unwrap()
     }
 
-    fn live(root: &mut Root) -> &mut Live {
+    pub(in crate::ui) fn live(root: &mut Root) -> &mut Live {
         match &mut root.screen {
             Screen::Connected(live) => live,
             _ => panic!("expected connected screen"),
@@ -478,7 +478,11 @@ mod tests {
     }
 
     /// A gasho-hub `root` is connected to, which hands over the commands of `kind` it is sent.
-    fn connect(root: &mut Root, kind: &'static str, cx: &mut Context<Root>) -> impl Fn() -> Option<Value> + use<> {
+    pub(in crate::ui) fn connect(
+        root: &mut Root,
+        kind: &'static str,
+        cx: &mut Context<Root>,
+    ) -> impl Fn() -> Option<Value> + use<> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (sent_tx, sent_rx) = mpsc::channel();
@@ -630,6 +634,65 @@ mod tests {
             assert_eq!(launcher.agent, Some(CODEX));
             assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
                 if launch.cwd == "/app" && warnings == &["hooks".to_owned()]));
+        });
+    }
+
+    /// The answer gasho-hub gives to the `session.launch` sent as `wire`, as it comes over the socket.
+    fn tab_answered(root: &mut Root, wire: &Value, result: Value, cx: &mut Context<Root>) {
+        root.ws_event(
+            super::super::super::tests::hub_event(json!({
+                "type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result
+            })),
+            cx,
+        );
+    }
+
+    // gasho-web's `useWorktreeLaunch`: the tabs' 「＋」 starts the default agent where the working server can start it,
+    // and Claude Code where it cannot; asked to trust the folder, the launcher asks it, with Claude Code's warnings and
+    // the agent and account it was to start; started with a warning, the session opens and the warning is told.
+    #[test]
+    fn the_tabs_plus_starts_the_default_agent_asks_to_trust_and_tells_the_warning() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            let mut without_codex = machine();
+            without_codex.agents.clear();
+            live(root).machines.list = vec![without_codex].into();
+            live(root).machines.server = Some(serde_json::from_value(json!({"defaultAgent": "codex"})).unwrap());
+            let sent = connect(root, "session.launch", cx);
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            assert_eq!(wire.get("agent"), None, "Codex cannot start there: Claude Code");
+            live(root).tab_launch = None;
+
+            live(root).machines.list = vec![machine()].into();
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            assert_eq!((&wire["cwd"], &wire["agent"]), (&json!("/app-wt"), &json!("codex")));
+
+            tab_answered(
+                root,
+                &wire,
+                json!({"ok": false, "needsTrust": true, "trustWarnings": ["hooks"]}),
+                cx,
+            );
+            assert!(live(root).tab_launch.is_none());
+            let launcher = live(root).launcher.as_ref().expect("the launcher asks to trust the folder");
+            assert_eq!((launcher.agent, launcher.error.as_ref()), (Some(CODEX), None));
+            assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
+                if launch.cwd == "/app-wt" && launch.agent.as_deref() == Some(CODEX) && warnings == &["hooks".to_owned()]));
+            live(root).launcher = None;
+
+            root.launch_in_worktree_as(Some(CLAUDE), Some("a1".into()), cx);
+            let wire = sent().expect("session.launch");
+            tab_answered(
+                root,
+                &wire,
+                json!({"ok": true, "sessionId": "s2", "warning": "既定のモデルを使えません"}),
+                cx,
+            );
+            assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s2"));
+            assert_eq!(root.notice.as_deref(), Some("既定のモデルを使えません"));
         });
     }
 
