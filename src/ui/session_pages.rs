@@ -15,15 +15,16 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    HoverListenerMode, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, deferred, div, point,
-    prelude::*, px, rgb, rgba,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, BoxShadow, Context, Div, ElementId, Entity, Focusable,
+    FontWeight, HoverListenerMode, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
 };
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
+use super::anim::{self, Course, GroupHoverExt, HoverColorsExt, Slots, Timing};
 use super::clock::Clock;
 use super::composer::{CHAT_PLACEHOLDER, PROMPT_PLACEHOLDER, PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
@@ -54,6 +55,9 @@ pub(super) struct Paging {
     away: Option<(String, TurnState)>,
     /// The tick under the pointer, until the pointer leaves the ticks.
     hover: Option<usize>,
+    /// Where the row of the ticks laid out what it holds, as it was last drawn: the preview of a tick's turn is drawn
+    /// above its tick.
+    ticks_drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// Which way the pages were last turned (gasho-web's `dir`): none until they are.
     turned: Option<PageTurn>,
     /// The place of the page drawn last, and when it was first drawn there.
@@ -73,6 +77,94 @@ pub(super) struct Paging {
     /// The skill used whose details are open, under the page at its place: the place and the skill's place among those
     /// used (gasho-web's `UsedSkills`' `open`, which the page's own).
     skill_open: Option<(usize, usize)>,
+    /// The list as a sheet over a narrow window.
+    sheet: Sheet,
+}
+
+/// framer-motion's spring back to where a drag holds what stretches past it (`dragElastic`): `bounceStiffness: 200,
+/// bounceDamping: 40` (motion-dom 14.12.0 `VisualElementDragControls.startAnimation`).
+const DRAG_BACK: Spring = Spring::new(200., 40., 1.);
+/// How much of the way the pointer goes down the sheet follows (`dragElastic={{ top: 0, bottom: 0.6 }}`): up, none.
+const SHEET_ELASTIC: f32 = 0.6;
+/// The pointer let go further down than this from where it pressed closes the sheet (`info.offset.y > 80`).
+const SHEET_CLOSE: f32 = 80.;
+/// How far the pointer goes before it drags (motion-dom's `PanSession` `distanceThreshold`).
+const DRAG_THRESHOLD: f32 = 3.;
+
+/// The list of the turns over a narrow window, as a sheet up from its bottom (gasho-web's `PhoneSheet`): where it is,
+/// and where the pointer drags it.
+#[derive(Debug)]
+struct Sheet {
+    /// Whether it shows, as the last frame drew it.
+    open: bool,
+    /// How far down from its place it is drawn, in its own heights (`y`): 1 below the window, 0 in its place.
+    down: Course,
+    /// The backdrop, of its whole (`opacity`).
+    shade: Course,
+    /// How far down past its place it is dragged (px).
+    pulled: Course,
+    /// Where the pointer pressed it, and whether it has gone far enough since to drag it.
+    grab: Option<(Point<Pixels>, bool)>,
+    /// How tall it was laid out last, which `down` is of.
+    tall: Rc<Cell<Option<Pixels>>>,
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Self {
+            open: false,
+            down: Course::at(1.),
+            shade: Course::at(0.),
+            pulled: Course::at(0.),
+            grab: None,
+            tall: Rc::default(),
+        }
+    }
+}
+
+impl Sheet {
+    /// It comes up as it is to show and goes down as it no longer is, from where it is (`AnimatePresence`).
+    fn show(&mut self, open: bool, now: Instant) {
+        if open == self.open {
+            return;
+        }
+        self.open = open;
+        let (down, shade) = if open { (0., 1.) } else { (1., 0.) };
+        self.down.set(down, Timing::Spring(Spring::PAGE_SHEET), now);
+        // framer-motion's own transition for an opacity: `ease`, 0.3s.
+        self.shade.set(shade, Timing::Tween(Tween::FRAMER_DEFAULT), now);
+        // Let go dragged, it goes on down from there by its spring: what it was dragged by goes by the same.
+        self.pulled.set(0., Timing::Spring(Spring::PAGE_SHEET), now);
+        self.grab = None;
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.down.moving(now) || self.shade.moving(now) || self.pulled.moving(now)
+    }
+
+    /// The pointer that pressed it is at `at`: `true` where that drags it.
+    fn drag(&mut self, at: Point<Pixels>) -> bool {
+        let Some((from, dragging)) = &mut self.grab else {
+            return false;
+        };
+        let by = at - *from;
+        *dragging = *dragging || f32::from(by.x).hypot(f32::from(by.y)) >= DRAG_THRESHOLD;
+        if *dragging {
+            self.pulled = Course::at(f32::from(by.y).max(0.) * SHEET_ELASTIC);
+        }
+        *dragging
+    }
+
+    /// The pointer that dragged it let go at `at`: whether that was far enough down to close it. Where it was not, the
+    /// sheet goes back up.
+    fn let_go(&mut self, at: Point<Pixels>, now: Instant) -> Option<bool> {
+        let (from, _) = self.grab.take().filter(|(_, dragging)| *dragging)?;
+        let close = f32::from(at.y - from.y) > SHEET_CLOSE;
+        if !close {
+            self.pulled.set(0., Timing::Spring(DRAG_BACK), now);
+        }
+        Some(close)
+    }
 }
 
 /// The page of an instruction just sent from the pages while Claude was stopped: the newest page, until the turn it
@@ -404,7 +496,6 @@ impl Root {
         let cur = paging.current(count);
         let to = i.min(last);
         paging.list_open = false;
-        paging.hover = None;
         if to != cur {
             paging.turned = Some(if to < cur { PageTurn::Back } else { PageTurn::Forward });
             if cur == last
@@ -432,11 +523,51 @@ impl Root {
         if detail.paging.list_open {
             detail.paging.list_scroll.set_offset(point(px(0.), px(0.)));
             self.set_value(PAGE_QUERY, "", cx);
-            window.focus(&self.focus(PAGE_QUERY, cx), cx);
+            // On a phone's screen, the keyboard would come up over the list (gasho-web's `useFocusOnOpen`).
+            if !self.sidebar.narrow {
+                window.focus(&self.focus(PAGE_QUERY, cx), cx);
+            }
         } else {
             window.focus(&self.focus(INPUT, cx), cx);
         }
         cx.notify();
+    }
+
+    fn close_turn_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.turn_list_open() {
+            self.toggle_turn_list(window, cx);
+        }
+    }
+
+    /// The list of the turns shows as a sheet while it is open in a narrow window (gasho-web's `listOpen && !desktop`).
+    pub(super) fn sync_turn_sheet(&mut self, now: Instant) {
+        let open = self.sidebar.narrow && self.turn_list_open();
+        if let Some(detail) = self.detail_mut() {
+            detail.paging.sheet.show(open, now);
+        }
+    }
+
+    fn drag_turn_sheet(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Let go outside the window.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.let_go_turn_sheet(event.position, window, cx);
+        } else if let Some(detail) = self.detail_mut()
+            && detail.paging.sheet.drag(event.position)
+        {
+            cx.notify();
+        }
+    }
+
+    fn let_go_turn_sheet(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        match detail.paging.sheet.let_go(at, now) {
+            Some(true) => self.close_turn_list(window, cx),
+            Some(false) => cx.notify(),
+            None => {}
+        }
     }
 
     /// 前の N 件: the list opens, and stays open if it is (gasho-web's `onList(true)`).
@@ -700,6 +831,10 @@ pub(super) fn render(
         let shown = Shown {
             files,
             operations: &live.machines.operations,
+            waiting_since: live
+                .open_session()
+                .and_then(|(_, s)| s.permission_requests.first())
+                .and_then(|r| r.at),
             cards,
             wide,
             layer,
@@ -770,21 +905,19 @@ pub(super) fn page_controls(
 ) -> Option<AnyElement> {
     let pages = live.pages().filter(|pages| !pages.turns.is_empty())?;
     let states = pages.states(live.open_status());
+    // What waits to be sent as an instruction of its own once the work is done (gasho-web's `queuedNext`).
+    let queued_next = live
+        .open_session()
+        .and_then(|(_, s)| s.queued_inputs.as_ref())
+        .map_or(0, |queued| queued.iter().filter(|w| w.next).count());
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
-    Some(
-        controls(
-            &pages.turns,
-            &states,
-            &detail.paging,
-            query,
-            narrow,
-            Some(layer),
-            &clock,
-            cx,
-        )
-        .into_any_element(),
-    )
+    let shown = Ticked {
+        turns: &pages.turns,
+        states: &states,
+        queued_next,
+    };
+    Some(controls(&shown, &detail.paging, query, narrow, Some(layer), &clock, cx).into_any_element())
 }
 
 /// The page at `place`, coming in from the side it was turned to as it is first drawn ([`turning`]).
@@ -923,6 +1056,8 @@ struct Shown<'a> {
     files: detail::Files,
     /// What was done from Gasho, by which the page says what was answered to its permission requests.
     operations: &'a [MachineHookEvent],
+    /// When the session's first permission request came, which it waits on the person for.
+    waiting_since: Option<f64>,
     cards: Option<&'a CardsOf>,
     wide: bool,
     layer: Option<&'a Slots>,
@@ -1168,7 +1303,7 @@ fn page_view(
                 scale,
                 clock,
             )),
-            TurnState::Wait => page.child(waiting_view(scale)),
+            TurnState::Wait => page.child(waiting_view(shown.waiting_since, scale, clock)),
             _ => {
                 let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
                 page.child(
@@ -1380,7 +1515,7 @@ fn page_card(
     };
     let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
     let body = match state {
-        TurnState::Wait => vec![waiting_view(shown.scale).into_any_element()],
+        TurnState::Wait => vec![waiting_view(shown.waiting_since, shown.scale, shown.clock).into_any_element()],
         _ if !live && !working => answers(parts, entries, first, mark, detail, files, shown.layer, shown.scale, cx),
         _ => Vec::new(),
     };
@@ -1829,8 +1964,20 @@ fn used_by(u: &SkillUse, clock: &Clock) -> String {
     }
 }
 
-/// The latest page while Claude waits for the person's answer, which the message box takes.
-fn waiting_view(scale: f32) -> impl IntoElement {
+/// How long it has waited for the person since `since` (ms since the epoch), at the time `clock` draws: " · 1:05", once
+/// the request's time is known. It is drawn again as the next second comes.
+fn waited(since: Option<f64>, clock: &Clock) -> String {
+    let Some(since) = since else {
+        return String::new();
+    };
+    let secs = ((clock.now - since) / 1000.).floor().max(0.);
+    clock.changes_at(since + (secs + 1.) * 1000.);
+    let secs = secs as u64;
+    format!(" · {}:{:02}", secs / 60, secs % 60)
+}
+
+/// The latest page while Claude waits for the person's answer since `since`, which the message box takes.
+fn waiting_view(since: Option<f64>, scale: f32, clock: &Clock) -> impl IntoElement {
     div()
         .px_4()
         .py(px(14.))
@@ -1843,7 +1990,7 @@ fn waiting_view(scale: f32) -> impl IntoElement {
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(SKY_300))
-                .child("確認を待っています"),
+                .child(format!("確認を待っています{}", waited(since, clock))),
         )
         .child(
             div()
@@ -1979,11 +2126,27 @@ impl PreviewRise {
     }
 }
 
+/// The turns the ticks show, with their states, and how many instructions wait to begin turns of their own.
+struct Ticked<'a> {
+    turns: &'a [TranscriptTurn],
+    states: &'a [TurnState],
+    queued_next: usize,
+}
+
+/// The first line of the preview of turn `i` (`TickPreview`): its number and state, and from when to when it went.
+fn preview_line(turn: &TranscriptTurn, i: usize, state: TurnState, clock: &Clock) -> String {
+    let from = timestamp(turn.ts.as_deref(), clock).unwrap_or_default();
+    let to = timestamp(turn.end_ts.as_deref(), clock).unwrap_or_else(|| "…".to_owned());
+    if state.label().is_empty() {
+        format!("{} 件目 · {from} → {to}", i + 1)
+    } else {
+        format!("{} 件目 · {} · {from} → {to}", i + 1, state.label())
+    }
+}
+
 /// The ticks (a thin bar while the window is narrow), the page's number, ‹ › and the list, over the message box.
-#[allow(clippy::too_many_arguments)]
 fn controls(
-    turns: &[TranscriptTurn],
-    states: &[TurnState],
+    ticked: &Ticked<'_>,
     paging: &Paging,
     query: Entity<TextInput>,
     narrow: bool,
@@ -1991,53 +2154,80 @@ fn controls(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let Ticked {
+        turns,
+        states,
+        queued_next,
+    } = *ticked;
     let count = turns.len();
     let cur = paging.current(count);
     let from = count.saturating_sub(turns::MAX_TICKS);
+    let width = turns::tick_width(count - from + queued_next);
+    // Where tick `i` was drawn: in its place among what the row holds, after 前の N 件 when there is that, at the end
+    // of its place (a gap before it is in its place too).
+    // The tick under the pointer may have just scrolled out of the row as a turn came: until the pointer's next tick
+    // is told, it has no place.
+    let tick_at = |i: usize| {
+        let place = i.checked_sub(from)? + usize::from(from > 0);
+        paging.ticks_drawn.borrow().get(place).map(|bounds| {
+            let center = bounds.right() - px(width / 2.);
+            (center, bounds.top())
+        })
+    };
     let preview = paging.hover.filter(|_| !narrow).and_then(|i| {
         let turn = turns.get(i)?;
         let state = states[i];
-        let label = if state.label().is_empty() {
-            format!("{} 件目", i + 1)
-        } else {
-            format!("{} 件目 · {}", i + 1, state.label())
-        };
+        let (center, top) = tick_at(i)?;
         let rise = PreviewRise::new();
-        // Over the moving parts of the page, which are drawn over the conversation.
+        // Above its tick, 8px off the window's sides (`left`: between 8 and the window's width less 288), over the
+        // moving parts of the page, which are drawn over the conversation.
         Some(deferred(
-            div()
-                .absolute()
-                .bottom_full()
-                .right_0()
-                .w(px(280.))
-                .px(px(14.))
-                .py_3()
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(rgba(0xffffff1a))
-                .bg(rgb(0x171717))
-                .shadow_lg()
-                .child(div().mb_1().tw_text_xs().text_color(rgb(state.color())).child(label))
+            anchored()
+                .position(point(center - px(140.), top - px(8.)))
+                .anchor(Anchor::BottomLeft)
+                .snap_to_window_with_margin(px(8.))
                 .child(
                     div()
-                        .mb_1()
-                        .tw_text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
-                        .child(turns::heading_of(turn).to_owned()),
-                )
-                .child(
-                    div()
-                        .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .line_clamp(2)
-                        .child(format!("あなた: {}", turn.prompt)),
-                )
-                // It comes up as the pointer comes onto the ticks, and stays up from one tick to the next.
-                .with_animation("tick-preview", rise.animation(), move |preview, delta| {
-                    let (opacity, below) = rise.at(delta);
-                    preview.mb(px(8. - below)).opacity(opacity)
-                }),
+                        .debug_selector(|| "tick-preview".into())
+                        .relative()
+                        .w(px(280.))
+                        .px(px(14.))
+                        .py_3()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(rgba(0xffffff1a))
+                        .bg(rgb(0x171717))
+                        .shadow_xl()
+                        .child(
+                            div()
+                                .mb_1()
+                                .tw_text_xs()
+                                .text_color(rgb(state.color()))
+                                .child(preview_line(turn, i, state, clock)),
+                        )
+                        .child(
+                            div()
+                                .mb_1()
+                                .tw_text_sm()
+                                .line_height(gpui::relative(1.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(FOREGROUND))
+                                .child(turns::heading_of(turn).to_owned()),
+                        )
+                        .child(
+                            div()
+                                .tw_text_xs()
+                                .line_height(gpui::relative(1.5))
+                                .text_color(rgb(MUTED_FG))
+                                .line_clamp(2)
+                                .child(format!("あなた: {}", turn.prompt)),
+                        )
+                        // It comes up as the pointer comes onto the ticks, and stays up from one tick to the next.
+                        .with_animation("tick-preview", rise.animation(), move |preview, delta| {
+                            let (opacity, below) = rise.at(delta);
+                            preview.top(px(below)).opacity(opacity)
+                        }),
+                ),
         ))
     });
     let row = if narrow {
@@ -2060,8 +2250,9 @@ fn controls(
             }))
             .into_any_element()
     } else {
-        let width = turns::tick_width(count - from);
+        let drawn = paging.ticks_drawn.clone();
         div()
+            .on_children_prepainted(move |bounds, _, _| *drawn.borrow_mut() = bounds)
             .id("ticks")
             .flex()
             .flex_1()
@@ -2118,6 +2309,26 @@ fn controls(
                             .child(tick_mark(("tick-mark", i), states[i], i == cur, width, layer)),
                     )
             }))
+            // What waits to begin turns of its own, dashed.
+            .children((0..queued_next).map(|k| {
+                div()
+                    .debug_selector(move || format!("tick-queued-{k}"))
+                    .flex_none()
+                    .w(px(width))
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px((width - 4.).clamp(3., 7.)))
+                            .h(px(13.))
+                            .rounded(px(2.))
+                            .border(px(1.5))
+                            .border_dashed()
+                            .border_color(rgb(NEUTRAL_400)),
+                    )
+            }))
             .into_any_element()
     };
     let list_color = if paging.list_open {
@@ -2130,7 +2341,8 @@ fn controls(
         .flex()
         .flex_col()
         .children(preview)
-        .when(paging.list_open, |b| {
+        // While narrow, it is a sheet over the window ([`turn_sheet`]).
+        .when(paging.list_open && !narrow, |b| {
             b.child(turn_list(turns, states, paging, query, layer, clock, cx))
         })
         .child(
@@ -2165,6 +2377,7 @@ fn controls(
                 .child(
                     div()
                         .id("turn-list-toggle")
+                        .debug_selector(|| "turn-list-toggle".into())
                         .flex_none()
                         .flex()
                         .items_center()
@@ -2182,6 +2395,127 @@ fn controls(
                         .hover_now(lit),
                 ),
         )
+}
+
+/// The list of the turns as a sheet up from the bottom of a narrow window, over a backdrop that closes it as it is
+/// pressed (gasho-web's `PhoneSheet`): drawn while it shows and while it goes. Pressed, it is dragged down, and let go
+/// 80px down, closes.
+pub(super) fn turn_sheet(
+    live: &Live,
+    query: &Entity<TextInput>,
+    layer: &Slots,
+    window: &mut Window,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let detail = live.detail.as_ref()?;
+    let sheet = &detail.paging.sheet;
+    let now = cx.background_executor().now();
+    let moving = sheet.moving(now);
+    if !sheet.open && !moving {
+        return None;
+    }
+    let pages = live.pages().filter(|pages| !pages.turns.is_empty())?;
+    if moving {
+        window.request_animation_frame();
+    }
+    let states = pages.states(live.open_status());
+    // The list shows the times of day only, which a later time does not change.
+    let clock = Clock::new(now_ms());
+    let list = turn_list(
+        &pages.turns,
+        &states,
+        &detail.paging,
+        query.clone(),
+        Some(layer),
+        &clock,
+        cx,
+    );
+    let most = window.viewport_size().height * 0.75;
+    // `y: "100%"`, of its own height as it was laid out last; before that, of the most it can be, which is below the
+    // window too.
+    let down = sheet.tall.get().unwrap_or(most) * sheet.down.value(now) + px(sheet.pulled.value(now));
+    let tall = sheet.tall.clone();
+    Some(
+        div()
+            .id("turn-sheet-over")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.drag_turn_sheet(event, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.let_go_turn_sheet(event.position, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("turn-sheet-backdrop")
+                    .debug_selector(|| "turn-sheet-backdrop".into())
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(super::dialogs::BACKDROP))
+                    .opacity(sheet.shade.value(now))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.close_turn_list(window, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .on_children_prepainted(move |bounds, _, _| tall.set(bounds.first().map(|b| b.size.height)))
+                    .child(
+                        div()
+                            .id("turn-sheet")
+                            .debug_selector(|| "turn-sheet".into())
+                            .relative()
+                            .top(down)
+                            .flex()
+                            .flex_col()
+                            .max_h(most)
+                            .rounded_t(px(RADIUS_2XL))
+                            .border_t_1()
+                            .border_color(rgba(0xffffff1a))
+                            .bg(rgb(SURFACE))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    if let Some(detail) = this.detail_mut() {
+                                        detail.paging.sheet.grab = Some((event.position, false));
+                                    }
+                                    // Not the backdrop under it.
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "turn-sheet-handle".into())
+                                    .flex_none()
+                                    .mx_auto()
+                                    .mt_2()
+                                    .h_1()
+                                    .w(px(40.))
+                                    .rounded_full()
+                                    .bg(rgba(0xffffff33)),
+                            )
+                            .child(list),
+                    ),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Above `turn` in the list, the pause after it until `next` began.
+fn gap_line(turn: &TranscriptTurn, next: &TranscriptTurn, clock: &Clock) -> String {
+    let from = timestamp(turn.end_ts.as_deref().or(turn.ts.as_deref()), clock).unwrap_or_default();
+    let to = timestamp(next.ts.as_deref(), clock).unwrap_or_default();
+    format!("— {from} から {to} まで空いています")
 }
 
 /// The list of the turns, newest first, narrowed by what is typed in its field.
@@ -2233,17 +2567,18 @@ fn turn_list(
                 .children(rows.into_iter().map(|i| {
                     let turn = &turns[i];
                     let state = states[i];
-                    let gap = typed.is_empty().then(|| turns::gap_before(turns, i + 1)).flatten();
+                    let gap = typed.is_empty() && turns::gap_before(turns, i + 1).is_some();
                     div()
-                        .when_some(gap, |b, gap| {
+                        .when(gap, |b| {
                             b.child(
                                 div()
+                                    .debug_selector(move || format!("turn-gap-{i}"))
                                     .mx_3()
                                     .mt_2()
                                     .mb_1()
                                     .tw_text_xs()
                                     .text_color(rgb(MUTED_FG))
-                                    .child(format!("— ここで {} 空いています", turns::pause_text(gap))),
+                                    .child(gap_line(turn, &turns[i + 1], clock)),
                             )
                         })
                         .child(
@@ -2344,6 +2679,66 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    // gasho-web's `TickPreview` and `TurnList`: from when to when a turn went, and the pause after it.
+    #[test]
+    fn a_turn_s_preview_and_the_pause_after_it_say_their_times() {
+        let clock = Clock::new(now_ms());
+        let time = |ts: &str| clock.time_of_day(parse_iso(ts).unwrap());
+        let turn: TranscriptTurn = serde_json::from_value(serde_json::json!({
+            "index": 0, "uuid": "a", "prompt": "直して",
+            "ts": "2026-12-13T03:00:00Z", "endTs": "2026-12-13T03:40:00Z"
+        }))
+        .unwrap();
+        let (from, to) = (time("2026-12-13T03:00:00Z"), time("2026-12-13T03:40:00Z"));
+        assert_eq!(
+            preview_line(&turn, 0, TurnState::Done, &clock),
+            format!("1 件目 · 完了 · {from} → {to}")
+        );
+        // One whose state is not known, as it is.
+        assert_eq!(
+            preview_line(&turn, 0, TurnState::None, &clock),
+            format!("1 件目 · {from} → {to}")
+        );
+        assert_eq!(
+            preview_line(&turn, 2, TurnState::Ask, &clock),
+            format!("3 件目 · 確認 · {from} → {to}")
+        );
+        let working = TranscriptTurn {
+            end_ts: None,
+            ..turn.clone()
+        };
+        assert_eq!(
+            preview_line(&working, 0, TurnState::Work, &clock),
+            format!("1 件目 · 作業中 · {from} → …")
+        );
+
+        let next = TranscriptTurn {
+            ts: Some("2026-12-13T05:00:00Z".into()),
+            ..turn.clone()
+        };
+        let later = time("2026-12-13T05:00:00Z");
+        assert_eq!(
+            gap_line(&turn, &next, &clock),
+            format!("— {to} から {later} まで空いています")
+        );
+        // A turn that did not end: from when it began.
+        assert_eq!(
+            gap_line(&working, &next, &clock),
+            format!("— {from} から {later} まで空いています")
+        );
+    }
+
+    // gasho-web's `WaitingView`: how long it has waited, by the second (`useNow(1_000)`).
+    #[test]
+    fn a_page_waiting_for_the_person_says_how_long_it_has() {
+        let clock = Clock::new(1_797_130_800_000.);
+        assert_eq!(waited(Some(clock.now - 65_400.), &clock), " · 1:05");
+        // Drawn again as the next second comes.
+        assert_eq!(clock.changes.get(), clock.now + 600.);
+        assert_eq!(waited(Some(clock.now + 5_000.), &clock), " · 0:00");
+        assert_eq!(waited(None, &clock), "");
+    }
 
     // gasho-web's `WorkingView`: `(skillLines && skillLine(tool)) || (tool.summary ?? toolSummary(tool.input))`.
     #[test]
@@ -2559,6 +2954,175 @@ mod layer_tests {
         });
         assert_eq!(hover(&root, cx), Some(2));
         assert!(cx.debug_bounds("tick-2").unwrap().contains(&last.center()));
+    }
+
+    // gasho-web's `TickPreview`: above the tick under the pointer, at its middle but 8px off the window's sides; pressed,
+    // the tick leaves it up.
+    #[test]
+    fn a_tick_s_preview_is_above_it_and_stays_up_as_it_is_pressed() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        let tick = cx.debug_bounds("tick-0").expect("the first turn's tick");
+        cx.simulate_mouse_move(tick.center(), None, gpui::Modifiers::none());
+        redraw(&root, cx);
+        let preview = cx.debug_bounds("tick-preview").expect("its preview");
+        let width = cx.update(|window, _| window.viewport_size().width);
+        let left = (tick.center().x - px(140.)).clamp(px(8.), width - px(288.));
+        assert!((preview.left() - left).abs() < px(0.5), "{preview:?} {tick:?}");
+        assert!(
+            (preview.bottom() - (tick.top() - px(8.))).abs() < px(0.5),
+            "{preview:?} {tick:?}"
+        );
+
+        cx.simulate_click(tick.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2)),
+            0
+        );
+        assert_eq!(
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.hover),
+            Some(0)
+        );
+        assert!(cx.debug_bounds("tick-preview").is_some());
+    }
+
+    // gasho-web's `queuedNext`: what waits to be sent once the work is done has a dashed tick of its own, after the
+    // turns'; what waits to be typed into the work going on has none.
+    #[test]
+    fn what_waits_to_begin_a_turn_of_its_own_has_a_dashed_tick() {
+        let mut cx = TestAppContext::single();
+        let (_, cx) = paged_with(
+            &mut cx,
+            json!({"queuedInputs": [
+                {"id": "q1", "text": "次", "next": true},
+                {"id": "q2", "text": "それと"},
+                {"id": "q3", "text": "その次", "next": true}
+            ]}),
+        );
+        let last = cx.debug_bounds("tick-1").expect("the latest turn's tick");
+        let first = cx.debug_bounds("tick-queued-0").expect("a dashed tick");
+        let second = cx.debug_bounds("tick-queued-1").expect("another");
+        assert!(cx.debug_bounds("tick-queued-2").is_none());
+        assert_eq!(first.left(), last.right());
+        assert_eq!(second.left(), first.right());
+        assert_eq!(first.size.width, last.size.width);
+    }
+
+    /// The window narrowed to a phone's screen, and the list opened there: it is a sheet, drawn at once still below
+    /// the window.
+    fn sheet_opened(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.simulate_resize(gpui::size(px(600.), px(900.)));
+        cx.run_until_parked();
+        let toggle = cx.debug_bounds("turn-list-toggle").expect("一覧");
+        cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+        assert!(root.read_with(cx, |root, _| root.turn_list_open()));
+    }
+
+    /// The window drawn `by` later.
+    fn later(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
+        cx.executor().advance_clock(by);
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    // gasho-web's `PhoneSheet`: in a narrow window the list comes up from the bottom by its spring (stiffness 420,
+    // damping 40) over a backdrop, and its field does not take the focus; the backdrop pressed, it goes back down.
+    #[test]
+    fn in_a_narrow_window_the_list_comes_up_from_the_bottom_as_a_sheet() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        sheet_opened(&root, cx);
+        let focused = cx.update(|window, cx| root.read(cx).focus(PAGE_QUERY, cx).is_focused(window));
+        assert!(!focused, "the keyboard would come up over the list");
+        assert!(cx.debug_bounds("turn-sheet-backdrop").is_some());
+        let below = cx.debug_bounds("turn-sheet").expect("the sheet");
+        assert!(below.top() >= px(900.), "it comes from below the window: {below:?}");
+        let tall = below.size.height;
+
+        later(&root, cx, Duration::from_millis(80));
+        let up = Spring::PAGE_SHEET.set_off(1., 0., 0.);
+        let top = cx.debug_bounds("turn-sheet").unwrap().top();
+        let expected = px(900.) - tall * (1. - up.value(0.08));
+        assert!((top - expected).abs() < px(0.5), "{top:?} {expected:?}");
+        later(&root, cx, up.duration());
+        assert_eq!(cx.debug_bounds("turn-sheet").unwrap().bottom(), px(900.));
+
+        cx.simulate_click(point(px(300.), px(40.)), gpui::Modifiers::none());
+        assert!(!root.read_with(cx, |root, _| root.turn_list_open()));
+        later(&root, cx, Duration::from_millis(80));
+        let down = Spring::PAGE_SHEET.set_off(0., 1., 0.);
+        let top = cx.debug_bounds("turn-sheet").expect("it goes down drawn").top();
+        let expected = px(900.) - tall * (1. - down.value(0.08));
+        assert!((top - expected).abs() < px(0.5), "{top:?} {expected:?}");
+        later(&root, cx, down.duration().max(Tween::FRAMER_DEFAULT.duration));
+        assert!(cx.debug_bounds("turn-sheet").is_none());
+        assert!(cx.debug_bounds("turn-sheet-backdrop").is_none());
+    }
+
+    // gasho-web's `PhoneSheet` dragged: down, the sheet follows 0.6 of the way, and up, none. Let go 80px down or less,
+    // it goes back up by framer-motion's spring back (200, 40); further, it closes.
+    #[test]
+    fn the_sheet_dragged_down_goes_back_up_or_closes() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        sheet_opened(&root, cx);
+        later(&root, cx, Spring::PAGE_SHEET.set_off(1., 0., 0.).duration());
+        let rest = cx.debug_bounds("turn-sheet").unwrap().top();
+        let handle = cx.debug_bounds("turn-sheet-handle").unwrap().center();
+        let left = gpui::Modifiers::none();
+        let to = |by: f32| handle + point(px(0.), px(by));
+        let top = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            later(root, cx, Duration::ZERO);
+            cx.debug_bounds("turn-sheet").unwrap().top() - rest
+        };
+
+        cx.simulate_mouse_down(handle, MouseButton::Left, left);
+        cx.simulate_mouse_move(to(2.), MouseButton::Left, left);
+        assert_eq!(top(&root, cx), px(0.), "not yet dragged");
+        cx.simulate_mouse_move(to(50.), MouseButton::Left, left);
+        assert_eq!(top(&root, cx), px(30.));
+        cx.simulate_mouse_move(to(-20.), MouseButton::Left, left);
+        assert_eq!(top(&root, cx), px(0.));
+        cx.simulate_mouse_move(to(80.), MouseButton::Left, left);
+        cx.simulate_mouse_up(to(80.), MouseButton::Left, left);
+        assert!(root.read_with(cx, |root, _| root.turn_list_open()));
+        later(&root, cx, Duration::from_millis(50));
+        let back = DRAG_BACK.set_off(48., 0., 0.);
+        let pulled = cx.debug_bounds("turn-sheet").unwrap().top() - rest;
+        assert!((pulled - px(back.value(0.05))).abs() < px(0.5), "{pulled:?}");
+        later(&root, cx, back.duration());
+        assert_eq!(top(&root, cx), px(0.));
+
+        cx.simulate_mouse_down(handle, MouseButton::Left, left);
+        cx.simulate_mouse_move(to(81.), MouseButton::Left, left);
+        cx.simulate_mouse_up(to(81.), MouseButton::Left, left);
+        assert!(!root.read_with(cx, |root, _| root.turn_list_open()));
+    }
+
+    // gasho-web's `TurnList`: between turns an hour or more apart, the pause, while nothing narrows it.
+    #[test]
+    fn the_list_says_where_the_person_paused() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        root.update(cx, |root, cx| {
+            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            turns[0].ts = Some("2026-12-13T03:00:00Z".into());
+            turns[0].end_ts = Some("2026-12-13T03:10:00Z".into());
+            turns[1].ts = Some("2026-12-13T05:00:00Z".into());
+            cx.notify();
+        });
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_turn_list(window, cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("turn-gap-0").is_some());
+        assert!(cx.debug_bounds("turn-gap-1").is_none());
     }
 
     /// The ids of the moving parts the window laid out over it, but the conversation's.
@@ -2807,6 +3371,35 @@ mod layer_tests {
     }
 
     // gasho-web's 前の N 件 opens the list (`onList(true)`); 一覧 opens and closes it.
+    // A turn more past the most the ticks show: the first of them goes out of the row, from under the pointer.
+    #[test]
+    fn the_tick_under_the_pointer_may_go_out_of_the_row() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let push = |root: &Entity<Root>, cx: &mut VisualTestContext, n: usize| {
+            root.update(cx, |root, cx| {
+                let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+                for i in 0..n {
+                    turns.push(
+                        serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"}))
+                            .unwrap(),
+                    );
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        push(&root, cx, turns::MAX_TICKS - 2);
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().paging.hover = Some(0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tick-preview").is_some());
+        push(&root, cx, 1);
+        assert!(cx.debug_bounds("tick-preview").is_none());
+    }
+
     #[test]
     fn the_turns_before_the_ticks_open_the_list_and_leave_it_open() {
         let mut cx = TestAppContext::single();
