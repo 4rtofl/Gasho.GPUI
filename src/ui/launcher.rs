@@ -7,11 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
-use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, ago, launch_account, offers_agent_choice};
+use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{
     AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, PastConversation, agent_name, agent_of,
 };
 use gasho_gpui::usage::account_usage_line;
+use gasho_gpui::usage::relative_time;
 use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba};
 
 use super::accounts::account_name;
@@ -807,7 +808,7 @@ fn render_past(
                 .child(div().truncate().tw_text_xs().text_color(rgb(SUBTLE_FG)).child(format!(
                     "{} ・ {}",
                     past.cwd,
-                    ago(past.last_activity_at, now)
+                    relative_time(past.last_activity_at, now)
                 ))),
         )
         .child(quiet_button(("resume", index), "再開", enabled).when(enabled, |b| {

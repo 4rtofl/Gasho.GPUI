@@ -916,6 +916,9 @@ pub struct MachineInfo {
     /// Models as Claude Code's /model picker names them on it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelOption>,
+    /// When gasho-daemon read `models` from the picker, in ms since the epoch.
+    #[serde(default)]
+    pub models_at: Option<f64>,
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "files").
@@ -2198,6 +2201,9 @@ pub struct CommandResult {
     /// Done, but something asked for did not happen (e.g. the model could not be switched).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub warning: Option<String>,
+    /// `session.input`: what it was asked to switch and did not ("model", "effort", "ultracode").
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub unapplied: Vec<String>,
     /// `session.launch`, `session.resume`: the new session.
     #[serde(default)]
     pub session_id: Option<String>,

@@ -9,19 +9,21 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gasho_gpui::bulk_update::daemon_update_to;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
     self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_order, memory_meter, operation_icon,
     operation_text, recent_operations, sent_trend, session_label, share, summary_of, token_day_of, token_trend_of,
     usage_total, waiting_text,
 };
-use gasho_gpui::launch::ago;
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
-    GashoNotification, MachineInfo, MachineList, Machines, NOTIFICATION_READ_ALL, SessionInfo, SessionStatus, TokenDay,
+    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, NOTIFICATION_READ_ALL, SessionInfo,
+    SessionStatus, TokenDay,
 };
+use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
@@ -409,6 +411,11 @@ fn span(size: Size, columns: u16) -> u16 {
     }
 }
 
+/// `text` with each run of white space, line breaks too, as one space (`white-space: normal`).
+fn collapse_spaces(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn white(alpha: u8) -> Rgba {
     rgba(0xffffff00 | alpha as u32)
 }
@@ -486,6 +493,7 @@ pub fn render_home(
                                     .group_hover_now("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
                             })
                             .child("並びを元に戻す")
+                            .tooltip(tooltip::text("タイルを最初の並びに戻します"))
                             .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                                 if !event.keystroke.modifiers.modified()
@@ -569,6 +577,7 @@ pub fn render_home(
             format!("{}時〜{}時", at(i), at(i + 1))
         })
         .collect();
+    // Each tile's size, whether it is as high as its content rather than its row (gasho-web's `fit`), its id and itself.
     let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
         (
             Size::Stat,
@@ -627,7 +636,7 @@ pub fn render_home(
     ));
     tiles.push((
         Size::Small,
-        columns >= 3,
+        true,
         "notifications",
         tile(None)
             .child(render_notifications(
@@ -652,7 +661,7 @@ pub fn render_home(
                 value: tokens.total,
                 format: stat_card::tokens,
                 value_color: None,
-                period: "過去24時間（サブエージェントを含む）".into(),
+                period: dashboard::tokens_period(machines).into(),
                 meter: None,
                 trend: Some(card_trend(
                     "tokens",
@@ -712,7 +721,7 @@ pub fn render_home(
         false,
         "machines",
         tile(Some(("server", "working server")))
-            .child(render_machines(machines, now))
+            .child(render_machines(machines, live.machines.latest.as_ref(), now))
             .into_any_element(),
     ));
     tiles.push((
@@ -757,7 +766,7 @@ pub fn render_home(
         .grid()
         .grid_cols(columns)
         .gap(px(GAP))
-        .children(tiles.into_iter().map(|(size, tall, id, content)| {
+        .children(tiles.into_iter().map(|(size, fit, id, content)| {
             let focus = &root.home_tiles.focus[id];
             let lifted = sort.lifted(&(), id);
             let shown = lifted || focus_ring::focus_visible(&focus.handle, window, cx);
@@ -839,7 +848,9 @@ pub fn render_home(
                 .flex_col()
                 .min_w_0()
                 .col_span(span(size, columns))
-                .when(tall, |b| b.row_span(2))
+                // The notifications' tile shares a row with the sessions' tile, which grows with the sessions
+                // (`self-start`).
+                .when(fit, |b| b.self_start())
                 // Where it will be dropped, which stays as the tile moves (`border-dashed dark:border-white/20`).
                 .when(lifted, |b| {
                     b.child(
@@ -1099,9 +1110,10 @@ fn session_card(
                 .text_color(muted)
                 .child(status_badge(machine, s, over))
                 .child(
-                    div()
-                        .flex_none()
-                        .child(s.last_activity_at.map_or_else(|| "-".to_owned(), |at| ago(at, now))),
+                    div().flex_none().child(
+                        s.last_activity_at
+                            .map_or_else(|| "-".to_owned(), |at| relative_time(at, now)),
+                    ),
                 ),
         )
         .child(
@@ -1151,7 +1163,14 @@ fn session_card(
                     ))
                 })
                 .when_some(tokens, |b, t| {
-                    b.child(div().ml_auto().tabular_nums().child(format!("{} トークン", compact(t))))
+                    b.child(
+                        div()
+                            .id("card-tokens")
+                            .ml_auto()
+                            .tabular_nums()
+                            .tooltip(tooltip::text(dashboard::session_tokens_title(s)))
+                            .child(format!("{} トークン", compact(t))),
+                    )
                 })
                 .when_some(s.cost_usd, |b, cost| {
                     b.child(
@@ -1620,9 +1639,10 @@ fn render_notifications(
         let n = &card.notification;
         let pose = card.pose(frame);
         let (icon_name, color) = match n.kind.as_str() {
-            "done" => ("check", FOREGROUND),
-            "permission" | "error" => ("triangle-alert", AMBER_400),
-            _ => ("message-circle-question", 0xe5e5e5),
+            // gasho-web's NotificationStack: CheckCircle2 in white, AlertCircle in amber-400, Info in neutral-200.
+            "done" => ("circle-check", 0xffffff),
+            "permission" | "error" => ("circle-alert", AMBER_400),
+            _ => ("info", NEUTRAL_200),
         };
         let dragging = state.drag.as_ref().is_some_and(|d| d.id == n.id && d.started);
         let base = div()
@@ -1723,7 +1743,7 @@ fn render_notifications(
                                         .flex_none()
                                         .text_size(px(10.))
                                         .text_color(rgb(NEUTRAL_500))
-                                        .child(ago(n.at, now)),
+                                        .child(relative_time(n.at, now)),
                                 ),
                         )
                         .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
@@ -1733,7 +1753,9 @@ fn render_notifications(
                                     .text_size(px(11.))
                                     .text_color(rgb(NEUTRAL_400))
                                     .line_clamp(2)
-                                    .child(body),
+                                    // As the browser lays out a paragraph (`white-space: normal`): its line breaks and
+                                    // runs of spaces are one space, so that two lines are cut of the whole.
+                                    .child(collapse_spaces(&body)),
                             )
                         }),
                 )
@@ -1955,7 +1977,7 @@ fn render_heatmap(
                 .mt_2()
                 .text_size(px(11.))
                 .text_color(rgb(MUTED_FG))
-                .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
+                .child(dashboard::heatmap_note(&live.machines.list)),
         )
         .into_any_element()
 }
@@ -2018,7 +2040,7 @@ fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Con
                                 .truncate()
                                 .tw_text_xs()
                                 .text_color(rgb(MUTED_FG))
-                                .child(format!("{place} · {}", ago(e.at, now))),
+                                .child(format!("{place} · {}", relative_time(e.at, now))),
                         ),
                 );
             match (machine, session) {
@@ -2039,7 +2061,7 @@ fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Con
         .into_any_element()
 }
 
-fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
+fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, now: f64) -> AnyElement {
     if machines.is_empty() {
         return div()
             .tw_text_sm()
@@ -2055,16 +2077,21 @@ fn render_machines(machines: &[MachineInfo], now: f64) -> AnyElement {
             let shown = m.sessions.iter().filter(|s| s.managed && s.is_listed()).count();
             let facts = if m.connected {
                 format!(
-                    "接続中・セッション {shown}{}",
+                    "接続中・セッション {shown}{}{}",
                     m.daemon_version
                         .as_ref()
                         .map(|v| format!("・gasho-daemon {v}"))
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    if daemon_update_to(m, latest).is_some() {
+                        "（更新できます）"
+                    } else {
+                        ""
+                    }
                 )
             } else {
                 format!(
                     "オフライン・最後の接続 {}",
-                    m.last_seen.map_or_else(|| "-".to_owned(), |at| ago(at, now))
+                    m.last_seen.map_or_else(|| "-".to_owned(), |at| relative_time(at, now))
                 )
             };
             div()
@@ -2187,6 +2214,20 @@ fn render_memory(live: &Live) -> AnyElement {
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod notification_body_tests {
+    use super::collapse_spaces;
+
+    // A notification's body is laid out as a paragraph: its line breaks do not make lines of their own.
+    #[test]
+    fn a_body_runs_on_over_its_line_breaks() {
+        assert_eq!(
+            collapse_spaces("返事です。\n\n  - 許可\n- エラー "),
+            "返事です。 - 許可 - エラー"
+        );
+    }
 }
 
 #[cfg(test)]

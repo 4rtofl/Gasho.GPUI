@@ -375,6 +375,10 @@ const ICONS: &[(&str, &str)] = &[
         "circle-alert",
         r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#,
     ),
+    (
+        "circle-check",
+        r#"<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>"#,
+    ),
     ("circle-minus", r#"<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>"#),
     (
         "circle-x",
@@ -573,6 +577,7 @@ mod tests {
         "chevron-up",
         "circle-alert",
         "circle-arrow-up",
+        "circle-check",
         "circle-dot",
         "circle-minus",
         "circle-stop",

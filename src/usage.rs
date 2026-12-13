@@ -260,27 +260,84 @@ pub fn latest_reported<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> O
         .max_by(|a, b| a.at.total_cmp(&b.at))
 }
 
-/// How long ago `at` (ms since the epoch) was, as the screen says it ("たった今", "2 分前", "3 時間前", "5 日前").
+/// How long ago `at` (ms since the epoch) was, as the screen says it: gasho-web's `relativeTime` ("たった今", "2 分前",
+/// "3 時間前", and past a day the days of the calendar here: "昨日", "一昨日", "5 日前").
 pub fn relative_time(at: f64, now: f64) -> String {
-    let seconds = ((now - at) / 1000.).max(0.);
-    let minutes = (seconds / 60.).floor() as u64;
-    match minutes {
-        0 => "たった今".into(),
-        1..60 => format!("{minutes} 分前"),
-        60..1440 => format!("{} 時間前", minutes / 60),
-        _ => format!("{} 日前", minutes / 1440),
+    relative_time_in(at, now, crate::local_time::offset_seconds((now / 1000.) as i64))
+}
+
+/// [`relative_time`] with the days of the calendar `offset` seconds east of UTC.
+pub fn relative_time_in(at: f64, now: f64, offset: i64) -> String {
+    let ago = now - at;
+    let (count, unit) = match ago.abs() {
+        a if a < 45_000. => return "たった今".into(),
+        a if a < HOUR_MS => (half_up(ago / MINUTE_MS), "分"),
+        a if a < DAY_MS => (half_up(ago / HOUR_MS), "時間"),
+        _ => {
+            let days = day_number(now, offset) - day_number(at, offset);
+            match days {
+                0 => return "今日".into(),
+                1 => return "昨日".into(),
+                2 => return "一昨日".into(),
+                -1 => return "明日".into(),
+                -2 => return "明後日".into(),
+                _ => (days, "日"),
+            }
+        }
+    };
+    // `Intl.RelativeTimeFormat("ja")`: a space between the count and its unit.
+    if count >= 0 {
+        format!("{count} {unit}前")
+    } else {
+        format!("{} {unit}後", -count)
     }
+}
+
+const MINUTE_MS: f64 = 60_000.;
+const HOUR_MS: f64 = 3_600_000.;
+const DAY_MS: f64 = 86_400_000.;
+
+/// `x` rounded, a half away from now: `Math.round` of the time to come, which is negative for one passed.
+fn half_up(x: f64) -> i64 {
+    if x >= 0. {
+        (x + 0.5).floor() as i64
+    } else {
+        -((-x + 0.5).floor() as i64)
+    }
+}
+
+/// The date of `at` `offset` seconds east of UTC, as a count of days.
+fn day_number(at: f64, offset: i64) -> i64 {
+    ((at + offset as f64 * 1000.) / DAY_MS).floor() as i64
 }
 
 /// When [`relative_time`] of `at` first reads otherwise after `now`.
 pub fn relative_time_changes(at: f64, now: f64) -> f64 {
-    let minutes = (((now - at) / 1000.).max(0.) / 60.).floor();
-    let step = match minutes as u64 {
-        0..60 => 1.,
-        60..1440 => 60.,
-        _ => 1440.,
+    relative_time_changes_in(at, now, crate::local_time::offset_seconds((now / 1000.) as i64))
+}
+
+/// [`relative_time_changes`] with the days of the calendar `offset` seconds east of UTC.
+pub fn relative_time_changes_in(at: f64, now: f64, offset: i64) -> f64 {
+    let ago = now - at;
+    if ago < -45_000. {
+        // A time still to come, from a clock ahead of this one: looked at again each second until it is near.
+        return now + 1000.;
+    }
+    if ago < 45_000. {
+        return at + 45_000.;
+    }
+    let next = |step: f64, until: f64| {
+        let shown = (ago / step + 0.5).floor();
+        (at + (shown + 0.5) * step).min(at + until)
     };
-    at + ((minutes / step).floor() + 1.) * step * 60_000.
+    if ago < HOUR_MS {
+        return next(MINUTE_MS, HOUR_MS);
+    }
+    if ago < DAY_MS {
+        return next(HOUR_MS, DAY_MS);
+    }
+    // The next midnight here.
+    (day_number(now, offset) + 1) as f64 * DAY_MS - offset as f64 * 1000.
 }
 
 /// How long ago `since` was, for something still going on (gasho-web's `elapsedTime`: "40秒", "12分", "1時間5分",
