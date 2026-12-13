@@ -35,6 +35,60 @@ pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
 /// How tall the message box grows, its room above and below the text in it (gasho-web's `PromptInput`, `maxHeight`:
 /// the height of CodeMirror's content, which has the room in it).
 const PROMPT_MAX_HEIGHT: f32 = 224.;
+/// The text of a clipboard's entries, a line each, trimmed, without the empty ones.
+fn clipboard_lines(item: &ClipboardItem) -> Vec<String> {
+    item.entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::String(text) => Some(text.text()),
+            _ => None,
+        })
+        .flat_map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Whether a paste into the message box attaches the clipboard's images: not when it has text as well (gasho-web's
+/// `pastedFiles`), as a spreadsheet puts a picture of the cells copied beside their text.
+pub(super) fn pastes_images(item: &ClipboardItem) -> bool {
+    let image = item
+        .entries()
+        .iter()
+        .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()));
+    image && clipboard_lines(item).is_empty()
+}
+
+/// The files a paste into the message box attaches, copied in a file manager, where the platform gives them: none
+/// when the clipboard has text besides their names, one a line (gasho-web's `pastedFiles`). gpui on Linux gives no
+/// files from the clipboard.
+pub(super) fn pasted_paths(item: &ClipboardItem) -> Vec<std::path::PathBuf> {
+    let paths: Vec<std::path::PathBuf> = item
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut lines = clipboard_lines(item);
+    if paths.is_empty() || lines.is_empty() {
+        return paths;
+    }
+    let mut names: Vec<String> = paths
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().trim().to_owned())
+        .collect();
+    lines.sort();
+    names.sort();
+    if lines == names { paths } else { Vec::new() }
+}
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
@@ -50,6 +104,8 @@ pub enum InputEvent {
     Edited,
     /// Images pasted from the clipboard into the prompt box.
     PasteImages(RefCell<Vec<Image>>),
+    /// Files copied in a file manager pasted into the prompt box ([`pasted_paths`]).
+    PastePaths(RefCell<Vec<std::path::PathBuf>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1224,12 +1280,13 @@ impl TextInput {
             }
             "v" if secondary => {
                 if let Some(item) = cx.read_from_clipboard() {
-                    if self.prompt
-                        && item
-                            .entries()
-                            .iter()
-                            .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()))
-                    {
+                    let paths = if self.prompt { pasted_paths(&item) } else { Vec::new() };
+                    if !paths.is_empty() {
+                        cx.emit(InputEvent::PastePaths(RefCell::new(paths)));
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if self.prompt && pastes_images(&item) {
                         cx.emit(InputEvent::PasteImages(RefCell::new(clipboard_images(item))));
                         cx.stop_propagation();
                         return;
@@ -1911,6 +1968,30 @@ mod tests {
         let bytes = image.bytes.as_ptr();
         let images = clipboard_images(image.into());
         assert_eq!(images[0].bytes.as_ptr(), bytes);
+    }
+
+    // gasho-web's `pastedFiles`: an image with text is the text (a spreadsheet's cells); files are taken when the text
+    // is only their names.
+    #[test]
+    fn a_paste_with_text_besides_the_files_is_the_text() {
+        let image = ClipboardEntry::Image(Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]));
+        let text = |t: &str| ClipboardEntry::String(gpui::ClipboardString::new(t.into()));
+        let item = |entries: Vec<ClipboardEntry>| ClipboardItem { entries };
+        assert!(pastes_images(&item(vec![image.clone()])));
+        assert!(pastes_images(&item(vec![image.clone(), text(" \n")])));
+        assert!(!pastes_images(&item(vec![image, text("A1\tB1")])));
+
+        let files = ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+            vec!["/tmp/a.pdf".into(), "/tmp/b.txt".into()].into(),
+        ));
+        let both = ["/tmp/a.pdf", "/tmp/b.txt"].map(std::path::PathBuf::from).to_vec();
+        assert_eq!(pasted_paths(&item(vec![files.clone()])), both);
+        assert_eq!(pasted_paths(&item(vec![files.clone(), text("b.txt\na.pdf")])), both);
+        assert!(pasted_paths(&item(vec![files, text("ほかの文")])).is_empty());
+        assert!(
+            pasted_paths(&item(vec![text("/tmp/a.pdf")])).is_empty(),
+            "a path written is text"
+        );
     }
 
     fn key(keystroke: &'static str) -> KeyDownEvent {

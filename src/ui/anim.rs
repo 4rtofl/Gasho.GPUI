@@ -51,7 +51,7 @@ mod layout;
 mod presence;
 mod press;
 
-pub(super) use focus::{FocusAlong, focus_along};
+pub(super) use focus::{FocusAlong, focus_along, lit_along};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
 #[cfg(all(test, target_os = "linux"))]

@@ -64,28 +64,33 @@ fn ring_out(bounds: Bounds<Pixels>, radii: Corners<Pixels>, out: f32) -> (Bounds
     (bounds.dilate(px(out)), corners)
 }
 
-/// Chromium's ring for `outline: 1px auto` 2px off a control, as gasho-web's base style (`outline-ring/50`) gives a
-/// checkbox: the outline's color 2px wide from 1px out, over a white ring from 2px to 4px out. Each as drawn in turn:
-/// its outer edge, its corners and its color, 2px wide inward.
+/// Chromium's ring for `outline: 1px auto` `offset` off a control, in gasho-web's base style's color
+/// (`outline-ring/50`): the outline's color 2px wide from `offset - 1` out, over a white ring from `offset` to
+/// `offset + 2` out. A checkbox is 2px off ([`CHECKBOX_OFFSET`]), a button 0. Each as drawn in turn: its outer edge,
+/// its corners and its color, 2px wide inward.
 fn browser_outline(
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
     color: Hsla,
+    offset: f32,
 ) -> [(Bounds<Pixels>, Corners<Pixels>, Hsla); 2] {
     let at = |out: f32, color: Hsla| {
         let (edge, corners) = ring_out(bounds, radii, out);
         (edge, corners, color)
     };
-    [at(4., gpui::white()), at(3., color)]
+    [at(offset + 2., gpui::white()), at(offset + 1., color)]
 }
+
+/// How far Chromium's ring is off a checkbox.
+const CHECKBOX_OFFSET: f32 = 2.;
 
 /// A control with the ring around it while the keyboard brought it the focus ([`FocusRingExt::focus_ring`]).
 pub(super) struct Ringed<E> {
     element: Option<E>,
     focus: Option<FocusHandle>,
     color: Hsla,
-    /// Chromium's own ring ([`browser_outline`]) in place of gasho-web's.
-    outline: bool,
+    /// Chromium's own ring ([`browser_outline`]) in place of gasho-web's, this far off the control.
+    outline: Option<f32>,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -97,7 +102,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
             element: Some(self),
             focus: focus.cloned(),
             color: alpha(RING, 0x80).into(),
-            outline: false,
+            outline: None,
         }
     }
 }
@@ -113,7 +118,14 @@ impl<E> Ringed<E> {
 
     /// Chromium's ring for the outline of a control the browser draws itself (a checkbox), in place of the ring.
     pub(super) fn browser_outline(mut self) -> Self {
-        self.outline = true;
+        self.outline = Some(CHECKBOX_OFFSET);
+        self
+    }
+
+    /// Chromium's ring for the outline of a `<button>` with no ring of its own (`outline: auto`, right on its edge),
+    /// in place of the ring.
+    pub(super) fn button_outline(mut self) -> Self {
+        self.outline = Some(0.);
         self
     }
 
@@ -205,9 +217,9 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
             }
             .to_pixels(window.rem_size());
             #[cfg(test)]
-            drawn::count(self.color, self.outline);
-            let rings = if self.outline {
-                browser_outline(bounds, radii, self.color).to_vec()
+            drawn::count(self.color, self.outline.is_some());
+            let rings = if let Some(offset) = self.outline {
+                browser_outline(bounds, radii, self.color, offset).to_vec()
             } else {
                 let (outer, corners) = ring(bounds, radii);
                 vec![(outer, corners, self.color)]
@@ -284,7 +296,7 @@ mod tests {
     fn a_checkbox_has_chromiums_ring_its_color_over_white() {
         let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
         let color = alpha(RING, 0x80).into();
-        let [white, ring] = browser_outline(bounds, Corners::all(px(4.)), color);
+        let [white, ring] = browser_outline(bounds, Corners::all(px(4.)), color, CHECKBOX_OFFSET);
         assert_eq!(
             white,
             (
@@ -301,6 +313,18 @@ mod tests {
                 color
             )
         );
+    }
+    // Chromium's ring round a focused session card of gasho-web's home (a `<button>`), as read off its screen: from the
+    // card's edge in, 1px of `ring/50` over the card (#424242); out, 1px of it over white (#b9b9b9), 1px of white.
+    #[test]
+    fn a_button_has_chromiums_ring_right_on_its_edge() {
+        let bounds = Bounds::new(point(px(10.), px(20.)), size(px(100.), px(40.)));
+        let color = alpha(RING, 0x80).into();
+        let [white, ring] = browser_outline(bounds, Corners::all(px(12.)), color, 0.);
+        assert_eq!(white.0, Bounds::new(point(px(8.), px(18.)), size(px(104.), px(44.))));
+        assert_eq!(white.1, Corners::all(px(14.)));
+        assert_eq!(ring.0, Bounds::new(point(px(9.), px(19.)), size(px(102.), px(42.))));
+        assert_eq!(ring.1, Corners::all(px(13.)));
     }
 
     struct Button {

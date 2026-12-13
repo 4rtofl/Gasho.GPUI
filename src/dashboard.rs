@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use crate::state::{MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenDay, TokenUsage};
+use crate::state::{
+    CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenDay, TokenUsage,
+};
 use crate::worktree::{basename, shown_status};
 
 const HOUR: f64 = 3_600_000.;
@@ -244,6 +246,39 @@ pub fn token_trend_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a S
         by_kind,
         by_session,
         previous: (previous > 0).then_some(previous),
+    }
+}
+
+/// Whether the tokens counted may hold Codex's too: Codex can be started on a working server (gasho-web's
+/// `countsCodex`). The days do not say which agent they are of, so the words say both.
+pub fn counts_codex(machines: &[MachineInfo]) -> bool {
+    machines.iter().any(|m| m.offers(CODEX))
+}
+
+/// What the tokens tile's total holds, under it.
+pub fn tokens_period(machines: &[MachineInfo]) -> &'static str {
+    if counts_codex(machines) {
+        "過去24時間（Claude Code と Codex）"
+    } else {
+        "過去24時間（サブエージェントを含む）"
+    }
+}
+
+/// The note under the heatmap, on how its days are told and what they hold.
+pub fn heatmap_note(machines: &[MachineInfo]) -> &'static str {
+    if counts_codex(machines) {
+        "日本時間で1日を区切っています。Claude Code はサブエージェントを含み、Codex はサブエージェントを除きます。"
+    } else {
+        "日本時間で1日を区切っています（サブエージェントを含む）。"
+    }
+}
+
+/// What a session card's count of tokens holds, as its tooltip tells.
+pub fn session_tokens_title(s: &SessionInfo) -> &'static str {
+    if s.agent() == CODEX {
+        "このセッションでこれまでに使ったトークン（サブエージェントを除く）"
+    } else {
+        "このセッションでこれまでに使ったトークン（サブエージェントを含む）"
     }
 }
 
@@ -540,6 +575,9 @@ pub const OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:plugin.update", "puzzle"),
     ("Gasho:plugin.remove", "puzzle"),
     ("Gasho:daemon.update", "circle-arrow-up"),
+    ("Gasho:terminal.open", "square-terminal"),
+    ("Gasho:terminal.close", "square-terminal"),
+    ("Gasho:terminal.end", "square-terminal"),
 ];
 
 /// The icon of an operation the home screen lists; `None` for one it does not.
@@ -600,6 +638,18 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
         "Gasho:plugin.remove" => format!("プラグインを外した：{}", strip_marks(summary, |m| m == "link")),
         "Gasho:plugin.call" => summary.to_owned(),
         "Gasho:daemon.update" => format!("gasho-daemon を更新：{summary}"),
+        // A plugin's terminal (plugin API 1.22): "Name：folder".
+        "Gasho:terminal.open" | "Gasho:terminal.close" | "Gasho:terminal.end" => {
+            let what = match event {
+                "Gasho:terminal.open" => "ターミナルを開いた",
+                "Gasho:terminal.close" => "ターミナルを閉じた",
+                _ => "ターミナルを終了",
+            };
+            match summary.split('：').next().unwrap_or("") {
+                "" => what.to_owned(),
+                plugin => format!("{what}：{plugin}"),
+            }
+        }
         "Gasho:session.launch" | "Gasho:folder.create" => {
             let dir = strip_marks(summary, |m| m == "trust");
             let what = if event == "Gasho:folder.create" {

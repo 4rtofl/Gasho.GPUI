@@ -346,8 +346,9 @@ pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, u
 /// what [`Unread`] is worked out from.
 pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str, &str)> {
     machines
-        .home_notifications()
-        .filter(|n| !n.read)
+        .notifications
+        .iter()
+        .filter(|n| !n.read && machines.home_kind(n))
         .map(|n| (n.machine.as_str(), n.session_id.as_str()))
 }
 
@@ -1536,6 +1537,7 @@ mod dragging {
             tab_order,
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
         };
         config::save(&path, &config).unwrap();
         path

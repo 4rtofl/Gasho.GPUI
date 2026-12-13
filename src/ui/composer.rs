@@ -12,21 +12,22 @@ use gasho_gpui::emoji;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, HighlightStyle, HoverListenerMode, KeyDownEvent, MouseButton,
-    ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, hsla, img,
-    prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, StyledText,
+    UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{
-    HoverColors, HoverColorsExt, Hovered, Listeners, PressExt, Slots, Timing, TransitionExt as _, Turn, chevron,
-    fit_height, motion_reduced, part_height, pinging_dot, presence, presence_list, pressed_icon, spinner,
+    HoverColors, HoverColorsExt, Hovered, Listeners, PressExt, Pressed as PressedElement, Slots, Timing,
+    TransitionExt as _, Turn, chevron, fit_height, lit_along, mix_oklab, motion_reduced, part_height, pinging_dot,
+    presence, presence_list, pressed_icon, spinner,
 };
-use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
+use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
 use super::focus_ring::FocusRingExt;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -2104,7 +2105,9 @@ fn render_prompt(
         _ => Vec::new(),
     };
     // gasho-web's `softBtn`, which shrinks while pressed where it `shrinks` (`active:scale-[0.94]`).
-    let tool = |id: &'static str, enabled: bool, shrinks: bool| {
+    // `lit`: open (`data-[state=open]:` and the background tasks' `open &&`), in the colors it has under the pointer.
+    // `fill` puts what it holds in it, the icons in `fill`'s color: they take the text's (`currentColor`).
+    let tool = |id: &'static str, enabled: bool, shrinks: bool, lit: bool, fill: ToolFill| {
         div()
             .id(id)
             .relative()
@@ -2117,23 +2120,20 @@ fn render_prompt(
             .rounded(px(12.))
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(NEUTRAL_500))
             .when(enabled, |b| b.cursor_pointer())
             .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
-            .hover_now(move |b| {
-                if enabled {
-                    b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5))
-                } else {
-                    b
-                }
+            .hover_along(move |b, hovered| {
+                let (bg, fg) = soft_button(enabled, lit, hovered);
+                fill(b.bg(bg).text_color(fg), fg)
             })
             .when(!enabled, |b| b.opacity(0.4))
     };
     let on = Listeners::of(cx);
-    let slash = view.slash.clone().map(|skills| SlashList {
-        active: detail.slash_active.map(|at| at.min(skills.len().saturating_sub(1))),
-        loading: detail.skills.is_none(),
-        skills,
+    let slash = view.slash.clone().map(|slash| SlashList {
+        active: detail
+            .slash_active
+            .map(|at| at.min(slash.found.len().saturating_sub(1))),
+        slash,
     });
     let emoji = view.emoji.clone().map(|(found, typed)| EmojiList {
         active: detail.emoji_active.min(found.len().saturating_sub(1)),
@@ -2141,20 +2141,23 @@ fn render_prompt(
         typed,
     });
     let droppable = managed && machine.connected && allow_attachments && !shell;
+    // Files are taken where they are dropped on the box only (`dragProps`), as it shows.
+    let on_drop = cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx));
     let message_box = div()
         .debug_selector(|| "message-box".into())
         .relative()
+        // Caught on its way in: the text field keeps its own clicks to itself.
+        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            if event.button == MouseButton::Left {
+                this.back_in_box(cx);
+            }
+        }))
         .flex()
         .flex_col()
         .p_2()
         .rounded(px(RADIUS_COMPOSER))
         .bg(rgb(SURFACE))
         .border_1()
-        .border_color(if shell {
-            alpha(AMBER_400, 0x66)
-        } else {
-            rgba(0xffffff17)
-        })
         // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
         // the other.
         .shadow(vec![
@@ -2234,17 +2237,15 @@ fn render_prompt(
                                     .rounded(px(12.))
                                     // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
                                     .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
-                                    .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
+                                    .hover_along(move |b, hovered| {
+                                        let (bg, color) = soft_button(can_attach, false, hovered);
+                                        b.bg(bg).child(pressed_icon(icon("paperclip", 18., color)))
+                                    })
                                     .when(can_attach, |b| {
                                         b.cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
                                     })
                                     .when(!can_attach, |b| b.opacity(0.4))
-                                    .child(pressed_icon(icon(
-                                        "paperclip",
-                                        18.,
-                                        rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                    )))
                                     // `focusRing`: `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
                                     .focus_ring(can_attach.then_some(&view.toolbar.attach))
                                     .ring_color(alpha(0xffffff, 0x66)),
@@ -2257,17 +2258,25 @@ fn render_prompt(
                                 && !session.background.is_empty()
                                 && toolbar.background,
                             |b| {
+                                let background_spinner =
+                                    spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                        .over(view.layers.root);
+                                let background_count = session.background.len();
                                 b.child(
-                                    // The background tasks' button (`views/session.tsx`): it does not shrink.
-                                    tool("toggle-background", true, false)
-                                        .debug_selector(|| "toggle-background".into())
-                                        .tabular_nums()
-                                        .child(
-                                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
-                                                .over(view.layers.root),
-                                        )
-                                        .child(format!("{}", session.background.len()))
-                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                                    // The background tasks' button (`views/session.tsx`): it does not shrink. Lit
+                                    // while its list is open.
+                                    tool(
+                                        "toggle-background",
+                                        true,
+                                        false,
+                                        detail.background_open,
+                                        Box::new(move |b, _| {
+                                            b.child(background_spinner).child(format!("{background_count}"))
+                                        }),
+                                    )
+                                    .debug_selector(|| "toggle-background".into())
+                                    .tabular_nums()
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                 )
                             },
                         ),
@@ -2297,13 +2306,51 @@ fn render_prompt(
         .flex()
         .flex_col()
         .child(motion::Glow::new(streaming, view.layers.beneath))
-        .map(|b| {
-            if droppable {
-                b.child(DropTarget::new("drop-files", message_box, RADIUS_COMPOSER))
-            } else {
-                b.child(message_box)
-            }
-        })
+        // Its border lights as the box takes the focus, over `transition-[box-shadow] duration-200`.
+        .child(lit_along(
+            "message-box-focus",
+            view.typing,
+            Tween::TRANSITION.lasting(200),
+            move |_, along| {
+                let message_box = message_box.border_color(box_border(shell, along));
+                if droppable {
+                    DropTarget::new("drop-files", message_box.on_drop(on_drop), RADIUS_COMPOSER).into_any_element()
+                } else {
+                    message_box.into_any_element()
+                }
+            },
+        ))
+}
+
+/// What puts what a button of the toolbar holds in it, given the color its icons take.
+type ToolFill = Box<dyn FnOnce(PressedElement<Stateful<Div>>, Hsla) -> PressedElement<Stateful<Div>>>;
+
+/// The message box's border, `along` of the way to its color while the box has the focus: `ring-white/[0.09]
+/// focus-within:ring-white/25`, and in a shell command `ring-amber-400/40 focus-within:ring-amber-400/60`.
+fn box_border(shell: bool, along: f32) -> Hsla {
+    let (rest, focused) = if shell {
+        (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
+    } else {
+        (rgba(0xffffff17), rgba(0xffffff40))
+    };
+    mix_oklab(rest.into(), focused.into(), along)
+}
+
+/// The background and the color of a button of the toolbar (`softBtn`, and `BUTTON` of `session-controls.tsx`),
+/// `hovered` of the way to theirs under the pointer: `text-neutral-500 hover:bg-white/[0.07] hover:text-neutral-100`,
+/// over `duration-150`. `lit`: in those while open. A disabled one does not change.
+fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
+    let along = if !enabled {
+        0.
+    } else if lit {
+        1.
+    } else {
+        hovered
+    };
+    (
+        mix_oklab(Hsla::transparent_black(), rgba(0xffffff12).into(), along),
+        mix_oklab(rgb(NEUTRAL_500).into(), rgb(0xf5f5f5).into(), along),
+    )
 }
 
 /// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then
@@ -2418,11 +2465,9 @@ const SUGGESTION_PAD: f32 = 6.;
 /// The skills the "/" list shows, and which of them is picked.
 #[derive(Clone, Debug, PartialEq)]
 struct SlashList {
-    skills: Vec<SkillInfo>,
+    slash: SlashView,
     /// The row chosen by ↑↓ or the pointer: none until then.
     active: Option<usize>,
-    /// The skills are yet to be read.
-    loading: bool,
 }
 
 /// The emoji the ":" list shows, how long the name typed is, and which of them is picked.
@@ -2442,21 +2487,27 @@ pub(super) fn scroll_to_suggestion(scroll: &ScrollHandle, row: usize) {
 fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let on = on.clone();
     presence("slash", list, motion::SUGGESTIONS, move |list, look| {
-        let rows = if list.loading {
+        let SlashView { found, typed, note } = list.slash.clone();
+        let listed = !found.is_empty();
+        let rows = if !listed {
+            // `px-4 py-3`, outside the rows' `p-1.5`.
             vec![
                 div()
-                    .px_3()
-                    .py_2()
+                    .debug_selector(|| "slash-note".into())
+                    .m(px(-SUGGESTION_PAD))
+                    .px_4()
+                    .py_3()
                     .text_size(px(12.5))
                     .text_color(rgb(NEUTRAL_500))
-                    .child("スキルを読み込んでいます…")
+                    .children(note)
                     .into_any_element(),
             ]
         } else {
-            list.skills
-                .iter()
+            found
+                .into_iter()
                 .enumerate()
-                .map(|(i, skill)| {
+                .map(|(i, (skill, at))| {
+                    let name = format!("/{}", skill.name);
                     let picked = skill.clone();
                     suggestion(("slash", i))
                         .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
@@ -2470,7 +2521,13 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(0xf5f5f5))
-                                .child(mono_text(format!("/{}", skill.name))),
+                                .map(|b| match typed_range(&name, at, typed) {
+                                    // `Typed`: the part of the name typed is underlined.
+                                    Some(range) if name.is_ascii() => {
+                                        b.child(StyledText::new(name).with_highlights([(range, typed_underline())]))
+                                    }
+                                    _ => b.child(mono_text(name)),
+                                }),
                         )
                         .when_some(skill.description.clone(), |b, description| {
                             b.child(
@@ -2487,8 +2544,29 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                 })
                 .collect()
         };
-        suggestions("slash-list", &scroll, look, list.active.filter(|_| !list.loading), rows)
+        let active = list.active.filter(|_| listed);
+        suggestions("slash-list", &scroll, look, active, rows)
     })
+}
+
+/// Where in `shown` ("/" and the name) the text typed is, `typed` long from `at` in the name; `None` when that is
+/// not within it.
+fn typed_range(shown: &str, at: usize, typed: usize) -> Option<std::ops::Range<usize>> {
+    let range = 1 + at..1 + at + typed;
+    (typed > 0 && shown.get(range.clone()).is_some()).then_some(range)
+}
+
+/// The underline of what was typed in a row of the "/" or ":" list: `underline decoration-neutral-400
+/// underline-offset-[3px]`.
+fn typed_underline() -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(rgb(NEUTRAL_400).into()),
+            wavy: false,
+        }),
+        ..HighlightStyle::default()
+    }
 }
 
 /// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
@@ -3577,6 +3655,11 @@ mod chat_box_tests {
         let (root, cx) = window(&mut app, json!({}));
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
+            if let Screen::Connected(live) = &mut root.screen {
+                let mut list = live.machines.list.to_vec();
+                list[0].can_list_skills = true;
+                live.machines.list = list.into();
+            }
             if let Some(detail) = root.detail_mut() {
                 detail.skills = Some(vec![
                     serde_json::from_value(json!({"name": "review"})).unwrap(),
@@ -3598,7 +3681,9 @@ mod chat_box_tests {
         };
         typed(&root, "/re", cx);
         assert_eq!(chosen(&root, cx), None);
-        let first = root.read_with(cx, |root, cx| format!("/{} ", root.slash_matches(cx).unwrap()[0].name));
+        let first = root.read_with(cx, |root, cx| {
+            format!("/{} ", root.slash_matches(cx).unwrap().found[0].0.name)
+        });
         root.update(cx, |root, cx| root.slash_nav(Nav::Up, cx));
         assert_eq!(chosen(&root, cx), Some(1), "↑ chooses the last");
         root.update(cx, |root, cx| root.slash_nav(Nav::Down, cx));
@@ -4421,5 +4506,216 @@ mod says_tests {
             Some(waiting),
             "listed by the pages"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod details_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::state::SkillInfo;
+    use gpui::{App, Entity, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::super::{INPUT, Screen};
+    use super::*;
+
+    /// A window on the session s1 of a working server with what `machine` says of it besides.
+    fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            set_machine(&mut root, &machine);
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn set_machine(root: &mut Root, machine: &Value) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let mut info = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+        });
+        info.as_object_mut()
+            .expect("an object")
+            .extend(machine.as_object().expect("an object").clone());
+        live.machines.list = vec![serde_json::from_value(info).expect("a machine")].into();
+        live.follow_open_session();
+    }
+
+    fn skills(names: &[&str]) -> Option<Vec<SkillInfo>> {
+        Some(
+            names
+                .iter()
+                .map(|n| serde_json::from_value(json!({ "name": n })).expect("a skill"))
+                .collect(),
+        )
+    }
+
+    // gasho-web's `commandsNote`, and `matchSlash` with where in each name the typed text is.
+    #[test]
+    fn the_slash_list_says_why_it_has_no_skills_and_where_the_typed_name_is() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let note = |root: &Root, cx: &App| root.slash_matches(cx).and_then(|m| m.note.map(|n| n.to_string()));
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                set_machine(root, &json!({}));
+                assert_eq!(
+                    note(root, cx).as_deref(),
+                    Some(
+                        "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
+                    )
+                );
+                set_machine(root, &json!({"canListSkills": true}));
+                assert_eq!(note(root, cx).as_deref(), Some("スキルを読み込んでいます…"));
+                let detail = root.detail_mut().expect("the session is open");
+                detail.skills = Some(vec![]);
+                detail.skills_error = Some("応答がありませんでした。".into());
+                assert_eq!(
+                    note(root, cx).as_deref(),
+                    Some("スキルを読み込めませんでした：応答がありませんでした。")
+                );
+                // Read, with none: nothing to say, and the list does not show.
+                root.detail_mut().expect("the session is open").skills_error = None;
+                assert_eq!(root.slash_matches(cx), None);
+
+                let detail = root.detail_mut().expect("the session is open");
+                detail.skills = skills(&["review", "impl-review", "preview"]);
+                detail.skills_error = Some("前に読めなかった".into());
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/rev", cx));
+                let shown = root.slash_matches(cx).expect("the list shows");
+                assert_eq!(shown.note, None, "the skills read before are listed");
+                assert_eq!(shown.typed, 3);
+                let found: Vec<_> = shown.found.iter().map(|(s, at)| (s.name.as_str(), *at)).collect();
+                assert_eq!(found, [("review", 0), ("impl-review", 5)]);
+                // "view" is only in the middle of their names.
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/view", cx));
+                assert_eq!(root.slash_matches(cx), None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn the_typed_part_of_a_name_is_where_it_was_found() {
+        assert_eq!(typed_range("/impl-review", 5, 3), Some(6..9));
+        assert_eq!(typed_range("/review", 0, 0), None, "nothing typed");
+        assert_eq!(typed_range("/rev", 0, 9), None);
+    }
+
+    // `slashShown` and `emojiShown` are `focused && …`: a click elsewhere puts the list away until the box is back. The
+    // session screen keeps the keys in its box: a click in the conversation leaves it as gasho-web's focus would.
+    #[test]
+    fn the_slash_list_is_put_away_as_the_conversation_is_clicked() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+        });
+        let shown = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.debug_bounds("slash-note").is_some()
+        };
+        cx.update(|window, cx| {
+            window.focus(&root.read(cx).focus(INPUT, cx), cx);
+            // The tests' root is not told of what is typed, as `Root::new`'s is.
+            root.update(cx, |root, cx| {
+                let input = root.inputs[INPUT].clone();
+                cx.subscribe_in(&input, window, |root, _, event, window, cx| {
+                    root.input_event(INPUT, event, window, cx)
+                })
+                .detach();
+            });
+        });
+        assert!(shown(cx));
+        let message_box = cx.debug_bounds("message-box").expect("the box is drawn");
+        // What is under the pointer is known as it moves, as a person's does before a click.
+        let click = |at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        };
+        // Above the box, in the conversation.
+        click(gpui::point(message_box.center().x, message_box.top() - px(200.)), cx);
+        assert!(!shown(cx));
+        click(message_box.center(), cx);
+        assert!(shown(cx), "the box is clicked again");
+        root.update(cx, |root, cx| root.leave_box(cx));
+        assert!(!shown(cx));
+        cx.simulate_keystrokes("a");
+        assert!(shown(cx), "typed in again");
+    }
+
+    // `ring-white/[0.09] focus-within:ring-white/25`, and the shell's `ring-amber-400/40 focus-within:ring-amber-400/60`.
+    #[test]
+    fn the_box_s_border_lights_with_the_focus() {
+        assert_eq!(box_border(false, 0.), rgba(0xffffff17).into());
+        assert_eq!(box_border(false, 1.), rgba(0xffffff40).into());
+        assert_eq!(box_border(true, 0.), alpha(AMBER_400, 0x66).into());
+        assert_eq!(box_border(true, 1.), alpha(AMBER_400, 0x99).into());
+    }
+
+    // `softBtn` and `BUTTON`: `text-neutral-500`, `hover:bg-white/[0.07] hover:text-neutral-100`, and the background
+    // tasks' button so while its list is open.
+    #[test]
+    fn a_toolbar_button_lights_under_the_pointer_and_while_open() {
+        let rest = (Hsla::transparent_black(), rgb(NEUTRAL_500).into());
+        let lit = (rgba(0xffffff12).into(), rgb(0xf5f5f5).into());
+        assert_eq!(soft_button(true, false, 0.), rest);
+        assert_eq!(soft_button(true, false, 1.), lit);
+        assert_eq!(soft_button(true, true, 0.), lit);
+        assert_eq!(soft_button(false, false, 1.), rest, "a disabled one does not change");
+    }
+
+    // gasho-web's `flashError`: 5 seconds, from the last one.
+    #[test]
+    fn the_error_of_files_not_attached_goes_after_5_seconds() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let error = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()))
+        };
+        root.update(cx, |root, cx| root.flash_attach_error(Some("1 つめ".into()), cx));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        root.update(cx, |root, cx| root.flash_attach_error(Some("2 つめ".into()), cx));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        assert_eq!(error(cx).as_deref(), Some("2 つめ"));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        assert_eq!(error(cx), None);
+        // One that something else said meanwhile stays.
+        root.update(cx, |root, cx| root.flash_attach_error(Some("添付".into()), cx));
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").error = Some("送信できませんでした".into())
+        });
+        cx.executor().advance_clock(Duration::from_secs(6));
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"));
+    }
+
+    // gasho-web's `useBackgroundListOpen`: hidden in one session, the list is hidden in the others.
+    #[test]
+    fn the_background_list_stays_hidden_in_another_session() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                assert!(root.detail_ref().expect("the session is open").background_open);
+                root.toggle_background(cx);
+                assert!(!root.background_open);
+                root.open_session("m1", "s2", cx);
+                assert!(!root.detail_ref().expect("the session is open").background_open);
+                root.toggle_background(cx);
+                root.open_session("m1", "s1", cx);
+                assert!(root.detail_ref().expect("the session is open").background_open);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 }

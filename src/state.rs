@@ -504,7 +504,7 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
 /// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
 /// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
-/// [`JUST_CHAT_PICKERS`].
+/// [`JUST_CHAT_PICKERS`], and the button reading every notification on the home with [`NOTIFICATION_READ_ALL`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -519,6 +519,7 @@ pub const BETA_FEATURES: &[&str] = &[
     WORK_STEPS,
     JUST_CHAT_PICKERS,
     BETA_SCREEN_COLUMNS,
+    NOTIFICATION_READ_ALL,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -563,6 +564,9 @@ pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
 /// The 「Beta 機能」 screen as a list of the features, a row each with its switch, beside the detail of the one picked
 /// (4rtofl/Gasho.Epic#659): [`crate::ui`]'s `beta`.
 pub const BETA_SCREEN_COLUMNS: &str = "beta-screen-columns";
+
+/// 「すべて既読」 in the heading of the home's notifications, which reads every notification the home lists at once.
+pub const NOTIFICATION_READ_ALL: &str = "notification-read-all";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -2753,11 +2757,19 @@ impl Machines {
             .is_none_or(|(_, s)| s.is_listed())
     }
 
-    /// The notifications the home lists: the listed ones of a kind it shows (`ServerInfo::home_notification_kinds`).
-    pub fn home_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+    /// Whether `notification` is of a kind the home shows (`ServerInfo::home_notification_kinds`; none: all).
+    pub fn home_kind(&self, notification: &GashoNotification) -> bool {
         let kinds = self.server.as_ref().and_then(|s| s.home_notification_kinds.as_deref());
-        self.listed_notifications()
-            .filter(move |n| kinds.is_none_or(|kinds| kinds.contains(&n.kind)))
+        kinds.is_none_or(|kinds| kinds.contains(&notification.kind))
+    }
+
+    /// The notifications the home lists (gasho-web's `notificationShown`): those of a kind it shows, but of a session
+    /// known to have been started elsewhere than Gasho (not [`SessionInfo::managed`]). One of a session it does not
+    /// know (it ended, or its working server is gone) is kept, and so is one of a chat Gasho started.
+    pub fn home_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
+        self.notifications
+            .iter()
+            .filter(|n| self.home_kind(n) && self.session(&n.machine, &n.session_id).is_none_or(|(_, s)| s.managed))
     }
 
     /// The notifications the home lists not read yet.

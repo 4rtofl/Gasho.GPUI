@@ -1,5 +1,5 @@
 use gasho_gpui::launch::{
-    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, ago, launch_account, launch_agent, launch_menu,
+    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, launch_account, launch_agent, launch_menu,
     launch_title, offers_agent_choice,
 };
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
@@ -246,17 +246,6 @@ fn a_lost_connection_forgets_the_launch_sent_but_not_the_question_to_trust() {
     flow.result("r2", &needs_trust());
     assert!(!flow.connection_lost());
     assert!(flow.to_trust().is_some());
-}
-
-#[test]
-fn says_how_long_ago() {
-    let now = 1_700_000_000_000.;
-    assert_eq!(ago(now + 5_000., now), "たった今");
-    assert_eq!(ago(now - 59_000., now), "たった今");
-    assert_eq!(ago(now - 60_000., now), "1 分前");
-    assert_eq!(ago(now - 59. * 60_000., now), "59 分前");
-    assert_eq!(ago(now - 3. * 3_600_000., now), "3 時間前");
-    assert_eq!(ago(now - 2. * 86_400_000., now), "2 日前");
 }
 
 fn with_accounts(can_pick: bool, accounts: Value) -> MachineInfo {
