@@ -4,19 +4,22 @@ use gasho_gpui::chat_availability::chat_availability;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
 use gasho_gpui::state::SessionProfile;
-use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::usage::now_ms;
 use gasho_gpui_just_chat::{
-    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER, view,
+    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
 };
 use gpui::{AnyElement, FontWeight, SharedString, px, rgb};
 use serde_json::{Value, json};
-use view::Action;
 
 use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::builtin_plugins::JUST_CHAT;
 use super::icons::icon;
 use super::theme::*;
 use super::*;
+
+mod view;
+
+pub(super) use view::render;
 
 #[derive(Default)]
 pub(super) struct ChatPage {
@@ -133,9 +136,14 @@ impl ChatPage {
     /// The chat the first screen started opens, once its session started or could not, as gasho-web's opens it then.
     /// Its conversation goes on as the start left it.
     fn open_started(&mut self, key: &Key) {
-        if self.starting.take().is_some() && self.page == Page::New {
+        if self.starting.take().is_some() && self.on_first_screen() {
             self.page = Page::Chat(key.clone());
         }
+    }
+
+    /// Whether the right shows the first screen of a new chat: asked for, or while no chat is open.
+    fn on_first_screen(&self) -> bool {
+        matches!(self.page, Page::New | Page::Latest | Page::List)
     }
 }
 
@@ -472,7 +480,7 @@ impl Root {
                     state.conversation.phase = Phase::OpenFailed("チャットのセッションを終了しました。".into());
                     self.chat_remove(key, cx);
                 }
-                Err(error) => state.error = Some(format!("セッションを終了できませんでした。{error}")),
+                Err(error) => state.error = Some(format!("セッションを終了できませんでした：{error}")),
             },
             Operation::Remove(key) => match result {
                 Ok(_) => {
@@ -549,7 +557,6 @@ impl Root {
                 self.chat_select(key, cx);
                 return;
             }
-            live.chat.select(Page::New);
         }
         let Some(key) = live.chat.selected().cloned() else {
             self.chat_hide_detail(cx);
@@ -652,21 +659,11 @@ impl Root {
         }
     }
 
-    fn chat_refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = self.chat_live()
-            && !live.chat.working
-            && live.chat.requested.iter().all(|id| live.chat.lists.contains_key(id))
-        {
-            live.chat.requested.clear();
-            self.chat_sync(cx);
-        }
-    }
-
     /// The first screen's button of `agent`: makes a chat of it on the working server of the settings, and starts its
     /// session there.
     fn chat_start(&mut self, agent: Agent, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if live.chat.working || live.chat.page != Page::New || !matches!(live.link, Link::Online) {
+        if live.chat.working || !live.chat.on_first_screen() || !matches!(live.link, Link::Online) {
             return;
         }
         let Some(machine) = live_chat_machine(live)
@@ -862,298 +859,6 @@ impl Root {
     }
 }
 
-const CHAT_THEME: view::Theme = view::Theme {
-    foreground: FOREGROUND,
-    muted: MUTED_FG,
-    border: SIDEBAR_BORDER,
-    selected: SURFACE_HOVER,
-    error: DESTRUCTIVE,
-    secondary: SECONDARY,
-    primary: PRIMARY,
-    primary_text: PRIMARY_FG,
-};
-
-pub(super) fn render(root: &Root, live: &Live, width: f32, cx: &Context<Root>) -> AnyElement {
-    let state = &live.chat;
-    let enabled = JUST_CHAT.installed(&live.machines.plugins).is_some();
-    let online = state.snapshot && matches!(live.link, Link::Online);
-    let list = if online && enabled { listed(live) } else { Vec::new() };
-    let several = live.machines.list.iter().filter(|m| can_start(m)).count() > 1;
-    let narrow = width < 680.;
-    let now = now_ms();
-    let rows = list
-        .iter()
-        .map(|(machine, chat, session)| {
-            let key = Key::new(&machine.id, &chat.id);
-            let selected = state.selected() == Some(&key);
-            let time = relative_time(last_used(chat, *session), now);
-            let agent = chat.options.agent.label();
-            view::Row {
-                key,
-                title: title(chat, *session).into(),
-                subtitle: if several {
-                    format!("{} · {agent} · {time}", machine.name)
-                } else {
-                    format!("{agent} · {time}")
-                },
-                selected,
-            }
-        })
-        .collect();
-    let list_messages = if online && enabled {
-        live.machines
-            .list
-            .iter()
-            .filter(|m| can_start(m))
-            .filter_map(|m| {
-                let problem = source_problem(live, m).or_else(|| state.lists.get(&m.id)?.as_ref().err().cloned())?;
-                Some(format!("{}：{problem}", m.name))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let panel = if !enabled && state.snapshot {
-        view::Panel::Unavailable
-    } else {
-        match &state.page {
-            Page::Latest | Page::List => view::Panel::List {
-                message: if !online {
-                    "Gasho サーバーへの接続を待っています…"
-                } else if state.page == Page::Latest {
-                    "チャットを読み込んでいます…"
-                } else if list.is_empty() {
-                    "チャットはまだありません。"
-                } else {
-                    "チャットを選んでください。"
-                }
-                .into(),
-                back: false,
-            },
-            Page::New => view::Panel::New(start_screen(live, online, narrow, cx)),
-            Page::Chat(key) => chat_panel(root, live, key, online, cx),
-        }
-    };
-    let dispatch = cx.listener(|root, action: &Action, _, cx| match action {
-        Action::Refresh => root.chat_refresh(cx),
-        Action::List => root.chat_page(Page::List, cx),
-        Action::New => root.chat_page(Page::New, cx),
-        Action::Select(key) => root.chat_select(key.clone(), cx),
-        Action::Launch => root.chat_retry_launch(cx),
-        Action::Reopen => root.chat_retry_open(cx),
-        Action::Attach => root.chat_retry_attach(cx),
-        Action::Rename => root.chat_rename(cx),
-        Action::SaveName => root.chat_save_name(cx),
-        Action::CancelName => {
-            root.chat_cancel_rename(cx);
-        }
-        Action::ConfirmRemove(confirm) => root.chat_confirm_remove(*confirm, cx),
-        Action::Remove => root.chat_end(cx),
-    });
-    view::Page {
-        rows,
-        list_messages,
-        panel,
-        narrow,
-        online,
-        idle: !state.working,
-    }
-    .render(&CHAT_THEME, std::rc::Rc::new(dispatch))
-    .into_any_element()
-}
-
-/// The first screen of a new chat, as gasho-web's Just Chat draws it (`NewChat`): the chat icon, 「Just Chat」, and a
-/// button for each agent, which starts a chat of it at once on the working server of the settings. Below them, that
-/// working server with a link to the settings, and why a button cannot be pressed.
-fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> AnyElement {
-    let state = &live.chat;
-    let machine = live_chat_machine(live);
-    // Until the working server's chats are read (they are only where Just Chat's daemon part runs), whether a chat
-    // starts there is not known: the buttons wait, without a reason.
-    let loading = machine.is_some_and(|m| source_problem(live, m).is_none() && !state.lists.contains_key(&m.id));
-    let known = machine.filter(|_| !loading);
-    let problem = known.and_then(|m| machine_problem(live, m));
-    let problems = Agent::ALL.map(|agent| {
-        let problem = known
-            .filter(|_| problem.is_none())
-            .and_then(|m| agent_problem(m, agent));
-        (agent, problem)
-    });
-    let busy = state.working || state.starting.is_some();
-    let body = match machine {
-        None => vec![
-            div()
-                .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
-                .child("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
-                .into_any_element(),
-        ],
-        Some(machine) => {
-            let buttons = div()
-                .debug_selector(|| "chat-start-buttons".into())
-                .flex()
-                .flex_wrap()
-                .justify_center()
-                .gap_2()
-                .children(problems.iter().map(|&(agent, agent_problem)| {
-                    let enabled = online && !loading && problem.is_none() && agent_problem.is_none() && !busy;
-                    start_button(agent, state.starting == Some(agent), enabled, cx)
-                }));
-            let place = div()
-                .debug_selector(|| "chat-start-place".into())
-                .flex()
-                .flex_wrap()
-                .justify_center()
-                .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
-                .child(format!("{} で動きます · ", machine.name))
-                .child(
-                    div()
-                        .id("chat-settings")
-                        .cursor_pointer()
-                        .underline()
-                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                        .on_click(cx.listener(|root, _, _, cx| root.chat_settings(cx)))
-                        .child("設定で変える"),
-                );
-            let reasons: Vec<String> = match &problem {
-                Some(problem) => vec![problem.clone()],
-                None => problems
-                    .iter()
-                    .filter_map(|(agent, problem)| problem.map(|p| format!("{}：{p}", agent.start_name())))
-                    .collect(),
-            };
-            let note = |text: &'static str| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
-            let mut body = vec![buttons.into_any_element(), place.into_any_element()];
-            body.extend(loading.then(|| note("読み込み中…").into_any_element()));
-            if !reasons.is_empty() {
-                body.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
-                        .children(reasons)
-                        .into_any_element(),
-                );
-            }
-            body.extend(state.error.as_ref().map(|error| {
-                div()
-                    .tw_text_sm()
-                    .text_color(rgb(DESTRUCTIVE))
-                    .child(error.clone())
-                    .into_any_element()
-            }));
-            body
-        }
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .when(narrow, |b| {
-            b.child(
-                div()
-                    .id("chat-new-back")
-                    .m_3()
-                    .self_start()
-                    .cursor_pointer()
-                    .hover_group("chat-new-back")
-                    .child(
-                        icon("arrow-left", 16., rgb(MUTED_FG))
-                            .group_hover_now("chat-new-back", |s| s.text_color(rgb(FOREGROUND))),
-                    )
-                    .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::List, cx))),
-            )
-        })
-        .child(
-            div()
-                .mx_auto()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .w_full()
-                .max_w(px(672.))
-                .items_center()
-                .justify_center()
-                .gap_6()
-                .p_6()
-                .text_center()
-                .child(
-                    div()
-                        .debug_selector(|| "chat-start-head".into())
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .debug_selector(|| "chat-start-icon".into())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size_12()
-                                .rounded(px(RADIUS_2XL))
-                                .border_1()
-                                .border_color(border())
-                                .bg(rgb(SURFACE))
-                                .child(icon("message-circle", 24., rgb(FOREGROUND))),
-                        )
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Just Chat")),
-                )
-                .children(body),
-        )
-        .into_any_element()
-}
-
-/// The first screen's button that starts a chat of `agent` (gasho-web's Just Chat's `START`), saying so while it does.
-fn start_button(agent: Agent, starting: bool, enabled: bool, cx: &Context<Root>) -> impl IntoElement {
-    let (name, color) = super::session_tabs::agent_icon(agent.id()).expect("every agent of a chat has an icon");
-    div()
-        .id(SharedString::from(format!("chat-start-{}", agent.id())))
-        .debug_selector(move || format!("chat-start-{}", agent.id()))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .h_10()
-        .px_4()
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(border())
-        .bg(rgb(SURFACE))
-        .tw_text_sm()
-        .text_color(rgb(FOREGROUND))
-        .when(!enabled, |b| b.opacity(0.5))
-        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
-        .when(enabled, |b| {
-            b.cursor_pointer()
-                .on_click(cx.listener(move |root, _, _, cx| root.chat_start(agent, cx)))
-        })
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .size_4()
-                .child(icon(name, 16., rgb(color)))
-                .when(agent == Agent::Antigravity, |b| {
-                    b.child(
-                        icon("agent-antigravity-a", 16., rgb(0xffffff))
-                            .absolute()
-                            .top_0()
-                            .left_0(),
-                    )
-                }),
-        )
-        .child(if starting {
-            "起動しています…".to_owned()
-        } else {
-            format!("{} でチャットを始める", agent.start_name())
-        })
-}
-
 /// Just Chat's section of its settings on the plugins screen, as gasho-web's Just Chat draws it in Gasho's settings
 /// (`Settings`): the working server new chats start on, kept on the Gasho server for every screen. A chat already made
 /// goes on on the working server it was made on. 4rtofl/Gasho.Epic#674 moves it to Gasho's settings, as gasho-web's.
@@ -1208,123 +913,6 @@ pub(super) fn settings(
     )
 }
 
-fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Context<Root>) -> view::Panel {
-    let state = &live.chat;
-    let machine = machine(live, &key.machine);
-    let online = hub_online && machine.is_some_and(|m| m.connected);
-    let ready = hub_online && machine.is_some_and(|m| source_problem(live, m).is_none());
-    let Some(chat) = state.chat(key) else {
-        let loading = state.requested.contains(&key.machine) && !state.lists.contains_key(&key.machine);
-        return view::Panel::List {
-            message: if loading {
-                "チャットを読み込んでいます…"
-            } else {
-                "チャットが見つかりません。"
-            }
-            .into(),
-            back: true,
-        };
-    };
-    let session = chat_session(live, key, chat);
-    let name = machine.map_or(key.machine.as_str(), |m| m.name.as_str());
-    let mut info = vec![name, chat.options.agent.label()];
-    info.extend(chat.options.model.as_deref());
-    let created = relative_time(chat.created_at, now_ms());
-    let repair = state.unattached.contains_key(key);
-    let body = if !online {
-        view::Body::Status {
-            text: Some(
-                if hub_online {
-                    "working server がオフラインです。つながると会話を続けられます。"
-                } else {
-                    "Gasho サーバーへの接続を待っています…"
-                }
-                .into(),
-            ),
-            error: false,
-            retry: None,
-        }
-    } else if let Some(detail) = live
-        .detail
-        .as_ref()
-        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
-    {
-        let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        let view = detail::View {
-            header_open: false,
-            popover: root.popover,
-            slash: root.slash_matches(cx),
-            emoji: root
-                .emoji_matches()
-                .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
-            pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
-            sending: root.sending_inputs.contains_key(&detail_key),
-            outside_banner: None,
-            page_query: None,
-            layers: root.parts.layers(),
-            tabs: &root.tab_sort,
-        };
-        let transcript = detail::TranscriptView {
-            popover: root.popover,
-            chat_text_size: root.chat_text_size,
-            pending: view.pending,
-            working: None,
-            page_query: None,
-            narrow: false,
-            window_height: gpui::px(root.sidebar.window_height),
-            layer: None,
-            cards: None,
-            wide: true,
-        };
-        let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
-        view::Body::Session(
-            detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx)
-                .into_any_element(),
-        )
-    } else {
-        let fresh = state
-            .unattached
-            .get(key)
-            .or(chat.session_id.as_ref())
-            .is_some_and(|id| state.fresh.contains_key(&(key.machine.clone(), id.clone())));
-        let text = match &state.conversation.phase {
-            Phase::Starting => Some("セッションを起動しています…"),
-            Phase::Opening => Some("会話を続きから開いています…"),
-            _ if state.working => Some("working server の応答を待っています…"),
-            _ if fresh => Some("セッションを待っています…"),
-            Phase::StartFailed(error) | Phase::OpenFailed(error) => Some(error.as_str()),
-            _ => state.start_errors.get(key).map(String::as_str),
-        };
-        let retry = if state.working || repair {
-            None
-        } else if matches!(state.conversation.phase, Phase::OpenFailed(_)) {
-            Some(view::Retry::Reopen)
-        } else if chat.session_id.is_none() {
-            Some(view::Retry::Launch)
-        } else {
-            None
-        };
-        let error = matches!(state.conversation.phase, Phase::StartFailed(_) | Phase::OpenFailed(_))
-            || state.start_errors.contains_key(key);
-        view::Body::Status {
-            text: text.map(str::to_owned),
-            error,
-            retry,
-        }
-    };
-    view::Panel::Chat(view::Conversation {
-        title: title(chat, session).into(),
-        subtitle: format!("{} · 作成 {created}", info.join(" · ")),
-        ready,
-        name_input: state.editing.then(|| root.inputs[RENAME].clone().into_any_element()),
-        confirm_remove: state.confirm_remove,
-        warning: state.warning.clone(),
-        error: state.error.clone(),
-        attach_failed: repair,
-        body,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1362,7 +950,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn chat_entry_opens_the_latest_chat_or_the_new_chat_form() {
+    fn chat_entry_opens_the_latest_chat_or_shows_the_first_screen_without_one() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
@@ -1395,7 +983,10 @@ mod tests {
                 live.chat.requested.insert("machine".into());
                 live.chat.lists.insert("machine".into(), Ok(Vec::new()));
                 root.chat_sync(cx);
-                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                // As gasho-web's without a chat: none is open, the first screen on the right of the list.
+                let chat = &root.chat_live().unwrap().chat;
+                assert!(chat.page == Page::Latest);
+                assert!(chat.on_first_screen());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1692,6 +1283,115 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    #[test]
+    fn chats_are_grouped_by_the_day_they_were_last_used_where_the_app_runs() {
+        use view::{Day, by_day, day_of};
+
+        const HOUR: f64 = 3_600_000.;
+        const JST: i64 = 9 * 3600;
+        // 2026-12-13T01:00:00Z: 10:00 in Japan, so its day began at 2026-12-12T15:00:00Z.
+        let now = 1_796_259_600_000.;
+        let midnight = now - 10. * HOUR;
+        assert_eq!(day_of(now, now, JST), Day::Today);
+        assert_eq!(day_of(midnight, now, JST), Day::Today);
+        assert_eq!(day_of(midnight - 1., now, JST), Day::Yesterday);
+        assert_eq!(day_of(midnight - 24. * HOUR, now, JST), Day::Yesterday);
+        assert_eq!(day_of(midnight - 24. * HOUR - 1., now, JST), Day::Earlier);
+        // In UTC, 01:00 on the same day: an hour after midnight.
+        assert_eq!(day_of(now - HOUR, now, 0), Day::Today);
+        assert_eq!(day_of(now - HOUR - 1., now, 0), Day::Yesterday);
+
+        // Each day keeps the order given (the one used last first), and a day without chats is left out.
+        let chats = vec![
+            (now, "a"),
+            (midnight - HOUR, "b"),
+            (now - HOUR, "c"),
+            (midnight - 3. * HOUR, "d"),
+        ];
+        assert_eq!(
+            by_day(chats, now, JST),
+            [(Day::Today, vec!["a", "c"]), (Day::Yesterday, vec!["b", "d"])]
+        );
+    }
+
+    /// A window `width` wide on the Chat page, with two chats of today and one of an earlier day, `page` open.
+    #[cfg(target_os = "linux")]
+    fn chat_window(
+        app: &mut gpui::TestAppContext,
+        width: f32,
+        page: Page,
+    ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = super::super::tests::root_for_test("", "", cx);
+            let live = prepare(&mut root);
+            let now = now_ms();
+            let chats = [("new", now), ("old", now - 3. * 86_400_000.), ("named", now - 1000.)].map(|(id, at)| {
+                let mut chat: Chat = serde_json::from_value(chat()).unwrap();
+                chat.id = id.into();
+                chat.created_at = at;
+                chat
+            });
+            live.chat.lists.insert("machine".into(), Ok(chats.into()));
+            live.chat.select(page);
+            root
+        });
+        cx.simulate_resize(gpui::size(px(width), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // gasho-web's Just Chat's `ChatPage`: the list `md:w-72` on `bg-surface`; 「新しいチャット」 `h-9` in `p-2`; each
+    // day's heading `px-2 py-1 text-xs`, `mt-2` from the day before; the rows `px-2 py-1.5 text-sm`, `gap-0.5` apart.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_list_is_laid_out_as_gasho_webs(app: &mut gpui::TestAppContext) {
+        let (_, cx) = chat_window(app, 1200., Page::Chat(Key::new("machine", "new")));
+        let bounds = |cx: &mut gpui::VisualTestContext, id: &str| {
+            let id: &'static str = id.to_owned().leak();
+            cx.debug_bounds(id).expect("drawn")
+        };
+        let new = bounds(cx, "chat-new");
+        assert_eq!(
+            (f32::from(new.size.width), f32::from(new.size.height)),
+            (288. - 2. * 8. - 1., 36.)
+        );
+        let today = bounds(cx, "chat-day-今日");
+        assert_eq!(f32::from(today.top() - new.bottom()), 8.);
+        assert_eq!(f32::from(today.size.height), 24.);
+        let [first, second] = ["chat-row/machine/new", "chat-row/machine/named"].map(|id| bounds(cx, id));
+        assert_eq!((first.top(), f32::from(first.size.height)), (today.bottom(), 32.));
+        assert_eq!(f32::from(second.top() - first.bottom()), 2.);
+        let earlier = bounds(cx, "chat-day-それより前");
+        assert_eq!(f32::from(earlier.top() - second.bottom()), 8.);
+        assert_eq!(bounds(cx, "chat-row/machine/old").top(), earlier.bottom());
+        // The chat open is on the right, its buttons squares of 28, 2 apart.
+        let [rename, remove] = ["chat-rename", "chat-remove"].map(|id| bounds(cx, id));
+        assert!(rename.left() > new.right());
+        assert_eq!(
+            (f32::from(rename.size.width), f32::from(rename.size.height)),
+            (28., 28.)
+        );
+        assert_eq!(f32::from(remove.left() - rename.right()), 2.);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_narrow_window_shows_the_list_or_the_chat_and_the_arrow_goes_back_to_the_list(app: &mut gpui::TestAppContext) {
+        let (root, cx) = chat_window(app, 700., Page::Chat(Key::new("machine", "new")));
+        let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| cx.debug_bounds(id).is_some();
+        // The chat alone, the arrow back at its header's left.
+        assert!(drawn(cx, "chat-rename"));
+        assert!(!drawn(cx, "chat-new"));
+        let back = cx.debug_bounds("chat-back").expect("the arrow back is drawn");
+        assert_eq!(f32::from(back.left()), 12.);
+        root.update(cx, |root, cx| root.chat_page(Page::List, cx));
+        cx.run_until_parked();
+        // gpui keeps the bounds of what was drawn before: the list's are new, and as wide as the window.
+        let new = cx.debug_bounds("chat-new").expect("the list is drawn");
+        assert_eq!(f32::from(new.size.width), 700. - 1. - 2. * 8.);
     }
 
     // gasho-web's Just Chat's `NewChat`: `size-12` for the icon, `gap-3` under it, `gap-6` between the parts, and the

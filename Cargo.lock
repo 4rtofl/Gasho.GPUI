@@ -1855,7 +1855,6 @@ dependencies = [
 name = "gasho-gpui-just-chat"
 version = "0.1.0"
 dependencies = [
- "gpui",
  "serde",
 ]
 
