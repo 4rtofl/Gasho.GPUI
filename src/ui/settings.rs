@@ -234,7 +234,7 @@ impl Settings {
 
 impl Root {
     /// Writes what `update` changes into the saved file: the device's token and the other settings stay as they were.
-    fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
+    pub(super) fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
         let path = self.path.as_ref().map_err(Clone::clone)?;
         let mut saved = config::load(path)
             .map_err(|e| e.to_string())?

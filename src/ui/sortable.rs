@@ -1,6 +1,6 @@
-//! gasho-web's `lib/sortable.ts`, for lists: items put in another order by dragging them with the mouse. Pressed, an
-//! item is lifted once the pointer has moved [`DRAG_THRESHOLD`], and follows it up and down within the area its list's
-//! items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into
+//! gasho-web's `lib/sortable.ts`, for lists and rows: items put in another order by dragging them with the mouse.
+//! Pressed, an item is lifted once the pointer has moved [`DRAG_THRESHOLD`], and follows it along its list (up and
+//! down, or left and right in a row: [`Mode`]) within the area the items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into
 //! its place by the same spring. Esc puts the order back. Near an end of the list it is dragged in, the list scrolls.
 //!
 //! A [`Sorter`] keeps the drag and the order it shows ([`Sorter::order`]); the view draws each item in a [`Sortable`],
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::motion::{MotionValue, Spring};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    Pixels, Point, ScrollHandle, Window, point, prelude::*, px,
+    Pixels, Point, ScrollHandle, Window, point, prelude::*, px, size,
 };
 
 /// A press becomes a drag once the pointer has moved this far (px); a shorter move is still a click.
@@ -28,6 +28,31 @@ pub(super) const MOVE_INTERVAL: Duration = Duration::from_millis(60);
 pub(super) const SCROLL_EDGE: f32 = 56.;
 /// How far it scrolls in a frame at the edge (px).
 pub(super) const SCROLL_SPEED: f32 = 18.;
+
+/// How the items of a [`Sorter`]'s lists lie (gasho-web's `mode`): the one dragged follows the pointer along them only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// One under another.
+    List,
+    /// Side by side, in what scrolls sideways.
+    Row,
+}
+
+impl Mode {
+    /// `p` with the way the items lie as its y: a row's turned to lie as a list's, and back.
+    fn along(self, p: Point<Pixels>) -> Point<Pixels> {
+        match self {
+            Mode::List => p,
+            Mode::Row => point(p.y, p.x),
+        }
+    }
+
+    /// `bounds` turned as [`Self::along`] turns a point.
+    fn turned(self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let extent = self.along(point(bounds.size.width, bounds.size.height));
+        Bounds::new(self.along(bounds.origin), size(extent.x, extent.y))
+    }
+}
 
 /// Where the item at `from` goes in a list laid out at `rects`, its top shown at `top`: up past each item whose middle
 /// its top is above, else down past each whose middle its bottom is below (gasho-web's `listIndex`).
@@ -111,6 +136,7 @@ struct Around {
 
 /// The items of lists (each by a list `L` and an id) put in another order by dragging them.
 pub(super) struct Sorter<L> {
+    mode: Mode,
     shared: Rc<RefCell<Shared<L>>>,
     drag: Option<Drag<L>>,
     /// A drag ended while the button was held: the click its release makes is not one on the item.
@@ -155,8 +181,9 @@ impl<L> Dropped<L> {
 }
 
 impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(mode: Mode) -> Self {
         Self {
+            mode,
             shared: Rc::new(RefCell::new(Shared {
                 places: HashMap::new(),
                 follow: None,
@@ -245,20 +272,27 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
         };
         let mut shared = self.shared.borrow_mut();
         let mut again = false;
+        // Worked out as a list's: a row's turned to lie as one, and what shows turned back.
+        let mode = self.mode;
         if let Some(scroller) = &shared.scroller {
-            let step = scroll_step(scroller.bounds(), d.point.y);
-            let offset = scroller.offset();
-            let lowest = -scroller.max_offset().y;
+            let step = scroll_step(mode.turned(scroller.bounds()), mode.along(d.point).y);
+            let offset = mode.along(scroller.offset());
+            let lowest = -mode.along(scroller.max_offset()).y;
             let to = (offset.y - px(step)).max(lowest).min(px(0.));
             if to != offset.y {
-                scroller.set_offset(point(offset.x, to));
+                scroller.set_offset(mode.along(point(offset.x, to)));
                 again = true;
             }
         }
         let rects: Option<Vec<Bounds<Pixels>>> = d
             .order
             .iter()
-            .map(|id| shared.places.get(&(d.list.clone(), id.clone())).copied())
+            .map(|id| {
+                shared
+                    .places
+                    .get(&(d.list.clone(), id.clone()))
+                    .map(|&b| mode.turned(b))
+            })
             .collect();
         let Some(rects) = rects else {
             return again;
@@ -270,9 +304,11 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
         // Within the area the items take up: past it, scrolling at the list's edge would go on into empty space.
         let area = rects.iter().skip(1).fold(rects[0], |area, r| area.union(r));
         let lowest = f32::from(area.bottom() - item.size.height);
-        let top = f32::from(d.point.y - d.grab.y).min(lowest).max(f32::from(area.top()));
+        let top = f32::from(mode.along(d.point - d.grab).y)
+            .min(lowest)
+            .max(f32::from(area.top()));
         let shown = point(item.origin.x, px(top));
-        shared.follow = Some(((d.list.clone(), d.id.clone()), shown));
+        shared.follow = Some(((d.list.clone(), d.id.clone()), mode.along(shown)));
         let to = list_index(&rects, from, shown.y).max(d.first);
         let next = moved(&d.order, from, to);
         if next != d.order {
@@ -331,6 +367,12 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
             .as_ref()
             .filter(|d| d.started && d.list == *list)
             .map(|d| d.order.as_slice())
+    }
+
+    /// Where the item `id` of `list` was last laid out, without the offset it is drawn at.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn laid(&self, list: &L, id: &str) -> Option<Bounds<Pixels>> {
+        self.shared.borrow().places.get(&(list.clone(), id.to_owned())).copied()
     }
 
     /// Whether an item is dragged.
@@ -595,8 +637,6 @@ impl<L: 'static> Element for Lifted<L> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::size;
-
     use super::*;
 
     fn rows(heights: &[f32]) -> Vec<Bounds<Pixels>> {
@@ -636,6 +676,27 @@ mod tests {
         assert_eq!(list_index(&rects, 0, px(51.5)), 0);
         assert_eq!(list_index(&rects, 0, px(52.5)), 1);
         assert_eq!(list_index(&rects, 0, px(114.5)), 2);
+    }
+
+    #[test]
+    fn a_row_s_item_goes_past_another_as_a_list_s_does_turned_on_its_side() {
+        // Lefts 0, 104, 208 (100 wide, 4 apart): middles 50, 154, 258.
+        let tabs: Vec<Bounds<Pixels>> = (0..3)
+            .map(|i| Bounds::new(point(px(i as f32 * 104.), px(5.)), size(px(100.), px(36.))))
+            .collect();
+        assert_eq!(Mode::List.turned(tabs[1]), tabs[1]);
+        assert_eq!(
+            Mode::Row.turned(tabs[1]),
+            Bounds::new(point(px(5.), px(104.)), size(px(36.), px(100.)))
+        );
+        assert_eq!(Mode::Row.along(point(px(3.), px(7.))), point(px(7.), px(3.)));
+        let turned: Vec<Bounds<Pixels>> = tabs.iter().map(|&b| Mode::Row.turned(b)).collect();
+        // Its right edge (left + 100) past 154, the middle of the one to its right.
+        assert_eq!(list_index(&turned, 0, px(54.)), 0);
+        assert_eq!(list_index(&turned, 0, px(54.5)), 1);
+        // Its left edge before 50, the middle of the first.
+        assert_eq!(list_index(&turned, 2, px(50.)), 1);
+        assert_eq!(list_index(&turned, 2, px(49.5)), 0);
     }
 
     #[test]
@@ -727,7 +788,7 @@ mod tests {
 
     /// A sorter whose list `()` of `n` rows 36 high and 2 apart was laid out.
     fn laid_out(n: usize) -> Sorter<()> {
-        let sorter = Sorter::new();
+        let sorter = Sorter::new(Mode::List);
         let heights = vec![36.; n];
         for (i, r) in rows(&heights).into_iter().enumerate() {
             sorter.shared.borrow_mut().places.insert(((), format!("{i}")), r);

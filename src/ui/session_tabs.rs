@@ -2,16 +2,19 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Instant;
 
 use gasho_gpui::hub;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::shown_status;
+use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
+    Stateful, Window, deferred, div, prelude::*, px, rgb, rgba,
 };
 
 use super::accounts::account_name;
@@ -22,8 +25,125 @@ use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::parts::RootLayers;
+use super::sortable::{Mode, Sorter, previewed};
 use super::theme::*;
-use super::{Detail, History, Live, OutsideBanner, Popover, Root};
+use super::{Detail, History, Live, OutsideBanner, Popover, Root, Screen};
+
+/// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
+/// each worktree's were left in.
+pub(super) struct TabSort {
+    sort: Sorter<String>,
+    /// [`gasho_gpui::config::Config::tab_order`].
+    order: BTreeMap<String, Vec<String>>,
+    /// What the tabs scroll in, sideways.
+    scroll: ScrollHandle,
+}
+
+impl TabSort {
+    pub(super) fn new(order: BTreeMap<String, Vec<String>>) -> Self {
+        let sort = Sorter::new(Mode::Row);
+        let scroll = ScrollHandle::new();
+        sort.scroll_in(&scroll);
+        Self { sort, order, scroll }
+    }
+
+    /// The order kept for the worktree `key`.
+    fn saved(&self, key: &str) -> &[String] {
+        self.order.get(key).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The open session's worktree: its key, its machine, and the sessions Gasho shows in it in the order they started.
+fn worktree_tabs(live: &Live) -> Option<(String, &MachineInfo, Vec<&SessionInfo>)> {
+    let (machine, open) = live.open_session()?;
+    let folder = open.worktree.as_ref().map_or(&open.cwd, |w| &w.path);
+    let mut tabs: Vec<&SessionInfo> = machine
+        .sessions
+        .iter()
+        .filter(|s| {
+            s.is_listed()
+                && (s.managed || s.session_id == open.session_id)
+                && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
+        })
+        .collect();
+    tabs.sort_by(|a, b| {
+        a.started_at
+            .unwrap_or(0.)
+            .total_cmp(&b.started_at.unwrap_or(0.))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    Some((worktree::key(&machine.id, folder), machine, tabs))
+}
+
+impl Root {
+    /// The open worktree's key, and the ids of its tabs in the order they started and in the order they show while
+    /// none is dragged.
+    fn tab_ids(&self) -> Option<(String, Vec<String>, Vec<String>)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let (key, _, tabs) = worktree_tabs(live)?;
+        let started: Vec<String> = tabs.iter().map(|s| s.session_id.clone()).collect();
+        let shown = worktree::arrange_tabs(started.clone(), self.tab_sort.saved(&key), |id| id);
+        Some((key, started, shown))
+    }
+
+    /// The mouse pressed the tab of `id` at `at`: it is dragged once the pointer moves.
+    fn press_tab(&mut self, id: &str, at: Point<Pixels>) {
+        if let Some((key, _, shown)) = self.tab_ids() {
+            self.tab_sort.sort.press(key, id, shown, 0, at);
+        }
+    }
+
+    /// The pointer moved to `at`, the button held.
+    pub(super) fn drag_tab(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.tab_sort.sort.pointer(at) {
+            cx.notify();
+        }
+    }
+
+    /// The button was let go: the order the tabs were dragged into is kept for their worktree (gasho-web's
+    /// `rememberSessions`), unless it is the one they started in.
+    pub(super) fn release_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(dropped) = self.tab_sort.sort.release() {
+            let next = self
+                .tab_ids()
+                .filter(|(key, ..)| *key == dropped.list)
+                .and_then(|(key, started, shown)| Some((key, started, dropped.next(&shown)?)));
+            if let Some((key, started, next)) = next {
+                if next == started {
+                    self.tab_sort.order.remove(&key);
+                } else {
+                    let kept = worktree::remember_order(next, self.tab_sort.saved(&key));
+                    self.tab_sort.order.insert(key, kept);
+                }
+                let order = self.tab_sort.order.clone();
+                if let Err(e) = self.save_config(|saved| saved.tab_order = order) {
+                    self.notice = Some(format!("タブの並びを保存できませんでした。{e}").into());
+                }
+            }
+            cx.notify();
+        }
+        self.tab_sort.sort.clicked();
+    }
+
+    /// Esc while a tab is dragged: the order goes back. Whether one was, as Esc then does nothing else.
+    pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let cancelled = self.tab_sort.sort.cancel();
+        if cancelled {
+            cx.notify();
+        }
+        cancelled
+    }
+
+    /// Before the tabs are drawn: the one dragged follows the pointer again.
+    pub(super) fn tab_sorting_frame(&mut self, window: &mut Window) {
+        if self.tab_sort.sort.frame(Instant::now()) {
+            window.request_animation_frame();
+        }
+        self.tab_sort.sort.drawing();
+    }
+}
 
 /// Banner above the tabs when Claude Code sessions started outside Gasho are open in the same worktree,
 /// or after ending them (`components/outside-sessions.tsx`).
@@ -205,37 +325,68 @@ impl<'a> Unread<'a> {
 pub fn render_tabs(
     live: &Live,
     detail: &Detail,
+    sort: &TabSort,
     header_open: bool,
     popover: Option<Popover>,
     layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let open = live.open_session();
-    let (machine, session) = match open {
-        Some((m, s)) => (Some(m), Some(s)),
-        None => (None, None),
-    };
-    // The sessions Gasho shows in the same worktree on the same machine, in the order they started.
-    let folder = session.map(|s| s.worktree.as_ref().map_or(s.cwd.clone(), |w| w.path.clone()));
-    let mut tabs: Vec<&SessionInfo> = match (machine, &folder) {
-        (Some(m), Some(folder)) => m
-            .sessions
-            .iter()
-            .filter(|s| {
-                s.is_listed()
-                    && (s.managed || Some(s.session_id.as_str()) == session.map(|o| o.session_id.as_str()))
-                    && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
-            })
-            .collect(),
-        _ => vec![],
-    };
-    tabs.sort_by(|a, b| {
-        a.started_at
-            .unwrap_or(0.)
-            .total_cmp(&b.started_at.unwrap_or(0.))
-            .then_with(|| a.session_id.cmp(&b.session_id))
-    });
+    let machine = live.open_session().map(|(m, _)| m);
     let unread = Unread::of(&live.machines);
+    let tabs = worktree_tabs(live).map(|(key, machine, tabs)| {
+        // In the order kept for the worktree, or while one is dragged, the order it is dragged into.
+        let tabs = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
+        let tabs = match sort.sort.order(&key) {
+            Some(preview) => {
+                let ids: Vec<String> = tabs.iter().map(|s| s.session_id.clone()).collect();
+                previewed(&ids, preview)
+                    .iter()
+                    .filter_map(|id| tabs.iter().find(|s| s.session_id == *id).copied())
+                    .collect()
+            }
+            None => tabs,
+        };
+        let mut hasher = DefaultHasher::new();
+        for s in &tabs {
+            s.session_id.hash(&mut hasher);
+        }
+        let generation = hasher.finish();
+        tabs.into_iter()
+            .map(|s| {
+                let id = s.session_id.clone();
+                let pressed = id.clone();
+                let tab = render_tab(
+                    machine,
+                    s,
+                    s.session_id == detail.transcript.session_id,
+                    live,
+                    &unread,
+                    layers.root,
+                    cx,
+                )
+                .when(sort.sort.lifted(&key, &id), |b| {
+                    // `rounded-md bg-background shadow-lg ring-1 ring-border`.
+                    b.rounded(px(RADIUS_MD)).bg(rgb(BACKGROUND)).shadow_lg().child(
+                        div()
+                            .absolute()
+                            .top(px(-1.))
+                            .left(px(-1.))
+                            .right(px(-1.))
+                            .bottom(px(-1.))
+                            .rounded(px(RADIUS_MD + 1.))
+                            .border_1()
+                            .border_color(border()),
+                    )
+                })
+                // With the mouse, as gasho-web's.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
+                );
+                sort.sort.item(key.clone(), id, generation, tab).into_any_element()
+            })
+            .collect::<Vec<_>>()
+    });
     let sessions = div()
         .id("tabs")
         .min_w_0()
@@ -244,18 +395,8 @@ pub fn render_tabs(
         .items_center()
         .gap_1()
         .overflow_x_scroll()
-        .children(tabs.into_iter().filter_map(|s| {
-            let m = machine?;
-            Some(render_tab(
-                m,
-                s,
-                s.session_id == detail.transcript.session_id,
-                live,
-                &unread,
-                layers.root,
-                cx,
-            ))
-        }));
+        .track_scroll(&sort.scroll)
+        .children(tabs.into_iter().flatten());
     tab_bar(
         live,
         machine,
@@ -372,7 +513,7 @@ fn render_tab(
     unread: &Unread,
     over: &Slots,
     cx: &Context<Root>,
-) -> AnyElement {
+) -> Stateful<gpui::Div> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
@@ -387,6 +528,7 @@ fn render_tab(
     let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
+        .debug_selector(|| format!("tab-{id}"))
         .relative()
         .flex_none()
         .h(px(36.))
@@ -421,7 +563,8 @@ fn render_tab(
                 .pr_1()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !active {
+                    // Not the click that ends a drag.
+                    if !active && !this.tab_sort.sort.swallows_click() {
                         this.open_session(&open_m, &open_s, cx);
                     }
                 }))
@@ -463,7 +606,11 @@ fn render_tab(
                 .when(can_close, |b| {
                     b.cursor_pointer()
                         .hover(|b| b.opacity(1.).bg(rgba(0xffffff26)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.close_tab(&close_m, &close_s, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.tab_sort.sort.swallows_click() {
+                                this.close_tab(&close_m, &close_s, cx);
+                            }
+                        }))
                 })
                 .child(if removing {
                     loader(
@@ -489,7 +636,6 @@ fn render_tab(
                     .bg(rgb(FOREGROUND)),
             )
         })
-        .into_any_element()
 }
 
 /// The worktree's past conversations, under the history button.
@@ -1082,5 +1228,207 @@ mod tests {
         assert_ne!(colors[0], colors[2]);
         assert_ne!(colors[1], colors[2]);
         assert_eq!(agent_color("gemini"), None);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod dragging {
+    use std::path::{Path, PathBuf};
+
+    use gasho_gpui::config::{self, Config};
+    use gpui::{Bounds, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::temp_dir;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const S: [&str; 3] = ["s1", "s2", "s3"];
+
+    fn repo() -> String {
+        worktree::key("m1", "/repo")
+    }
+
+    /// A `gpui.json` of the test's own holding `tab_order`.
+    fn config_file(tab_order: BTreeMap<String, Vec<String>>) -> PathBuf {
+        let path = temp_dir("tab-order").join("gpui.json");
+        let config = Config {
+            server: "http://127.0.0.1:7742".into(),
+            device: None,
+            chat_text_size: None,
+            notify: None,
+            sidebar: Default::default(),
+            home_tile_order: Vec::new(),
+            tab_order,
+        };
+        config::save(&path, &config).unwrap();
+        path
+    }
+
+    /// A window `width` wide on s1 of m1, whose worktree /repo runs `sessions` (started in that order), with the tabs'
+    /// orders as `path` holds them, as the app opens with them.
+    fn window<'a>(
+        app: &'a mut TestAppContext,
+        path: &Path,
+        sessions: &[&str],
+        width: f32,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let sessions: Vec<serde_json::Value> = sessions
+            .iter()
+            .enumerate()
+            .map(|(i, id)| json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "startedAt": i}))
+            .collect();
+        let saved = config::load(path).unwrap().unwrap();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.path = Ok(path.to_owned());
+            root.tab_sort = TabSort::new(saved.tab_order);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions}))
+                    .unwrap(),
+            ]
+            .into();
+            root
+        });
+        cx.simulate_resize(size(px(width), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn tab(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
+        // gpui looks up only a `&'static str`.
+        cx.debug_bounds(format!("tab-{id}").leak()).expect("the tab is drawn")
+    }
+
+    /// The tabs from left to right.
+    fn shown(cx: &mut VisualTestContext, ids: &[&str]) -> Vec<String> {
+        let mut tabs: Vec<(Pixels, String)> = ids.iter().map(|&id| (tab(cx, id).left(), id.to_owned())).collect();
+        tabs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        tabs.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn saved(path: &Path) -> BTreeMap<String, Vec<String>> {
+        config::load(path).unwrap().unwrap().tab_order
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
+    #[test]
+    fn the_last_tab_dragged_to_the_front_follows_the_mouse_sideways_and_stays_there_once_opened_again() {
+        let path = config_file(BTreeMap::new());
+        let none = Modifiers::none();
+        let held = Some(MouseButton::Left);
+        {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &path, &S, 1400.);
+            assert_eq!(shown(cx, &S), S);
+            let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+            let tab_before_s2 = tab(cx, "s2").origin;
+            assert_eq!(s1.size, s3.size);
+            cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+            // Not yet 4 pixels away: not dragged.
+            cx.simulate_mouse_move(s3.center() - point(px(3.), px(0.)), held, none);
+            assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+            // Past the first tab and below the row: it follows the pointer sideways only, no further than the first
+            // tab, and takes its place at once.
+            let to = s1.center() + point(px(-10.), px(30.));
+            cx.simulate_mouse_move(to, held, none);
+            cx.simulate_mouse_move(to, held, none);
+            assert_eq!(tab(cx, "s3").origin, s1.origin);
+            // The others make room: s1 is laid out where s2 was.
+            let laid = root.read_with(cx, |root, _| root.tab_sort.sort.laid(&repo(), "s1"));
+            assert_eq!(laid.map(|b| b.origin), Some(tab_before_s2));
+            assert_eq!(
+                root.read_with(cx, |root, _| root.tab_sort.sort.order(&repo()).map(<[String]>::to_vec)),
+                Some(ids(&["s3", "s1", "s2"]))
+            );
+            // Let go on it, in the row.
+            let on = s1.center() - point(px(10.), px(0.));
+            cx.simulate_mouse_move(on, held, none);
+            cx.simulate_mouse_up(on, MouseButton::Left, none);
+            assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+            // The button let go on it does not open it.
+            let open = root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.open_session().map(|(_, s)| s.session_id.clone()),
+                _ => None,
+            });
+            assert_eq!(open.as_deref(), Some("s1"));
+        }
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &["s1", "s2", "s3", "s4"], 1400.);
+        // Opened again: in that order, and a session started since comes last.
+        assert_eq!(shown(cx, &["s1", "s2", "s3", "s4"]), ["s3", "s1", "s2", "s4"]);
+        // Where each shows while none slides.
+        let slots = ["s3", "s1", "s2"].map(|id| tab(cx, id));
+
+        // Esc while dragged: back where it was, and nothing written.
+        let (s1, s2) = (tab(cx, "s1"), tab(cx, "s2"));
+        cx.simulate_mouse_down(s2.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s1.center() + point(px(10.), px(0.)), held, none);
+        cx.simulate_mouse_move(s1.center(), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        cx.simulate_mouse_up(s1.center(), MouseButton::Left, none);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+
+        // Put back in the order they started: nothing is kept.
+        let [s3, _, s2] = slots;
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s3.center() + point(px(10.), px(0.)), held, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
+        assert_eq!(saved(&path), BTreeMap::new());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_tab_dragged_while_the_window_goes_to_the_back_is_let_go_where_it_is() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+        let held = Some(MouseButton::Left);
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
+        cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
+        root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_tab_dragged_near_an_end_of_the_tabs_scrolls_them_sideways() {
+        let path = config_file(BTreeMap::new());
+        let sessions: Vec<String> = (1..=12).map(|i| format!("s{i}")).collect();
+        let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &sessions, 900.);
+        let tabs = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        let first = tab(cx, "s1");
+        assert!(tab(cx, "s12").right() > tabs.left(), "more tabs than the row shows");
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.tab_sort.scroll.offset());
+        assert_eq!(offset(cx), point(px(0.), px(0.)));
+        let held = Some(MouseButton::Left);
+        cx.simulate_mouse_down(first.center(), MouseButton::Left, Modifiers::none());
+        let edge = point(tabs.left() - px(4.), first.center().y);
+        cx.simulate_mouse_move(edge, held, Modifiers::none());
+        cx.simulate_mouse_move(edge, held, Modifiers::none());
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let scrolled = offset(cx);
+        assert!(scrolled.x < px(0.), "{scrolled:?}");
+        assert_eq!(scrolled.y, px(0.));
+        cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

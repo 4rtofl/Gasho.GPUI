@@ -36,6 +36,10 @@ pub struct Config {
     pub sidebar: Sidebar,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_tile_order: Vec<String>,
+    /// The sessions' ids of each worktree's tabs, by the worktree's key ([`crate::worktree::key`]), in the order they
+    /// were dragged into. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tab_order: BTreeMap<String, Vec<String>>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

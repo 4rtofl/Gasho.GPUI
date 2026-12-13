@@ -1118,6 +1118,7 @@ fn chat_panel(root: &Root, live: &Live, key: &Key, hub_online: bool, cx: &Contex
             outside_banner: None,
             page_query: None,
             layers: root.parts.layers(),
+            tabs: &root.tab_sort,
         };
         let transcript = detail::TranscriptView {
             popover: root.popover,
