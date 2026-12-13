@@ -1676,7 +1676,9 @@ fn render_entry(
             ),
             // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
             // written.
-            TranscriptBlock::Text { text } => user_text(&format!("{key}-{b}"), text, !system, detail, files, scale, cx),
+            TranscriptBlock::Text { text } => {
+                user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
+            }
             _ => div()
                 .flex()
                 .items_center()
@@ -1736,6 +1738,7 @@ fn render_entry(
                     .children(shown)
                     .children(time_of(entry, clock).map(|t| {
                         div()
+                            .debug_selector(|| "user-time".into())
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
@@ -1771,27 +1774,40 @@ fn render_entry(
 }
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
-/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it.
+/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it. Its parts are `gap`
+/// apart, as what they are drawn in spaces them (`space-y-2` in a bubble, nothing on a page), but the files: the 4px
+/// below them (their `mb-1`) takes the place of the gap after them.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn user_text(
     key: &str,
     text: &str,
     markdown: bool,
     detail: &Detail,
     files: Files,
+    gap: Pixels,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(gap)
         .children(message_parts(text).into_iter().enumerate().map(|(i, part)| {
             // The first part keeps the key the whole text had, and the code blocks in it what was copied.
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
-                MessagePart::Text(typed) if markdown => {
-                    markdown_body(&key, &detail.transcript_cache.user_markdown(&typed), detail, scale, cx)
-                }
+                MessagePart::Text(typed) if markdown => div()
+                    .debug_selector(|| "user-said".into())
+                    .flex()
+                    .flex_col()
+                    .child(markdown_body(
+                        &key,
+                        &detail.transcript_cache.user_markdown(&typed),
+                        detail,
+                        scale,
+                        cx,
+                    ))
+                    .into_any_element(),
                 // A system entry's text, as written (`whitespace-pre-wrap`).
                 MessagePart::Text(typed) => div()
                     .leading_relaxed()
@@ -1801,7 +1817,9 @@ pub(super) fn user_text(
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap(px(6.))
+                    .gap_x(px(6.))
+                    .gap_y(px(4.))
+                    .mb(px(4.) - gap)
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         match attachment_shown(file.name, detail.media.get(file.path), files) {
@@ -1846,6 +1864,9 @@ fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown
     let open = open_attachment(path, name);
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "attachment-thumbnail".into())
+        // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
+        .flex()
         .flex_none()
         .w(px(128.))
         .h(px(96.))
@@ -1861,7 +1882,14 @@ fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown
                 AttachmentShown::Picture(image) => Some(image),
                 _ => None,
             },
-            |b, image| b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+            |b, image| {
+                b.child(
+                    img(image)
+                        .debug_selector(|| "attachment-thumbnail-image".into())
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
+            },
         )
         .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
         .into_any_element()
@@ -3996,6 +4024,79 @@ mod layer_tests {
         assert!(attached(&root, cx));
         let stage = cx.debug_bounds("attached-viewer-stage").expect("the box is drawn");
         assert_eq!(stage.size.height, px(630.));
+    }
+
+    // As gasho-web's `THUMBNAIL` (`h-24 w-32`, `object-cover`) and the margins around it: an image the person sent is
+    // cut to its box about its middle. Below it, 4px (its `mb-1`) to what comes next, which takes the place of the
+    // bubble's 8px (`space-y-2`) after the text; on a page, it is right under the text, which nothing spaces there.
+    #[test]
+    fn an_image_sent_is_cut_about_its_middle_4px_above_what_comes_next_and_on_a_page_right_under_the_text() {
+        const SHOT: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let square = picture(40, 40, cx);
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![(SHOT, square)]);
+            beta(root, &[ATTACHMENT_THUMBNAILS]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![
+                serde_json::from_value(serde_json::json!({
+                    "uuid": "u", "role": "user", "ts": "2026-12-10T12:34:56Z",
+                    "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
+                }))
+                .expect("an entry"),
+            ];
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        let thumbnail = cx
+            .debug_bounds("attachment-thumbnail")
+            .expect("the picture's box is drawn");
+        let image = cx
+            .debug_bounds("attachment-thumbnail-image")
+            .expect("the picture is drawn");
+        // The picture fills its box inside its 1px border, whatever its shape, for the square to be cut about the box's
+        // middle.
+        assert_eq!(
+            image,
+            Bounds::new(thumbnail.origin + point(px(1.), px(1.)), size(px(126.), px(94.)))
+        );
+        let said = cx.debug_bounds("user-said").expect("the text is drawn");
+        assert_eq!(thumbnail.origin.y - said.bottom(), px(8.));
+        let time = cx.debug_bounds("user-time").expect("the time is drawn");
+        assert_eq!(time.origin.y - thumbnail.bottom(), px(4.));
+
+        root.update(cx, |root, _| {
+            beta(root, &[ATTACHMENT_THUMBNAILS, gasho_gpui::state::SESSION_PAGING]);
+            root.detail_mut().expect("the session is open").transcript.turns =
+                serde_json::from_value(serde_json::json!([{"index": 0, "uuid": "u", "prompt": "見て"}]))
+                    .expect("the turns");
+        });
+        redraw(&root, cx);
+        let thumbnail = cx
+            .debug_bounds("attachment-thumbnail")
+            .expect("the picture's box is drawn");
+        let said = cx.debug_bounds("user-said").expect("the text is drawn");
+        assert_eq!(thumbnail.origin.y, said.bottom());
+    }
+
+    /// The Beta features `ids` on, and no other.
+    fn beta(root: &mut Root, ids: &[&str]) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let features: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                serde_json::json!({
+                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#1", "status": "trial",
+                    "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true, "missing": []
+                })
+            })
+            .collect();
+        live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": features}))
+            .expect("the Beta features");
     }
 
     /// The Beta feature reply-images on or off.

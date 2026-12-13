@@ -14,8 +14,8 @@ use gasho_gpui::state::{
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::parse_iso;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, ScrollHandle, SharedString,
-    Window, deferred, div, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, Pixels, ScrollHandle,
+    SharedString, Window, deferred, div, point, prelude::*, px, rgb, rgba,
 };
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -730,29 +730,27 @@ fn page_view(
             })
             .collect()
     };
+    // Nothing spaces what the person sent on a page (gasho-web's `SentText` in a plain block).
     let user = |key: &str, at: usize| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(
-                entries[at]
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(b, block)| match block {
-                        TranscriptBlock::Text { text } => Some(detail::user_text(
-                            &format!("{key}-{}-{b}", first + at as u64),
-                            text,
-                            true,
-                            detail,
-                            files,
-                            scale,
-                            cx,
-                        )),
-                        _ => None,
-                    }),
-            )
+        div().flex().flex_col().children(
+            entries[at]
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(b, block)| match block {
+                    TranscriptBlock::Text { text } => Some(detail::user_text(
+                        &format!("{key}-{}-{b}", first + at as u64),
+                        text,
+                        true,
+                        detail,
+                        files,
+                        Pixels::ZERO,
+                        scale,
+                        cx,
+                    )),
+                    _ => None,
+                }),
+        )
     };
     if as_is {
         page = page.child(div().flex().flex_col().gap_4().children(items(&|_| true)));
