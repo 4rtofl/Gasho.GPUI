@@ -2167,6 +2167,24 @@ mod tests {
         cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
         let repos = cx.debug_bounds("repo-filter-repos").unwrap();
         assert_eq!(repos.size.height, px(256.));
+        // Each scroller has its scrollbar, and gives up its 6px while it overflows: the repositories' box, and not the
+        // menu, which the window has room for. (Drawn once more, as it settles once it finds whether it overflows.)
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+        };
+        settled(cx);
+        let first = format!("repo-{}", worktree::key("m1", "/repo00")).leak();
+        let repos = cx.debug_bounds("repo-filter-repos").unwrap();
+        assert_eq!(cx.debug_bounds(first).unwrap().size.width, repos.size.width - px(6.));
+        // The menu's border and padding.
+        let inside_menu = |cx: &mut gpui::VisualTestContext| {
+            let menu = cx.debug_bounds("repo-filter-menu").unwrap();
+            menu.size.width - px(2. + 12.) - cx.debug_bounds("repo-manage").unwrap().size.width
+        };
+        assert_eq!(inside_menu(cx), px(0.));
 
         cx.simulate_resize(size(px(1400.), px(400.)));
         let menu = cx.debug_bounds("repo-filter-menu").unwrap();
@@ -2179,7 +2197,13 @@ mod tests {
         );
         let manage = cx.debug_bounds("repo-manage").unwrap();
         assert!(manage.bottom() <= menu.bottom(), "the parts under it show whole");
-        let _ = root;
+
+        // Lower than its parts that do not shrink: the menu scrolls, and gives up its bar's room.
+        cx.simulate_resize(size(px(1400.), px(240.)));
+        settled(cx);
+        let menu = cx.debug_bounds("repo-filter-menu").unwrap();
+        assert_eq!(menu.size.height, px(240. - 16.));
+        assert_eq!(inside_menu(cx), px(6.));
     }
 
     #[test]

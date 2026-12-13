@@ -27,6 +27,7 @@ use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::parts::RootLayers;
+use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
 use super::theme::*;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
@@ -881,6 +882,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
     } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
         div()
             .id("history-list")
+            .debug_selector(|| "history-list".into())
             .max_h(px(384.))
             .overflow_y_scroll()
             .flex()
@@ -888,8 +890,10 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
             .children(list.iter().map(|c| {
                 let id = c.session_id.clone();
                 let now = now_ms();
+                let row = SharedString::from(format!("history-{}", c.session_id));
                 div()
-                    .id(SharedString::from(format!("history-{}", c.session_id)))
+                    .id(row.clone())
+                    .debug_selector(move || row.to_string())
                     .flex()
                     .items_center()
                     .gap_2()
@@ -943,6 +947,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                         ))
                     })
             }))
+            .scrollbars()
             .into_any_element()
     } else if history.list.is_some() {
         div()

@@ -1312,6 +1312,49 @@ mod tests {
         assert_eq!(moving(&root, cx), (vec![], vec![]), "resumed, nothing moves");
     }
 
+    // gasho-web's list of past conversations (`max-h-96 overflow-y-auto`), with its scrollbar: its rows give up the
+    // bar's 6px while they overflow it, and only then.
+    #[test]
+    fn the_past_conversations_give_up_the_scrollbar_s_room_only_while_they_overflow() {
+        let listing = |count: usize| {
+            move |root: &mut Root| {
+                root.detail_mut().expect("the session is open").history.list = Some(
+                    (0..count)
+                        .map(|i| PastConversation {
+                            session_id: format!("c{i}"),
+                            agent: None,
+                            title: Some(format!("c{i} の会話")),
+                            cwd: "/repo".into(),
+                            last_activity_at: 0.,
+                        })
+                        .collect(),
+                );
+            }
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            root.popover = Some(Popover::History);
+            listing(30)(root);
+        });
+        // Drawn once more, as it settles once it finds whether it overflows.
+        let room = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let list = cx.debug_bounds("history-list").expect("the list is drawn");
+            let row = cx.debug_bounds("history-c0").expect("its first row is drawn");
+            (list.size.height, list.size.width - row.size.width)
+        };
+        assert_eq!(room(&root, cx), (px(384.), px(6.)));
+
+        change(&root, cx, listing(3));
+        let (height, given_up) = room(&root, cx);
+        assert!(height < px(384.), "{height:?}");
+        assert_eq!(given_up, px(0.));
+    }
+
     /// The home of a window serving `session`, with m1's memory `used` of 100.
     fn home(app: &mut TestAppContext, session: Value, used: f64) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window(app, 1400., |root| {
