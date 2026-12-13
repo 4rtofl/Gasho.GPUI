@@ -11,14 +11,14 @@ use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FontWeight, GlobalElementId, HoverListenerMode, Hsla, InspectorElementId,
     LayoutId, LineCap, LineJoin, MouseMoveEvent, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions,
-    Style, Window, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
+    Style, Window, div, fill, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::ScrollFocus;
 use super::anim::{Course, Timing, TransitionExt};
 use super::focus_ring::FocusRingExt;
 use super::icons::icon;
-use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, TwText, alpha};
+use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, TwText, alpha, css_shadow};
 use super::tooltip;
 
 /// The accent of a single series (`CHART_BLUE`).
@@ -63,7 +63,12 @@ pub(super) fn tile_surface() -> Div {
         .rounded(px(RADIUS_2XL))
         .bg(rgb(BACKGROUND))
         .text_color(rgb(0xd4d4d4))
-        .shadow_sm()
+        // `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`, the first drawn over the other;
+        // the tile's own `boxShadow`, in place of `TILE`'s ring.
+        .shadow(vec![
+            css_shadow(0., 18., 36., -28., hsla(0., 0., 0., 0.2)),
+            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+        ])
 }
 
 /// A number tile.

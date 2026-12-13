@@ -23,7 +23,8 @@ use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, SECONDARY,
-    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
+    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, css_shadow, dot,
+    status_dot,
 };
 use super::{Live, Root, Route, SidebarState};
 use motion::{BADGE, Drawn, Motion, Part};
@@ -569,22 +570,10 @@ fn scrolled_edge(scrolled: bool) -> impl IntoElement {
 
 /// [`scrolled_edge`]'s shadows, `shown` of the way in.
 fn scrolled_shadows(shown: f32) -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: alpha(0xffffff, 0x12).into(),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-        BoxShadow {
-            color: alpha(0x000000, 0x40).into(),
-            offset: point(px(0.), px(8.)),
-            // gpui blurs by `blur_radius` as the Gaussian's σ, which CSS takes as half the blur (4rtofl/Gasho.GPUI#351).
-            blur_radius: px(16. / 2.),
-            spread_radius: px(-12.),
-            inset: false,
-        },
+    // `dark:shadow-[0_1px_0_rgba(255,255,255,0.07),0_8px_16px_-12px_rgba(0,0,0,0.25)]`, the first drawn over the other.
+    [
+        css_shadow(0., 8., 16., -12., alpha(0x000000, 0x40)),
+        css_shadow(0., 1., 0., 0., alpha(0xffffff, 0x12)),
     ]
     .into_iter()
     .map(|shadow| BoxShadow {
@@ -675,7 +664,7 @@ fn sortable(
         .rounded(px(RADIUS_LG))
         .when(lifted, |b| {
             // `bg-neutral-900 shadow-lg ring-1 ring-white/10`.
-            b.bg(rgb(CARD)).shadow_lg().child(
+            b.bg(rgb(CARD)).shadow(TwShadow::Lg.layers()).child(
                 div()
                     .absolute()
                     .top(px(-1.))
@@ -941,7 +930,7 @@ pub fn render_drawer(
                 .h_full()
                 // A press in it is not one on the backdrop, which closes it.
                 .occlude()
-                .shadow_2xl()
+                .shadow(TwShadow::Xl2.layers())
                 .child(sidebar),
         )
 }
@@ -2528,9 +2517,10 @@ pub(super) mod tests {
         assert_eq!(
             SCROLLED_SHADOWS.with_borrow(Clone::clone),
             [
-                shadow(alpha(0xffffff, 0x12).into(), 1., 0., 0.),
                 // gpui's blur is CSS's σ: half its 16.
                 shadow(alpha(0x000000, 0x40).into(), 8., 8., -12.),
+                // The line, which CSS lists first, drawn over the shadow.
+                shadow(alpha(0xffffff, 0x12).into(), 1., 0., 0.),
             ]
         );
         assert_eq!(scrolled(0., cx), None, "back at the top");

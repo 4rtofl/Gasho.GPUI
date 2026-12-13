@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::motion::Tween;
 use gpui::{
-    AnyElement, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled,
-    div, prelude::*, px, relative, rems, rgb, rgba,
+    AnyElement, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
+    SharedString, Styled, div, hsla, point, prelude::*, px, relative, rems, rgb, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt};
@@ -201,6 +201,73 @@ pub fn alpha(color: u32, alpha: u8) -> Rgba {
     rgba((color << 8) | u32::from(alpha))
 }
 
+/// A layer of CSS's `box-shadow`, `x y blur spread color`, as CSS draws it. gpui blurs a shadow by its `blur_radius`
+/// taken as the Gaussian's standard deviation, and CSS by half the blur it is given (CSS Backgrounds 3, "Shadow Blur"):
+/// given CSS's blur as it is, gpui's shadow would spread twice as far.
+pub fn css_shadow(x: f32, y: f32, blur: f32, spread: f32, color: impl Into<Hsla>) -> BoxShadow {
+    BoxShadow {
+        color: color.into(),
+        offset: point(px(x), px(y)),
+        blur_radius: px(blur / 2.),
+        spread_radius: px(spread),
+        inset: false,
+    }
+}
+
+/// `ring-{width}` in `color` over `shadows`: a shadow `width` out from the edge, unblurred, which CSS draws over the
+/// element's shadow as Tailwind lists it first.
+pub fn with_ring(mut shadows: Vec<BoxShadow>, width: f32, color: impl Into<Hsla>) -> Vec<BoxShadow> {
+    shadows.push(css_shadow(0., 0., 0., width, color));
+    shadows
+}
+
+/// Tailwind v4's shadows (`--shadow-*` of its theme), as CSS draws them ([`css_shadow`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TwShadow {
+    /// `shadow-sm`.
+    Sm,
+    /// `shadow-md`.
+    Md,
+    /// `shadow-lg`.
+    Lg,
+    /// `shadow-xl`.
+    Xl,
+    /// `shadow-2xl`.
+    Xl2,
+}
+
+impl TwShadow {
+    /// Its layers, each `x y blur spread` in black at its opacity: `shadow-lg` is `0 10px 15px -3px rgb(0 0 0 / 0.1), 0
+    /// 4px 6px -4px rgb(0 0 0 / 0.1)`.
+    fn values(self) -> &'static [(f32, f32, f32, f32, f32)] {
+        match self {
+            Self::Sm => &[(0., 1., 3., 0., 0.1), (0., 1., 2., -1., 0.1)],
+            Self::Md => &[(0., 4., 6., -1., 0.1), (0., 2., 4., -2., 0.1)],
+            Self::Lg => &[(0., 10., 15., -3., 0.1), (0., 4., 6., -4., 0.1)],
+            Self::Xl => &[(0., 20., 25., -5., 0.1), (0., 8., 10., -6., 0.1)],
+            Self::Xl2 => &[(0., 25., 50., -12., 0.25)],
+        }
+    }
+
+    /// Its layers, as gpui draws them: in turn, so that the first CSS lists is drawn over the others.
+    pub fn layers(self) -> Vec<BoxShadow> {
+        self.values()
+            .iter()
+            .rev()
+            .map(|&(x, y, blur, spread, opacity)| css_shadow(x, y, blur, spread, hsla(0., 0., 0., opacity)))
+            .collect()
+    }
+
+    /// Its layers in `color` in place of their own (`shadow-black/50`).
+    pub fn colored(self, color: impl Into<Hsla>) -> Vec<BoxShadow> {
+        let color = color.into();
+        self.layers()
+            .into_iter()
+            .map(|layer| BoxShadow { color, ..layer })
+            .collect()
+    }
+}
+
 /// A color at 10%, for the ground of a mark in it.
 pub fn soft(color: u32) -> Rgba {
     alpha(color, 0x1a)
@@ -354,7 +421,7 @@ pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui:
                             .size(px(16.))
                             .rounded_full()
                             .bg(knob)
-                            .shadow_sm(),
+                            .shadow(TwShadow::Sm.layers()),
                     )
             },
         ))
@@ -452,6 +519,42 @@ mod tests {
     use gpui::{Refineable, TextStyle};
 
     use super::*;
+
+    /// Each layer's `(y, σ, spread)` and opacity, the last drawn over the others.
+    fn layers(shadows: &[BoxShadow]) -> Vec<(f32, f32, f32, f32)> {
+        shadows
+            .iter()
+            .map(|s| {
+                assert_eq!(s.offset.x, px(0.));
+                (
+                    f32::from(s.offset.y),
+                    f32::from(s.blur_radius),
+                    f32::from(s.spread_radius),
+                    s.color.a,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_shadow_is_blurred_by_half_css_s_blur_as_gpui_takes_it_for_the_gaussian_s_sigma() {
+        // `0 10px 30px rgba(0,0,0,0.6)`.
+        assert_eq!(
+            layers(&[css_shadow(0., 10., 30., 0., hsla(0., 0., 0., 0.6))]),
+            [(10., 15., 0., 0.6)]
+        );
+        // `shadow-lg`: `0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)`, the first over the other.
+        assert_eq!(
+            layers(&TwShadow::Lg.layers()),
+            [(4., 3., -4., 0.1), (10., 7.5, -3., 0.1)]
+        );
+        assert_eq!(layers(&TwShadow::Xl2.layers()), [(25., 25., -12., 0.25)]);
+        // `shadow-2xl shadow-black/50`, under `ring-1 ring-white/20`.
+        let white = |a: f32| hsla(0., 0., 1., a);
+        let lifted = with_ring(TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5)), 1., white(0.2));
+        assert_eq!(layers(&lifted), [(25., 25., -12., 0.5), (0., 0., 1., 0.2)]);
+        assert_eq!(lifted[1].color, white(0.2));
+    }
 
     /// The text style of what is drawn in each of `nested`, outermost first, as gpui lays it out: each refines what it
     /// is in.

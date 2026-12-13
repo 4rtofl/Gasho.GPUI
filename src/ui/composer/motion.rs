@@ -433,7 +433,8 @@ const GLOW_HIGH: f32 = 0.7;
 const GLOW_ROUND: Duration = Duration::from_millis(2400);
 /// How the glow fades out once the agent stops (`{ duration: 0.3 }`: an opacity, eased out).
 const GLOW_FADE: Tween = Tween::new(300, ease::FRAMER_EASE_OUT);
-/// `blur-xl`.
+/// `blur-xl`: `filter: blur(24px)`, whose length is the Gaussian's σ itself (Filter Effects 1), as gpui's
+/// `blur_radius` is; not a `box-shadow`'s blur, which [`super::super::theme::css_shadow`] halves.
 const GLOW_BLUR: f32 = 24.;
 /// How far the glow stands out from the message box, each side (`-inset-1`), and how round its corners are.
 const GLOW_OUT: f32 = 4.;

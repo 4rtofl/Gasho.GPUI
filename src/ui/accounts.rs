@@ -15,7 +15,7 @@ use super::anim::{self, Slots};
 use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::theme::{
-    DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, TwText, border, command_line,
+    DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_MD, RADIUS_XL, SURFACE, TwShadow, TwText, border, command_line,
     quiet_button,
 };
 use super::{Link, Live, Root, Screen, sidebar};
@@ -492,7 +492,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                 .border_1()
                 .border_color(border())
                 .bg(rgb(SURFACE))
-                .shadow_xl()
+                .shadow(TwShadow::Xl.layers())
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()

@@ -15,9 +15,9 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, BoxShadow, Context, Div, ElementId, Entity, Focusable,
-    FontWeight, HoverListenerMode, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight,
+    HoverListenerMode, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
+    SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -1776,13 +1776,8 @@ fn used_skills(
                 .border_1()
                 .border_color(rgb(0x2f2f36))
                 .bg(rgb(0x141417))
-                .shadow(vec![BoxShadow {
-                    color: Hsla::from(rgba(0x00000073)),
-                    offset: point(px(0.), px(8.)),
-                    blur_radius: px(24.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                // `shadow-[0_8px_24px_rgba(0,0,0,0.45)]`.
+                .shadow(vec![css_shadow(0., 8., 24., 0., rgba(0x00000073))])
                 .child(
                     div()
                         .flex()
@@ -2197,7 +2192,7 @@ fn controls(
                         .border_1()
                         .border_color(rgba(0xffffff1a))
                         .bg(rgb(0x171717))
-                        .shadow_xl()
+                        .shadow(TwShadow::Xl.layers())
                         .child(
                             div()
                                 .mb_1()

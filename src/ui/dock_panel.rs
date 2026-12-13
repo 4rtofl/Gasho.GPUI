@@ -3,13 +3,12 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, FontWeight, Hsla, SharedString, Window, div, point, prelude::*, px,
-    rgb,
+    AnyElement, AnyView, App, BoxShadow, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px, rgb,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwText, border};
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
@@ -21,19 +20,9 @@ pub(super) const CONVERSATION_MIN: f32 = 140.;
 /// The panel's width when none was given, of the window's.
 const DEFAULT_SHARE: f32 = 0.4;
 /// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
-const OVERLAY_SHADOW: BoxShadow = BoxShadow {
-    color: Hsla {
-        h: 0.,
-        s: 0.,
-        l: 0.,
-        a: 0.5,
-    },
-    offset: point(px(0.), px(25.)),
-    // gpui blurs by `blur_radius` as the Gaussian's σ, which CSS takes as half the blur (4rtofl/Gasho.GPUI#351).
-    blur_radius: px(50. / 2.),
-    spread_radius: px(-12.),
-    inset: false,
-};
+fn overlay_shadow() -> Vec<BoxShadow> {
+    TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5))
+}
 
 /// How the panel beside the conversation is laid out.
 #[derive(Clone, Copy, Debug)]
@@ -392,7 +381,7 @@ impl Root {
             div()
                 .debug_selector(|| "dock".into())
                 .relative()
-                .when(overlay, |b| b.shadow(vec![OVERLAY_SHADOW]).occlude())
+                .when(overlay, |b| b.shadow(overlay_shadow()).occlude())
                 .flex()
                 .flex_col()
                 .size_full()

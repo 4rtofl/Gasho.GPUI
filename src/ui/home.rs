@@ -22,9 +22,9 @@ use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, tar
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div,
-    prelude::*, px, relative, rgb, rgba,
+    AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
+    px, relative, rgb, rgba,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt, mix_oklab};
@@ -37,7 +37,7 @@ use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
-    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
+    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
 use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
@@ -733,12 +733,11 @@ pub fn render_home(
                 .rounded(px(RADIUS_2XL))
                 // `shadow-2xl ring-1 shadow-black/50 dark:ring-white/20`.
                 .when(lifted, |b| {
-                    b.shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), alpha(0xffffff, 0x33).into()).spread_radius(px(1.)),
-                        BoxShadow::new(px(0.), px(25.), alpha(0x000000, 0x80).into())
-                            .blur_radius(px(50.))
-                            .spread_radius(px(-12.)),
-                    ])
+                    b.shadow(with_ring(
+                        TwShadow::Xl2.colored(alpha(0x000000, 0x80)),
+                        1.,
+                        alpha(0xffffff, 0x33),
+                    ))
                 })
                 .hover_along(move |body, along| {
                     body.child(content).child(
@@ -1494,7 +1493,7 @@ fn render_notifications(
             .border_1()
             .border_color(rgb(NEUTRAL_800))
             .bg(rgb(SURFACE))
-            .shadow_md()
+            .shadow(TwShadow::Md.layers())
             .opacity(pose.opacity)
             // Let the enclosing tile receive the drop when a tile is dragged over the cards.
             .when(!cx.has_active_drag(), |card| card.block_mouse_except_scroll())

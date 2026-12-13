@@ -16,8 +16,8 @@ use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutpu
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
-    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, BoxShadow, ContentMask, Context, Corners, Div,
-    Element, ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
+    Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, Context, Corners, Div, Element,
+    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
     InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText,
     TextAlign, TextRun, Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb,
     rgba, size,
@@ -1157,22 +1157,11 @@ fn render_sent_prompts(
                 .border_color(rest)
                 .bg(alpha(SURFACE, 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
-                .shadow(vec![
-                    BoxShadow {
-                        color: alpha(0xffffff, 0x0d).into(),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(1.),
-                        inset: false,
-                    },
-                    BoxShadow {
-                        color: alpha(0x000000, 0x99).into(),
-                        offset: point(px(0.), px(10.)),
-                        blur_radius: px(30.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                ])
+                .shadow(with_ring(
+                    vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
+                    1.,
+                    alpha(0xffffff, 0x0d),
+                ))
                 .text_size(chat_px(12., scale))
                 .text_color(rgb(FOREGROUND))
                 .when(active.is_some(), |pill| {
@@ -1248,7 +1237,7 @@ fn render_sent_prompts(
                 .border_1()
                 .border_color(border())
                 .bg(rgb(SURFACE))
-                .shadow_xl();
+                .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(

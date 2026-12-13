@@ -32,8 +32,8 @@ use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    Animation, AnyElement, App, Bounds, BoxShadow, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder,
-    Pixels, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
+    Animation, AnyElement, App, Bounds, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder, Pixels,
+    SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
 };
 
 use super::agent_activity::{self, Activity, Look, Part, Status, Title};
@@ -803,13 +803,7 @@ fn paint_orb(bounds: Bounds<Pixels>, degrees: f32, window: &mut Window) {
     let center = bounds.center();
     let radius = f32::from(bounds.size.width) / 2.;
     let turned = degrees.to_radians();
-    let shadow = BoxShadow {
-        color: Hsla::from(rgba(0x7878a059)),
-        offset: point(px(-turned.sin()), px(turned.cos())),
-        blur_radius: px(4.),
-        spread_radius: px(0.),
-        inset: false,
-    };
+    let shadow = css_shadow(-turned.sin(), turned.cos(), 4., 0., rgba(0x7878a059));
     window.paint_drop_shadows(bounds, Corners::all(px(radius)), &[shadow]);
     let step = 360. / ORB_WEDGES as f32;
     let at = |degrees: f32| {

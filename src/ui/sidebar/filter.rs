@@ -20,7 +20,7 @@ use super::super::enter;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwText, border,
+    FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
 };
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
@@ -241,7 +241,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                     .border_1()
                     .border_color(border())
                     .bg(rgb(SURFACE))
-                    .shadow_xl(),
+                    .shadow(TwShadow::Xl.layers()),
                 body,
             )),
     )

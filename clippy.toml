@@ -12,4 +12,13 @@ disallowed-methods = [
     # the pointer. The hover parts in src/ui/anim/hover.rs keep it.
     { path = "gpui::InteractiveElement::hover", reason = "drops on a key's press: use HoverColorsExt::hover_now" },
     { path = "gpui::InteractiveElement::group_hover", reason = "drops on a key's press: use GroupHoverExt::group_hover_now in an element given HoverColorsExt::hover_group" },
+    # gpui blurs a shadow by its `blur_radius` taken as the Gaussian's σ; CSS by half the blur it is given. Its shadows
+    # take Tailwind's blurs as they are, and so spread twice as far as gasho-web's. src/ui/theme.rs halves them.
+    { path = "gpui::Styled::shadow_2xs", reason = "blurs twice as far as CSS: use theme::css_shadow" },
+    { path = "gpui::Styled::shadow_xs", reason = "blurs twice as far as CSS: use theme::css_shadow" },
+    { path = "gpui::Styled::shadow_sm", reason = "blurs twice as far as CSS: use theme::TwShadow::Sm" },
+    { path = "gpui::Styled::shadow_md", reason = "blurs twice as far as CSS: use theme::TwShadow::Md" },
+    { path = "gpui::Styled::shadow_lg", reason = "blurs twice as far as CSS: use theme::TwShadow::Lg" },
+    { path = "gpui::Styled::shadow_xl", reason = "blurs twice as far as CSS: use theme::TwShadow::Xl" },
+    { path = "gpui::Styled::shadow_2xl", reason = "blurs twice as far as CSS: use theme::TwShadow::Xl2" },
 ]

@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use gasho_gpui::dashboard::{HeatCell, Heatmap};
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Div, ElementId, FontWeight, GlobalElementId, HighlightStyle,
+    AnyElement, App, AvailableSpace, Bounds, Div, ElementId, FontWeight, GlobalElementId, HighlightStyle,
     HoverListenerMode, Hsla, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, ShapedLine, Style,
-    StyledText, TextAlign, TextRun, Window, div, fill, hsla, point, prelude::*, px, quad, relative, rgb, size,
+    StyledText, TextAlign, TextRun, Window, div, fill, point, prelude::*, px, quad, relative, rgb, size,
     transparent_black,
 };
 
@@ -20,7 +20,7 @@ use super::ScrollFocus;
 use super::anim::{Course, Timing};
 use super::focus_ring::FocusRingExt;
 use super::stat_card::Scrub;
-use super::theme::{RADIUS_MD, RADIUS_XL, TwText, alpha};
+use super::theme::{RADIUS_MD, RADIUS_XL, TwShadow, TwText, alpha, with_ring};
 
 /// The column of the weekdays' names, the row of the months' over the cells, and the gap between cells.
 const LABEL_WIDTH: f32 = 20.;
@@ -314,15 +314,7 @@ fn tip_box(day: Option<(String, &'static str, String)>) -> Div {
         .text_size(px(12.))
         .whitespace_nowrap()
         // `ring-1 ring-white/[0.07]` over `shadow-lg`.
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), alpha(0xffffff, 0x12).into()).spread_radius(px(1.)),
-            BoxShadow::new(px(0.), px(10.), hsla(0., 0., 0., 0.1))
-                .blur_radius(px(15.))
-                .spread_radius(px(-3.)),
-            BoxShadow::new(px(0.), px(4.), hsla(0., 0., 0., 0.1))
-                .blur_radius(px(6.))
-                .spread_radius(px(-4.)),
-        ])
+        .shadow(with_ring(TwShadow::Lg.layers(), 1., alpha(0xffffff, 0x12)))
         .when_some(day, |b, (count, unit, title)| {
             let text = format!("{count} {unit}");
             let unit_at = text.len() - unit.len();

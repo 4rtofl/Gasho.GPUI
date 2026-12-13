@@ -712,7 +712,7 @@ pub fn modal(
                 .border_1()
                 .border_color(border())
                 .bg(rgb(SURFACE))
-                .shadow_2xl(),
+                .shadow(TwShadow::Xl2.layers()),
             div()
                 .id(id)
                 .occlude()
@@ -2306,7 +2306,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .border_1()
                     .border_color(border())
                     .bg(rgb(SURFACE))
-                    .shadow_xl(),
+                    .shadow(TwShadow::Xl.layers()),
                 div()
                     .id("context-menu")
                     .occlude()
