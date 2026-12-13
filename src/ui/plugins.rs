@@ -123,12 +123,6 @@ impl Plugins {
         self.leave();
     }
 
-    /// Whether the settings of `plugin` are open.
-    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
-    pub(super) fn settings_open(&self, plugin: &str) -> bool {
-        self.open.contains(plugin)
-    }
-
     /// Leaving the screen: the plugin being updated by 「すべて更新」 goes on, the rest are not started.
     pub(super) fn leave(&mut self) {
         if let Some(all) = &mut self.all {
@@ -382,14 +376,6 @@ impl Root {
         );
     }
 
-    /// Opens a plugin's settings on the plugins screen, leaving them open if they are.
-    #[cfg(feature = "just-chat")]
-    pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        if !self.plugins.open.contains(plugin) {
-            self.toggle_plugin_settings(plugin, cx);
-        }
-    }
-
     /// Saves what was typed for a text or number setting.
     fn save_plugin_text(&mut self, plugin: &str, key: &str, cx: &mut Context<Self>) {
         let Some(field) = self.plugins.fields.get(&(plugin.to_owned(), key.to_owned())) else {
@@ -426,12 +412,38 @@ impl Root {
     }
 
     /// Opens or folds a plugin's settings. Opened, each text or number setting has an input with its value now.
-    fn toggle_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        if self.plugins.open.contains(plugin) {
-            self.plugins.forget(plugin);
-            cx.notify();
+    /// Opens a plugin's settings, on the settings screen at its section (gasho-web's `#/settings/p/<plugin>`).
+    pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        self.go(Route::Settings, cx);
+        self.settings.show_plugin(plugin);
+        cx.notify();
+    }
+
+    /// Makes the fields of the text and number settings of the plugins the settings screen shows, with their values,
+    /// and forgets those of the plugins it no longer shows (gasho-web's sections are drawn anew).
+    pub(super) fn plugin_fields(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
             return;
+        };
+        let shown: Vec<String> = with_settings(live).iter().map(|info| info.id.clone()).collect();
+        let gone: Vec<String> = self
+            .plugins
+            .open
+            .iter()
+            .filter(|id| !shown.contains(id))
+            .cloned()
+            .collect();
+        for plugin in gone {
+            self.plugins.forget(&plugin);
         }
+        for plugin in shown {
+            if !self.plugins.open.contains(&plugin) {
+                self.make_plugin_fields(&plugin, cx);
+            }
+        }
+    }
+
+    fn make_plugin_fields(&mut self, plugin: &str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -461,7 +473,6 @@ impl Root {
                 .fields
                 .insert((plugin.to_owned(), key), Field { input, _submit: submit });
         }
-        cx.notify();
     }
 
     fn confirm_plugin_action(&mut self, action: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -862,9 +873,7 @@ fn installed_card(
     let id = info.id.clone();
     let name = info.name().to_owned();
     let can_update = update.filter(|u| plugin::api_supported(&u.api));
-    let own = own_settings(info, machines, enabled, cx);
-    let has_settings = info.server_settings().next().is_some() || own.is_some();
-    let settings_open = plugins.open.contains(&info.id);
+    let has_settings = has_settings(info);
     let theme = info.manifest.theme.is_some();
     let button_id = |what: &str| SharedString::from(format!("plugin-{what}-{}", info.id));
     card()
@@ -946,7 +955,7 @@ fn installed_card(
                             b.child(
                                 small_button(button_id("settings"), "設定", Some("settings"), false, true).on_click({
                                     let id = id.clone();
-                                    cx.listener(move |this, _, _, cx| this.toggle_plugin_settings(&id, cx))
+                                    cx.listener(move |this, _, _, cx| this.open_plugin_settings(&id, cx))
                                 }),
                             )
                         })
@@ -1000,9 +1009,6 @@ fn installed_card(
         // Disabled, it runs nowhere: every working server would only say so.
         .when(info.manifest.daemon.is_some() && info.enabled, |b| {
             b.child(daemon_states(info, machines))
-        })
-        .when(settings_open && info.enabled, |b| {
-            b.child(settings_panel(info, own, plugins, enabled, cx))
         })
 }
 
@@ -1061,28 +1067,41 @@ fn own_settings(info: &PluginInfo, machines: &[MachineInfo], enabled: bool, cx: 
     }
 }
 
-fn settings_panel(
-    info: &PluginInfo,
-    own: Option<AnyElement>,
-    plugins: &Plugins,
-    enabled: bool,
-    cx: &Context<Root>,
-) -> Div {
+/// Whether the settings screen has a section of `info`'s settings: those of its manifest this app changes, or its own
+/// (gasho-web's `usePluginsWithSettings`).
+fn has_settings(info: &PluginInfo) -> bool {
+    #[cfg(feature = "just-chat")]
+    let own = info.id == gasho_gpui_just_chat::JustChat::ID;
+    #[cfg(not(feature = "just-chat"))]
+    let own = false;
+    own || info.server_settings().next().is_some()
+}
+
+/// The enabled plugins that have settings, by name (gasho-web's `usePluginsWithSettings`).
+pub(super) fn with_settings(live: &Live) -> Vec<&PluginInfo> {
+    let mut shown: Vec<&PluginInfo> = live
+        .machines
+        .plugins
+        .iter()
+        .filter(|info| info.enabled && has_settings(info))
+        .collect();
+    shown.sort_by(|a, b| a.name().cmp(b.name()));
+    shown
+}
+
+/// What a plugin's section of the settings holds (gasho-web's `PluginSettingsSection`): its own settings, then those
+/// of its manifest, each saying where it is kept.
+pub(super) fn settings_body(info: &PluginInfo, live: &Live, plugins: &Plugins, cx: &Context<Root>) -> Div {
+    let enabled = matches!(live.link, super::Link::Online);
     div()
         .flex()
         .flex_col()
-        .gap_3()
-        .p_3()
-        .rounded(px(RADIUS_XL))
-        .bg(rgb(super::theme::BACKGROUND))
-        .border_1()
-        .border_color(border())
-        .children(own)
+        .gap_4()
+        .children(own_settings(info, &live.machines.list, enabled, cx))
         .children(
             info.server_settings()
                 .map(|(key, setting)| setting_row(info, key, setting, plugins, enabled, cx)),
         )
-        .child(note("すべての画面で共通の設定です。"))
 }
 
 fn setting_row(
@@ -1183,6 +1202,13 @@ fn setting_row(
             setting.label.clone()
         }))
         .when_some(setting.description.as_ref(), |b, d| b.child(note(d.clone())))
+        // gasho-web's 「すべてのブラウザーで共通の設定」: those kept by gasho-hub are the only ones changed here.
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(MUTED_FG))
+                .child("すべての端末で共通の設定"),
+        )
         .child(control)
 }
 
@@ -1358,12 +1384,16 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_settings_makes_inputs_for_the_text_and_number_settings_of_the_server() {
+    fn its_settings_open_on_the_settings_screen_with_inputs_for_the_text_and_number_settings_of_the_server() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
-                root.toggle_plugin_settings("github", cx);
+                root.open_plugin_settings("github", cx);
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("not connected");
+                };
+                assert_eq!(live.route, Route::Settings);
                 assert!(root.plugins.open.contains("github"));
                 let mut keys: Vec<&str> = root.plugins.fields.keys().map(|(_, key)| key.as_str()).collect();
                 keys.sort();
@@ -1377,8 +1407,12 @@ mod tests {
                 assert_eq!(root.plugins.errors["github"], "数を入れてください。");
                 assert!(root.plugins.pending.is_empty());
 
-                root.toggle_plugin_settings("github", cx);
-                assert!(!root.plugins.open.contains("github") && root.plugins.fields.is_empty());
+                // Turned off, it has no section, and its fields go.
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.plugins[0].enabled = false;
+                }
+                root.plugin_fields(cx);
+                assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1390,7 +1424,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 installed(root);
-                root.toggle_plugin_settings("github", cx);
+                root.open_plugin_settings("github", cx);
                 waiting(root, "github", "r1", Op::Remove, cx);
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());

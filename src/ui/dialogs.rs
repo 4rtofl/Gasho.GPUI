@@ -40,9 +40,11 @@ use super::{
 mod bulk_remove;
 mod repo_unregister;
 mod session_remove;
+mod stable_confirm;
 use bulk_remove::BulkRemove;
 pub use repo_unregister::RepoUnregister;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
+pub use stable_confirm::StableConfirm;
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -75,6 +77,8 @@ pub enum Dialog {
     DeviceRevoke(DeviceDialog),
     RepoUnregister(RepoUnregister),
     SessionRemove(SessionRemove),
+    /// 「Beta を Off にしますか？」 of the settings.
+    StableConfirm(StableConfirm),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -303,6 +307,7 @@ impl Dialog {
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
+            Self::StableConfirm(d) => d.busy.is_some(),
         }
     }
 
@@ -357,6 +362,7 @@ impl Dialog {
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
+            Self::StableConfirm(d) => d.connection_lost(),
         }
     }
 }
@@ -522,6 +528,7 @@ impl Dialog {
                 | Self::DeviceRevoke(_)
                 | Self::RepoUnregister(_)
                 | Self::SessionRemove(_)
+                | Self::StableConfirm(_)
         )
     }
 
@@ -607,6 +614,11 @@ impl Dialog {
                 stops.push(control(Control::Confirm, free));
             }
             Self::SessionRemove(d) => {
+                let free = d.busy.is_none();
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(Control::Confirm, free));
+            }
+            Self::StableConfirm(d) => {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
@@ -1014,6 +1026,7 @@ pub fn render(
         Dialog::DeviceRename(d) => modal("device-rename", 448., devices::render_rename(d, inputs, cx), None, cx),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, focus, cx), None, cx),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
+        Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
         Dialog::SessionRemove(d) => modal(
             "session-remove",
             448.,
@@ -3439,6 +3452,11 @@ impl Root {
                 Some(false) => {}
             },
             Dialog::SessionRemove(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
+            Dialog::StableConfirm(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
                 Some(false) => {}

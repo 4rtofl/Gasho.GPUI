@@ -156,6 +156,8 @@ pub struct TextInput {
     /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
     /// placeholder `text-muted-foreground`.
     search: bool,
+    /// gasho-web's `FIELD` of the settings: `rounded-lg border border-border px-2.5 py-1.5`.
+    field: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
@@ -805,6 +807,7 @@ impl TextInput {
             small_code: false,
             bare: false,
             search: false,
+            field: false,
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
@@ -905,6 +908,13 @@ impl TextInput {
     pub fn search(mut self) -> Self {
         self.bare = true;
         self.search = true;
+        self
+    }
+
+    /// The field of gasho-web's settings (`FIELD`): `rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm
+    /// focus:border-border-hover`.
+    pub fn field(mut self) -> Self {
+        self.field = true;
         self
     }
 
@@ -1718,6 +1728,12 @@ impl Render for TextInput {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.search, |b| b.py_0().tw_text_sm())
+            .when(self.field, |b| {
+                b.px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(RADIUS_LG))
+                    .border_color(if focused { border_hover() } else { border() })
+            })
             // The field of a question's own answer (`min-h-8 rounded-lg bg-black/30 px-2.5 py-1.5 text-[13.5px]
             // ring-1 ring-white/[0.08] focus:ring-white/20`).
             .when(self.question, |b| {
