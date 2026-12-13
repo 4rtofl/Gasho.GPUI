@@ -451,6 +451,12 @@ impl TextInput {
         self
     }
 
+    /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
+    pub fn send_with_modifier(mut self) -> Self {
+        self.send_with_modifier = true;
+        self
+    }
+
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
