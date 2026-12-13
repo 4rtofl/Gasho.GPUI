@@ -518,6 +518,20 @@ pub fn opens(href: &str) -> bool {
     relative_base().join(href).is_ok_and(|url| !is_relative(&url))
 }
 
+/// Where `href`, as [`safe_href`] gave it, goes, as gasho-web's card names it in a link's `title` (`hostOf`): its host
+/// without `www.`, `email` for an address, and nothing for a relative reference.
+pub fn host_of(href: &str) -> String {
+    match relative_base().join(href) {
+        Ok(url) if is_relative(&url) => String::new(),
+        Ok(url) if url.scheme() == "mailto" => "email".to_owned(),
+        Ok(url) => url
+            .host_str()
+            .map(|host| host.strip_prefix("www.").unwrap_or(host).to_owned())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
 /// The origin gasho-web resolves a link against (`new URL(value, base)`), to tell a relative reference.
 fn relative_base() -> &'static url::Url {
     static BASE: LazyLock<url::Url> = LazyLock::new(|| url::Url::parse("https://relative.invalid").expect("a URL"));
@@ -550,6 +564,15 @@ pub fn image_label(alt: &str, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_s_host_is_named_without_www_an_address_as_email_and_a_relative_one_not() {
+        assert_eq!(host_of("https://www.example.com/a?b"), "example.com");
+        assert_eq!(host_of("http://Docs.RS:8080/x"), "docs.rs");
+        assert_eq!(host_of("mailto:me@example.com"), "email");
+        assert_eq!(host_of("./notes.md"), "");
+        assert_eq!(host_of("#top"), "");
+    }
 
     #[test]
     fn markup_and_multibyte_characters_at_a_chunk_boundary_match_gfm() {

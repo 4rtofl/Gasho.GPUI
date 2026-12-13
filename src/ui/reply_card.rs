@@ -240,7 +240,15 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         .child(header(key, shown, spin, now, drawn, cx))
         .children(activity.map(|activity| div().mt_3().child(agent_activity::render(activity, drawn.layer, cx))))
         .when(!body.is_empty(), |card| {
-            card.child(div().mt_3().flex().flex_col().gap_4().children(body))
+            card.child(
+                div()
+                    .debug_selector(|| "reply-card-body".into())
+                    .mt_3()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .children(body),
+            )
         })
         .child(actions(turn, shown, prompt, drawn, cx))
         .children(error.map(|error| {
@@ -1567,6 +1575,43 @@ mod window_tests {
         assert_eq!(pending_state(&root, cx), Some(PendingState::Sent));
         assert!(root.read_with(cx, |root, _| root.resends.is_empty()));
     }
+
+    // A card's `Link` has its `title`, which shows once the pointer rests on the link, and goes as it leaves.
+    #[test]
+    fn a_link_in_a_card_says_where_it_goes_once_the_pointer_rests_on_it() {
+        let mut app = TestAppContext::single();
+        let entries = json!([
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "どこ？"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "[文書](https://example.com/a)"}]}
+        ]);
+        let (_, cx) = window(&mut app, 1400., "idle", entries, true);
+        let body = cx.debug_bounds("reply-card-body").expect("the body is drawn");
+        let rest_at = |cx: &mut VisualTestContext, at| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.executor().advance_clock(TITLE_WAIT);
+            cx.run_until_parked();
+            cx.debug_bounds("tooltip").is_some()
+        };
+        let link = point(body.left() + px(8.), body.top() + px(8.));
+        assert!(
+            !rest_at(cx, point(body.right() - px(4.), body.top() + px(8.))),
+            "after the link"
+        );
+        cx.simulate_mouse_move(link, None, Modifiers::none());
+        cx.executor().advance_clock(TITLE_WAIT / 2);
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("tooltip").is_none(),
+            "not before the pointer has rested"
+        );
+        assert!(rest_at(cx, link), "over the link");
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+    }
+
+    /// Longer than a `title` waits for the pointer to rest.
+    const TITLE_WAIT: Duration = Duration::from_millis(600);
 
     // `sendCommand`'s timeout: no answer in 160 seconds, and the card says so.
     #[test]

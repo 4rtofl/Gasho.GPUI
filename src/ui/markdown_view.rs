@@ -20,7 +20,7 @@ use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::detail::{place, render_visual};
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
-use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, rich_text, runs_of};
+use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, Title, rich_text, runs_of};
 use super::theme::*;
 use super::{Detail, MediaEntry, Root};
 
@@ -44,6 +44,9 @@ pub(super) enum Look {
     /// are underlined in the muted color (`decoration-muted-foreground`), in the text's color under the pointer.
     Card,
 }
+
+/// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
+const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
 
 /// Where a text's Markdown is drawn.
 pub(super) struct Md<'a> {
@@ -839,6 +842,7 @@ struct Built<'p> {
     /// The text ends with a line break, and nothing after it: a picture next takes a line of its own without it.
     broken: bool,
     look: Look,
+    titles: Vec<Title>,
 }
 
 impl Built<'_> {
@@ -850,6 +854,7 @@ impl Built<'_> {
             links: std::mem::take(&mut self.links),
             dotted: std::mem::take(&mut self.dotted),
             muted_decoration: self.look == Look::Card,
+            titles: std::mem::take(&mut self.titles),
         }
     }
 
@@ -941,6 +946,7 @@ impl Built<'_> {
                             self.add(label, style);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
+                                self.title(start, DISABLED_LINK.into());
                             }
                         }
                     }
@@ -966,6 +972,7 @@ impl Built<'_> {
                             self.push(&label, style, false);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
+                                self.title(start, DISABLED_LINK.into());
                             }
                         }
                         None => self.push(&label, style, false),
@@ -984,7 +991,24 @@ impl Built<'_> {
         .into()
     }
 
+    /// The `title` of the text from `start` on, in a card, whose links have one (`Link`).
+    fn title(&mut self, start: usize, text: SharedString) {
+        if self.look == Look::Card && self.text.len() > start {
+            self.titles.push(Title {
+                range: start..self.text.len(),
+                text,
+            });
+        }
+    }
+
     fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
+        let host = markdown::host_of(href);
+        let title = if host.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{host} — {href}")
+        };
+        self.title(start, title.into());
         if self.text.len() > start {
             self.links.push(Link {
                 range: start..self.text.len(),
@@ -1198,6 +1222,44 @@ mod tests {
 
     // gasho-web's pictures are in the line of text; here each starts a line, beside the pictures right before it. A line
     // break parts them as it does there.
+    // A card's `Link`: `title={host ? `${host} — ${safe}` : safe}`, and over one not opened 「安全のためリンクを無効にしました」;
+    // gasho-web's other Markdown gives its links none.
+    #[test]
+    fn in_a_card_a_link_says_where_it_goes_and_one_not_opened_why_once_the_pointer_rests_on_it() {
+        let card = |text: &str| match markdown::card::parse(text).as_slice() {
+            [Block::Paragraph(spans)] => inlines_in(spans, Look::Card),
+            other => panic!("{other:?}"),
+        };
+        let titles = |inlines: &Inlines| -> Vec<(String, String)> {
+            inlines
+                .titles
+                .iter()
+                .map(|title| (inlines.text[title.range.clone()].to_owned(), title.text.to_string()))
+                .collect()
+        };
+        let links = card("[文書](https://www.example.com/a) と [メモ](./notes.md) と [悪い](javascript:alert(1))");
+        assert_eq!(
+            titles(&links),
+            [
+                ("文書".to_owned(), "example.com — https://www.example.com/a".to_owned()),
+                ("メモ".to_owned(), "./notes.md".to_owned()),
+                ("悪い".to_owned(), "安全のためリンクを無効にしました".to_owned()),
+            ]
+        );
+        let images = card("![図](https://example.com/a.png) ![x](javascript:alert(1))");
+        assert_eq!(
+            titles(&images),
+            [
+                (
+                    "画像：図".to_owned(),
+                    "example.com — https://example.com/a.png".to_owned()
+                ),
+                ("画像：x".to_owned(), "安全のためリンクを無効にしました".to_owned()),
+            ]
+        );
+        assert!(inlines(&spans_of("[文書](https://example.com/a)")).titles.is_empty());
+    }
+
     #[test]
     fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
         assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
