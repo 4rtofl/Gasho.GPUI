@@ -1,5 +1,6 @@
-//! The answers to an AskUserQuestion as they are being written: the options picked and the text of each question,
-//! apart from the screen that shows them.
+//! The answers to an AskUserQuestion as they are being written, apart from the screen that shows them: for each
+//! question, the options chosen and the answer written in one's own words (gasho-web's `Choice`), and whether that one
+//! is chosen. A question that takes one answer takes an option or the words, not both.
 
 use crate::state::{AskedQuestion, QuestionAnswer};
 
@@ -14,7 +15,20 @@ struct Asked {
     multi_select: bool,
     /// In ascending order, each once; at most one unless `multi_select`.
     picked: Vec<usize>,
+    /// The answer written is chosen (gasho-web's `other`).
+    other: bool,
     text: String,
+}
+
+impl Asked {
+    /// The answer to send (`answerOf`): none while nothing is chosen.
+    fn answer(&self) -> Option<QuestionAnswer> {
+        let text = if self.other { self.text.trim() } else { "" };
+        (!self.picked.is_empty() || !text.is_empty()).then(|| QuestionAnswer {
+            picked: self.picked.clone(),
+            text: Some(text.to_owned()).filter(|t| !t.is_empty()),
+        })
+    }
 }
 
 impl QuestionDraft {
@@ -31,21 +45,51 @@ impl QuestionDraft {
         }
     }
 
-    /// Picks the option, or unpicks it when it is picked. Picking one of a question that is not multiSelect unpicks
-    /// the other. A question or an option that is not there changes nothing.
-    pub fn toggle(&mut self, question: usize, option: usize) {
-        let Some(asked) = self.questions.get_mut(question) else {
+    /// Chooses the option (`pick`): of a question that takes one, it alone, the answer written no more; of one that
+    /// takes several, it as well, or no more when it was. A question or an option that is not there changes nothing.
+    pub fn pick(&mut self, question: usize, option: usize) {
+        let Some(asked) = self.questions.get_mut(question).filter(|asked| option < asked.options) else {
             return;
         };
-        if option >= asked.options {
+        if !asked.multi_select {
+            asked.picked = vec![option];
+            asked.other = false;
             return;
         }
         match asked.picked.binary_search(&option) {
             Ok(at) => {
                 asked.picked.remove(at);
             }
-            Err(_) if !asked.multi_select => asked.picked = vec![option],
             Err(at) => asked.picked.insert(at, option),
+        }
+    }
+
+    /// Chooses a question's choice `at`, as its radio button or checkbox is pressed: its option ([`Self::pick`]), or
+    /// right past them the answer written, which one that takes several no more takes when it did.
+    pub fn choose(&mut self, question: usize, at: usize) {
+        let Some(asked) = self.questions.get(question) else {
+            return;
+        };
+        if at < asked.options {
+            self.pick(question, at);
+        } else if at == asked.options {
+            let on = !(asked.multi_select && asked.other);
+            self.choose_other(question, on);
+        }
+    }
+
+    /// Whether a question takes several answers (`multiSelect`).
+    pub fn takes_several(&self, question: usize) -> bool {
+        self.questions.get(question).is_some_and(|q| q.multi_select)
+    }
+
+    /// Chooses the answer written, or no more (`chooseOther`): of a question that takes one, in place of its option.
+    pub fn choose_other(&mut self, question: usize, on: bool) {
+        if let Some(asked) = self.questions.get_mut(question) {
+            asked.other = on;
+            if on && !asked.multi_select {
+                asked.picked.clear();
+            }
         }
     }
 
@@ -57,31 +101,40 @@ impl QuestionDraft {
         self.questions.get(question).map_or(&[], |q| &q.picked)
     }
 
+    /// Whether the answer written is chosen.
+    pub fn is_other(&self, question: usize) -> bool {
+        self.questions.get(question).is_some_and(|q| q.other)
+    }
+
+    /// The answer as it is written: something written chooses it (of a question that takes one, in place of its
+    /// option); erased, it stays chosen or not as it was.
     pub fn set_text(&mut self, question: usize, text: &str) {
-        if let Some(asked) = self.questions.get_mut(question)
-            && asked.text != text
-        {
-            asked.text = text.to_owned();
+        let Some(asked) = self.questions.get_mut(question) else {
+            return;
+        };
+        text.clone_into(&mut asked.text);
+        if !text.trim().is_empty() {
+            asked.other = true;
+            if !asked.multi_select {
+                asked.picked.clear();
+            }
         }
     }
 
-    /// Whether every question has an option picked or something written, and there is a question.
-    pub fn is_complete(&self) -> bool {
-        !self.questions.is_empty()
-            && self
-                .questions
-                .iter()
-                .all(|q| !q.picked.is_empty() || !q.text.trim().is_empty())
+    /// How many questions have an answer.
+    pub fn answered(&self) -> usize {
+        self.questions.iter().filter(|q| q.answer().is_some()).count()
     }
 
-    /// One answer per question, in order, the text trimmed and left out when empty.
-    pub fn answers(&self) -> Vec<QuestionAnswer> {
-        self.questions
-            .iter()
-            .map(|q| QuestionAnswer {
-                picked: q.picked.clone(),
-                text: Some(q.text.trim().to_owned()).filter(|t| !t.is_empty()),
-            })
-            .collect()
+    /// Whether every question has an answer, and there is a question.
+    pub fn is_complete(&self) -> bool {
+        self.answers().is_some()
+    }
+
+    /// One answer per question, in order, once every question has one: the options chosen, and the answer written
+    /// when it is chosen (trimmed, left out when empty).
+    pub fn answers(&self) -> Option<Vec<QuestionAnswer>> {
+        let answers = self.questions.iter().map(Asked::answer).collect::<Option<Vec<_>>>()?;
+        (!answers.is_empty()).then_some(answers)
     }
 }
