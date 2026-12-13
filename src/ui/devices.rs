@@ -23,7 +23,7 @@ use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
     anim::{self, Slots, Timing},
     clock::Clock,
-    dialogs::{Dialog, danger, error_text, field_label, primary, secondary},
+    dialogs::{Control, Dialog, DialogFocus, danger, error_text, field_label, pressable_button, primary, secondary},
     icons::icon,
     input::TextInput,
     theme::{
@@ -732,7 +732,7 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
 }
 
 /// Revoking another device's registration, as gasho-web's `RevokeDialog`.
-pub(super) fn render_revoke(d: &DeviceDialog, cx: &Context<Root>) -> impl IntoElement {
+pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -756,12 +756,14 @@ pub(super) fn render_revoke(d: &DeviceDialog, cx: &Context<Root>) -> impl IntoEl
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("device-revoke-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("device-revoke-cancel", "キャンセル", !d.busy),
+                    focus.get(&Control::Cancel),
+                    !d.busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     danger(
                         "device-revoke-run",
                         if d.busy {
@@ -770,11 +772,12 @@ pub(super) fn render_revoke(d: &DeviceDialog, cx: &Context<Root>) -> impl IntoEl
                             "登録を取り消す"
                         },
                         !d.busy,
-                    )
-                    .when(!d.busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.revoke_device(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    !d.busy,
+                    cx,
+                    |this, _, cx| this.revoke_device(cx),
+                )),
         )
 }
 

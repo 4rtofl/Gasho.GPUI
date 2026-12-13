@@ -47,12 +47,13 @@ fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 
 /// The ring around a control within `bounds`, with corners of `radii`: its outer edge and its corners.
 fn ring(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> (Bounds<Pixels>, Corners<Pixels>) {
+    ring_out(bounds, radii, RING_WIDTH)
+}
+
+/// A ring whose outer edge is `out` outside a control within `bounds`, with corners of `radii`.
+fn ring_out(bounds: Bounds<Pixels>, radii: Corners<Pixels>, out: f32) -> (Bounds<Pixels>, Corners<Pixels>) {
     let grow = |radius: Pixels| {
-        if radius > px(0.) {
-            radius + px(RING_WIDTH)
-        } else {
-            radius
-        }
+        if radius > px(0.) { radius + px(out) } else { radius }
     };
     let corners = Corners {
         top_left: grow(radii.top_left),
@@ -60,7 +61,22 @@ fn ring(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> (Bounds<Pixels>, Corn
         bottom_right: grow(radii.bottom_right),
         bottom_left: grow(radii.bottom_left),
     };
-    (bounds.dilate(px(RING_WIDTH)), corners)
+    (bounds.dilate(px(out)), corners)
+}
+
+/// Chromium's ring for `outline: 1px auto` 2px off a control, as gasho-web's base style (`outline-ring/50`) gives a
+/// checkbox: the outline's color 2px wide from 1px out, over a white ring from 2px to 4px out. Each as drawn in turn:
+/// its outer edge, its corners and its color, 2px wide inward.
+fn browser_outline(
+    bounds: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    color: Hsla,
+) -> [(Bounds<Pixels>, Corners<Pixels>, Hsla); 2] {
+    let at = |out: f32, color: Hsla| {
+        let (edge, corners) = ring_out(bounds, radii, out);
+        (edge, corners, color)
+    };
+    [at(4., gpui::white()), at(3., color)]
 }
 
 /// A control with the ring around it while the keyboard brought it the focus ([`FocusRingExt::focus_ring`]).
@@ -68,6 +84,8 @@ pub(super) struct Ringed<E> {
     element: Option<E>,
     focus: Option<FocusHandle>,
     color: Hsla,
+    /// Chromium's own ring ([`browser_outline`]) in place of gasho-web's.
+    outline: bool,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -79,6 +97,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
             element: Some(self),
             focus: focus.cloned(),
             color: alpha(RING, 0x80).into(),
+            outline: false,
         }
     }
 }
@@ -89,6 +108,12 @@ impl<E> Ringed<E> {
     /// The ring in `color`, of a control that is not gasho-web's `ring-ring/50`.
     pub(super) fn ring_color(mut self, color: impl Into<Hsla>) -> Self {
         self.color = color.into();
+        self
+    }
+
+    /// Chromium's ring for the outline of a control the browser draws itself (a checkbox), in place of the ring.
+    pub(super) fn browser_outline(mut self) -> Self {
+        self.outline = true;
         self
     }
 
@@ -179,17 +204,24 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                 bottom_left: radii.bottom_left.unwrap_or_default(),
             }
             .to_pixels(window.rem_size());
-            let (outer, corners) = ring(bounds, radii);
             #[cfg(test)]
-            drawn::count(self.color);
-            window.paint_quad(quad(
-                outer,
-                corners,
-                transparent_black(),
-                px(RING_WIDTH),
-                self.color,
-                gpui::BorderStyle::Solid,
-            ));
+            drawn::count(self.color, self.outline);
+            let rings = if self.outline {
+                browser_outline(bounds, radii, self.color).to_vec()
+            } else {
+                let (outer, corners) = ring(bounds, radii);
+                vec![(outer, corners, self.color)]
+            };
+            for (outer, corners, color) in rings {
+                window.paint_quad(quad(
+                    outer,
+                    corners,
+                    transparent_black(),
+                    px(RING_WIDTH),
+                    color,
+                    gpui::BorderStyle::Solid,
+                ));
+            }
         }
     }
 }
@@ -204,14 +236,16 @@ pub(super) mod drawn {
     thread_local! {
         static TIMES: Cell<usize> = const { Cell::new(0) };
         static LAST: Cell<Option<Hsla>> = const { Cell::new(None) };
+        static OUTLINE: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(super) fn count(color: Hsla) {
+    pub(super) fn count(color: Hsla, outline: bool) {
+        OUTLINE.set(outline);
         TIMES.set(TIMES.get() + 1);
         LAST.set(Some(color));
     }
 
-    pub(super) fn times() -> usize {
+    pub(in crate::ui) fn times() -> usize {
         TIMES.get()
     }
 
@@ -219,6 +253,12 @@ pub(super) mod drawn {
     #[cfg(target_os = "linux")]
     pub(in crate::ui) fn last() -> Option<Hsla> {
         LAST.get()
+    }
+
+    /// Whether the last was Chromium's ring of a checkbox.
+    #[cfg(target_os = "linux")]
+    pub(in crate::ui) fn last_outline() -> bool {
+        OUTLINE.get()
     }
 }
 
@@ -236,6 +276,31 @@ mod tests {
         assert_eq!(corners, Corners::all(px(12.)));
         // A square control keeps square corners, as a box-shadow's spread does.
         assert_eq!(ring(bounds, Corners::all(px(0.))).1, Corners::all(px(0.)));
+    }
+
+    // Chromium's ring round a focused checkbox of gasho-web, as read off its screen (2 pixels to a CSS pixel): from the
+    // box out, 1px of the background, 1px of `ring/50` over it (#434343), 1px of it over white (#b9b9b9), 1px of white.
+    #[test]
+    fn a_checkbox_has_chromiums_ring_its_color_over_white() {
+        let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
+        let color = alpha(RING, 0x80).into();
+        let [white, ring] = browser_outline(bounds, Corners::all(px(4.)), color);
+        assert_eq!(
+            white,
+            (
+                Bounds::new(point(px(6.), px(16.)), size(px(24.), px(24.))),
+                Corners::all(px(8.)),
+                gpui::white()
+            )
+        );
+        assert_eq!(
+            ring,
+            (
+                Bounds::new(point(px(7.), px(17.)), size(px(22.), px(22.))),
+                Corners::all(px(7.)),
+                color
+            )
+        );
     }
 
     struct Button {

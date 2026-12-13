@@ -3880,6 +3880,7 @@ impl Render for Root {
         self.release_images(cx);
         self.working = self.sync_working(cx);
         self.sync_dialog_focus(cx);
+        self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }

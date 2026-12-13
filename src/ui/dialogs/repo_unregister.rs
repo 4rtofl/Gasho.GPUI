@@ -7,7 +7,7 @@ use gasho_gpui::worktree::UnregisterPlan;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use super::super::theme::*;
-use super::{Dialog, Fact, LOST, Root, danger, error_text, facts, secondary};
+use super::{Control, Dialog, DialogFocus, Fact, LOST, Root, danger, error_text, facts, pressable_button, secondary};
 
 pub struct RepoUnregister {
     pub machine: String,
@@ -46,7 +46,7 @@ impl RepoUnregister {
     }
 }
 
-pub(super) fn render(d: &RepoUnregister, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
     let busy = d.busy.is_some();
     let UnregisterPlan {
         staying,
@@ -94,18 +94,24 @@ pub(super) fn render(d: &RepoUnregister, cx: &Context<Root>) -> impl IntoElement
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("repo-unregister-cancel", "キャンセル", !busy)
-                        .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("repo-unregister-cancel", "キャンセル", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     danger(
                         "repo-unregister-run",
                         if busy { "外しています…" } else { "登録を外す" },
                         !busy,
-                    )
-                    .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.unregister_from_heading(cx)))),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.unregister_from_heading(cx),
+                )),
         )
 }
 
