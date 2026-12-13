@@ -3103,6 +3103,7 @@ pub(super) fn render_visual(
                 .id(SharedString::from(format!("{key}-visual")))
                 .min_w_0()
                 .overflow_x_scroll()
+                .map(markdown_view::takes_swipes)
                 .border_t_1()
                 .border_color(border())
                 .child(

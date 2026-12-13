@@ -18,7 +18,8 @@ use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
+    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
+    rgb, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -32,7 +33,7 @@ use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::Look;
+use super::markdown_view::{self, Look};
 use super::reply_card::{self, CardsOf};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
@@ -43,6 +44,22 @@ const MAX_PAGE: u64 = 500;
 /// Esc this soon after it moved to the latest page stops nothing: the person pressed it to move (gasho-web's
 /// `MOVED_MS`).
 const MOVED: Duration = Duration::from_millis(500);
+
+/// How far a swipe goes sideways to flip a page (gasho-web's `SWIPE_PX`, a finger's on a phone), more than twice as far
+/// as it goes up or down.
+const SWIPE_PX: f32 = 60.;
+/// The trackpad's scrolls this close one after the other are one swipe: the OS (X11's, Windows', most of Wayland's) does
+/// not tell when the fingers are lifted, and its momentum goes on with the swipe.
+const SWIPE_GAP: Duration = Duration::from_millis(200);
+
+/// What the trackpad has scrolled over the page in a swipe: a page flipped, the rest of it flips no more.
+#[derive(Clone, Copy, Debug)]
+struct Swipe {
+    x: f32,
+    y: f32,
+    last: Instant,
+    flipped: bool,
+}
 
 /// Where the pages of the open conversation are.
 #[derive(Default)]
@@ -80,6 +97,8 @@ pub(super) struct Paging {
     skill_open: Option<(usize, usize)>,
     /// The list as a sheet over a narrow window.
     sheet: Sheet,
+    /// How far the trackpad has gone over the page since it began to ([`Swipe`]).
+    swipe: Option<Swipe>,
 }
 
 /// framer-motion's spring back to where a drag holds what stretches past it (`dragElastic`): `bounceStiffness: 200,
@@ -258,6 +277,27 @@ impl Paging {
 
     pub(super) fn just_moved(&self) -> bool {
         self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
+    }
+
+    /// The trackpad went `by` over the page at `now`: the way to flip the pages, once a swipe goes far enough sideways.
+    fn swiped(&mut self, by: Point<Pixels>, now: Instant) -> Option<isize> {
+        let mut swipe = (self.swipe)
+            .filter(|swipe| now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            .unwrap_or(Swipe {
+                x: 0.,
+                y: 0.,
+                last: now,
+                flipped: false,
+            });
+        swipe.x += f32::from(by.x);
+        swipe.y += f32::from(by.y);
+        swipe.last = now;
+        let step = (!swipe.flipped && swipe.x.abs() >= SWIPE_PX && swipe.x.abs() > 2. * swipe.y.abs())
+            // Moved to the right, as a finger on gasho-web's page: the page before.
+            .then_some(if swipe.x > 0. { -1 } else { 1 });
+        swipe.flipped |= step.is_some();
+        self.swipe = Some(swipe);
+        step
     }
 
     /// When the page at `place` was first drawn: `now`, unless it was the page drawn last.
@@ -782,6 +822,29 @@ impl Root {
     /// ←→ flip the pages (gasho-web's): in the message box while it is empty and has nothing attached, before it
     /// moves its cursor ([`Self::flip_from_box`]); out of the fields, whatever is attached (a field takes them, to move
     /// its cursor). `true` when they did.
+    /// The trackpad scrolled over the page: a swipe sideways flips the pages (gasho-web's, a finger's). X11 and Windows
+    /// send it by lines. Not with a modifier held (shift and the wheel scroll what is wide sideways), nor over a box that
+    /// scrolls sideways, which takes it.
+    fn swipe_pages(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        if markdown_view::swipe_taken(event, cx) || event.modifiers.modified() {
+            return;
+        }
+        let by = event.delta.pixel_delta(window.line_height());
+        let now = cx.background_executor().now();
+        let Some((live, count, _)) = self.live_pages() else {
+            return;
+        };
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let Some(step) = detail.paging.swiped(by, now) else {
+            return;
+        };
+        if let Some(to) = detail.paging.current(count).checked_add_signed(step) {
+            self.go_page(to, cx);
+        }
+    }
+
     pub(super) fn flip_page(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) -> bool {
         let in_box = self.focus(INPUT, cx).is_focused(window);
         if in_box && !self.inputs[INPUT].read(cx).text().is_empty() {
@@ -939,9 +1002,12 @@ pub(super) fn render(
                 .id("session-page")
                 .debug_selector(|| "session-page".into())
                 .track_scroll(&paging.scroll)
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| this.swipe_pages(event, window, cx)))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                // A swipe sideways does not scroll it down, as a browser's.
+                .restrict_scroll_to_axis()
                 .child(column(div().pt_6().pb_8().child(body))),
         )
         // Over the message box, which has the ticks at its top.
@@ -2986,7 +3052,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod layer_tests {
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
     use super::super::Loading;
@@ -3269,6 +3335,111 @@ mod layer_tests {
                 );
             }
         }
+    }
+
+    /// [`paged`], s1 idle, in a window 900px tall, the latest page Claude's answer: a code block of a long line, then more than
+    /// the window holds.
+    fn swiping(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = paged_with(cx, json!({"status": "idle"}));
+        root.update(cx, |root, cx| {
+            let mut text = format!("```\n{}\n```\n", "x".repeat(400));
+            for i in 0..40 {
+                text.push_str(&format!("\n段落 {i}\n"));
+            }
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.entries[6] = serde_json::from_value(
+                json!({"uuid": "e106", "role": "assistant", "blocks": [{"type": "text", "text": text}]}),
+            )
+            .unwrap();
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(800.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn swipe(cx: &mut VisualTestContext, at: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta,
+            modifiers,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    fn pixels(x: f32, y: f32) -> ScrollDelta {
+        ScrollDelta::Pixels(point(px(x), px(y)))
+    }
+
+    fn page_now(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+        root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2))
+    }
+
+    // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
+    // across, more than twice as far as up or down; to the right, the page before. Its momentum flips no more.
+    #[test]
+    fn a_swipe_sideways_over_the_page_flips_it_once() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let at = point(page.left() + px(4.), page.center().y);
+        assert_eq!(page_now(&root, cx), 1);
+        swipe(cx, at, pixels(30., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "not far enough yet");
+        swipe(cx, at, pixels(30., 5.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 0, "to the right, the page before");
+        for _ in 0..5 {
+            cx.executor().advance_clock(SWIPE_GAP / 2);
+            swipe(cx, at, pixels(-80., 0.), Modifiers::none());
+        }
+        assert_eq!(page_now(&root, cx), 0, "the same swipe, its momentum");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(-60., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "a swipe again, to the left: the page after");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(70., 40.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "not twice as far across as down");
+
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(80., 0.), Modifiers::shift());
+        assert_eq!(page_now(&root, cx), 1, "a modifier held");
+
+        // X11 and Windows send it by lines.
+        cx.executor().advance_clock(SWIPE_GAP);
+        let line = cx.update(|window, _| f32::from(window.line_height()));
+        swipe(
+            cx,
+            at,
+            ScrollDelta::Lines(point(60. / line + 0.1, 0.)),
+            Modifiers::none(),
+        );
+        assert_eq!(page_now(&root, cx), 0, "by lines");
+    }
+
+    // Over a box that scrolls sideways (a code block's), the swipe is the box's, as gasho-web on a desktop, whose pages
+    // a trackpad does not flip; and a swipe sideways does not scroll the page down (`restrict_scroll_to_axis`).
+    #[test]
+    fn a_box_that_scrolls_sideways_takes_the_swipe_and_the_page_does_not_scroll_down_for_one() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let code = cx.debug_bounds("code-scroll").expect("the code block");
+        assert!(page.contains(&code.center()), "{code:?} in {page:?}");
+        swipe(cx, code.center(), pixels(100., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "the code block's, not to the page before");
+
+        let at = point(page.left() + px(4.), page.center().y);
+        let down = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.offset().y)
+        };
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, at, pixels(-30., 0.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(0.), "across, not down");
+        swipe(cx, at, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(-30.), "it scrolls down");
     }
 
     // gasho-web's ←→: in the message box while it is empty and has nothing attached; in another field, never.
