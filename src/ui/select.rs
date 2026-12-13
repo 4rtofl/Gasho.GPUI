@@ -13,7 +13,7 @@ use gpui::{
 
 use super::icons::icon;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
 
 /// What is done with the option picked, by its index.
@@ -50,6 +50,8 @@ pub(super) struct Select {
     options: Vec<SelectOption>,
     selected: Option<usize>,
     pick: Option<OnPick>,
+    /// Drawn 28 high in the small text, as gasho-web's `h-7 rounded-md px-1.5 text-xs` field of a popover.
+    small: bool,
 }
 
 /// Whether its list is open, and the option the list highlights.
@@ -73,7 +75,14 @@ impl Select {
             options,
             selected,
             pick,
+            small: false,
         }
+    }
+
+    /// See [`Select::small`].
+    pub(super) fn small(mut self) -> Self {
+        self.small = true;
+        self
     }
 }
 
@@ -146,15 +155,19 @@ impl RenderOnce for Select {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(if focused || open { border_hover() } else { border() })
             .bg(rgb(BACKGROUND))
-            .px_3()
-            .py_2()
-            .tw_text_sm()
+            .text_color(rgb(FOREGROUND))
+            .map(|field| {
+                if self.small {
+                    field.h(px(28.)).rounded(px(RADIUS_MD)).px(px(6.)).tw_text_xs()
+                } else {
+                    field.rounded(px(RADIUS_LG)).px_3().py_2().tw_text_sm()
+                }
+            })
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(icon("chevron-down", 16., rgb(MUTED_FG)))
+            .child(icon("chevron-down", if self.small { 14. } else { 16. }, rgb(MUTED_FG)))
             .map(|field| match self.pick.clone() {
                 None => field.opacity(0.6),
                 Some(pick) => {

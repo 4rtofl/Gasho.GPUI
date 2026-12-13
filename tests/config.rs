@@ -18,6 +18,7 @@ fn paired() -> Config {
         panel_width: None,
         settings_open: Vec::new(),
         background_hidden: false,
+        outside_dismissed: Default::default(),
         notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {

@@ -515,8 +515,9 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
-    /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
-    tab_launch: Option<(String, String, String)>,
+    /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
+    /// the launcher, should Claude Code ask whether to trust the folder.
+    tab_launch: Option<(String, Launch)>,
     /// The session a category's 「＋」 started, until its answer comes.
     heading_launch: Option<sidebar::Launching>,
     /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
@@ -862,6 +863,13 @@ struct History {
     /// The `requestId` of the `session.resume` not answered yet, and the conversation it resumes.
     resuming: Option<(String, String)>,
     error: Option<SharedString>,
+    /// The account picked above the list for each agent's conversations; none: the one it ran with (gasho-web's
+    /// `accounts` of `SessionHistory`).
+    accounts: HashMap<String, String>,
+    /// Resumed with something to tell before going to it: the session, and what it tells (gasho-web's `notice`).
+    notice: Option<(String, SharedString)>,
+    /// The focus of the fields of the accounts.
+    stops: tab_stops::Stops,
 }
 
 impl History {
@@ -880,10 +888,14 @@ impl History {
                 self.error = Some(failed("履歴を読めませんでした", result));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
-            if result.ok {
-                return result.session_id.clone();
+            match (result.ok, &result.session_id) {
+                // What the answer warns of is told in the list, with 「開く」 to go to the session.
+                (true, Some(session_id)) => match &result.warning {
+                    Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
+                    None => return Some(session_id.clone()),
+                },
+                _ => self.error = Some(failed("再開できませんでした", result)),
             }
-            self.error = Some(failed("再開できませんでした", result));
         }
         None
     }
@@ -2140,6 +2152,7 @@ impl Root {
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
+        let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
@@ -2230,7 +2243,7 @@ impl Root {
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
-            outside_dismissed: OutsideDismissed::default(),
+            outside_dismissed,
             outside_notices: HashMap::new(),
             menu: None,
             panel: SidePanel::None,
@@ -2445,7 +2458,6 @@ impl Root {
                 this.unsent.clear();
                 this.pending_inputs.clear();
                 this.prompt_histories.clear();
-                this.outside_dismissed.clear();
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
@@ -2782,9 +2794,9 @@ impl Root {
                 // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
                 let mut tab_launched = None;
                 if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, machine, cwd)) = live.tab_launch.take_if(|(r, _, _)| r == request_id)
+                    && let Some((_, launch)) = live.tab_launch.take_if(|(r, _)| r == request_id)
                 {
-                    tab_launched = Some((machine, cwd, result.clone()));
+                    tab_launched = Some((launch, result.clone()));
                 }
                 let heading_launched = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. })
@@ -2848,15 +2860,19 @@ impl Root {
                 if let Some((request_id, result)) = heading_launched {
                     self.heading_launched(&request_id, &result, cx);
                 }
-                if let Some((machine, cwd, result)) = tab_launched {
+                if let Some((launch, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
-                        (Some(session_id), true) => self.open_session(&machine, session_id, cx),
-                        _ if result.needs_trust => {
-                            self.open_launcher(&machine, &cwd, LaunchPlacement::Modal, cx);
-                            if let Some(launcher) = self.launcher_mut() {
-                                launcher.error =
-                                    Some("このフォルダーを信頼するかを確かめてから、もう一度起動してください".into());
+                        // Started without a default its agent does not offer: said at the top of the session it goes to.
+                        (Some(session_id), true) => {
+                            self.open_session(&launch.machine, session_id, cx);
+                            if let Some(warning) = result.warning.clone() {
+                                self.notice = Some(warning.into());
                             }
+                        }
+                        // Claude Code asks whether to trust the folder: the launcher asks it, with what Claude Code
+                        // warned of, and 「信頼して起動する」 there starts the same session (gasho-web's `onAskTrust`).
+                        _ if result.needs_trust => {
+                            self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx)
                         }
                         (_, true) => {}
                         (_, false) => {
@@ -2922,7 +2938,6 @@ impl Root {
                 self.unsent.clear();
                 self.pending_inputs.clear();
                 self.prompt_histories.clear();
-                self.outside_dismissed.clear();
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
@@ -7128,27 +7143,55 @@ impl Root {
         Some((machine.id.clone(), path.clone()))
     }
 
-    /// Reads the past conversations of the open session's worktree.
+    /// Reads the past conversations of the open session's worktree, as the list opens: what a resume warned of before
+    /// is no longer told.
     fn read_tab_history(&mut self, cx: &mut Context<Self>) {
         let Some((machine, cwd)) = self.open_worktree_folder() else {
             return;
         };
+        let mut subfolders = false;
+        if let Screen::Connected(live) = &mut self.screen {
+            // A git worktree's sessions may run in the folders inside it: theirs are listed too (gasho-web's
+            // `worktree.subfolders`).
+            let key = worktree::key(&machine, &cwd);
+            subfolders = live.machines.list.worktrees().iter().any(|e| e.key == key && e.git);
+            let history = live
+                .detail
+                .as_mut()
+                .map_or(&mut live.worktree_history, |d| &mut d.history);
+            history.notice = None;
+        }
         self.send_tab_history(
             |request_id| ClientToHub::SessionHistory {
                 request_id,
                 machine,
                 cwd,
-                subfolders: None,
+                subfolders: subfolders.then_some(true),
             },
             None,
             cx,
         );
     }
 
+    /// Opens the past conversation `session_id` again: with the account picked above the list for its agent, while the
+    /// working server still offers it, else the one it ran with (gasho-web's `resume` of `SessionHistory`).
     fn resume_from_tabs(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some((machine, _)) = self.open_worktree_folder() else {
             return;
         };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let history = live.detail.as_ref().map_or(&live.worktree_history, |d| &d.history);
+        let agent = (history.list.iter().flatten())
+            .find(|c| c.session_id == session_id)
+            .map_or(CLAUDE, |c| agent_of(c.agent.as_deref()));
+        let account = live
+            .machines
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| launch_account(m, agent, history.accounts.get(agent).map(String::as_str)));
         let resumed = session_id.to_owned();
         let session_id = session_id.to_owned();
         self.send_tab_history(
@@ -7156,11 +7199,49 @@ impl Root {
                 request_id,
                 machine,
                 session_id,
-                account: None,
+                account,
             },
             Some(resumed),
             cx,
         );
+    }
+
+    /// Picks `account` above the past conversations for `agent`'s; none: the one each ran with.
+    fn pick_history_account(&mut self, agent: &str, account: Option<String>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        if history.resuming.is_some() {
+            return;
+        }
+        match account {
+            Some(account) => history.accounts.insert(agent.to_owned(), account),
+            None => history.accounts.remove(agent),
+        };
+        cx.notify();
+    }
+
+    /// 「開く」 under what the resume warned of: goes to the session it opened.
+    fn open_history_notice(&mut self, cx: &mut Context<Self>) {
+        let Some((machine, _)) = self.open_worktree_folder() else {
+            return;
+        };
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        let Some((session_id, _)) = history.notice.take() else {
+            return;
+        };
+        self.popover = None;
+        self.open_session(&machine, &session_id, cx);
     }
 
     /// Sends what `message` makes, to read the worktree's past conversations, or to resume one (`resuming`).
@@ -7229,26 +7310,26 @@ impl Root {
         if live.tab_launch.is_some() {
             return;
         }
-        let picked = agent.zip(live.machines.list.iter().find(|m| m.id == machine));
-        let (agent, account) = match picked {
-            Some((agent, m)) => {
+        // The agent picked from the menu, else the default one where this working server can start it (gasho-web's
+        // `launchAgentFor`): gasho-hub does not apply the default itself.
+        let (agent, account) = match live.machines.list.iter().find(|m| m.id == machine) {
+            Some(m) => {
                 let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-                let agent = launch_agent(m, Some(agent), default);
+                let agent = launch_agent(m, agent, default);
                 (Some(agent.to_owned()), launch_account(m, agent, account.as_deref()))
             }
             None => (None, None),
         };
         live.tab_launch_error = None;
-        let message = Launch {
-            machine: machine.clone(),
-            cwd: cwd.clone(),
+        let launch = Launch {
+            machine,
+            cwd,
             name: None,
             agent,
             account,
-        }
-        .message(&request_id, false);
-        match live.send(&message) {
-            Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
+        };
+        match live.send(&launch.message(&request_id, false)) {
+            Ok(()) => live.tab_launch = Some((request_id, launch)),
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
@@ -7840,8 +7921,14 @@ impl Root {
         })
     }
 
+    /// Closes the banner of the worktree `worktree_key` over the conversations open outside Gasho now, and keeps that
+    /// for the next run. Not kept, it stays closed for this run only, as gasho-web's blocked localStorage does.
     fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
         self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        let dismissed = self.outside_dismissed.clone();
+        if let Err(e) = self.save_config(|saved| saved.outside_dismissed = dismissed) {
+            eprintln!("Gasho の外の会話の帯を閉じたことを保存できませんでした: {e}");
+        }
         cx.notify();
     }
 
@@ -8027,6 +8114,7 @@ mod tests {
                             panel_width: None,
                             settings_open: Vec::new(),
                             background_hidden: false,
+                            outside_dismissed: Default::default(),
                         },
                     )
                     .unwrap();
