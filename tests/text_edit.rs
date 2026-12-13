@@ -504,3 +504,22 @@ fn offsets_round_down_from_either_end_after_a_commit_and_an_edit() {
     assert_eq!(buffer.offset_to_utf16(text.len()), units);
     assert_eq!(buffer.offset_from_utf16(units), text.len());
 }
+
+// An input's `maxLength` (gasho-web's name fields, 60): what is typed or pasted past it is left out, counted in UTF-16
+// units as a browser counts them; what is put in place of a selection has the selection's room.
+#[test]
+fn a_buffer_with_a_max_length_takes_no_more_than_fits() {
+    let mut b = TextBuffer::new(false);
+    b.set_max_len(Some(4));
+    b.insert("ab");
+    b.paste("cdef");
+    assert_eq!(b.text(), "abcd");
+    b.replace_text_in_range(None, "x");
+    assert_eq!(b.text(), "abcd", "nothing more is typed once it is full");
+    b.select(1..3, false);
+    b.paste("😀z");
+    assert_eq!(b.text(), "a😀d", "a character of two units takes the room of two");
+    b.select(0..b.text().len(), false);
+    b.replace_text_in_range(None, "名前を変更");
+    assert_eq!(b.text(), "名前を変");
+}

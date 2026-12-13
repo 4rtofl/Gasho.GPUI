@@ -918,6 +918,12 @@ impl TextInput {
         self
     }
 
+    /// Typing and pasting make it no longer than `max` UTF-16 units (an input's `maxLength`).
+    pub fn max_len(mut self, max: usize) -> Self {
+        self.buffer.set_max_len(Some(max));
+        self
+    }
+
     /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
     /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
     pub fn tab_stop(mut self) -> Self {

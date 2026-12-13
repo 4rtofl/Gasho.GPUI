@@ -13,8 +13,8 @@ use gasho_gpui::{
     usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, ScrollHandle,
+    SharedString, Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -70,6 +70,13 @@ impl DeviceDialog {
             error: None,
         }
     }
+}
+
+/// Whether 「変更する」 renames the device to the name written: another name than it has.
+pub(super) fn rename_ready(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let input = inputs[DEVICE_NAME].read(cx);
+    let typed = input.text().trim();
+    !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing()
 }
 
 enum DeviceRequest {
@@ -340,6 +347,7 @@ impl Root {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
             return false;
         }
+        // As gasho-web's: the name written, selected.
         self.set_value(DEVICE_NAME, &device.name, cx);
         // The whole name selected, to be typed over (gasho-web's `input.select()`).
         self.inputs[DEVICE_NAME].update(cx, |input, cx| input.select_all(cx));
@@ -693,10 +701,13 @@ pub(super) fn render(
 }
 
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
-pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
-    let input = inputs[DEVICE_NAME].read(cx);
-    let typed = input.text().trim();
-    let ready = !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing();
+pub(super) fn render_rename(
+    d: &DeviceDialog,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let ready = rename_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -729,12 +740,14 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("device-rename-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("device-rename-cancel", "キャンセル", !d.busy),
+                    focus.get(&Control::Cancel),
+                    !d.busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     primary(
                         "device-rename-save",
                         if d.busy {
@@ -743,11 +756,12 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                             "変更する"
                         },
                         ready,
-                    )
-                    .when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.save_device_name(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.save_device_name(cx),
+                )),
         )
 }
 
@@ -1594,7 +1608,9 @@ fn device_row(
             small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
                 let device = device.clone();
                 b.on_click(cx.listener(move |this, _, window, cx| {
+                    let opener = this.dialog_opener_now(window, cx);
                     if this.open_device_rename(&device, cx) {
+                        this.dialog_opener = opener;
                         window.focus(&this.focus(DEVICE_NAME, cx), cx);
                     }
                 }))
