@@ -2333,7 +2333,17 @@ mod tests {
         assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
         assert_eq!(saved(&path).order, keys);
 
-        // The window going to the back: let go where it is, as gasho-web's `onBlur`.
+        // The window going to the back: let go where it is, as gasho-web's `onBlur`. Once /b has slid back where it
+        // was: until then it is drawn over the others, and may be over /c.
+        let b = worktree::key("m1", "/b");
+        for _ in 0..200 {
+            if !root.read_with(cx, |root, _| root.sidebar.sort.raised(&SortList::Worktrees, &b)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
         let c = row(cx, "/c");
         // Over the middle of the row below (the rows below may be sliding still).
         let below = c.center() + point(px(0.), c.size.height + px(10.));

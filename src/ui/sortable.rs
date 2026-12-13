@@ -370,7 +370,7 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
     }
 
     /// Where the item `id` of `list` was last laid out, without the offset it is drawn at.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn laid(&self, list: &L, id: &str) -> Option<Bounds<Pixels>> {
         self.shared.borrow().places.get(&(list.clone(), id.to_owned())).copied()
     }
