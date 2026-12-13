@@ -1180,6 +1180,8 @@ impl Root {
             model: None,
             effort: None,
             ultracode: None,
+            agent_model: None,
+            agent_effort: None,
             files: None,
         });
         let Some(detail) = &mut live.detail else {

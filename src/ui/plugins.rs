@@ -124,7 +124,7 @@ impl Plugins {
     }
 
     /// Whether the settings of `plugin` are open.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
     pub(super) fn settings_open(&self, plugin: &str) -> bool {
         self.open.contains(plugin)
     }

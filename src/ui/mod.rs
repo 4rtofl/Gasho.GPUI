@@ -17,6 +17,7 @@ mod detail;
 mod devices;
 mod dialogs;
 mod dock_panel;
+mod effort_slider;
 mod enter;
 mod files_panel;
 mod focus_ring;
@@ -36,6 +37,7 @@ mod markdown_view;
 mod pages;
 mod palette;
 mod parts;
+mod pickers;
 mod plugins;
 mod reply_card;
 mod rich_text;
@@ -72,7 +74,7 @@ use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
-use gasho_gpui::model;
+use gasho_gpui::model::{self, OwnSwitch};
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
@@ -675,6 +677,8 @@ pub enum Popover {
     History,
     Model,
     Effort,
+    /// The effort level on a slider, in a chat's message box.
+    EffortSlider,
     SentPrompts,
     /// The usage details, over the footer.
     Usage,
@@ -687,6 +691,9 @@ pub struct Picks {
     model: Option<String>,
     effort: Option<String>,
     ultracode: Option<bool>,
+    /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
+    agent_model: Option<String>,
+    agent_effort: Option<String>,
 }
 
 /// The past conversations of the open session's worktree, read for the tabs' history.
@@ -3279,6 +3286,21 @@ impl Root {
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
+        // An agent that lists its own models switches among them instead.
+        let own = machine
+            .agents
+            .get(session.agent())
+            .map(|agent| &agent.models)
+            .filter(|models| !models.is_empty())
+            .map_or_else(OwnSwitch::default, |models| {
+                let next = model::next_model(
+                    models,
+                    session,
+                    picks.agent_model.as_deref(),
+                    picks.agent_effort.as_deref(),
+                );
+                OwnSwitch::of(&next, session)
+            });
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let attachment_ids = detail.attachments.ids();
@@ -3295,6 +3317,8 @@ impl Root {
             model,
             effort,
             ultracode,
+            agent_model: own.model,
+            agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
         });
         if let Some(detail) = &mut live.detail {
@@ -4103,8 +4127,9 @@ impl Render for Root {
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
             && !self.home_tiles.focused(window)
-            // The list of the messages sent took the keys from the field as it opened.
-            && !(self.popover == Some(Popover::SentPrompts) && self.focus.is_focused(window))
+            // The list of the messages sent, or the effort level's slider, took the keys from the field as it opened.
+            && !(matches!(self.popover, Some(Popover::SentPrompts | Popover::EffortSlider))
+                && self.focus.is_focused(window))
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
@@ -4180,6 +4205,7 @@ impl Render for Root {
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
+                    wide: window.viewport_size().width >= px(reply_card::WIDE),
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -5310,6 +5336,12 @@ impl Root {
                 if !m.modified()
                     && self.popover == Some(Popover::SentPrompts)
                     && self.sent_prompts_key(keystroke.key.as_str(), cx) => {}
+            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && self.popover == Some(Popover::EffortSlider)
+                    && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
@@ -6308,7 +6340,7 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort | Popover::SentPrompts => {}
+                Popover::Model | Popover::Effort | Popover::EffortSlider | Popover::SentPrompts => {}
             }
         }
         cx.notify();
@@ -6555,20 +6587,48 @@ impl Root {
         }
     }
 
-    fn pick_model(&mut self, model: &str, cx: &mut Context<Self>) {
+    /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
+    fn pick(&mut self, pick: pickers::Pick, close: bool, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.picks.model = Some(model.to_owned());
+            pick.keep(&mut detail.picks);
         }
-        self.popover = None;
+        if close {
+            self.popover = None;
+        }
         cx.notify();
     }
 
-    fn pick_effort(&mut self, effort: &str, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.picks.effort = Some(effort.to_owned());
+    /// Opens the effort level's slider, or closes it.
+    fn toggle_effort_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_popover(Popover::EffortSlider, cx);
+        if self.popover == Some(Popover::EffortSlider) {
+            // As Radix gives its slider the focus: the keys move it, not the cursor of the message box.
+            window.focus(&self.focus, cx);
         }
-        self.popover = None;
-        cx.notify();
+    }
+
+    /// The keys of the open slider of the effort level, as Radix's slider takes them: whether `key` was one.
+    fn effort_slider_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return false;
+        };
+        let Some(pickers) = pickers::pickers(machine, session, &detail.picks) else {
+            return false;
+        };
+        let Some(slider) = &pickers.efforts else {
+            return false;
+        };
+        let Some(to) = slider.step(key, shift) else {
+            return false;
+        };
+        if let Some(level) = slider.moved(to) {
+            let pick = pickers.pick_effort(level.id.clone());
+            self.pick(pick, false, cx);
+        }
+        true
     }
 
     fn toggle_ultracode(&mut self, now: bool, cx: &mut Context<Self>) {
@@ -7297,6 +7357,24 @@ mod tests {
         bytes.extend([0; 24]);
         bytes.resize(bytes.len() + data as usize, 0x80);
         bytes
+    }
+
+    /// Connects `root` to the hub at `url` (a [`super::test_hub::ws_hub`]), as it connects once it has signed in.
+    pub(super) fn connect_for_test(root: &mut Root, url: &str, cx: &mut Context<Root>) {
+        use std::{sync::mpsc, time::Duration};
+
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let client = ws::Client::start(url, &live.connected.device, ws::Options::default(), move |event| {
+            if event == ws::Event::Connected {
+                connected_tx.send(event).ok();
+            }
+        })
+        .unwrap();
+        live.ws = Some((client, cx.spawn(async |_, _| {})));
+        root.ws_event(connected_rx.recv_timeout(Duration::from_secs(5)).unwrap(), cx);
     }
 
     pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Context<Root>) -> Root {

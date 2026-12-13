@@ -1019,6 +1019,8 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             model: None,
             effort: None,
             ultracode: None,
+            agent_model: None,
+            agent_effort: None,
             files: None,
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
@@ -1378,7 +1380,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         json!({"type":"features","features":["machine.sessions"],
             "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar",
                 "reply-visuals","reply-images","ai-response-cards",
-                "activity-while-working"]})
+                "activity-while-working","just-chat-pickers"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -2356,6 +2358,8 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             model: Some("opus".into()),
             effort: Some("xhigh".into()),
             ultracode: Some(true),
+            agent_model: None,
+            agent_effort: None,
             files: Some(vec![gasho_gpui::state::InputFile {
                 name: "a.txt".into(),
                 data: "aGk=".into(),

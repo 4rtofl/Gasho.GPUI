@@ -66,6 +66,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
     let enabled = JUST_CHAT.installed(&live.machines.plugins).is_some();
     let online = state.snapshot && matches!(live.link, Link::Online);
     let narrow = sidebar::is_narrow(window_width);
+    let wide = window_width >= reply_card::WIDE;
     let starts_chats = || live.machines.list.iter().filter(|m| can_start(m));
     // Every working server's list has come, or it has none to come: it is offline, or Just Chat's daemon part does
     // not run there.
@@ -80,7 +81,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         notice("Gasho サーバーへの接続を待っています…")
     } else {
         match (&state.page, open) {
-            (_, Some((key, chat))) => chat_view(root, live, key, chat, narrow, cx),
+            (_, Some((key, chat))) => chat_view(root, live, key, chat, narrow, wide, cx),
             (Page::Chat(key), None) => {
                 let waiting = machine(live, &key.machine)
                     .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
@@ -415,7 +416,16 @@ fn back(id: &'static str, cx: &Context<Root>) -> impl IntoElement {
 
 /// A chat open on the right (gasho-web's Just Chat's `ChatView`): its name (which can be changed), its working server
 /// and agent, and its conversation with a chat box.
-fn chat_view(root: &Root, live: &Live, key: &Key, chat: &Chat, narrow: bool, cx: &Context<Root>) -> AnyElement {
+/// A chat, in a window narrower than a computer's screen (`narrow`), or at least 640px `wide` (Tailwind's `sm:`).
+fn chat_view(
+    root: &Root,
+    live: &Live,
+    key: &Key,
+    chat: &Chat,
+    narrow: bool,
+    wide: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     let state = &live.chat;
     let machine = machine(live, &key.machine);
     let connected = machine.is_some_and(|m| m.connected);
@@ -586,7 +596,7 @@ fn chat_view(root: &Root, live: &Live, key: &Key, chat: &Chat, narrow: bool, cx:
         .as_ref()
         .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
     {
-        conversation(root, live, detail, cx)
+        conversation(root, live, detail, wide, cx)
     } else if chat.session_id.is_none() && !repair {
         let error = match &state.conversation.phase {
             Phase::StartFailed(error) => Some(error.as_str()),
@@ -684,7 +694,7 @@ fn chat_view(root: &Root, live: &Live, key: &Key, chat: &Chat, narrow: bool, cx:
 }
 
 /// The conversation of a chat's session with its chat box, as the session screen draws them.
-fn conversation(root: &Root, live: &Live, detail: &Detail, cx: &Context<Root>) -> AnyElement {
+fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Context<Root>) -> AnyElement {
     let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::View {
         header_open: false,
@@ -699,6 +709,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, cx: &Context<Root>) -
         page_query: None,
         layers: root.parts.layers(),
         tabs: &root.tab_sort,
+        wide,
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
@@ -710,7 +721,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, cx: &Context<Root>) -
         window_height: px(root.sidebar.window_height),
         layer: None,
         cards: None,
-        wide: true,
+        wide,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()

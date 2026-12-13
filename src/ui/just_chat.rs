@@ -1135,54 +1135,14 @@ mod tests {
         assert_eq!(Agent::ALL.map(Agent::start_name), ["Claude", "GPT", "Gemini"]);
     }
 
-    /// What the app sends gasho-hub of the types `kinds`, through a hub of its own on this machine.
-    #[cfg(target_os = "linux")]
-    fn hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> Value) {
-        use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (sent_tx, sent_rx) = mpsc::channel();
-        thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut socket = tungstenite::accept(stream).unwrap();
-            while let Ok(tungstenite::Message::Text(text)) = socket.read() {
-                let message: Value = serde_json::from_str(text.as_str()).unwrap();
-                if message["type"].as_str().is_some_and(|kind| kinds.contains(&kind)) {
-                    sent_tx.send(message).unwrap();
-                }
-            }
-        });
-        (format!("http://{addr}"), move || {
-            sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
-        })
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn the_first_screen_starts_a_chat_on_the_chosen_working_server_and_opens_it_once_kept() {
-        use std::{sync::mpsc, time::Duration};
-
-        let (url, next) = hub(&["plugin.request", "plugin.shared", "session.launch"]);
+        let (url, next) = super::super::test_hub::ws_hub(&["plugin.request", "plugin.shared", "session.launch"]);
         gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let live = root.chat_live().unwrap();
-                let (connected_tx, connected_rx) = mpsc::channel();
-                let client = super::super::ws::Client::start(
-                    &url,
-                    &live.connected.device,
-                    super::super::ws::Options::default(),
-                    move |event| {
-                        if event == super::super::ws::Event::Connected {
-                            connected_tx.send(event).ok();
-                        }
-                    },
-                )
-                .unwrap();
-                live.ws = Some((client, cx.spawn(async |_, _| {})));
-                root.ws_event(connected_rx.recv_timeout(Duration::from_secs(5)).unwrap(), cx);
+                super::super::tests::connect_for_test(root, &url, cx);
 
                 let live = prepare(root);
                 live.machines.list[0].agents = serde_json::from_value(json!({

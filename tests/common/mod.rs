@@ -159,3 +159,27 @@ pub fn temp_dir(name: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// What the app sends gasho-hub of the types `kinds`, through a hub of its own on this machine that answers nothing:
+/// its WebSocket's URL, and what waits for the next of them.
+pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_json::Value) {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (sent_tx, sent_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        while let Ok(tungstenite::Message::Text(text)) = socket.read() {
+            let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
+            if message["type"].as_str().is_some_and(|kind| kinds.contains(&kind)) {
+                sent_tx.send(message).unwrap();
+            }
+        }
+    });
+    (format!("http://{addr}"), move || {
+        sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    })
+}

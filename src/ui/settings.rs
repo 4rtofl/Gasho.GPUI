@@ -1283,7 +1283,7 @@ const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
 ];
 
 /// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
-fn agent_effort(effort: &str) -> (&str, &str) {
+pub(super) fn agent_effort(effort: &str) -> (&str, &str) {
     EFFORTS
         .iter()
         .chain(&OTHER_EFFORTS)

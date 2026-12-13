@@ -10,8 +10,9 @@ use gasho_gpui::emoji;
 use gasho_gpui::model;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, ModelOption, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, ModelOption, PermissionDecision,
+    PermissionRequestInfo, PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name,
+    agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -28,6 +29,7 @@ use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
+use super::pickers::{self, Pick, Pickers};
 use super::reply_card;
 use super::session_pages::ComposerPages;
 use super::theme::*;
@@ -64,6 +66,12 @@ pub fn render(
     // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
     let in_conversation = reply_card::background_in_conversation(live, paged);
+    let toolbar = Toolbar {
+        buttons: live.open_session().map_or(Buttons::Session, |(machine, session)| {
+            Buttons::of(live, machine, session, detail)
+        }),
+        background_in_conversation: in_conversation,
+    };
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
@@ -106,7 +114,7 @@ pub fn render(
                         detail,
                         input.clone(),
                         view,
-                        in_conversation,
+                        &toolbar,
                         cx,
                     ))
                     .child(render_hints(machine, session, detail, input, cx)),
@@ -117,10 +125,22 @@ pub fn render(
                         detail,
                         input.clone(),
                         view,
-                        in_conversation,
+                        &toolbar,
                         cx,
                     ))
                     .child(render_hints(machine, session, detail, input, cx)),
+            })
+            // gasho-web's MessageInput says under its box what the buttons switch when sending.
+            .when_some(toolbar.buttons.note(), |b, note| {
+                b.child(
+                    div()
+                        .debug_selector(|| "picks-note".into())
+                        .mt(px(6.))
+                        .px_3()
+                        .tw_text_xs()
+                        .text_color(rgb(MUTED_FG))
+                        .child(note),
+                )
             })
             .into_any_element(),
     };
@@ -1479,14 +1499,45 @@ fn switches(machine: &MachineInfo, feature: &str) -> bool {
     model::supports(&machine.features, feature)
 }
 
-/// `background_in_conversation`: the conversation shows the work in the background, whose button is then not here.
+/// The model and effort buttons of a message box: the session screen's, or a chat's, which has them only while the
+/// Beta feature just-chat-pickers is on (gasho-web's MessageInput, `pickers`).
+enum Buttons {
+    Session,
+    Chat(Option<Pickers>),
+}
+
+impl Buttons {
+    fn of(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
+        if session.profile != Some(SessionProfile::Chat) {
+            return Self::Session;
+        }
+        let on = live.machines.beta_enabled(JUST_CHAT_PICKERS);
+        Self::Chat(on.then(|| pickers::pickers(machine, session, &detail.picks)).flatten())
+    }
+
+    /// What the chat's buttons switch when sending.
+    fn note(&self) -> Option<String> {
+        match self {
+            Self::Chat(Some(pickers)) => pickers.note.clone(),
+            _ => None,
+        }
+    }
+}
+
+/// What the row of buttons of the message box has, besides what the session itself tells.
+struct Toolbar {
+    buttons: Buttons,
+    /// The conversation shows the work in the background, whose button is then not here.
+    background_in_conversation: bool,
+}
+
 fn render_prompt(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
     view: &View<'_>,
-    background_in_conversation: bool,
+    toolbar: &Toolbar,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
@@ -1517,8 +1568,19 @@ fn render_prompt(
         .and_then(|id| machine.models.iter().find(|m| m.id == *id))
         .map(model_label)
         .or_else(|| session.model.clone());
-    let offers_model = claude && machine.can_do(agent, "model");
-    let offers_effort = claude && machine.can_do(agent, "effort");
+    let session_buttons = matches!(toolbar.buttons, Buttons::Session);
+    let offers_model = session_buttons && claude && machine.can_do(agent, "model");
+    let offers_effort = session_buttons && claude && machine.can_do(agent, "effort");
+    let chat_pickers = match &toolbar.buttons {
+        Buttons::Chat(Some(pickers)) => pickers::render(
+            pickers,
+            managed && machine.connected,
+            view.popover,
+            view.wide,
+            &Listeners::of(cx),
+        ),
+        _ => Vec::new(),
+    };
     let can_model = managed && !machine.models.is_empty() && switches(machine, "model");
     let effort_now = picks.effort.clone().or_else(|| session.effort.clone());
     let effort_name = effort_now
@@ -1698,6 +1760,7 @@ fn render_prompt(
                                         )
                                         .child(render_models(
                                             model_open.then(|| model_rows(machine, session, detail)),
+                                            false,
                                             &on,
                                         )),
                                 )
@@ -1723,11 +1786,12 @@ fn render_prompt(
                                         }),
                                 )
                             })
+                            .children(chat_pickers)
                             .when(
                                 managed
                                     && machine.can_do(agent, "background")
                                     && !session.background.is_empty()
-                                    && !background_in_conversation,
+                                    && !toolbar.background_in_conversation,
                                 |b| {
                                     b.child(
                                         tool("toggle-background", true)
@@ -2071,6 +2135,7 @@ fn glide_top(row: usize) -> f32 {
 fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
     picker_face()
         .id(id)
+        .debug_selector(move || id.into())
         .absolute()
         .bottom_full()
         .left_0()
@@ -2085,7 +2150,7 @@ fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
 }
 
 /// The background, border and shadow of a popover.
-fn picker_face() -> gpui::Div {
+pub(super) fn picker_face() -> gpui::Div {
     div().bg(rgb(CARD)).border_1().border_color(border()).shadow_lg()
 }
 
@@ -2095,6 +2160,24 @@ fn picker_row(
     description: Option<String>,
     on: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
+    picker_row_now(id, name, description, on, false)
+}
+
+/// A row of a picker, marked いま where it is what the session uses `now`.
+fn picker_row_now(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    description: Option<String>,
+    on: bool,
+    now: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    let name = div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(13.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(0xf5f5f5))
+        .child(name);
     div()
         .id(id)
         .flex()
@@ -2111,14 +2194,13 @@ fn picker_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xf5f5f5))
-                        .child(name),
-                )
+                .map(|b| {
+                    if now {
+                        b.child(div().flex().items_center().gap_2().child(name).child(now_badge()))
+                    } else {
+                        b.child(name)
+                    }
+                })
                 .when_some(description, |b, d| {
                     b.child(div().mt(px(2.)).tw_text_xs().text_color(rgb(NEUTRAL_500)).child(d))
                 }),
@@ -2126,13 +2208,31 @@ fn picker_row(
         .when(on, |b| b.child(icon("check", 16., rgb(0xf5f5f5))))
 }
 
+/// The badge いま of what the session uses now, in a list of models (gasho-web's `PromptModel` `badge`).
+fn now_badge() -> impl IntoElement {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(NEUTRAL_500))
+        .child("いま")
+}
+
 /// A model of the model list, as it is drawn.
 #[derive(Clone, Debug, PartialEq)]
-struct ModelRow {
-    id: String,
-    name: String,
+pub(super) struct ModelRow {
+    pub(super) name: String,
+    pub(super) description: Option<String>,
     /// The model picked, or used now.
-    on: bool,
+    pub(super) on: bool,
+    /// What the session uses now: marked いま.
+    pub(super) now: bool,
+    /// What picking it keeps.
+    pub(super) pick: Pick,
 }
 
 fn model_rows(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Vec<ModelRow> {
@@ -2142,18 +2242,22 @@ fn model_rows(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> 
         .models
         .iter()
         .map(|m| ModelRow {
-            id: m.id.clone(),
             name: model_label(m),
+            description: None,
             on: match current {
                 Some(id) => *id == m.id,
                 None => now == Some(model::Current::Model(m.id.clone())),
             },
+            now: false,
+            pick: Pick::Model(Some(m.id.clone())),
         })
         .collect()
 }
 
-/// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes.
-fn render_models(rows: Option<Vec<ModelRow>>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+/// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes. As
+/// gasho-web's `ModelPicker` (the SDK's MessageInput, a chat's) where it is `wide`: 320px wide, its rows at least 48px
+/// tall.
+pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let on = on.clone();
     presence(
         "model-list",
@@ -2163,11 +2267,12 @@ fn render_models(rows: Option<Vec<ModelRow>>, on: &Listeners<Root>) -> impl Into
             deferred(
                 div()
                     .id("model-picker")
+                    .debug_selector(|| "model-picker".into())
                     .absolute()
                     .bottom_full()
                     .left_0()
                     .mb(px(8. - below))
-                    .w(px(288.))
+                    .w(px(if wide { 320. } else { 288. }))
                     .p(px(1.))
                     .flex()
                     .flex_col()
@@ -2181,9 +2286,11 @@ fn render_models(rows: Option<Vec<ModelRow>>, on: &Listeners<Root>) -> impl Into
                             .flex()
                             .flex_col()
                             .children(rows.iter().enumerate().map(|(i, row)| {
-                                let id = row.id.clone();
-                                picker_row(("model", i), row.name.clone(), None, row.on)
-                                    .on_click(on.listener(move |this, _, _, cx| this.pick_model(&id, cx)))
+                                let pick = row.pick.clone();
+                                picker_row_now(("model", i), row.name.clone(), row.description.clone(), row.on, row.now)
+                                    .debug_selector(move || format!("model-row-{i}"))
+                                    .when(wide, |b| b.min_h(px(48.)))
+                                    .on_click(on.listener(move |this, _, _, cx| this.pick(pick.clone(), true, cx)))
                             })),
                     ),
             )
@@ -2218,7 +2325,7 @@ fn render_efforts(
             .children(EFFORTS.iter().enumerate().map(|(i, (id, name, description))| {
                 let on = current.as_deref() == Some(*id);
                 picker_row(("effort", i), (*name).to_owned(), Some((*description).to_owned()), on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_effort(id, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick(Pick::Effort((*id).into()), true, cx)))
             }))
             .when(can_ultracode, |b| {
                 b.child(div().my_1().h(px(1.)).bg(border())).child(
