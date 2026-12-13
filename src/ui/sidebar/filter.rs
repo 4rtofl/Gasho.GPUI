@@ -44,6 +44,41 @@ pub(in crate::ui) struct Filter<'a> {
     /// In the drawer: the menu opens below its button.
     pub below: bool,
     pub window_height: f32,
+    /// The item the keys or the pointer highlight, among [`items`] (Radix's `data-highlighted`).
+    pub highlight: Option<usize>,
+}
+
+/// What an item of the menu does.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::ui) enum FilterItem {
+    /// A repository to narrow the list to too, or no longer; `None`: 「すべて」.
+    Repo(Option<String>),
+    Grouping(Grouping),
+    Nest,
+    /// 「リポジトリを登録・解除…」.
+    Manage,
+}
+
+/// The groupings offered, with the ids and names of their items (gasho-web's `worktree-groupings.ts`). An older
+/// gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
+fn groupings(manual_offered: bool) -> impl Iterator<Item = (Grouping, &'static str, &'static str)> {
+    [
+        (Grouping::Flat, "group-flat", "分けない"),
+        (Grouping::Repo, "group-repo", "リポジトリごと"),
+        (Grouping::Status, "group-status", "作業中・待機中"),
+        (Grouping::Manual, "group-manual", "手で決めた状態"),
+    ]
+    .into_iter()
+    .filter(move |(grouping, ..)| *grouping != Grouping::Manual || manual_offered)
+}
+
+/// The menu's items, in the order they show, which the keys go through.
+pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<FilterItem> {
+    std::iter::once(FilterItem::Repo(None))
+        .chain(choices.iter().map(|c| FilterItem::Repo(Some(c.key.clone()))))
+        .chain(groupings(manual_offered).map(|(g, ..)| FilterItem::Grouping(g)))
+        .chain([FilterItem::Nest, FilterItem::Manage])
+        .collect()
 }
 
 /// The menu's button, `on` while the list is narrowed or grouped, with the menu while `open`.
@@ -98,8 +133,11 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .child(div().my_1().h(px(1.)).bg(border()))
             .children(label_text.map(label))
     };
-    let item = |id: SharedString, mark: AnyElement, text: AnyElement| {
+    let all_items = items(filter.choices, filter.manual_offered);
+    let highlight = filter.highlight;
+    let item = |id: SharedString, mark: AnyElement, text: AnyElement, what: FilterItem| {
         let selector = id.to_string();
+        let at = all_items.iter().position(|i| *i == what);
         div()
             .id(id)
             .debug_selector(move || selector)
@@ -110,7 +148,16 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
+            .when(at.is_some() && at == highlight, |b| b.bg(rgb(SURFACE_RAISED)))
             .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+            // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if at.is_some() && this.sidebar.filter_highlight != at {
+                    this.sidebar.filter_highlight = at;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.run_filter_item(what.clone(), window, cx)))
             .child(mark)
             .child(div().flex_1().min_w_0().truncate().child(text))
     };
@@ -141,33 +188,23 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                     })
                     .flex()
                     .items_baseline();
-                let key = choice.key.clone();
                 item(
                     format!("repo-{}", choice.key).into(),
                     checkbox(SharedString::from(format!("repo-check-{}", choice.key)), checked, still)
                         .into_any_element(),
                     name.into_any_element(),
+                    FilterItem::Repo(Some(choice.key.clone())),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&key), cx)))
             }))
             .scrollbars()
     });
-    let groupings = [
-        (Grouping::Flat, "group-flat", "分けない"),
-        (Grouping::Repo, "group-repo", "リポジトリごと"),
-        (Grouping::Status, "group-status", "作業中・待機中"),
-        (Grouping::Manual, "group-manual", "手で決めた状態"),
-    ]
-    .into_iter()
-    // An older gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
-    .filter(|(grouping, ..)| *grouping != Grouping::Manual || filter.manual_offered)
-    .map(|(grouping, id, text)| {
+    let groupings = groupings(filter.manual_offered).map(|(grouping, id, text)| {
         item(
             id.into(),
             radio(SharedString::from(format!("{id}-mark")), filter.grouping == grouping).into_any_element(),
             text.into_any_element(),
+            FilterItem::Grouping(grouping),
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.pick_grouping(grouping, cx)))
     });
     let body = div()
         .id("repo-filter-menu")
@@ -188,40 +225,33 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 this.close_filter(cx);
             }
         }))
+        // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            if !*hovered && this.sidebar.filter_highlight.take().is_some() {
+                cx.notify();
+            }
+        }))
         .child(label("リポジトリで絞り込む"))
-        .child(
-            item(
-                "repo-all".into(),
-                checkbox("repo-check-all", all, still).into_any_element(),
-                "すべて".into_any_element(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.pick_repo(None, cx))),
-        )
+        .child(item(
+            "repo-all".into(),
+            checkbox("repo-check-all", all, still).into_any_element(),
+            "すべて".into_any_element(),
+            FilterItem::Repo(None),
+        ))
         .children(repos)
         .child(section(Some("分け方")).children(groupings))
-        .child(
-            section(Some("表示")).child(
-                item(
-                    "nest".into(),
-                    checkbox("nest-check", filter.nested, still).into_any_element(),
-                    "worktree を入れ子にする".into_any_element(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_nesting(cx))),
-            ),
-        )
-        .child(
-            section(None).child(
-                item(
-                    "repo-manage".into(),
-                    icon("folder-git-2", 16., rgb(MUTED_FG)).into_any_element(),
-                    "リポジトリを登録・解除…".into_any_element(),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_filter(cx);
-                    this.open_repos(window, cx);
-                })),
-            ),
-        )
+        .child(section(Some("表示")).child(item(
+            "nest".into(),
+            checkbox("nest-check", filter.nested, still).into_any_element(),
+            "worktree を入れ子にする".into_any_element(),
+            FilterItem::Nest,
+        )))
+        .child(section(None).child(item(
+            "repo-manage".into(),
+            icon("folder-git-2", 16., rgb(MUTED_FG)).into_any_element(),
+            "リポジトリを登録・解除…".into_any_element(),
+            FilterItem::Manage,
+        )))
         .scrollbars();
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
@@ -246,6 +276,52 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             )),
     )
     .with_priority(1)
+}
+
+impl Root {
+    /// Does what an item of the filter's menu does.
+    pub(in crate::ui) fn run_filter_item(
+        &mut self,
+        item: FilterItem,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        match item {
+            FilterItem::Repo(repo) => self.pick_repo(repo.as_deref(), cx),
+            FilterItem::Grouping(grouping) => self.pick_grouping(grouping, cx),
+            FilterItem::Nest => self.toggle_nesting(cx),
+            FilterItem::Manage => {
+                self.close_filter(cx);
+                self.open_repos(window, cx);
+            }
+        }
+    }
+
+    /// The keys of the filter's menu (Radix's `DropdownMenu`): ↑↓, Home and End move the highlight, Enter and Space
+    /// do what the item highlighted does. Whether it took the key.
+    pub(in crate::ui) fn filter_key(&mut self, key: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> bool {
+        let super::super::Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let choices = gasho_gpui::worktree::repo_choices(live.machines.list.worktrees());
+        let all = items(&choices, super::super::headings(live).is_some());
+        match key {
+            "up" | "down" | "home" | "end" => {
+                let usable = vec![true; all.len()];
+                self.sidebar.filter_highlight =
+                    super::super::dialogs::menu_step(&usable, self.sidebar.filter_highlight, key);
+                cx.notify();
+                true
+            }
+            "enter" | "space" => {
+                if let Some(item) = self.sidebar.filter_highlight.and_then(|i| all.get(i).cloned()) {
+                    self.run_filter_item(item, window, cx);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// framer-motion's ease of gasho-web's `DrawCheckbox`, for each part of its keyframes.
@@ -383,6 +459,31 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The keys go through the items in the order they show: 「すべて」, the repositories, the groupings, then 「入れ子」 and
+    // 「登録・解除…」; 「手で決めた状態」 only where a gasho-hub keeps headings.
+    #[test]
+    fn the_keys_go_through_the_filter_s_items_in_the_order_they_show() {
+        let choices = [RepoChoice {
+            key: "m\u{0}/r".into(),
+            name: "r".into(),
+            machine_name: "m".into(),
+        }];
+        assert_eq!(
+            items(&choices, true),
+            vec![
+                FilterItem::Repo(None),
+                FilterItem::Repo(Some("m\u{0}/r".into())),
+                FilterItem::Grouping(Grouping::Flat),
+                FilterItem::Grouping(Grouping::Repo),
+                FilterItem::Grouping(Grouping::Status),
+                FilterItem::Grouping(Grouping::Manual),
+                FilterItem::Nest,
+                FilterItem::Manage,
+            ]
+        );
+        assert!(!items(&choices, false).contains(&FilterItem::Grouping(Grouping::Manual)));
+    }
 
     #[test]
     fn the_check_is_drawn_from_its_left_end_to_its_right_one() {

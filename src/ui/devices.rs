@@ -13,8 +13,8 @@ use gasho_gpui::{
     usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, SharedString, Stateful, Task,
-    Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, ScrollHandle,
+    SharedString, Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -72,6 +72,13 @@ impl DeviceDialog {
     }
 }
 
+/// Whether 「変更する」 renames the device to the name written: another name than it has.
+pub(super) fn rename_ready(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let input = inputs[DEVICE_NAME].read(cx);
+    let typed = input.text().trim();
+    !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing()
+}
+
 enum DeviceRequest {
     List,
     Pairing,
@@ -114,6 +121,10 @@ pub(super) struct Devices {
     started: HashMap<Option<String>, String>,
     /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
     all: Option<UpdateAll>,
+    /// Where the page is scrolled to.
+    scroll: ScrollHandle,
+    /// The page is to be scrolled to the updates as it is next drawn (gasho-web's `#/devices` with `section: "updates"`).
+    to_updates: Cell<bool>,
 }
 
 impl Devices {
@@ -134,7 +145,14 @@ impl Devices {
             pending: HashMap::new(),
             started: HashMap::new(),
             all: None,
+            scroll: ScrollHandle::new(),
+            to_updates: Cell::new(false),
         }
+    }
+
+    /// Scrolls the page to the updates as it is next drawn.
+    pub(super) fn show_updates(&self) {
+        self.to_updates.set(true);
     }
 
     pub(super) fn connection_lost(&mut self) {
@@ -329,6 +347,7 @@ impl Root {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
             return false;
         }
+        // As gasho-web's: the name written, selected.
         self.set_value(DEVICE_NAME, &device.name, cx);
         // The whole name selected, to be typed over (gasho-web's `input.select()`).
         self.inputs[DEVICE_NAME].update(cx, |input, cx| input.select_all(cx));
@@ -606,6 +625,9 @@ impl Clock {
     }
 }
 
+/// Where the updates are among what the page holds: under its heading and the pairing.
+const UPDATES_ITEM: usize = 2;
+
 /// The devices' page. What goes on moving in it is laid out `over` [`Root`]'s layer.
 pub(super) fn render(
     live: &Live,
@@ -618,62 +640,74 @@ pub(super) fn render(
     let enabled = idle && devices.http.as_ref().is_none_or(|http| http.listing);
     let http_idle = idle && devices.http.is_none();
     let clock = &Clock::new(now_ms());
+    // What the page holds is the scrolled box's own, one after another, so that the updates are its item to scroll to.
+    let item = |item: AnyElement| div().w_full().max_w(px(1024.)).mx_auto().px_6().child(item);
+    if devices.to_updates.take() {
+        devices.scroll.scroll_to_top_of_item(UPDATES_ITEM);
+    }
     let screen = div()
         .id("devices")
         .size_full()
         .flex_1()
         .min_w_0()
         .overflow_y_scroll()
-        .child(
-            div()
-                .w_full()
-                .max_w(px(1024.))
-                .mx_auto()
-                .p_6()
-                .flex()
-                .flex_col()
-                .gap_5()
+        .track_scroll(&devices.scroll)
+        .py_6()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(item(
+            row()
+                .items_end()
+                .justify_between()
+                .gap_3()
                 .child(
-                    row()
-                        .items_end()
-                        .justify_between()
-                        .gap_3()
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(MUTED_FG))
-                                        .child("Gasho サーバーに登録したブラウザと working server です。"),
-                                ),
-                        )
-                        .child(
-                            small_button("devices-reload", "更新", Some("refresh-cw"), false, http_idle)
-                                .when(http_idle, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.devices_reload(cx)))
-                                }),
+                                .text_size(px(13.))
+                                .text_color(rgb(MUTED_FG))
+                                .child("Gasho サーバーに登録したブラウザと working server です。"),
                         ),
                 )
-                .child(pairing_card(live, devices, enabled, clock, cx))
-                .child(updates_card(live, devices, clock, over, cx))
-                .when_some(devices.error.clone(), |b, error| {
-                    b.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error))
-                })
-                .child(device_table(live, devices, enabled, width < 700., clock, cx)),
-        )
-        .scrollbars();
+                .child(
+                    small_button("devices-reload", "更新", Some("refresh-cw"), false, http_idle).when(http_idle, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.devices_reload(cx)))
+                    }),
+                )
+                .into_any_element(),
+        ))
+        .child(item(pairing_card(live, devices, enabled, clock, cx).into_any_element()))
+        .child(item(updates_card(live, devices, clock, over, cx).into_any_element()))
+        .when_some(devices.error.clone(), |b, error| {
+            b.child(item(
+                div()
+                    .tw_text_sm()
+                    .text_color(rgb(DESTRUCTIVE))
+                    .child(error)
+                    .into_any_element(),
+            ))
+        })
+        .child(item(
+            device_table(live, devices, enabled, width < 700., clock, cx).into_any_element(),
+        ))
+        .scrollbars()
+        .handle(&devices.scroll);
     devices.redraw_at.set(clock.changes.get());
     screen
 }
 
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
-pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &Context<Root>) -> impl IntoElement {
-    let input = inputs[DEVICE_NAME].read(cx);
-    let typed = input.text().trim();
-    let ready = !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing();
+pub(super) fn render_rename(
+    d: &DeviceDialog,
+    inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let ready = rename_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -706,12 +740,14 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("device-rename-cancel", "キャンセル", !d.busy).when(!d.busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("device-rename-cancel", "キャンセル", !d.busy),
+                    focus.get(&Control::Cancel),
+                    !d.busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     primary(
                         "device-rename-save",
                         if d.busy {
@@ -720,11 +756,12 @@ pub(super) fn render_rename(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: 
                             "変更する"
                         },
                         ready,
-                    )
-                    .when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.save_device_name(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.save_device_name(cx),
+                )),
         )
 }
 
@@ -1579,7 +1616,9 @@ fn device_row(
             small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
                 let device = device.clone();
                 b.on_click(cx.listener(move |this, _, window, cx| {
+                    let opener = this.dialog_opener_now(window, cx);
                     if this.open_device_rename(&device, cx) {
+                        this.dialog_opener = opener;
                         window.focus(&this.focus(DEVICE_NAME, cx), cx);
                     }
                 }))

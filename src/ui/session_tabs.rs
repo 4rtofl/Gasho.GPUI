@@ -5,9 +5,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use gasho_gpui::hub;
-use gasho_gpui::launch::{launch_menu, launch_title};
+use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
@@ -28,6 +29,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
+use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
 use super::theme::*;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
@@ -568,6 +570,13 @@ fn tab_bar(
     let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
     let marks = live.machines.shows_agents();
     let history_open = popover == Some(Popover::History);
+    // The worktree's folder: its past conversations in folders inside it say where, from it.
+    let folder = match &live.route {
+        Route::Worktree { path, .. } => Some(path.clone()),
+        _ => live
+            .open_session()
+            .map(|(_, s)| s.worktree.as_ref().map_or(&s.cwd, |w| &w.path).clone()),
+    };
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
     let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
@@ -618,7 +627,14 @@ fn tab_bar(
                     }),
                 )
                 .when(history_open, |b| {
-                    b.child(render_history(history, marks, layers.popovers, cx))
+                    b.child(render_history(
+                        history,
+                        machine,
+                        folder.as_deref(),
+                        marks,
+                        layers.popovers,
+                        cx,
+                    ))
                 }),
         )
         .children(sessions)
@@ -942,10 +958,86 @@ pub(super) fn agent_icon(agent: &str) -> Option<(&'static str, u32)> {
     }
 }
 
-/// The worktree's past conversations, under the history button.
-fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// Where a past conversation ran, as its row's second line tells it after when: nothing for the worktree's own folder,
+/// the path from it for a folder inside it, else the whole path (gasho-web's `where` of `SessionHistory`).
+fn history_place<'a>(cwd: &'a str, worktree: Option<&str>) -> Option<&'a str> {
+    let Some(worktree) = worktree else {
+        return Some(cwd);
+    };
+    if cwd == worktree {
+        return None;
+    }
+    let inside = cwd
+        .strip_prefix(worktree)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|rest| !rest.is_empty());
+    Some(inside.unwrap_or(cwd))
+}
+
+/// The agents of the conversations listed whose account can be picked, in the order they are first listed, each with
+/// its accounts (gasho-web's `pickers`).
+fn history_pickers<'a>(
+    list: &[gasho_gpui::state::PastConversation],
+    machine: &'a MachineInfo,
+) -> Vec<(&'static str, Vec<&'a gasho_gpui::state::AgentAccount>)> {
+    let mut agents: Vec<&'static str> = Vec::new();
+    for c in list {
+        let agent = [CLAUDE, CODEX, ANTIGRAVITY]
+            .into_iter()
+            .find(|&a| a == agent_of(c.agent.as_deref()))
+            .unwrap_or(CLAUDE);
+        if !agents.contains(&agent) {
+            agents.push(agent);
+        }
+    }
+    agents
+        .into_iter()
+        .filter_map(|agent| {
+            let choices = account_choices(machine, agent);
+            (!choices.is_empty()).then_some((agent, choices))
+        })
+        .collect()
+}
+
+/// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
+/// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
+fn render_history(
+    history: &History,
+    machine: Option<&MachineInfo>,
+    folder: Option<&str>,
+    marks: bool,
+    over: &Slots,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let resuming = history.resuming.as_ref().map(|(_, session_id)| session_id.as_str());
-    let body = if history.reading.is_some() {
+    let body = if let Some((_, notice)) = &history.notice {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_2()
+            .pb(px(6.))
+            .child(
+                div()
+                    .id("history-notice")
+                    .debug_selector(|| "history-notice".into())
+                    .rounded(px(RADIUS_LG))
+                    .bg(alpha(AMBER, 0x1a))
+                    .px_3()
+                    .py_2()
+                    .tw_text_sm()
+                    .text_color(rgb(AMBER_200))
+                    .child(notice.clone()),
+            )
+            .child(
+                div().flex().justify_end().child(
+                    button("history-notice-open", "開く", true)
+                        .debug_selector(|| "history-notice-open".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.open_history_notice(cx))),
+                ),
+            )
+            .into_any_element()
+    } else if history.reading.is_some() && history.list.is_none() {
         div()
             .flex()
             .items_center()
@@ -957,7 +1049,45 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
             .child("読み込んでいます…")
             .into_any_element()
     } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
-        div()
+        let pickers = machine.map(|m| history_pickers(list, m)).unwrap_or_default();
+        let named = pickers.len() > 1 || marks;
+        let pickers =
+            pickers.into_iter().map(|(agent, choices)| {
+                let picked = history.accounts.get(agent);
+                let selected = picked
+                    .and_then(|id| choices.iter().position(|a| a.id == *id))
+                    .map_or(0, |i| i + 1);
+                let options = std::iter::once(SelectOption::new("会話のときのアカウント"))
+                    .chain(choices.iter().map(|a| SelectOption::new(account_name(a).to_owned())))
+                    .collect();
+                let ids: Vec<String> = choices.iter().map(|a| a.id.clone()).collect();
+                let pick = resuming.is_none().then(|| {
+                    let listener = cx.listener(move |this, &i: &usize, _, cx| {
+                        let account = i.checked_sub(1).and_then(|i| ids.get(i).cloned());
+                        this.pick_history_account(agent, account, cx);
+                    });
+                    Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
+                });
+                let id = SharedString::from(format!("history-account-{agent}"));
+                let label = if named {
+                    format!("{} のアカウント", agent_name(agent))
+                } else {
+                    "アカウント".to_owned()
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .pb(px(6.))
+                    .tw_text_xs()
+                    .text_color(rgb(MUTED_FG))
+                    .child(div().flex_none().child(label))
+                    .child(div().flex_1().min_w_0().child(
+                        Select::new(id.clone(), history.stops.get(id, cx), options, Some(selected), pick).small(),
+                    ))
+            });
+        let rows = div()
             .id("history-list")
             .debug_selector(|| "history-list".into())
             .max_h(px(384.))
@@ -968,6 +1098,11 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                 let id = c.session_id.clone();
                 let now = now_ms();
                 let row = SharedString::from(format!("history-{}", c.session_id));
+                let when = relative_time(c.last_activity_at, now);
+                let second = match history_place(&c.cwd, folder) {
+                    Some(place) => format!("{when} · {place}"),
+                    None => when,
+                };
                 div()
                     .id(row.clone())
                     .debug_selector(move || row.to_string())
@@ -977,6 +1112,8 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                     .px_2()
                     .py(px(6.))
                     .rounded(px(RADIUS_MD))
+                    // Another being opened: the rest are drawn at half (`opacity-50`).
+                    .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
                         move |b| if usable { b.bg(rgb(SURFACE_HOVER)) } else { b }
@@ -1008,11 +1145,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                                             .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                                     ),
                             )
-                            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
-                                "{} · {}",
-                                relative_time(c.last_activity_at, now),
-                                c.cwd
-                            ))),
+                            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(second)),
                     )
                     .when(resuming == Some(c.session_id.as_str()), |b| {
                         b.child(loader(
@@ -1024,7 +1157,13 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
                         ))
                     })
             }))
-            .scrollbars()
+            .scrollbars();
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .children(pickers)
+            .child(rows)
             .into_any_element()
     } else if history.list.is_some() {
         div()
@@ -1506,6 +1645,124 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod place {
+    use super::history_place;
+
+    // gasho-web's `where` of `SessionHistory`: nothing for the worktree's own folder, the path from it inside it.
+    #[test]
+    fn a_past_conversation_tells_where_it_ran_from_the_worktree() {
+        assert_eq!(history_place("/app-wt", Some("/app-wt")), None);
+        assert_eq!(history_place("/app-wt/web/src", Some("/app-wt")), Some("web/src"));
+        assert_eq!(history_place("/app-wt-2", Some("/app-wt")), Some("/app-wt-2"));
+        assert_eq!(history_place("/elsewhere", Some("/app-wt")), Some("/elsewhere"));
+        assert_eq!(history_place("/app-wt", None), Some("/app-wt"));
+    }
+}
+
+/// gasho-web's `SessionHistory`: the accounts above the list, the account a conversation opens with, and what a resume
+/// warns of with 「開く」.
+#[cfg(all(test, target_os = "linux"))]
+mod history {
+    use gasho_gpui::state::PastConversation;
+    use gpui::{TestAppContext, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::sidebar::heading::tests::{connect, live, machine};
+    use super::super::tests::{hub_event, root_for_test};
+    use super::*;
+
+    fn past(id: &str, agent: Option<&str>, cwd: &str) -> PastConversation {
+        PastConversation {
+            session_id: id.into(),
+            agent: agent.map(str::to_owned),
+            title: Some(format!("{id} の会話")),
+            cwd: cwd.into(),
+            last_activity_at: 0.,
+        }
+    }
+
+    fn history(root: &mut Root) -> &mut History {
+        let live = live(root);
+        live.detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history)
+    }
+
+    #[test]
+    fn a_conversation_opens_again_with_the_account_picked_for_its_agent_and_tells_a_warning_before_going_to_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some(vec![
+                past("c1", None, "/app-wt"),
+                past("c2", Some(CODEX), "/app-wt/web"),
+            ]);
+            root
+        });
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        // Claude Code's second account can be picked on m1, Codex's cannot: one field, named for its agent where
+        // the marks of the agents are shown.
+        assert!(cx.debug_bounds("history-account-claude-field").is_some());
+        assert!(cx.debug_bounds("history-account-codex-field").is_none());
+
+        root.update(cx, |root, cx| {
+            // A git worktree's: the folders inside it are read too (gasho-web's `worktree.subfolders`).
+            let sent = connect(root, "session.history", cx);
+            let list = history(root).list.take();
+            root.read_tab_history(cx);
+            let wire = sent().expect("session.history");
+            assert_eq!((&wire["cwd"], &wire["subfolders"]), (&json!("/app-wt"), &json!(true)));
+            let history = history(root);
+            (history.reading, history.list) = (None, list);
+        });
+        root.update(cx, |root, cx| {
+            let sent = connect(root, "session.resume", cx);
+            root.pick_history_account(CLAUDE, Some("a1".into()), cx);
+            root.resume_from_tabs("c1", cx);
+            let wire = sent().expect("session.resume");
+            assert_eq!((&wire["sessionId"], &wire["account"]), (&json!("c1"), &json!("a1")));
+            history(root).resuming = None;
+            root.resume_from_tabs("c2", cx);
+            let wire = sent().expect("session.resume");
+            assert_eq!(wire.get("account"), None, "Codex's: the account it ran with");
+
+            root.ws_event(
+                hub_event(json!({
+                    "type": "command.result", "requestId": wire["requestId"], "machine": "m1",
+                    "result": {"ok": true, "sessionId": "s2", "warning": "既定のモデルを使えません"}
+                })),
+                cx,
+            );
+            assert_eq!(
+                history(root)
+                    .notice
+                    .as_ref()
+                    .map(|(id, text)| (id.as_str(), text.as_ref())),
+                Some(("s2", "既定のモデルを使えません"))
+            );
+            assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s1"));
+        });
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let open = cx
+            .debug_bounds("history-notice-open")
+            .expect("「開く」 under the warning");
+        assert!(cx.debug_bounds("history-list").is_none(), "in place of the list");
+        cx.simulate_click(open.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        root.update(cx, |root, _| {
+            assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s2"));
+            assert_eq!(root.popover, None);
+        });
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod dragging {
     use std::path::{Path, PathBuf};
@@ -1539,6 +1796,7 @@ mod dragging {
             panel_width: None,
             settings_open: Vec::new(),
             background_hidden: false,
+            outside_dismissed: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
@@ -1596,6 +1854,20 @@ mod dragging {
 
     fn ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
+    // gasho-web's `dismissOutside`: the banner closed over the conversations open outside Gasho stays closed in the
+    // next run, while only they are open.
+    #[test]
+    fn the_banner_of_the_conversations_outside_closed_is_kept_for_the_next_run() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 900.);
+        root.update(cx, |root, cx| root.dismiss_outside(&repo(), ids(&["o1"]), cx));
+        let kept = config::load(&path).unwrap().unwrap().outside_dismissed;
+        assert!(!kept.is_visible(&repo(), &ids(&["o1"])));
+        assert!(kept.is_visible(&repo(), &ids(&["o1", "o2"])));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     // gasho-web's tab keeps its `:hover` color as keys are pressed; gpui's `hover` dropped it from a key's press until

@@ -30,6 +30,8 @@ pub struct TextBuffer {
     history: History,
     /// The changes of the edit being made, recorded once it is done.
     pending: Vec<Change>,
+    /// The most UTF-16 units what is typed or pasted may make it (a browser's `maxLength`): what goes past is left out.
+    max_len: Option<usize>,
 }
 
 /// How long typing may pause and stay one step of the history (CodeMirror's `newGroupDelay`).
@@ -109,6 +111,35 @@ impl TextBuffer {
         Self {
             multiline,
             ..Self::default()
+        }
+    }
+
+    /// Typing and pasting make it no longer than `max` UTF-16 units, as an input's `maxLength` keeps it.
+    pub fn set_max_len(&mut self, max: Option<usize>) {
+        self.max_len = max;
+    }
+
+    /// `text` cut to what fits in place of `range` under [`Self::set_max_len`].
+    fn fit<'a>(&self, range: &Range<usize>, text: Cow<'a, str>) -> Cow<'a, str> {
+        let Some(max) = self.max_len else {
+            return text;
+        };
+        let kept = self.utf16_len - self.text[range.clone()].encode_utf16().count();
+        let mut room = max.saturating_sub(kept);
+        let end = text
+            .char_indices()
+            .find(|(_, c)| {
+                let over = c.len_utf16() > room;
+                room = room.saturating_sub(c.len_utf16());
+                over
+            })
+            .map_or(text.len(), |(at, _)| at);
+        match text {
+            Cow::Borrowed(t) => Cow::Borrowed(&t[..end]),
+            Cow::Owned(mut t) => {
+                t.truncate(end);
+                Cow::Owned(t)
+            }
         }
     }
 
@@ -269,8 +300,8 @@ impl TextBuffer {
     pub fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str) {
         self.recorded(Kind::Type, |b| {
             let range = b.target(range_utf16);
-            let new_text = b.clean(new_text);
-            let new_text = b.admitted(new_text, &range);
+            let new_text = b.admitted(b.clean(new_text), &range);
+            let new_text = b.fit(&range, new_text);
             b.replace(range.clone(), &new_text);
             let cursor = range.start + new_text.len();
             b.collapse(cursor);
@@ -625,8 +656,8 @@ impl TextBuffer {
 
     fn put(&mut self, text: &str) {
         let range = self.selected_range.clone();
-        let text = self.clean(text);
-        let text = self.admitted(text, &range);
+        let text = self.admitted(self.clean(text), &range);
+        let text = self.fit(&range, text);
         self.replace(range.clone(), &text);
         self.collapse(range.start + text.len());
         self.marked_range = None;

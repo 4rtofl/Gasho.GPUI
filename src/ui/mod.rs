@@ -131,10 +131,11 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient,
-    KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
-    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, display_name,
+    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -266,6 +267,8 @@ pub struct SidebarState {
     window_width: f32,
     /// The repositories to narrow the list to are being picked.
     filter_open: bool,
+    /// The item of the filter's menu the keys or the pointer highlight, among its items in the order they show.
+    filter_highlight: Option<usize>,
     /// The press under way began on the filter's button: it is not one outside its menu.
     filter_pressed: bool,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
@@ -348,6 +351,7 @@ impl SidebarState {
             edge: resize_edge::Edge::default(),
             window_width: 0.,
             filter_open: false,
+            filter_highlight: None,
             filter_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
@@ -518,8 +522,9 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
-    /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
-    tab_launch: Option<(String, String, String)>,
+    /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
+    /// the launcher, should Claude Code ask whether to trust the folder.
+    tab_launch: Option<(String, Launch)>,
     /// The session a category's 「＋」 started, until its answer comes.
     heading_launch: Option<sidebar::Launching>,
     /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
@@ -851,6 +856,13 @@ struct History {
     /// The `requestId` of the `session.resume` not answered yet, and the conversation it resumes.
     resuming: Option<(String, String)>,
     error: Option<SharedString>,
+    /// The account picked above the list for each agent's conversations; none: the one it ran with (gasho-web's
+    /// `accounts` of `SessionHistory`).
+    accounts: HashMap<String, String>,
+    /// Resumed with something to tell before going to it: the session, and what it tells (gasho-web's `notice`).
+    notice: Option<(String, SharedString)>,
+    /// The focus of the fields of the accounts.
+    stops: tab_stops::Stops,
 }
 
 impl History {
@@ -869,10 +881,14 @@ impl History {
                 self.error = Some(failed("履歴を読めませんでした", result));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
-            if result.ok {
-                return result.session_id.clone();
+            match (result.ok, &result.session_id) {
+                // What the answer warns of is told in the list, with 「開く」 to go to the session.
+                (true, Some(session_id)) => match &result.warning {
+                    Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
+                    None => return Some(session_id.clone()),
+                },
+                _ => self.error = Some(failed("再開できませんでした", result)),
             }
-            self.error = Some(failed("再開できませんでした", result));
         }
         None
     }
@@ -1892,6 +1908,8 @@ struct AfterEvents {
     restore: bool,
     sync_notification_reads: bool,
     machines_changed: bool,
+    /// The plugins changed: the settings' fields of theirs are made again for them.
+    plugins_changed: bool,
     /// What the open session's images depended on as the messages taken since an event of another kind began: `None`
     /// once they are seen to.
     media_was: Option<MediaState>,
@@ -1983,6 +2001,8 @@ const SETTINGS_QUERY: usize = 19;
 const BETA_QUERY: usize = 20;
 /// The name of a fork, in its dialog.
 const FORK_NAME: usize = 21;
+/// The name of a session, in the dialog its menu opens.
+pub(crate) const SESSION_NAME: usize = 22;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2000,8 +2020,9 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`] and [`BETA_QUERY`].
-    inputs: [Entity<TextInput>; 22],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
+    /// [`FORK_NAME`] and [`SESSION_NAME`].
+    inputs: [Entity<TextInput>; 23],
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2088,6 +2109,10 @@ pub struct Root {
     outside_notices: HashMap<String, SharedString>,
     /// The menu a right click opened, where it was clicked.
     menu: Option<dialogs::OpenMenu>,
+    /// What had the focus as a menu opened and took the keys, given back once it closes (Radix's `ContextMenu`).
+    menu_opener: Option<FocusHandle>,
+    /// A menu has taken the keys ([`Root::sync_menu_focus`]).
+    menu_keys: bool,
     panel: SidePanel,
     terminal: Option<terminal::Panel>,
     terminal_focus: FocusHandle,
@@ -2136,6 +2161,7 @@ impl Root {
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
+        let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
@@ -2157,16 +2183,17 @@ impl Root {
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
-            cx.new(|cx| TextInput::new(false, "", "名前", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx).max_chars(60)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2182,6 +2209,10 @@ impl Root {
             .detach();
             input
         });
+        // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
+        let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
+        cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
+            .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.window_activation_changed(window.is_window_active(), cx);
         })
@@ -2250,9 +2281,11 @@ impl Root {
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
-            outside_dismissed: OutsideDismissed::default(),
+            outside_dismissed,
             outside_notices: HashMap::new(),
             menu: None,
+            menu_opener: None,
+            menu_keys: false,
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
@@ -2465,7 +2498,6 @@ impl Root {
                 this.unsent.clear();
                 this.pending_inputs.clear();
                 this.prompt_histories.clear();
-                this.outside_dismissed.clear();
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
@@ -2576,6 +2608,9 @@ impl Root {
         self.after_messages(&mut after, cx);
         if !after.any {
             return;
+        }
+        if after.plugins_changed {
+            self.plugin_fields(cx);
         }
         if after.machines_changed {
             self.remember_worktrees();
@@ -2725,14 +2760,13 @@ impl Root {
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
+                    && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
-                    let viewing = live.route.session_key()
-                        == Some((notification.machine.as_str(), notification.session_id.as_str()));
-                    if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
-                        notify::show(notification.title.clone());
-                    }
+                    let clicked = Self::on_notification_clicked(notification, cx);
+                    notify::show(notification.title.clone(), clicked);
                 }
                 let beta = matches!(message, HubToClient::Beta { .. });
+                after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
@@ -2803,9 +2837,9 @@ impl Root {
                 // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
                 let mut tab_launched = None;
                 if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, machine, cwd)) = live.tab_launch.take_if(|(r, _, _)| r == request_id)
+                    && let Some((_, launch)) = live.tab_launch.take_if(|(r, _)| r == request_id)
                 {
-                    tab_launched = Some((machine, cwd, result.clone()));
+                    tab_launched = Some((launch, result.clone()));
                 }
                 let heading_launched = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. })
@@ -2869,15 +2903,19 @@ impl Root {
                 if let Some((request_id, result)) = heading_launched {
                     self.heading_launched(&request_id, &result, cx);
                 }
-                if let Some((machine, cwd, result)) = tab_launched {
+                if let Some((launch, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
-                        (Some(session_id), true) => self.open_session(&machine, session_id, cx),
-                        _ if result.needs_trust => {
-                            self.open_launcher(&machine, &cwd, LaunchPlacement::Modal, cx);
-                            if let Some(launcher) = self.launcher_mut() {
-                                launcher.error =
-                                    Some("このフォルダーを信頼するかを確かめてから、もう一度起動してください".into());
+                        // Started without a default its agent does not offer: said at the top of the session it goes to.
+                        (Some(session_id), true) => {
+                            self.open_session(&launch.machine, session_id, cx);
+                            if let Some(warning) = result.warning.clone() {
+                                self.notice = Some(warning.into());
                             }
+                        }
+                        // Claude Code asks whether to trust the folder: the launcher asks it, with what Claude Code
+                        // warned of, and 「信頼して起動する」 there starts the same session (gasho-web's `onAskTrust`).
+                        _ if result.needs_trust => {
+                            self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx)
                         }
                         (_, true) => {}
                         (_, false) => {
@@ -2940,7 +2978,6 @@ impl Root {
                 self.unsent.clear();
                 self.pending_inputs.clear();
                 self.prompt_histories.clear();
-                self.outside_dismissed.clear();
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
@@ -3146,6 +3183,7 @@ impl Root {
                 self.back_in_box(cx);
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
+            InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
@@ -3210,6 +3248,7 @@ impl Root {
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
                 DEVICE_NAME => self.save_device_name(cx),
+                SESSION_NAME => self.save_session_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 PAGE_QUERY => {
                     if self.pick_listed(cx) {
@@ -3221,7 +3260,7 @@ impl Root {
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
-                HEADING_TITLE => self.save_heading_title(cx),
+                HEADING_TITLE => self.submit_heading_title(window, cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -4730,6 +4769,7 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.sync_sent_page();
         self.sync_dialog_focus(cx);
+        self.sync_menu_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
@@ -4883,7 +4923,7 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                pages::render_worktree(live, machine, path, entry, self.popover, outside_banner, layers, cx)
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5093,6 +5133,33 @@ impl Root {
     fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
         self.mark_read(vec![id.to_owned()], cx);
         self.open_session(machine, session_id, cx);
+    }
+
+    /// What a click on the desktop notification of `notification` does, called on the notification's thread: brings
+    /// the app to the front and opens the session it is of (gasho-web's `gasho.open`).
+    fn on_notification_clicked(
+        notification: &GashoNotification,
+        cx: &mut Context<Self>,
+    ) -> impl FnOnce() + Send + 'static {
+        let (clicked, click) = async_channel::bounded::<()>(1);
+        let (id, machine, session_id) = (
+            notification.id.clone(),
+            notification.machine.clone(),
+            notification.session_id.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            if click.recv().await.is_ok() {
+                this.update(cx, |this, cx| {
+                    cx.activate(true);
+                    this.open_notification(&id, &machine, &session_id, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+        move || {
+            clicked.send_blocking(()).ok();
+        }
     }
 }
 
@@ -5492,13 +5559,6 @@ impl Root {
         self.write_sidebar().ok();
     }
 
-    /// 「サイドバーから外す」 of a worktree kept without sessions: off the list, and the home opens in its place.
-    pub(super) fn unlist_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.forget_worktree(key);
-        self.replacing(cx, |this, cx| this.go(Route::Home, cx));
-        cx.notify();
-    }
-
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
     fn keep_sidebar(&mut self) {
         if let Err(e) = self.write_sidebar() {
@@ -5556,6 +5616,8 @@ impl Root {
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
+            width: self.room(),
+            plugins: &self.plugins,
         }
     }
 
@@ -5630,8 +5692,12 @@ impl Root {
             self.dismissed = None;
         }
         let (devices, plugins) = (live.route == Route::Devices, live.route == Route::Plugins);
+        let settings = live.route == Route::Settings;
         if devices {
             self.devices_reload(cx);
+        }
+        if settings {
+            self.plugin_fields(cx);
         }
         if plugins {
             self.request_catalog(false, cx);
@@ -5810,6 +5876,7 @@ impl Root {
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = !self.sidebar.filter_open;
+        self.sidebar.filter_highlight = None;
         cx.notify();
     }
 
@@ -5858,6 +5925,19 @@ impl Root {
         };
         self.keep_sidebar();
         cx.notify();
+    }
+
+    /// The repository just cloned into `path` on `machine` is added to those the list is narrowed to, while it is
+    /// narrowed: it would not show otherwise (gasho-web's `showCloned`).
+    pub(super) fn show_cloned(&mut self, machine: &str, path: &str) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if self.narrowed(live).is_empty() {
+            return;
+        }
+        self.sidebar.repos.insert(worktree::key(machine, path));
+        self.keep_sidebar();
     }
 
     /// Nests the worktrees under those they were started from, or no longer.
@@ -6031,6 +6111,10 @@ impl Root {
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -6059,7 +6143,7 @@ impl Root {
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.cancel_heading_rename(cx)
+                self.revert_heading_title(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
             "escape"
@@ -7239,27 +7323,55 @@ impl Root {
         Some((machine.id.clone(), path.clone()))
     }
 
-    /// Reads the past conversations of the open session's worktree.
+    /// Reads the past conversations of the open session's worktree, as the list opens: what a resume warned of before
+    /// is no longer told.
     fn read_tab_history(&mut self, cx: &mut Context<Self>) {
         let Some((machine, cwd)) = self.open_worktree_folder() else {
             return;
         };
+        let mut subfolders = false;
+        if let Screen::Connected(live) = &mut self.screen {
+            // A git worktree's sessions may run in the folders inside it: theirs are listed too (gasho-web's
+            // `worktree.subfolders`).
+            let key = worktree::key(&machine, &cwd);
+            subfolders = live.machines.list.worktrees().iter().any(|e| e.key == key && e.git);
+            let history = live
+                .detail
+                .as_mut()
+                .map_or(&mut live.worktree_history, |d| &mut d.history);
+            history.notice = None;
+        }
         self.send_tab_history(
             |request_id| ClientToHub::SessionHistory {
                 request_id,
                 machine,
                 cwd,
-                subfolders: None,
+                subfolders: subfolders.then_some(true),
             },
             None,
             cx,
         );
     }
 
+    /// Opens the past conversation `session_id` again: with the account picked above the list for its agent, while the
+    /// working server still offers it, else the one it ran with (gasho-web's `resume` of `SessionHistory`).
     fn resume_from_tabs(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some((machine, _)) = self.open_worktree_folder() else {
             return;
         };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let history = live.detail.as_ref().map_or(&live.worktree_history, |d| &d.history);
+        let agent = (history.list.iter().flatten())
+            .find(|c| c.session_id == session_id)
+            .map_or(CLAUDE, |c| agent_of(c.agent.as_deref()));
+        let account = live
+            .machines
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| launch_account(m, agent, history.accounts.get(agent).map(String::as_str)));
         let resumed = session_id.to_owned();
         let session_id = session_id.to_owned();
         self.send_tab_history(
@@ -7267,11 +7379,49 @@ impl Root {
                 request_id,
                 machine,
                 session_id,
-                account: None,
+                account,
             },
             Some(resumed),
             cx,
         );
+    }
+
+    /// Picks `account` above the past conversations for `agent`'s; none: the one each ran with.
+    fn pick_history_account(&mut self, agent: &str, account: Option<String>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        if history.resuming.is_some() {
+            return;
+        }
+        match account {
+            Some(account) => history.accounts.insert(agent.to_owned(), account),
+            None => history.accounts.remove(agent),
+        };
+        cx.notify();
+    }
+
+    /// 「開く」 under what the resume warned of: goes to the session it opened.
+    fn open_history_notice(&mut self, cx: &mut Context<Self>) {
+        let Some((machine, _)) = self.open_worktree_folder() else {
+            return;
+        };
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        let Some((session_id, _)) = history.notice.take() else {
+            return;
+        };
+        self.popover = None;
+        self.open_session(&machine, &session_id, cx);
     }
 
     /// Sends what `message` makes, to read the worktree's past conversations, or to resume one (`resuming`).
@@ -7340,26 +7490,26 @@ impl Root {
         if live.tab_launch.is_some() {
             return;
         }
-        let picked = agent.zip(live.machines.list.iter().find(|m| m.id == machine));
-        let (agent, account) = match picked {
-            Some((agent, m)) => {
+        // The agent picked from the menu, else the default one where this working server can start it (gasho-web's
+        // `launchAgentFor`): gasho-hub does not apply the default itself.
+        let (agent, account) = match live.machines.list.iter().find(|m| m.id == machine) {
+            Some(m) => {
                 let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-                let agent = launch_agent(m, Some(agent), default);
+                let agent = launch_agent(m, agent, default);
                 (Some(agent.to_owned()), launch_account(m, agent, account.as_deref()))
             }
             None => (None, None),
         };
         live.tab_launch_error = None;
-        let message = Launch {
-            machine: machine.clone(),
-            cwd: cwd.clone(),
+        let launch = Launch {
+            machine,
+            cwd,
             name: None,
             agent,
             account,
-        }
-        .message(&request_id, false);
-        match live.send(&message) {
-            Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
+        };
+        match live.send(&launch.message(&request_id, false)) {
+            Ok(()) => live.tab_launch = Some((request_id, launch)),
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
@@ -7931,8 +8081,14 @@ impl Root {
         })
     }
 
+    /// Closes the banner of the worktree `worktree_key` over the conversations open outside Gasho now, and keeps that
+    /// for the next run. Not kept, it stays closed for this run only, as gasho-web's blocked localStorage does.
     fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
         self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        let dismissed = self.outside_dismissed.clone();
+        if let Err(e) = self.save_config(|saved| saved.outside_dismissed = dismissed) {
+            eprintln!("Gasho の外の会話の帯を閉じたことを保存できませんでした: {e}");
+        }
         cx.notify();
     }
 
@@ -8118,6 +8274,7 @@ mod tests {
                             panel_width: None,
                             settings_open: Vec::new(),
                             background_hidden: false,
+                            outside_dismissed: Default::default(),
                         },
                     )
                     .unwrap();
@@ -8311,6 +8468,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -8401,6 +8559,8 @@ mod tests {
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
             menu: None,
+            menu_opener: None,
+            menu_keys: false,
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),

@@ -31,7 +31,7 @@ use motion::{BADGE, Drawn, Motion, Part};
 use sorting::SortList;
 
 mod filter;
-mod heading;
+pub(super) mod heading;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod motion;
@@ -340,6 +340,7 @@ fn render_list(
             // The sidebar of a narrow window is the drawer.
             below: state.narrow,
             window_height: state.window_height,
+            highlight: state.filter_highlight,
         });
         // The fixed part's `space-y-1` below the pages.
         div()
@@ -1278,10 +1279,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
             None => entry.title().to_owned(),
         })
     } else {
-        entry.name.as_ref().map(|_| match &entry.branch {
-            Some(branch) => format!("ブランチ {branch}"),
-            None => format!("フォルダー {}", entry.label),
-        })
+        entry.name.as_ref().map(|_| entry.origin())
     };
     let button = item_row(id, Part::List, open, tip.map(Into::into), look.motion, cx)
         .py_1()

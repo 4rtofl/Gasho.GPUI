@@ -68,6 +68,14 @@ impl WorktreeEntry {
         self.name.as_deref().unwrap_or(&self.label)
     }
 
+    /// What a name given to it stands in for: its branch, or its folder (gasho-web's `worktreeOrigin`).
+    pub fn origin(&self) -> String {
+        match &self.branch {
+            Some(branch) => format!("ブランチ {branch}"),
+            None => format!("フォルダー {}", self.label),
+        }
+    }
+
     /// When its session used last was; 0 without sessions.
     pub fn last_used(&self) -> f64 {
         self.sessions.iter().map(|s| s.last_used).fold(0., f64::max)

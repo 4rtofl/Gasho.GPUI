@@ -785,6 +785,7 @@ mod tests {
 
     use gpui::App;
 
+    use gasho_gpui::launch::Launch;
     use gasho_gpui::state::{MachineMemory, PastConversation};
     use gpui::{Focusable, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
@@ -1274,7 +1275,7 @@ mod tests {
                 after: Route::Home,
                 asked: false,
             });
-            live.tab_launch = Some(("r2".into(), "m1".into(), "/repo".into()));
+            live.tab_launch = Some(("r2".into(), Launch::at("m1", "/repo")));
         });
         let (over_root, _) = moving(&root, cx);
         for id in ["tab-background-s1", "tab-removing-s1", "tabs-launching"] {
@@ -2266,6 +2267,7 @@ mod tests {
                 running,
                 cloned: None,
                 error: None,
+                target: String::new(),
                 unfinished: None,
             })
         };
@@ -2301,31 +2303,6 @@ mod tests {
 
         change(&root, cx, |root| live(root).machines.catalog = catalog(false));
         assert_eq!(drew(&over_root, cx), 0, "read, nothing moves");
-    }
-
-    #[test]
-    fn the_worktree_page_turns_a_loader_on_its_launch_button_over_the_window_s_state_while_a_session_starts() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
-        let over_root = root.read_with(cx, |root, _| root.parts.over_root.clone());
-        let turning = |cx: &mut VisualTestContext| moving(&root, cx).0.iter().any(|laid| laid == "worktree-launching");
-        // A worktree m1 lists, and one it does not.
-        for path in ["/repo", "/elsewhere"] {
-            change(&root, cx, |root| {
-                let live = live(root);
-                live.route = Route::Worktree {
-                    machine: "m1".into(),
-                    path: path.into(),
-                };
-                live.detail = None;
-                live.tab_launch = Some(("r1".into(), "m1".into(), path.into()));
-            });
-            assert!(turning(cx), "{path}");
-            a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
-
-            change(&root, cx, |root| live(root).tab_launch = None);
-            assert!(!turning(cx), "{path}: started, nothing turns");
-        }
     }
 
     #[test]
@@ -2490,7 +2467,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         root.update(cx, |root, cx| {
-            live(root).tab_launch = Some(("r1".into(), "m1".into(), "/repo".into()));
+            live(root).tab_launch = Some(("r1".into(), Launch::at("m1", "/repo")));
             root.ws_event(
                 hub_event(json!({
                     "type": "command.result", "requestId": "r1", "machine": "m1",

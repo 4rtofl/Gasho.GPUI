@@ -2,24 +2,18 @@
 
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
-use super::anim::{self, HoverColorsExt, Hovered, Slots};
-use super::dialogs::secondary;
+use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the parts of the window the page is drawn from"
-)]
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
-    route_path: &str,
     entry: Option<&WorktreeEntry>,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
@@ -29,91 +23,98 @@ pub(super) fn render_worktree(
     let machine = entry
         .and_then(|e| live.machines.list.iter().find(|m| m.id == e.machine_id))
         .or_else(|| live.machines.list.iter().find(|m| m.id == route_machine));
-    let can_launch = live.tab_launch.is_none() && machine.is_some_and(|m| m.connected && m.can_launch);
-    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
-    let fallback_title = route_path
-        .rsplit(['/', '\\'])
-        .find(|s| !s.is_empty())
-        .unwrap_or(route_path)
-        .to_owned();
-    let fallback_place = machine
-        .map(|m| format!("{} · {route_path}", m.name))
-        .unwrap_or_else(|| route_path.to_owned());
+    // As gasho-web's `WorktreeView`: without the worktree in the sidebar, nothing but that; with it, its tabs, whose
+    // 「＋」 and history start a session and open a past conversation again.
+    let Some(entry) = entry else {
+        return div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("worktree-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .mx_auto()
+                            .w_full()
+                            .max_w(px(768.))
+                            .p_6()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .tw_text_sm()
+                            .text_color(rgb(MUTED_FG))
+                            .child(home_link(cx))
+                            .child(if live.machines.received {
+                                "この worktree はサイドバーにありません。"
+                            } else {
+                                "読み込み中…"
+                            }),
+                    )
+                    .scrollbars(),
+            )
+            .into_any_element();
+    };
+    let registered = machine.and_then(|m| {
+        m.repos
+            .iter()
+            .find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))
+    });
+    let key = entry.key.clone();
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(rgb(MUTED_FG))
-                .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()
-                    .tw_text_xs().hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                    .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
-                    .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
-                .when_none(&entry, |b| {
-                    if machine.is_some() {
-                        b.child(div().min_w_0()
-                            .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(fallback_title))
-                            .child(div().tw_text_xs().child(fallback_place)))
-                            .child("この worktree に開いているセッションはありません。")
-                            .child(div().flex().flex_wrap().gap_2()
-                                .child(launch_button(live, can_launch, layers.root, cx))
-                                .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
-                                    .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
-                    } else {
-                        b.child(if live.machines.received {
-                            "この worktree はサイドバーにありません。"
-                        } else {
-                            "読み込み中…"
-                        })
+                .child(home_link(cx))
+                .child(div().min_w_0()
+                    .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
+                    .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
+                .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
+                .map(|b| match registered {
+                    Some(_) => {
+                        let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
+                        b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
                     }
-                })
-                .when_some(entry, |b, entry| {
-                    b.child(div().min_w_0()
-                        .child(div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
-                        .child(div().tw_text_xs().child(worktree_place(entry))))
-                        .child("この worktree にセッションはありません。")
-                        .child(div().flex().flex_wrap().gap_2()
-                            .child(launch_button(live, can_launch, layers.root, cx))
-                            .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
-                                .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
-                        .map(|b| {
-                            let registered = machine.is_some_and(|m| m.repos.iter().any(|repo| repo.worktrees.iter().any(|w| w.path == entry.path)));
-                            if registered {
-                                let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
-                                b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
-                            } else {
-                                // Kept by this app once its sessions are gone: taken off, it goes home (gasho-web's
-                                // `forgetWorktree` and `go(home, { replace })`).
-                                let key = entry.key.clone();
-                                b.child(div().flex().child(secondary("worktree-forget", "サイドバーから外す", true)
-                                    .on_click(cx.listener(move |this, _, _, cx| this.unlist_worktree(&key, cx)))))
-                            }
-                        })
+                    None => b.child(div().flex().child(
+                        super::dialogs::secondary("worktree-forget", "サイドバーから外す", true).on_click(cx.listener(move |this, _, _, cx| {
+                            this.forget_worktree(&key);
+                            this.replacing(cx, |this, cx| this.go(Route::Home, cx));
+                        })),
+                    )),
                 })
         ).scrollbars())
+        .into_any_element()
 }
 
-/// 「この worktree で新しいセッションを起動」, which turns a loader before its label while a session starts (gasho-web's
-/// `NoSession`), laid out `over` the window's layer.
-fn launch_button(live: &Live, can_launch: bool, over: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
-    let (label, mark) = match live.tab_launch {
-        Some(_) => {
-            let spinner = anim::spinner("worktree-launching", "loader-circle", 16., anim::dimmed(PRIMARY_FG));
-            ("起動中…", Some(spinner.over(over).into_any_element()))
-        }
-        None => ("この worktree で新しいセッションを起動", None),
-    };
-    button_marked("worktree-launch", label, mark, can_launch).when(can_launch, |b| {
-        b.on_click(cx.listener(|this, _, _, cx| this.launch_in_worktree(cx)))
-    })
+/// 「ホーム」 above the page (gasho-web's `HomeLink`).
+fn home_link(cx: &Context<Root>) -> impl IntoElement + use<> {
+    div().flex().child(
+        div()
+            .id("worktree-home")
+            .flex()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .tw_text_xs()
+            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+            .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+            .child("ホーム")
+            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))),
+    )
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
     let place = format!("{} · {}", entry.machine_name, entry.path);
-    match (&entry.name, &entry.branch) {
-        (None, _) => place,
-        (Some(_), Some(branch)) => format!("ブランチ {branch} · {place}"),
-        (Some(_), None) => format!("フォルダー {} · {place}", entry.label),
+    match &entry.name {
+        None => place,
+        Some(_) => format!("{} · {place}", entry.origin()),
     }
 }
 

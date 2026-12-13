@@ -14,26 +14,43 @@ pub const KINDS: [(&str, &str, &str); 4] = [
     ("error", "エラー", "エラーで止まったとき"),
 ];
 
-/// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, and not in front of the
-/// user, who is looking at neither the app nor, in it, the session it is about.
-pub fn should_show(
-    settings: &Notify,
-    notification: &GashoNotification,
-    window_active: bool,
-    viewing_session: bool,
-) -> bool {
-    settings.enabled
-        && !notification.read
-        && settings.kinds.contains(&notification.kind)
-        && !(window_active && viewing_session)
+/// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, and while the app is not in
+/// front (gasho-web's: gasho-hub sends no Web Push to a browser whose Gasho is on screen, `onScreen`).
+pub fn should_show(settings: &Notify, notification: &GashoNotification, window_active: bool) -> bool {
+    settings.enabled && !notification.read && settings.kinds.contains(&notification.kind) && !window_active
 }
 
-/// Shows `title` on a thread of its own, since the OS call can wait for the notification service. A failure is only
-/// logged: no notification must stop the app.
-pub fn show(title: String) {
+/// Shows `title` on a thread of its own, since the OS call can wait for the notification service, and calls `clicked`
+/// once it is clicked (gasho-web's `gasho.open`, which opens its session), where the OS tells of it: on Linux and
+/// Windows. A failure is only logged: no notification must stop the app.
+pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
-        if let Err(e) = notify_rust::Notification::new().appname("Gasho").summary(&title).show() {
-            eprintln!("デスクトップ通知を出せませんでした: {e}");
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("Gasho").summary(&title);
+        // The action a click on its body takes, where the notification service asks for one (XDG's "default").
+        #[cfg(all(unix, not(target_os = "macos")))]
+        notification.action("default", "開く");
+        let handle = match notification.show() {
+            Ok(handle) => handle,
+            Err(e) => return eprintln!("デスクトップ通知を出せませんでした: {e}"),
+        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        handle.wait_for_action(|action| {
+            if action == "default" {
+                clicked();
+            }
+        });
+        #[cfg(target_os = "windows")]
+        let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+            if response.is_default_action() {
+                clicked();
+            }
+        });
+        // macOS's is sent as the handle is dropped; what it tells of a click needs a run loop of its own.
+        #[cfg(target_os = "macos")]
+        {
+            drop(handle);
+            drop(clicked);
         }
     });
 }
@@ -60,7 +77,7 @@ mod tests {
     #[test]
     fn shows_only_the_enabled_kinds() {
         let settings = on(&["permission", "error"]);
-        let shown = |kind| should_show(&settings, &notification(kind, false), false, false);
+        let shown = |kind| should_show(&settings, &notification(kind, false), false);
         assert!(shown("permission"));
         assert!(shown("error"));
         assert!(!shown("done"));
@@ -74,23 +91,21 @@ mod tests {
             enabled: false,
             ..on(&["done"])
         };
-        assert!(!should_show(&settings, &notification("done", false), false, false));
+        assert!(!should_show(&settings, &notification("done", false), false));
     }
 
     #[test]
     fn shows_nothing_read() {
-        assert!(!should_show(&on(&["done"]), &notification("done", true), false, false));
+        assert!(!should_show(&on(&["done"]), &notification("done", true), false));
     }
 
     #[test]
-    fn stays_quiet_only_in_front_of_the_session_it_is_about() {
+    fn stays_quiet_while_the_app_is_in_front() {
         let settings = on(&["done"]);
         let done = notification("done", false);
-        assert!(!should_show(&settings, &done, true, true));
-        // Another session, another screen, or the window behind others.
-        assert!(should_show(&settings, &done, true, false));
-        assert!(should_show(&settings, &done, false, true));
-        assert!(should_show(&settings, &done, false, false));
+        // In front, whatever screen it shows.
+        assert!(!should_show(&settings, &done, true));
+        assert!(should_show(&settings, &done, false));
     }
 
     #[test]

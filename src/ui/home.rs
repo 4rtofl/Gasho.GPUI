@@ -3532,6 +3532,7 @@ mod tile_sort_tests {
             panel_width: None,
             settings_open: Vec::new(),
             background_hidden: false,
+            outside_dismissed: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
