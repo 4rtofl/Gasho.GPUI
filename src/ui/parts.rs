@@ -371,6 +371,7 @@ impl Render for Shell {
                     this.drag_attached_image(event, cx);
                     this.drag_notification(event, cx);
                     this.drag_sorted(event.position, cx);
+                    this.drag_tab(event.position, cx);
                 }),
             )
             .on_mouse_up(
@@ -382,6 +383,7 @@ impl Render for Shell {
                     this.stop_attached_image_drag(cx);
                     this.release_notification(cx);
                     this.release_sorted(cx);
+                    this.release_tab(cx);
                 }),
             )
             .relative()

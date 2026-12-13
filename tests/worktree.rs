@@ -6,8 +6,9 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui::worktree::{
-    self, Kept, Remembered, Row, WorktreeStatus, arrange, basename, key, narrow, narrowed, parents, remember_order,
-    reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees, worktrees_with,
+    self, Kept, Remembered, Row, WorktreeStatus, arrange, arrange_tabs, basename, key, narrow, narrowed, parents,
+    remember_order, reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees,
+    worktrees_with,
 };
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
@@ -1013,6 +1014,19 @@ fn the_saved_order_wins_and_a_worktree_it_lacks_comes_first_while_one_it_names_i
 fn a_key_saved_twice_is_placed_at_its_first() {
     let saved = ks(&["/y", "/x", "/y"]);
     assert_eq!(keys(&arrange(flat(), &saved)), ks(&["/z", "/y", "/x"]));
+}
+
+#[test]
+fn tabs_take_the_saved_order_and_those_it_lacks_come_last_in_the_order_they_started() {
+    let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<String>>();
+    let arranged = |started: &[&str], saved: &[&str]| arrange_tabs(ids(started), &ids(saved), |id| id);
+    assert_eq!(arranged(&["a", "b", "c"], &[]), ids(&["a", "b", "c"]));
+    assert_eq!(arranged(&["a", "b", "c"], &["c", "a", "b"]), ids(&["c", "a", "b"]));
+    // Started or forked since: last. Gone: left out. Saved twice: at its first.
+    assert_eq!(
+        arranged(&["a", "b", "n", "c", "m"], &["c", "gone", "a", "c", "b"]),
+        ids(&["c", "a", "b", "n", "m"])
+    );
 }
 
 #[test]

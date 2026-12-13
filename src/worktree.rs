@@ -552,14 +552,25 @@ pub fn arrange(entries: Vec<WorktreeEntry>, saved: &[String]) -> Vec<WorktreeEnt
 
 /// `items` in the order `saved` holds, by the key `key` gives each, as [`arrange`] puts the worktrees.
 pub fn arrange_by<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> Vec<T> {
-    if saved.is_empty() {
-        return items;
-    }
-    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
-    let (mut placed, mut fresh): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| at.contains_key(key(item)));
-    placed.sort_by_key(|item| at[key(item)]);
+    let (placed, mut fresh) = placed_by(items, saved, key);
     fresh.extend(placed);
     fresh
+}
+
+/// A worktree's tabs, `items`, in the order `saved` holds, by the key `key` gives each (gasho-web's `arrangeTabs`): a
+/// tab it does not have (a session started or forked since) comes last, before 「＋」, in the order given.
+pub fn arrange_tabs<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> Vec<T> {
+    let (mut placed, fresh) = placed_by(items, saved, key);
+    placed.extend(fresh);
+    placed
+}
+
+/// Those of `items` that `saved` has, in its order (where it has a key twice, at the first), and the others as given.
+fn placed_by<T>(items: Vec<T>, saved: &[String], key: impl Fn(&T) -> &str) -> (Vec<T>, Vec<T>) {
+    let at: HashMap<&str, usize> = saved.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
+    let (mut placed, fresh): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| at.contains_key(key(item)));
+    placed.sort_by_key(|item| at[key(item)]);
+    (placed, fresh)
 }
 
 /// `all` (the keys of every worktree, in order) once those of them shown (the list narrowed to some repositories) were

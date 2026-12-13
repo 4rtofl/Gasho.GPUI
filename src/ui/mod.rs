@@ -272,7 +272,7 @@ impl SidebarState {
             held: None,
             over_list: false,
             sort: {
-                let sort = sortable::Sorter::new();
+                let sort = sortable::Sorter::new(sortable::Mode::List);
                 sort.scroll_in(&list_scroll);
                 sort
             },
@@ -1730,6 +1730,7 @@ pub struct Root {
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
     home_tiles: home::TileOrder,
+    tab_sort: session_tabs::TabSort,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: devices::Devices,
@@ -1754,6 +1755,7 @@ impl Root {
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
+        let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -1845,6 +1847,7 @@ impl Root {
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles,
+            tab_sort,
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),
@@ -3958,6 +3961,7 @@ impl Render for Root {
                 self.list_gone();
             }
         }
+        self.tab_sorting_frame(window);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -3989,6 +3993,7 @@ impl Render for Root {
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
+                    tabs: &self.tab_sort,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -5078,7 +5083,7 @@ impl Root {
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         match keystroke.key.as_str() {
             // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape" if self.cancel_sorted(cx) => {}
+            "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6950,6 +6955,7 @@ mod tests {
                             notify: None,
                             sidebar: config::Sidebar::default(),
                             home_tile_order: Vec::new(),
+                            tab_order: Default::default(),
                         },
                     )
                     .unwrap();
@@ -7213,6 +7219,7 @@ mod tests {
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
             home_tiles: home::TileOrder::new(&[], cx),
+            tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
             devices: devices::Devices::new(cx),

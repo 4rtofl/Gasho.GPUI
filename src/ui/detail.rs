@@ -254,6 +254,7 @@ pub struct View<'a> {
     pub page_query: Option<Entity<TextInput>>,
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
+    pub(super) tabs: &'a session_tabs::TabSort,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -328,6 +329,7 @@ pub fn render(
         .child(session_tabs::render_tabs(
             live,
             detail,
+            view.tabs,
             view.header_open,
             view.popover,
             view.layers,
