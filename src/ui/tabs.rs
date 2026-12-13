@@ -165,9 +165,9 @@ impl Element for Pill {
         _: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a pill has an id");
         // None picked, there is no pill, and the next one picked has it at once.
         let to = self.spot.get().map(|tab| window.layout_bounds(tab));
@@ -273,7 +273,6 @@ pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Optio
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::thread::sleep;
     use std::time::Duration;
 
     use gpui::{Context, Entity, Hsla, Modifiers, Render, TestAppContext, VisualTestContext};
@@ -402,14 +401,15 @@ mod tests {
         cx.simulate_click(third.center(), Modifiers::none());
         redraw(&bar, cx);
         assert_eq!(bar.read_with(cx, |bar, _| bar.at), Some(2));
-        sleep(MS * 40);
+        cx.executor().advance_clock(MS * 40);
         redraw(&bar, cx);
         let sliding = PILL.get().expect("drawn");
         assert!(
             first.left() < sliding.left() && sliding.left() < third.left(),
             "{sliding:?}"
         );
-        sleep(Spring::MORPH.set_off(0., PROGRESS, 0.).duration());
+        cx.executor()
+            .advance_clock(Spring::MORPH.set_off(0., PROGRESS, 0.).duration());
         redraw(&bar, cx);
         assert_eq!(PILL.get(), Some(third));
         assert_eq!(
@@ -426,7 +426,7 @@ mod tests {
             let over = tab(cx, i).center();
             cx.simulate_mouse_move(over, None, Modifiers::none());
             redraw(&bar, cx);
-            sleep(Tween::TRANSITION.duration + MS * 30);
+            cx.executor().advance_clock(Tween::TRANSITION.duration);
             redraw(&bar, cx);
             let want = if i == 0 { PRIMARY_FG } else { FOREGROUND };
             assert_eq!(colors()[i], Hsla::from(rgb(want)), "tab {i}");

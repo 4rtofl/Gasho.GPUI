@@ -567,8 +567,8 @@ fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) ->
 /// Moves the transcript along its glide at each frame while it glides, before the transcript is placed in the frame.
 fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
     gpui::canvas(
-        move |_, window, _| {
-            if glide_on(&glide, &scroll, Instant::now()) {
+        move |_, window, cx| {
+            if glide_on(&glide, &scroll, cx.background_executor().now()) {
                 window.request_animation_frame();
             }
         },

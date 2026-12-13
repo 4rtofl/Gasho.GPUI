@@ -171,7 +171,7 @@ impl<T: 'static, const N: usize> Element for Presence<T, N> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Option<AnyElement>) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a presence has an id");
         let shown = self.shown.take();
         let drawn = window.with_element_state(id, |present: Option<Option<Present<T, N>>>, _| {
@@ -308,7 +308,7 @@ impl<T: 'static, const N: usize> Element for Swap<T, N> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("what gives way has an id");
         let (key, shown) = (self.key, self.shown.take().expect("laid out once"));
         let (mut element, moving) = window.with_element_state(id, |swapping: Option<Swapping<T, N>>, _| {
@@ -485,7 +485,7 @@ impl<T: 'static, const N: usize> Element for PresenceList<T, N> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a list that comes and goes has an id");
         let shown = std::mem::take(&mut self.shown);
         let (children, moving) = window.with_element_state(id, |was: Option<Shown<T, N>>, _| {
@@ -661,10 +661,12 @@ mod tests {
                 cx.notify();
             });
         };
+        // On its way in, it goes from where it has come to.
+        cx.executor().advance_clock(10 * MS);
         set(cx, Some("b"));
         set(cx, None);
         assert_eq!(*drawn.borrow(), ["a", "b", "b"]);
-        std::thread::sleep(60 * MS);
+        cx.executor().advance_clock(60 * MS);
         set(cx, None);
         assert_eq!(*drawn.borrow(), ["a", "b", "b"], "gone once it has gone out");
     }

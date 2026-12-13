@@ -491,7 +491,7 @@ pub(super) fn render(
         note("まだ会話がありません".into()).into_any_element()
     } else {
         let page = page_view(detail, turns, cur, &states, skills, files, layer, scale, clock, cx);
-        page_turn(page, paging, &turns[cur].uuid, Instant::now())
+        page_turn(page, paging, &turns[cur].uuid, cx.background_executor().now())
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     div()

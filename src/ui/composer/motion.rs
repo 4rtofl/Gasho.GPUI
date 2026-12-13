@@ -599,7 +599,7 @@ impl Element for Glow {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("the glow has an id");
         let busy = self.busy;
         let shine = window.with_element_state(id, |was: Option<(bool, Shine)>, _| {

@@ -6,7 +6,6 @@
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gasho_gpui::motion::Tween;
 use gpui::{
@@ -145,7 +144,7 @@ impl Element for Arcs {
         window: &mut Window,
         cx: &mut App,
     ) -> Drawn {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         // `transition-[stroke,stroke-width] duration-200 motion-reduce:transition-none`.
         let timing = Timing::Css(Tween::TRANSITION.lasting(if motion_reduced(cx) { 0 } else { 200 }));
         let id = id.expect("a gauge's arcs have an id");
@@ -439,7 +438,6 @@ pub(super) fn gauge_radio(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::thread::sleep;
     use std::time::Duration;
 
     use gpui::{Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext};
@@ -529,6 +527,12 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Moves the window's clock on by `millis`, and draws the gauge again.
+    fn after(millis: u64, gauge: &Entity<Gauge>, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(millis));
+        redraw(gauge, cx);
+    }
+
     /// The arcs painted last, each with round ends (`strokeLinecap="round"`).
     fn painted() -> Vec<(f32, Hsla)> {
         let arcs = PAINTED.with_borrow(|painted| painted[painted.len() - 5..].to_vec());
@@ -591,32 +595,22 @@ mod tests {
     #[gpui::test]
     fn the_arcs_change_their_width_and_color_over_200ms(app: &mut TestAppContext) {
         let (gauge, cx) = gauge(app, Some(1), false);
-        let start = Instant::now();
         gauge.update(cx, |gauge, cx| {
             gauge.at = Some(3);
             cx.notify();
         });
         cx.run_until_parked();
-        let set = start.elapsed();
-        sleep(Duration::from_millis(80));
-        let before = start.elapsed();
-        redraw(&gauge, cx);
-        let after = start.elapsed();
-        let ease = |elapsed: Duration| Tween::TRANSITION.ease.at(elapsed.as_secs_f32() / 0.2);
-        let (lowest, highest) = (ease(before.saturating_sub(set)), ease(after));
+        after(80, &gauge, cx);
+        let want = Tween::TRANSITION.ease.at(80. / 200.);
         let arcs = painted();
         let (picked, left) = (arcs[3].0 - THICKNESS, 1. - (arcs[1].0 - THICKNESS) / PICKED);
         for (along, what) in [
             (picked / PICKED, "the step picked thickening"),
             (left, "the one left thinning"),
         ] {
-            assert!(
-                lowest - 1e-4 <= along && along <= highest + 1e-4,
-                "{what}: {along} out of {lowest}..{highest}"
-            );
+            assert!((along - want).abs() < 1e-4, "{what}: {along}, not {want}");
         }
-        sleep(Duration::from_millis(200));
-        redraw(&gauge, cx);
+        after(120, &gauge, cx);
         assert_eq!(painted()[3], (18., primary()));
     }
 
@@ -675,17 +669,17 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
-            sleep(Duration::from_millis(60));
-            redraw(&gauge, cx);
+            after(60, &gauge, cx);
             let going = up(cx);
-            sleep(Duration::from_millis(170));
-            redraw(&gauge, cx);
+            after(170, &gauge, cx);
             let coming = up(cx);
-            sleep(Duration::from_millis(200));
-            redraw(&gauge, cx);
+            after(200, &gauge, cx);
             if reduced {
                 assert_eq!([going, coming, up(cx)], [0.; 3]);
             } else {
+                // Laid out to the whole pixel.
+                let want = -4. * Tween::GAUGE_FADE.ease.at(60. / 160.);
+                assert!((going - want).abs() <= 1., "going up: {going}, not {want}");
                 assert!((-4. ..0.).contains(&going), "going up: {going}");
                 assert_eq!(coming, 4., "coming down from 4px under");
                 assert_eq!(up(cx), 0.);

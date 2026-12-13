@@ -5,12 +5,11 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::time::Instant;
 
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row};
-use gpui::{Context, Pixels, Point, Window};
+use gpui::{App, Context, Pixels, Point, Window};
 
 use super::super::sortable::{Dropped, moved, previewed};
 use super::super::{Placing, Root, Screen};
@@ -354,9 +353,9 @@ impl Root {
 
     /// Before the list is drawn: it is held while the pointer is over it or the drawer is open, and the item dragged
     /// follows the pointer again.
-    pub(in crate::ui) fn sorting_frame(&mut self, window: &mut Window) {
+    pub(in crate::ui) fn sorting_frame(&mut self, window: &mut Window, cx: &App) {
         self.hold_list(self.sidebar.over_list || (self.sidebar.narrow && self.sidebar.drawer));
-        if self.sidebar.sort.frame(Instant::now()) {
+        if self.sidebar.sort.frame(cx.background_executor().now()) {
             window.request_animation_frame();
         }
         self.sidebar.sort.drawing();

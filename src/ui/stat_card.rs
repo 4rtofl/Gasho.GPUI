@@ -515,7 +515,7 @@ impl Element for Sparkline {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = px(SPARK_HEIGHT).into();
-        (window.request_layout(style, [], cx), Instant::now())
+        (window.request_layout(style, [], cx), cx.background_executor().now())
     }
 
     fn prepaint(

@@ -2,8 +2,6 @@
 //! focus changes the classes it has. A focus that changes draws the window again (`Window::focus`, `Window::blur`), so
 //! whether the field has it is read as this is laid out.
 
-use std::time::Instant;
-
 use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window,
@@ -58,7 +56,7 @@ impl Element for FocusAlong {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("what changes with the focus has an id");
         let focused = self.focus.is_focused(window);
         let tween = self.tween;

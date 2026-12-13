@@ -324,7 +324,7 @@ impl Element for Scrollbars {
             axes,
             borders,
         } = &self.layout;
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         {
             let mut state = state.borrow_mut();
             // Before the scroller lays its content out at the offset they put.
@@ -521,7 +521,7 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
                 MouseButton::Left => {
                     let forward = at >= thumb.end();
                     let from = state.glide.map_or_else(|| scrolled(&handle, axis), |glide| glide.to);
-                    let now = Instant::now();
+                    let now = cx.background_executor().now();
                     step(&mut state, &handle, axis, bar.page(from, forward), now, cx);
                     state.paging = Some(Paging {
                         bar: bar.clone(),
@@ -556,7 +556,7 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
                 let off = !paging.bar.hitbox.is_hovered(window);
                 if off != paging.paused {
                     paging.paused = off;
-                    paging.next = Instant::now() + REPEAT;
+                    paging.next = cx.background_executor().now() + REPEAT;
                     cx.notify(view);
                 }
             }
@@ -593,8 +593,6 @@ thread_local! {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::thread::sleep;
-
     use gpui::{Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, div, prelude::*, rgba};
 
     use super::super::anim::set_motion_reduced;
@@ -788,10 +786,10 @@ mod tests {
         redraw(&probe, cx);
         assert_eq!(scrolled(&probe, cx), 350.);
         cx.simulate_mouse_move(at(131.), Some(MouseButton::Left), Modifiers::none());
-        sleep(Duration::from_millis(260));
+        cx.executor().advance_clock(Duration::from_millis(260));
         redraw(&probe, cx);
         assert_eq!(scrolled(&probe, cx), 700.);
-        sleep(Duration::from_millis(60));
+        cx.executor().advance_clock(Duration::from_millis(60));
         redraw(&probe, cx);
         assert_eq!(scrolled(&probe, cx), 700., "it stops with the thumb under the pointer");
         cx.simulate_mouse_up(at(130.), MouseButton::Left, Modifiers::none());

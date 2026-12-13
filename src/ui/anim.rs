@@ -26,6 +26,10 @@
 //!
 //! Where the OS asks for less motion ([`motion_reduced`]), a part gasho-web stops (`motion-reduce:animate-none`,
 //! `useReducedMotion`) is drawn still ([`Motion::reduced_to`]), and asks for no frames.
+//!
+//! A part reads the time it is drawn at from gpui's clock (`cx.background_executor().now()`), as gpui's own animations
+//! do, and not from `Instant::now()`: tests move that clock on (`advance_clock`), and see each part at a set time on
+//! however slow a machine.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -628,7 +632,7 @@ impl<E: IntoElement + 'static, const N: usize> Element for Transition<E, N> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a transition has an id");
         let (values, moving) = window.with_element_state(id, |courses: Option<[Course; N]>, _| {
             let courses = self.courses(courses, now);

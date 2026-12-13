@@ -465,7 +465,7 @@ impl Element for Grid {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = px(TOP + 7. * self.cell + 6. * GAP + 2.).into();
-        (window.request_layout(style, [], cx), Instant::now())
+        (window.request_layout(style, [], cx), cx.background_executor().now())
     }
 
     fn prepaint(
