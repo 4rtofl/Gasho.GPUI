@@ -26,6 +26,7 @@ fn paired() -> Config {
         theme: Default::default(),
         reactions_opened: Default::default(),
         reactions_last: None,
+        session_header_hidden: false,
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -177,6 +178,25 @@ fn saves_chat_text_size_and_reads_old_configs() {
     };
     config::save(&path, &sized).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(sized));
+}
+
+// A header shown is not written; one hidden is, and read again.
+#[test]
+fn saves_the_session_header_hidden_and_reads_old_configs() {
+    let dir = common::temp_dir("session-header");
+    let path = dir.join("gpui.json");
+    let old = paired();
+    config::save(&path, &old).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("sessionHeaderHidden").is_none());
+    assert!(!config::load(&path).unwrap().unwrap().session_header_hidden);
+
+    let hidden = Config {
+        session_header_hidden: true,
+        ..old
+    };
+    config::save(&path, &hidden).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(hidden));
 }
 
 fn arranged() -> Sidebar {

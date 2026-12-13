@@ -598,6 +598,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
         typing: !detail.left_box,
+        panel: &root.panel,
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
