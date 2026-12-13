@@ -8,7 +8,7 @@ use gasho_gpui::usage::{
 };
 use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
 
-use super::home::CHART_BLUE;
+use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::{Link, Live, Popover, Root};
 

@@ -23,6 +23,7 @@ pub mod fonts;
 mod footer;
 mod gauge;
 mod graph_panel;
+mod heatmap;
 mod home;
 pub mod icons;
 mod input;
@@ -43,6 +44,7 @@ mod session_tabs;
 mod settings;
 mod sidebar;
 mod sortable;
+mod stat_card;
 mod tabs;
 mod terminal;
 #[cfg(all(test, target_os = "linux"))]
@@ -1750,7 +1752,8 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
-        let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
+        let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
+        home_tiles.let_go_on_blur(window, cx);
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -3910,6 +3913,7 @@ impl Render for Root {
             && !self.panel_image_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
+            && !self.home_tiles.focused(window)
             // The list of the messages sent took the keys from the field as it opened.
             && !(self.popover == Some(Popover::SentPrompts) && self.focus.is_focused(window))
         {

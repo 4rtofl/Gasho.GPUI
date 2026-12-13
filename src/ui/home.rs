@@ -15,28 +15,29 @@ use gasho_gpui::dashboard::{
     usage_total, waiting_text,
 };
 use gasho_gpui::launch::ago;
+use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay};
 use gasho_gpui::worktree::basename;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Rgba, SharedString, Window, canvas, div, point,
-    prelude::*, px, relative, rgb, rgba,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
+    px, relative, rgb, rgba,
 };
 
-use super::anim::{Slots, Transition, TransitionExt};
+use super::anim::{self, Slots, Transition, TransitionExt};
 use super::badge;
+use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
 use super::scrollbar::ScrollbarsExt;
+use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
-    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
+    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL,
+    RING, SURFACE, TwText, VIOLET, VIOLET_200, alpha,
 };
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
-/// The accent of a single series (`CHART_BLUE`).
-pub const CHART_BLUE: u32 = 0x3987e5;
 const NEUTRAL_500: u32 = 0x737373;
 const NEUTRAL_600: u32 = 0x525252;
 const NEUTRAL_800: u32 = 0x262626;
@@ -61,9 +62,6 @@ const TOKEN_KINDS: [(&str, u32); 4] = [
     ("キャッシュからの読み込み", 0xc98500),
 ];
 
-/// The levels of the heatmap: none, then Tailwind 4's blue-900, -700, -500 and -300.
-const HEAT: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-
 const TILE_IDS: [&str; 12] = [
     "busy",
     "waiting",
@@ -73,33 +71,68 @@ const TILE_IDS: [&str; 12] = [
     "notifications",
     "tokens",
     "token-breakdown",
-    "token-heatmap",
+    HEATMAP,
     "operations",
     "machines",
     "memory",
 ];
 
+const HEATMAP: &str = "token-heatmap";
+
+/// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
+/// the heatmap.
+const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
+
 pub(super) struct TileOrder {
     ids: Vec<&'static str>,
     focus: HashMap<&'static str, ScrollFocus>,
+    /// Of the tiles of [`FOCUSED_TILES`].
+    cards: HashMap<&'static str, ScrollFocus>,
+    /// The step scrubbed to of each number tile's trend, and the day pointed at of the heatmap.
+    scrub: HashMap<&'static str, usize>,
     reset: ScrollFocus,
     follow: Cell<Option<&'static str>>,
     /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
+    /// A trend is let go as its tile loses the focus.
+    _blurs: Vec<Subscription>,
 }
 
 impl TileOrder {
     pub(super) fn new(saved: &[String], cx: &App) -> Self {
+        let focus = || ScrollFocus::new(cx.focus_handle());
         Self {
             ids: arrange_tiles(&TILE_IDS, saved),
-            focus: TILE_IDS
-                .iter()
-                .map(|&id| (id, ScrollFocus::new(cx.focus_handle())))
-                .collect(),
-            reset: ScrollFocus::new(cx.focus_handle()),
+            focus: TILE_IDS.iter().map(|&id| (id, focus())).collect(),
+            cards: FOCUSED_TILES.iter().map(|&id| (id, focus())).collect(),
+            scrub: HashMap::new(),
+            reset: focus(),
             follow: Cell::new(None),
             totals: RefCell::default(),
+            _blurs: Vec::new(),
         }
+    }
+
+    /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.reset.handle.is_focused(window)
+            || self
+                .focus
+                .values()
+                .chain(self.cards.values())
+                .any(|focus| focus.handle.is_focused(window))
+    }
+
+    /// Lets each trend go as its tile loses the focus (`onBlur`).
+    pub(super) fn let_go_on_blur(&mut self, window: &mut Window, cx: &mut Context<Root>) {
+        self._blurs = FOCUSED_TILES
+            .iter()
+            .map(|&id| {
+                cx.on_blur(&self.cards[id].handle, window, move |this, _, cx| {
+                    this.scrub_stat(id, None, cx)
+                })
+            })
+            .collect();
     }
 }
 
@@ -278,6 +311,11 @@ impl Render for TileDrag {
     }
 }
 
+/// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
+fn local_hour(at: f64, offset: i64) -> i64 {
+    ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60) / 60
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -428,17 +466,52 @@ pub fn render_home(
                 }),
         );
 
+    let wide = window.viewport_size().width >= px(stat_card::NARROW);
+    let reduced = anim::motion_reduced(cx);
     let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
-        stat_card(StatCard {
-            label,
-            icon: name,
-            value: count.count.to_string(),
-            value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
-            period: count.names.clone(),
-            meter: Some((count.count, summary.online, color)),
-            trend: None,
-        })
+        stat_card(
+            StatCard {
+                label,
+                icon: name,
+                value: count.count as u64,
+                format: stat_card::tenths,
+                value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
+                period: count.names.clone().into(),
+                meter: Some((summary.online, color)),
+                trend: None,
+            },
+            wide,
+            reduced,
+        )
     };
+    let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| {
+        let scrub = cx.listener(move |this, to: &Option<usize>, _, cx| this.scrub_stat(id, *to, cx));
+        CardTrend {
+            steps,
+            labels,
+            previous,
+            previous_label: "前の24時間と比べて",
+            focus: root.home_tiles.cards[id].clone(),
+            active: root.home_tiles.scrub.get(id).copied(),
+            on_scrub: Rc::new(move |to, window, cx| scrub(&to, window, cx)),
+        }
+    };
+    // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
+    let sent_from = now - 24. * HOUR;
+    let sent_labels = (0..sent.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_time::clock_time(sent_from + i as f64 * 2. * HOUR, offset);
+            format!("{}〜{}", at(i), at(i + 1))
+        })
+        .collect();
+    let tokens_from = (now / HOUR).floor() * HOUR - 23. * HOUR;
+    let token_labels = (0..tokens.steps.len())
+        .map(|i| {
+            let at = |i: usize| local_hour(tokens_from + i as f64 * 2. * HOUR, offset);
+            format!("{}時〜{}時", at(i), at(i + 1))
+        })
+        .collect();
     let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
         (
             Size::Stat,
@@ -462,15 +535,20 @@ pub fn render_home(
             Size::Stat,
             false,
             "sent",
-            stat_card(StatCard {
-                label: "送った指示",
-                icon: "send",
-                value: sent.total.to_string(),
-                value_color: None,
-                period: "過去24時間".into(),
-                meter: None,
-                trend: Some(&sent),
-            }),
+            stat_card(
+                StatCard {
+                    label: "送った指示",
+                    icon: "send",
+                    value: sent.total,
+                    format: stat_card::tenths,
+                    value_color: None,
+                    period: "過去24時間".into(),
+                    meter: None,
+                    trend: Some(card_trend("sent", sent.steps.clone(), sent_labels, sent.previous)),
+                },
+                wide,
+                reduced,
+            ),
         ),
     ];
     tiles.push((
@@ -503,24 +581,29 @@ pub fn render_home(
             ))
             .into_any_element(),
     ));
-    let token_steps = Trend {
-        total: tokens.total,
-        steps: tokens.steps.clone(),
-        previous: tokens.previous,
-    };
     tiles.push((
         Size::Small,
         false,
         "tokens",
-        stat_card(StatCard {
-            label: "トークン",
-            icon: "cpu",
-            value: compact(tokens.total),
-            value_color: None,
-            period: "過去24時間（サブエージェントを含む）".into(),
-            meter: None,
-            trend: Some(&token_steps),
-        }),
+        stat_card(
+            StatCard {
+                label: "トークン",
+                icon: "cpu",
+                value: tokens.total,
+                format: stat_card::tokens,
+                value_color: None,
+                period: "過去24時間（サブエージェントを含む）".into(),
+                meter: None,
+                trend: Some(card_trend(
+                    "tokens",
+                    tokens.steps.clone(),
+                    token_labels,
+                    tokens.previous,
+                )),
+            },
+            wide,
+            reduced,
+        ),
     ));
     tiles.push((
         Size::Medium,
@@ -530,12 +613,30 @@ pub fn render_home(
             .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
+    let heat_scrub = cx.listener(|this, to: &Option<usize>, _, cx| this.scrub_stat(HEATMAP, *to, cx));
     tiles.push((
         Size::Large,
         false,
-        "token-heatmap",
+        HEATMAP,
         tile(Some(("calendar-days", "トークンのヒートマップ")))
-            .child(render_heatmap(live, totals, now, tile_inner(Size::Large)))
+            .child(render_heatmap(
+                live,
+                totals,
+                now,
+                tile_inner(Size::Large),
+                |map, width| {
+                    activity_heatmap(ActivityHeatmap {
+                        map,
+                        width,
+                        unit: "トークン",
+                        format: compact,
+                        focus: root.home_tiles.cards[HEATMAP].clone(),
+                        active: root.home_tiles.scrub.get(HEATMAP).copied(),
+                        on_scrub: Rc::new(move |to, window, cx| heat_scrub(&to, window, cx)),
+                        reduced,
+                    })
+                },
+            ))
             .into_any_element(),
     ));
     tiles.push((
@@ -667,21 +768,6 @@ pub fn render_home(
         .handle(&root.home_scroll)
 }
 
-/// The surface of every tile: as the page's ground, with a shadow only.
-fn tile_surface() -> gpui::Div {
-    div()
-        // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
-        .w_full()
-        .flex_grow(1.)
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(rgb(BACKGROUND))
-        .text_color(rgb(0xd4d4d4))
-        .shadow_sm()
-}
-
 /// A tile under its title, if it has one.
 fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
     tile_surface().p_4().when_some(title, |b, (name, title)| {
@@ -700,121 +786,8 @@ fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
     })
 }
 
-struct StatCard<'a> {
-    label: &'static str,
-    icon: &'static str,
-    value: String,
-    value_color: Option<u32>,
-    period: String,
-    /// Without a trend: `value` out of a total, in a color.
-    meter: Option<(usize, usize, u32)>,
-    trend: Option<&'a Trend>,
-}
-
-/// A number tile (EasyUI's Stat Card): its label, the number, what it counts, and a meter or the trend's sparkline.
-fn stat_card(card: StatCard) -> AnyElement {
-    let spark = card.trend.filter(|t| t.steps.len() > 1).cloned();
-    tile_surface()
-        .overflow_hidden()
-        .pt_4()
-        .when(spark.is_none(), |b| b.pb_4())
-        .child(
-            div()
-                .px_4()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.5))
-                .text_color(rgb(NEUTRAL_500))
-                .child(icon(card.icon, 14., rgb(NEUTRAL_500)))
-                .child(card.label),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .text_size(px(28.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(card.value_color.unwrap_or(0xfafafa)))
-                .child(card.value),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .px_4()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(card.period),
-        )
-        .when_some(card.meter.filter(|_| spark.is_none()), |b, (value, total, color)| {
-            let share = if total > 0 { value as f32 / total as f32 } else { 0. };
-            b.child(
-                div().mt_auto().px_4().pt_3().child(
-                    div()
-                        .h(px(6.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(alpha(color, 0x29))
-                        .child(meter_fill(
-                            SharedString::from(format!("meter-{}", card.label)),
-                            share,
-                            color,
-                        )),
-                ),
-            )
-        })
-        .when_some(spark, |b, trend| {
-            b.child(div().mt_auto().pt_3().h(px(64.)).child(sparkline(trend.steps)))
-        })
-        .into_any_element()
-}
-
-/// The trend as a line from a common baseline, with its latest point: 52 high, as wide as the tile.
-fn sparkline(steps: Vec<u64>) -> impl IntoElement {
-    const H: f32 = 52.;
-    const TOP: f32 = 8.;
-    const BOTTOM: f32 = 6.;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let n = steps.len();
-            let min = steps.iter().copied().min().unwrap_or(0) as f32;
-            let span = (steps.iter().copied().max().unwrap_or(1) as f32 - min).max(1.);
-            let width = f32::from(bounds.size.width);
-            let step = width / (n - 1) as f32;
-            let at = |i: usize| {
-                let y = TOP + (1. - (steps[i] as f32 - min) / span) * (H - TOP - BOTTOM);
-                point(bounds.origin.x + px(i as f32 * step), bounds.origin.y + px(y))
-            };
-            let mut line = PathBuilder::stroke(px(2.));
-            line.move_to(at(0));
-            for i in 1..n {
-                line.line_to(at(i));
-            }
-            if let Ok(path) = line.build() {
-                window.paint_path(path, rgb(CHART_BLUE));
-            }
-            // The latest point, ringed in the ground.
-            let last = at(n - 1);
-            for (r, color) in [(6., BACKGROUND), (4., CHART_BLUE)] {
-                let mut dot = PathBuilder::fill();
-                dot.move_to(point(last.x - px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x + px(r), last.y));
-                dot.arc_to(point(px(r), px(r)), px(0.), false, true, point(last.x - px(r), last.y));
-                if let Ok(path) = dot.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            }
-        },
-    )
-    .w_full()
-    .h(px(H))
-}
-
 /// The fill of a meter, `share` of its track, which moves as the share changes.
-fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
+pub(super) fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
     div()
         .debug_selector(|| id.to_string())
         .h_full()
@@ -1129,7 +1102,13 @@ impl Root {
         let stops: Vec<_> = (self.home_tiles.ids != TILE_IDS)
             .then_some(&self.home_tiles.reset)
             .into_iter()
-            .chain(self.home_tiles.ids.iter().map(|id| &self.home_tiles.focus[id]))
+            .chain(self.home_tiles.ids.iter().flat_map(|id| {
+                self.home_tiles
+                    .cards
+                    .get(id)
+                    .into_iter()
+                    .chain([&self.home_tiles.focus[id]])
+            }))
             .collect();
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
@@ -1172,6 +1151,19 @@ impl Root {
             self.home_tiles.follow.set(Some(id));
         }
         cx.stop_propagation();
+    }
+
+    /// Puts the cursor of the number tile `id`'s trend on the step `to`, or takes it away.
+    fn scrub_stat(&mut self, id: &'static str, to: Option<usize>, cx: &mut Context<Self>) {
+        let scrub = &mut self.home_tiles.scrub;
+        if scrub.get(id).copied() == to {
+            return;
+        }
+        match to {
+            Some(to) => scrub.insert(id, to),
+            None => scrub.remove(id),
+        };
+        cx.notify();
     }
 
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
@@ -1710,7 +1702,15 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> AnyElement {
+/// The heatmap of the tokens per day, `width` wide, which `draw` draws, with the note on how the days are told; or why
+/// there is none yet.
+fn render_heatmap(
+    live: &Live,
+    totals: &mut Totals,
+    now: f64,
+    width: f32,
+    draw: impl FnOnce(Rc<Heatmap>, f32) -> AnyElement,
+) -> AnyElement {
     let text = |t: &'static str| div().tw_text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
@@ -1722,116 +1722,22 @@ fn render_heatmap(live: &Live, totals: &mut Totals, now: f64, width: f32) -> Any
             "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
         });
     }
-    const LABEL: f32 = 20.;
-    const CELL_GAP: f32 = 3.;
-    const MIN_CELL: f32 = 11.;
-    let inner = (width - LABEL).max(40.);
-    let columns = (((inner + CELL_GAP) / (MIN_CELL + CELL_GAP)).floor() as usize).clamp(4, 53);
-    let cell = ((inner - (columns - 1) as f32 * CELL_GAP) / columns as f32).min(16.);
-    let map = totals.heatmap(days, token_day_of(now), columns);
-    let span = if columns >= 52 {
-        "過去1年".to_owned()
-    } else if columns >= 8 {
-        format!("過去 {} か月", (columns as f32 / 4.345).round())
-    } else {
-        format!("過去 {columns} 週間")
-    };
-    let summary = format!("{span}で {} トークン", compact(map.total));
-    let pitch = cell + CELL_GAP;
-    let months = div()
-        .relative()
-        .h(px(18.))
-        .children(map.months.iter().map(|(column, name)| {
-            div()
-                .absolute()
-                .left(px(LABEL + *column as f32 * pitch))
-                .top_0()
-                .text_size(px(11.))
-                .text_color(rgb(NEUTRAL_500))
-                .child(name.clone())
-        }));
-    let weekdays =
-        div()
-            .w(px(LABEL))
-            .flex()
-            .flex_col()
-            .gap(px(CELL_GAP))
-            .children(["", "月", "", "水", "", "金", ""].map(|d| {
-                div()
-                    .h(px(cell))
-                    .flex()
-                    .items_center()
-                    .text_size(px(10.))
-                    .text_color(rgb(NEUTRAL_500))
-                    .child(d)
-            }));
-    let grid = div().flex().gap(px(CELL_GAP)).children((0..columns).map(|column| {
-        div().flex().flex_col().gap(px(CELL_GAP)).children(
-            map.cells
-                .iter()
-                .filter(|c| c.column == column)
-                .map(|c| div().size(px(cell)).rounded(px(2.)).bg(rgb(HEAT[c.level as usize]))),
-        )
-    }));
+    // As the browser measures it (`Math.round(clientWidth)`).
+    let width = width.round();
+    let map = totals.heatmap(days, token_day_of(now), heatmap::fit(width).0);
     div()
         .flex()
         .flex_col()
+        .child(draw(map, width))
         .child(
             div()
-                .mb_3()
-                .flex()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap_x_4()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .tabular_nums()
-                        .text_color(rgb(0xf5f5f5))
-                        .child(summary),
-                )
-                .when_some(map.best.clone(), |b, (date, value)| {
-                    b.child(
-                        div()
-                            .text_size(px(12.))
-                            .tabular_nums()
-                            .text_color(rgb(NEUTRAL_500))
-                            .child(format!("最も多い日 {} · {}", japanese_date(&date), compact(value))),
-                    )
-                }),
-        )
-        .child(months)
-        .child(div().flex().child(weekdays).child(grid))
-        .child(
-            div()
+                .debug_selector(|| "heatmap-note".into())
                 .mt_2()
-                .flex()
-                .items_center()
-                .gap_1()
                 .text_size(px(11.))
                 .text_color(rgb(MUTED_FG))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
-                )
-                .child(div().flex_none().whitespace_nowrap().child("少"))
-                .children(HEAT.map(|c| div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb(c))))
-                .child(div().flex_none().whitespace_nowrap().child("多")),
+                .child("日本時間で1日を区切っています（サブエージェントを含む）。"),
         )
         .into_any_element()
-}
-
-/// "2026-12-08" → "2026年12月8日".
-fn japanese_date(date: &str) -> String {
-    let mut parts = date.split('-').map(|p| p.trim_start_matches('0'));
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(y), Some(m), Some(d)) => format!("{y}年{m}月{d}日"),
-        _ => date.to_owned(),
-    }
 }
 
 fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
@@ -2657,5 +2563,574 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod stat_card_tests {
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point};
+    use serde_json::json;
+
+    use super::super::heatmap::tests::{self as heat, grown_at, placed_at};
+    use super::super::parts::window_for_test;
+    use super::super::stat_card::tests::{counted_up, entered, frame, number, sub};
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    const SENT: &str = "送った指示";
+    const DAY: f64 = 24. * HOUR;
+
+    /// The home in a window: 4 instructions sent in the last 24 hours (1 in their first 2 hours, 3 in their last 2), 2
+    /// in the 24 before; with less motion where `reduced`.
+    fn home(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        app.update(|cx| anim::set_motion_reduced(cx, reduced));
+        let now = now();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list =
+                vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
+            live.machines.sent = Some([40., 30., 23.5, 1., 0.5, 0.1].map(|hours| now - hours * HOUR).to_vec());
+            // Tokens on the latest day, the day before, and 8 days before.
+            live.machines.token_days = Some(HashMap::from([(
+                "m1".to_owned(),
+                [(0., 1_500), (1., 500), (8., 25_000)]
+                    .map(|(days, tokens)| TokenDay(token_day_of(now - days * DAY), tokens))
+                    .to_vec(),
+            )]));
+            live.route = Route::Home;
+            live.detail = None;
+            root
+        });
+        root.update_in(cx, |root, window, cx| root.home_tiles.let_go_on_blur(window, cx));
+        // gpui tells a blur in an active window only.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+        cx.debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("{selector} is not drawn"))
+    }
+
+    fn scrubbed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get("sent").copied())
+    }
+
+    fn near(a: f32, b: f32, by: f32) -> bool {
+        (a - b).abs() <= by
+    }
+
+    /// The number as it counts, which is written to a tenth.
+    fn counted(label: &str) -> f32 {
+        number(label).replace(',', "").parse().unwrap()
+    }
+
+    #[test]
+    fn the_number_counts_up_and_the_line_draws_itself_as_the_card_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 400, 500, 600] {
+            sleep(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = frame(SENT);
+            assert_eq!((drawn.drawn, drawn.area), entered(drawn.since), "{:?}", drawn.since);
+            // The number is laid out a moment before the line, in the same frame.
+            let count = counted_up(4., drawn.since);
+            assert!(
+                near(counted(SENT), count, 0.2),
+                "{} for {count} at {:?}",
+                number(SENT),
+                drawn.since
+            );
+            seen.push((drawn.drawn, drawn.area));
+        }
+        // Drawing, then filling, then done: the number at rest is the count itself.
+        assert!(seen[1].0 > 0. && seen[1].0 < 1. && seen[1].1 == 0., "{seen:?}");
+        assert!(seen[2].1 > 0. && seen[2].1 < 1., "{seen:?}");
+        assert_eq!(seen[3], (1., 1.));
+        assert_eq!(number(SENT), "4");
+        assert_eq!(frame(SENT).dot, 1.);
+        assert_eq!(frame(SENT).cursor.1, 0.);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_card_is_drawn_whole_at_once() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.drawn, drawn.area), (1., 1.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pill_of_the_change_takes_its_room_above_the_number() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, true);
+        // 4 from 2: the pill shows; the tokens were none before, and the counts of states have no period before.
+        let card = bounds(cx, format!("stat-card-{SENT}"));
+        let pill = bounds(cx, format!("stat-change-{SENT}"));
+        assert!(cx.debug_bounds("stat-change-トークン").is_none());
+        assert!(cx.debug_bounds("stat-change-作業中").is_none());
+        // pt-4; the pill (11.5px, 1.5 high, py-0.5) is taller than the label (12.5px, 1.5 high); mt-1.5; 30 high. Within
+        // half a pixel, which gpui lays out to.
+        assert!(near(f32::from(pill.size.height), 11.5 * 1.5 + 4., 0.5), "{pill:?}");
+        let value = bounds(cx, format!("stat-value-{SENT}"));
+        assert!(
+            near(f32::from(value.top() - card.top()), 16. + 11.5 * 1.5 + 4. + 6., 0.5),
+            "{value:?} in {card:?}"
+        );
+        assert_eq!(value.size.height, px(30.));
+        let busy = bounds(cx, "stat-card-作業中".into());
+        let busy_value = bounds(cx, "stat-value-作業中".into());
+        assert!(
+            near(f32::from(busy_value.top() - busy.top()), 16. + 12.5 * 1.5 + 6., 0.5),
+            "{busy_value:?}"
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_scrubs_the_trend_with_a_cursor_that_jumps_on_then_springs_along() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        sleep(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        let at = |x: Pixels| point(card.left() + x, card.bottom() - px(10.));
+
+        // Over the last step: it is the one, and the cursor is on it at once.
+        cx.simulate_mouse_move(at(card.size.width - px(2.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        let drawn = frame(SENT);
+        assert_eq!(drawn.cursor.0, drawn.point(11));
+        assert!(
+            sub(SENT).contains('〜') && sub(SENT).len() == "00:00〜00:00".len(),
+            "{}",
+            sub(SENT)
+        );
+        sleep(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (0., 1.));
+        assert_eq!(number(SENT), "3");
+
+        // To the first: the cursor springs there.
+        cx.simulate_mouse_move(at(px(3.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        let drawn = frame(SENT);
+        assert!(drawn.cursor.0.0 > drawn.point(0).0 + 100., "{:?}", drawn.cursor);
+        sleep(Duration::from_millis(500));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert!(near(drawn.cursor.0.0, drawn.point(0).0, 0.5), "{:?}", drawn.cursor);
+        assert_eq!(number(SENT), "1");
+
+        // Away, it lets go: the latest point is back, and the number and the line under it.
+        cx.simulate_mouse_move(
+            point(card.left() - px(20.), card.top() - px(20.)),
+            None,
+            Modifiers::none(),
+        );
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), None);
+        assert_eq!(sub(SENT), "過去24時間");
+        sleep(Duration::from_millis(300));
+        redraw(&root, cx);
+        let drawn = frame(SENT);
+        assert_eq!((drawn.dot, drawn.cursor.1), (1., 0.));
+        assert_eq!(number(SENT), "4");
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_scrub_the_focused_trend_and_esc_or_leaving_lets_it_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, card: bool| {
+            root.update_in(cx, |root, window, cx| {
+                let tiles = if card {
+                    &root.home_tiles.cards
+                } else {
+                    &root.home_tiles.focus
+                };
+                window.focus(&tiles[id].handle, cx);
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, "sent", true);
+        // From none, either key takes the latest.
+        cx.simulate_keystrokes("right");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("right left left");
+        assert_eq!(scrubbed(&root, cx), Some(9));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        for _ in 0..12 {
+            cx.simulate_keystrokes("left");
+        }
+        assert_eq!(scrubbed(&root, cx), Some(0));
+        focus(&root, cx, "busy", false);
+        assert_eq!(scrubbed(&root, cx), None);
+
+        // Tab comes to the card before its handle.
+        focus(&root, cx, "idle", false);
+        cx.simulate_keystrokes("tab");
+        let focused = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, _| {
+                (
+                    root.home_tiles.cards[id].handle.is_focused(window),
+                    root.home_tiles.focus[id].handle.is_focused(window),
+                )
+            })
+        };
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        // In white at 40% (`dark:focus-visible:ring-white/40`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x66)))
+        );
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx, "sent"), (false, true));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused(&root, cx, "sent"), (true, false));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    /// The heatmap's cells: where the first is, their pitch and size, and how many weeks.
+    struct Cells {
+        origin: Point<Pixels>,
+        width: f32,
+        cell: f32,
+        weeks: usize,
+    }
+
+    impl Cells {
+        fn of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Self {
+            let bounds = root.read_with(cx, |root, _| root.home_tiles.cards[HEATMAP].layout.bounds());
+            let width = heat::frame().width;
+            let (weeks, cell) = heatmap::fit(width);
+            Self {
+                origin: bounds.origin,
+                width,
+                cell,
+                weeks,
+            }
+        }
+
+        /// The left and top of the cell of `week` and `day`, from the heatmap's top left.
+        fn at(&self, week: usize, day: usize) -> (f32, f32) {
+            (
+                20. + week as f32 * (self.cell + 3.),
+                18. + day as f32 * (self.cell + 3.),
+            )
+        }
+
+        /// The middle of that cell in the window.
+        fn middle(&self, week: usize, day: usize) -> Point<Pixels> {
+            let (x, y) = self.at(week, day);
+            self.origin + point(px(x + self.cell / 2.), px(y + self.cell / 2.))
+        }
+    }
+
+    /// What the tooltip tells of the day `day`: its count of the fixture's tokens, and its date.
+    fn tip_of(day: usize) -> (String, String) {
+        let ago = heat::frame().cells.len() - 1 - day;
+        let count = match ago {
+            0 => "1,500",
+            1 => "500",
+            8 => "2.5万",
+            _ => "0",
+        };
+        let date = token_day_of(now() - ago as f64 * DAY);
+        (format!("{count} トークン"), heat::title(&date, day % 7))
+    }
+
+    fn pointed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.home_tiles.scrub.get(HEATMAP).copied())
+    }
+
+    #[test]
+    fn the_cells_grow_in_down_each_week_and_along_the_weeks_as_the_heatmap_is_first_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let mut seen = Vec::new();
+        for wait in [0, 200, 500, 1000] {
+            sleep(Duration::from_millis(wait));
+            redraw(&root, cx);
+            let drawn = heat::frame();
+            for (i, &grown) in drawn.cells.iter().enumerate() {
+                assert_eq!(
+                    grown,
+                    grown_at(drawn.since, i / 7, i % 7),
+                    "day {i} at {:?}",
+                    drawn.since
+                );
+            }
+            seen.push((drawn.since, drawn.cells[0], drawn.cells[drawn.cells.len() - 1]));
+        }
+        // The first Sunday grows in before the latest day sets off (624ms on), and all are in at last. Half in by 70ms,
+        // the first Sunday is only not yet all in as first drawn on a busy machine.
+        assert!(seen[0].1 < 1., "{seen:?}");
+        assert!(seen[1].1 > 0.5 && seen[1].2 == 0., "{seen:?}");
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn with_less_motion_the_cells_are_there_at_once_and_the_frame_jumps() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        assert!(heat::frame().cells.iter().all(|&grown| grown == 1.));
+        let cells = Cells::of(&root, cx);
+        cx.simulate_mouse_move(cells.middle(cells.weeks - 3, 4), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(cells.weeks - 3, 4);
+        assert_eq!(heat::frame().cursor, ((x - 1., y - 1.), 1.));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_pointer_puts_a_frame_round_the_day_and_a_tooltip_over_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        sleep(Duration::from_millis(1300));
+        redraw(&root, cx);
+        let cells = Cells::of(&root, cx);
+        let (week, day) = (cells.weeks - 2, 3);
+        cx.simulate_mouse_move(cells.middle(week, day), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(week * 7 + day));
+        // The tooltip jumps to the first day it is on, over it; the frame comes from the first week's Sunday.
+        let (x, y) = cells.at(week, day);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        assert!(drawn.tip.0.1 < y, "{drawn:?}");
+        assert!(drawn.cursor.0.0 < x - 1. && drawn.cursor.1 < 1., "{drawn:?}");
+        // 54 high: two lines of 12px, 1.5 high, 2 apart, in 8 above and under; 112 wide at the least.
+        assert_eq!(drawn.tip_size.1, 54.);
+        assert!(drawn.tip_size.0 >= 112., "{drawn:?}");
+        sleep(Duration::from_millis(150));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!(drawn.cursor, ((x - 1., y - 1.), 1.));
+        assert_eq!(drawn.tip.1, 1.);
+
+        assert_eq!(heat::tip(), Some(tip_of(week * 7 + day)));
+
+        // To the latest Sunday, at the top: the tooltip springs to it, under the day, within the width.
+        let latest = (cells.weeks - 1, 0);
+        cx.simulate_mouse_move(cells.middle(latest.0, latest.1), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(latest.0, latest.1);
+        let to = placed_at((x + cells.cell / 2., y), heat::frame().tip_size, cells.width);
+        assert_eq!(to.1, y + 18.);
+        assert_eq!(heat::tip(), Some(tip_of(latest.0 * 7)));
+        assert!(heat::frame().tip.0 != to, "{:?}", heat::frame());
+        sleep(Duration::from_millis(1000));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert!(
+            near(drawn.tip.0.0, to.0, 0.01) && near(drawn.tip.0.1, to.1, 0.01),
+            "{drawn:?} to {to:?}"
+        );
+        assert!(to.0 + drawn.tip_size.0 <= cells.width);
+
+        // Onto the weekdays' names, off the cells: the day is let go, the tooltip fading where it was.
+        let off = cells.origin + point(px(5.), px(30.));
+        cx.simulate_mouse_move(off, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), None);
+        let fading = heat::frame();
+        assert!(fading.tip.1 > 0. && fading.tip.1 < 1., "{fading:?}");
+        assert_eq!(fading.tip.0, drawn.tip.0);
+        sleep(Duration::from_millis(200));
+        redraw(&root, cx);
+        let drawn = heat::frame();
+        assert_eq!((drawn.tip.1, drawn.cursor), (0., ((19., 17.), 0.)));
+        // Empty as it fades: its padding, 112 wide.
+        assert_eq!(drawn.tip_size, (112., 16.));
+
+        // Back on a day: the tooltip jumps to it again.
+        cx.simulate_mouse_move(cells.middle(3, 5), None, Modifiers::none());
+        redraw(&root, cx);
+        let (x, y) = cells.at(3, 5);
+        let drawn = heat::frame();
+        assert_eq!(
+            drawn.tip.0,
+            placed_at((x + cells.cell / 2., y), drawn.tip_size, cells.width)
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_arrow_keys_step_the_focused_heatmap_and_esc_lets_the_day_go_once() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let weeks = Cells::of(&root, cx).weeks;
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.run_until_parked();
+        // From the latest Sunday.
+        cx.simulate_keystrokes("left");
+        assert_eq!(pointed(&root, cx), Some((weeks - 2) * 7));
+        cx.simulate_keystrokes("up down down right");
+        // To the latest week where it has a Tuesday.
+        let days = heat::frame().cells.len();
+        let tuesday = if (weeks - 1) * 7 + 2 < days {
+            weeks - 1
+        } else {
+            weeks - 2
+        };
+        assert_eq!(pointed(&root, cx), Some(tuesday * 7 + 2));
+        // In white at 30% (`dark:focus-visible:ring-white/30`), the keys having brought it.
+        redraw(&root, cx);
+        assert_eq!(
+            super::super::focus_ring::drawn::last(),
+            Some(Hsla::from(alpha(0xffffff, 0x4d)))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(pointed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn a_key_pressed_with_the_pointer_resting_over_the_heatmap_or_the_card_steps_from_where_it_points() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards[HEATMAP].handle, cx)
+        });
+        cx.simulate_mouse_move(cells.middle(10, 2), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(72));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(pointed(&root, cx), Some(65));
+
+        let card = root.read_with(cx, |root, _| root.home_tiles.cards["sent"].layout.bounds());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards["sent"].handle, cx)
+        });
+        cx.simulate_mouse_move(card.bottom_right() - point(px(2.), px(10.)), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(scrubbed(&root, cx), Some(10));
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn leaving_the_focus_or_a_press_elsewhere_lets_the_day_and_the_step_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let focus = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str| {
+            root.update_in(cx, |root, window, cx| {
+                window.focus(&root.home_tiles.cards[id].handle, cx)
+            });
+            cx.run_until_parked();
+        };
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.focus["busy"].handle, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(pointed(&root, cx), None);
+
+        // A press elsewhere (`useDismissOutside`): on the note under the heatmap, the focus going to the window's root.
+        let key = bounds(cx, "heatmap-note".into());
+        focus(&root, cx, HEATMAP);
+        cx.simulate_keystrokes("left");
+        assert!(pointed(&root, cx).is_some());
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(pointed(&root, cx), None);
+        focus(&root, cx, "sent");
+        cx.simulate_keystrokes("left");
+        assert_eq!(scrubbed(&root, cx), Some(11));
+        cx.simulate_mouse_down(key.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(key.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(scrubbed(&root, cx), None);
+        cx.update(|_, cx| cx.quit());
+    }
+
+    #[test]
+    fn the_heatmaps_key_is_under_its_cells_and_the_note_under_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        let cells = Cells::of(&root, cx);
+        let grid = bounds(cx, "heatmap".into());
+        // 18 for the months, 7 rows, 6 gaps, and 2 under them; to the pixel gpui lays out to.
+        let height = 18. + 7. * cells.cell + 6. * 3. + 2.;
+        assert!(near(f32::from(grid.size.height), height, 0.5), "{grid:?} for {height}");
+        let note = bounds(cx, "heatmap-note".into());
+        // mt-3, 11.5px 1.5 high, mt-2.
+        assert!(
+            near(f32::from(note.top() - grid.bottom()), 12. + 11.5 * 1.5 + 8., 0.5),
+            "{note:?} {grid:?}"
+        );
+        // The month names on their baseline 11 down, the middle of the weekdays' x-height in the middle of their rows.
+        let drawn = heat::frame();
+        // As wide as the browser measures it (`Math.round(clientWidth)`).
+        assert_eq!(drawn.width, drawn.width.round());
+        assert_eq!(drawn.baselines.0, 11.);
+        let middles: Vec<f32> = [1, 3, 5]
+            .iter()
+            .zip(&drawn.baselines.1)
+            .map(|(&day, &baseline)| baseline - (cells.at(0, day).1 + cells.cell / 2.))
+            .collect();
+        assert!(
+            middles.iter().all(|&m| m == middles[0] && m > 2. && m < 0.3 * 10.5),
+            "{middles:?}"
+        );
+        for i in 0..5 {
+            assert_eq!(
+                bounds(cx, format!("heatmap-swatch-{i}")).size,
+                gpui::size(px(11.), px(11.))
+            );
+        }
+        // A year of the fixture's 27,000 tokens; the most 8 days before the latest, written with its weekday.
+        let best = drawn.cells.len() - 9;
+        let date = token_day_of(now() - 8. * DAY);
+        assert_eq!(
+            heat::texts(),
+            (
+                "過去1年で 2.7万 トークン".into(),
+                Some(format!("最も多い日 {} · 2.5万", heat::title(&date, best % 7)))
+            )
+        );
+        let best = bounds(cx, "heatmap-best".into());
+        assert!(
+            f32::from(best.right()) <= f32::from(grid.right()) + 0.5,
+            "{best:?} {grid:?}"
+        );
+        cx.update(|_, cx| cx.quit());
     }
 }
