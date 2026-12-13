@@ -5,6 +5,7 @@ use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots};
+use super::dialogs::secondary;
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
@@ -75,9 +76,18 @@ pub(super) fn render_worktree(
                             .child(launch_button(live, can_launch, layers.root, cx))
                             .child(quiet_button("worktree-resume", "過去の会話を開き直す", can_resume)
                                 .when(can_resume, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx))))))
-                        .when_some(machine.and_then(|m| m.repos.iter().find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))), |b, _| {
-                            let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
-                            b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
+                        .map(|b| {
+                            let registered = machine.is_some_and(|m| m.repos.iter().any(|repo| repo.worktrees.iter().any(|w| w.path == entry.path)));
+                            if registered {
+                                let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
+                                b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
+                            } else {
+                                // Kept by this app once its sessions are gone: taken off, it goes home (gasho-web's
+                                // `forgetWorktree` and `go(home, { replace })`).
+                                let key = entry.key.clone();
+                                b.child(div().flex().child(secondary("worktree-forget", "サイドバーから外す", true)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.unlist_worktree(&key, cx)))))
+                            }
                         })
                 })
         ).scrollbars())

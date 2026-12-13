@@ -881,9 +881,22 @@ pub fn render_home(
                 .flex_col()
                 .gap_4()
                 .child(header)
-                .children(
-                    launch.map(|launch| launcher::render_home(live, launch, &root.inputs, &root.parts.root_motion, cx)),
-                )
+                .children(launch.map(|launch| {
+                    launcher::render_home(
+                        live,
+                        launch,
+                        &root.inputs,
+                        Some(&root.dialog_focus),
+                        &root.parts.root_motion,
+                        cx,
+                    )
+                    .into_any_element()
+                }))
+                // Kept under a dialog, with its own fields: drawn as it was, reached by nothing.
+                .children(live.home_kept.as_ref().filter(|_| launch.is_none()).map(|kept| {
+                    let inputs = root.kept_home_inputs();
+                    launcher::render_home(live, kept, &inputs, None, &root.parts.root_motion, cx).into_any_element()
+                }))
                 .child(grid),
         )
         .scrollbars()

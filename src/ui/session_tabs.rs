@@ -1216,6 +1216,7 @@ fn render_actions(
     let online = machine.connected;
     let can_fork = machine.can_do(session.agent(), "fork");
     let (remove_m, remove_s) = (machine.id.clone(), session.session_id.clone());
+    let (fork_m, fork_s) = (machine.id.clone(), session.session_id.clone());
     let forking = detail.forking.is_some();
     div()
         .flex()
@@ -1228,7 +1229,7 @@ fn render_actions(
             icon_button("header-fork", "git-fork", 28., 14.)
                 .when(!online || forking, |b| b.opacity(0.4))
                 .when(online && !forking, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.fork(cx)))
+                    b.on_click(cx.listener(move |this, _, window, cx| this.ask_fork(&fork_m, &fork_s, window, cx)))
                 })
         }))
         .child(

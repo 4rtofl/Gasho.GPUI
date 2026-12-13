@@ -148,6 +148,10 @@ impl Shown {
     }
 }
 
+/// Chromium's words for `beforeunload`'s question.
+pub(super) const LEAVE_TITLE: &str = "このサイトを離れますか？";
+pub(super) const LEAVE_DETAIL: &str = "行った変更が保存されない可能性があります。";
+
 /// The lines of a text view, and which of them is the widest in the font they were last drawn in.
 struct Lines {
     lines: Vec<SharedString>,
@@ -538,6 +542,41 @@ impl Root {
     fn fit_panel_image(&mut self, cx: &mut Context<Self>) {
         self.files.image_view = None;
         cx.notify();
+    }
+
+    /// Whether a file is being edited and not saved (gasho-web's `hasUnsavedFiles`).
+    pub(super) fn unsaved_files(&self, cx: &App) -> bool {
+        self.files.drafts.values().any(|draft| draft.dirty(cx))
+    }
+
+    /// Asks, while a file is being edited and not saved, whether to leave it, as gasho-web's `beforeunload` has
+    /// Chromium ask before the page is closed or left: `leave` once the person says to, or at once when nothing is
+    /// unsaved.
+    pub(super) fn leave_unsaved(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.unsaved_files(cx) {
+            return leave(self, window, cx);
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            LEAVE_TITLE,
+            Some(LEAVE_DETAIL),
+            &[
+                PromptButton::Ok("離れる".into()),
+                PromptButton::Cancel("キャンセル".into()),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update_in(cx, |this, window, cx| leave(this, window, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {

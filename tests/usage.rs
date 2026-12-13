@@ -347,7 +347,7 @@ fn an_account_s_usage_is_one_line_of_its_limits() {
         ..MachineUsage::default()
     };
     assert_eq!(
-        account_usage_line(Some(&claude), "claude").as_deref(),
+        account_usage_line(Some(&claude), "claude", 0.).as_deref(),
         Some("5時間 12% · 週 40%")
     );
     let codex = MachineUsage {
@@ -359,11 +359,36 @@ fn an_account_s_usage_is_one_line_of_its_limits() {
         ..MachineUsage::default()
     };
     assert_eq!(
-        account_usage_line(Some(&codex), "codex").as_deref(),
+        account_usage_line(Some(&codex), "codex", 0.).as_deref(),
         Some("5時間 30% · 週 55%")
     );
-    assert_eq!(account_usage_line(Some(&codex), "claude"), None);
-    assert_eq!(account_usage_line(None, "claude"), None);
+    assert_eq!(account_usage_line(Some(&codex), "claude", 0.), None);
+    assert_eq!(account_usage_line(None, "claude", 0.), None);
+}
+
+// gasho-web's `shownPercent`: a limit reset since it was read is left out, until it is read again; none at all once
+// each has been.
+#[test]
+fn an_account_s_usage_leaves_out_the_limits_reset_since() {
+    let claude = MachineUsage {
+        usage: Some(PlanUsage {
+            available: true,
+            five_hour: Some(PlanUsageWindow {
+                percent: 87.,
+                resets_at: Some(1_000.),
+            }),
+            seven_day: Some(PlanUsageWindow {
+                percent: 40.,
+                resets_at: Some(5_000.),
+            }),
+            ..PlanUsage::default()
+        }),
+        ..MachineUsage::default()
+    };
+    let line = |now| account_usage_line(Some(&claude), "claude", now);
+    assert_eq!(line(999.).as_deref(), Some("5時間 87% · 週 40%"));
+    assert_eq!(line(1_000.).as_deref(), Some("週 40%"));
+    assert_eq!(line(5_000.), None);
 }
 
 #[test]
