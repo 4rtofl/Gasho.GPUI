@@ -26,7 +26,7 @@ pub(in crate::ui) fn face(label: SharedString) -> Div {
         .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(TEXT))
-        .shadow_lg()
+        .shadow(TwShadow::Lg.layers())
         .child(label)
 }
 
@@ -45,4 +45,24 @@ impl Render for Tip {
 pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let label = label.into();
     move |_, cx| cx.new(|_| Tip(label.clone())).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tooltip_s_shadow_is_blurred_as_css_blurs_shadow_lg() {
+        let mut face = face("移動".into());
+        // `shadow-lg`'s blurs, 6 and 15 (the first drawn over the other), as gpui's σ: half of each.
+        let blurs: Vec<f32> = face
+            .style()
+            .box_shadow
+            .clone()
+            .expect("it has a shadow")
+            .iter()
+            .map(|shadow| f32::from(shadow.blur_radius))
+            .collect();
+        assert_eq!(blurs, [3., 7.5]);
+    }
 }

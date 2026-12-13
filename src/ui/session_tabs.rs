@@ -410,17 +410,20 @@ pub fn render_tabs(
                 )
                 .when(sort.sort.lifted(&key, &id), |b| {
                     // `rounded-md bg-background shadow-lg ring-1 ring-border`.
-                    b.rounded(px(RADIUS_MD)).bg(rgb(BACKGROUND)).shadow_lg().child(
-                        div()
-                            .absolute()
-                            .top(px(-1.))
-                            .left(px(-1.))
-                            .right(px(-1.))
-                            .bottom(px(-1.))
-                            .rounded(px(RADIUS_MD + 1.))
-                            .border_1()
-                            .border_color(border()),
-                    )
+                    b.rounded(px(RADIUS_MD))
+                        .bg(rgb(BACKGROUND))
+                        .shadow(TwShadow::Lg.layers())
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(-1.))
+                                .left(px(-1.))
+                                .right(px(-1.))
+                                .bottom(px(-1.))
+                                .rounded(px(RADIUS_MD + 1.))
+                                .border_1()
+                                .border_color(border()),
+                        )
                 })
                 // With the mouse, as gasho-web's.
                 .on_mouse_down(
@@ -979,7 +982,7 @@ fn render_history(history: &History, marks: bool, over: &Slots, cx: &Context<Roo
             .border_1()
             .border_color(border())
             .bg(rgb(SURFACE))
-            .shadow_lg()
+            .shadow(TwShadow::Xl.layers())
             .tw_text_sm()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))

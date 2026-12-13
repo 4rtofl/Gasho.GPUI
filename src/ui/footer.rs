@@ -423,7 +423,7 @@ fn render_details(
             .border_1()
             .border_color(border())
             .bg(rgb(SURFACE))
-            .shadow_lg()
+            .shadow(TwShadow::Xl.layers())
             .tw_text_sm()
             .text_color(rgb(FOREGROUND))
             .occlude()

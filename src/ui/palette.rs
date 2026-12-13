@@ -23,7 +23,8 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwText, border, status_dot,
+    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
+    status_dot,
 };
 use super::{PaletteEntry, Root};
 
@@ -332,7 +333,7 @@ pub fn render(
                 .border_1()
                 .border_color(border())
                 .bg(rgb(SURFACE))
-                .shadow_2xl(),
+                .shadow(TwShadow::Xl2.layers()),
             card,
         ));
     deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(PRIORITY)

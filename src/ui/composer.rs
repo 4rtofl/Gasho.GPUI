@@ -19,7 +19,8 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, HighlightStyle, HoverListenerMode, MouseButton, ObjectFit,
-    RenderImage, ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, img, prelude::*, px, rgb, rgba,
+    RenderImage, ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgb,
+    rgba,
 };
 
 use super::anim::{
@@ -237,7 +238,7 @@ fn to_latest(shown: bool, cx: &Context<Root>) -> impl IntoElement {
         .bg(rgba(0x262626b3))
         .border_1()
         .border_color(rgba(0xffffff26))
-        .shadow_lg()
+        .shadow(TwShadow::Lg.layers())
         .hover_now(move |b| if shown { b.bg(rgba(0x404040cc)) } else { b })
         .when(shown, |b| {
             b.cursor_pointer()
@@ -524,7 +525,7 @@ fn render_carded(
                 .border_1()
                 .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
                 .bg(rgb(SURFACE))
-                .shadow_lg()
+                // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
                 .child(top_edge(top).mb_2())
                 .child(render_requests(session, detail, &prefix, cx))
                 .child(
@@ -619,13 +620,13 @@ fn card(edge_color: u32) -> gpui::Div {
         .tw_text_sm()
 }
 
-/// The background, border and shadow of a card.
+/// The background, border and shadow of a card (`CARD`'s `shadow-lg`).
 fn card_face(edge_color: u32) -> gpui::Div {
     div()
         .border_1()
         .border_color(edge(edge_color))
         .bg(rgba(0x171717e6))
-        .shadow_lg()
+        .shadow(TwShadow::Lg.layers())
 }
 
 fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<SharedString>) -> impl IntoElement {
@@ -1037,7 +1038,8 @@ fn render_questions(
     motion::panel(
         SharedString::from(format!("questions-panel-{}", request.id)),
         div().flex().flex_col().p(px(1.)).tw_text_sm(),
-        card_face(SKY),
+        // gasho-web's `Panel`: `shadow-xl`.
+        card_face(SKY).shadow(TwShadow::Xl.layers()),
         RADIUS_XL,
         body,
     )
@@ -1485,7 +1487,11 @@ fn render_background(
     motion::panel(
         "background-panel",
         div().mb_2().flex().flex_col().p(px(1.)),
-        div().bg(rgb(CARD)).border_1().border_color(border()).shadow_lg(),
+        div()
+            .bg(rgb(CARD))
+            .border_1()
+            .border_color(border())
+            .shadow(TwShadow::Xl.layers()),
         16.,
         body,
     )
@@ -1754,7 +1760,12 @@ fn render_prompt(
             } else {
                 rgba(0xffffff17)
             })
-            .shadow_lg()
+            // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
+            // the other.
+            .shadow(vec![
+                css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
+                css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+            ])
             .when(!managed, |b| b.opacity(0.6))
             .children(toolbar.top.map(|top| top_edge(top).mb_1()))
             .child(render_slash(slash, detail.slash_scroll.clone(), &on))
@@ -2233,7 +2244,7 @@ fn suggestions(
             .bg(rgb(CARD))
             .border_1()
             .border_color(border())
-            .shadow_lg()
+            .shadow(TwShadow::Xl.layers())
             .p(px(SUGGESTION_PAD))
             .flex()
             .flex_col()
@@ -2268,9 +2279,13 @@ fn picker(id: &'static str, cx: &Context<Root>) -> gpui::Stateful<gpui::Div> {
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
 }
 
-/// The background, border and shadow of a popover.
+/// The background, border and shadow of a popover (`shadow-xl`).
 pub(super) fn picker_face() -> gpui::Div {
-    div().bg(rgb(CARD)).border_1().border_color(border()).shadow_lg()
+    div()
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(border())
+        .shadow(TwShadow::Xl.layers())
 }
 
 fn picker_row(

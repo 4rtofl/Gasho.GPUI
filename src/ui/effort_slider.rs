@@ -190,7 +190,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
             .tw_text_sm()
             .occlude()
             .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(picker_face().absolute().inset_0().rounded(px(16.)).shadow_xl())
+            .child(picker_face().absolute().inset_0().rounded(px(16.)))
             .child(
                 div()
                     .flex()
@@ -254,7 +254,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                                 .bg(rgb(0xffffff))
                                 .border_1()
                                 .border_color(rgba(0x00000033))
-                                .shadow_md(),
+                                .shadow(TwShadow::Md.layers()),
                         ),
                     )
                     .children(zones.into_iter().flatten()),
