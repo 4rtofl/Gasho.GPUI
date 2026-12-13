@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
 
+pub mod card;
+
 /// What becomes of the raw HTML in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Html {
@@ -521,8 +523,8 @@ fn is_relative(url: &url::Url) -> bool {
     url.scheme() == "https" && url.host_str() == Some("relative.invalid") && url.port().is_none()
 }
 
-/// What JavaScript's `String.prototype.trim` takes off.
-fn js_space(c: char) -> bool {
+/// What JavaScript's `String.prototype.trim` takes off, and its `\s` matches.
+pub(crate) fn js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
