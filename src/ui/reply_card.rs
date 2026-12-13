@@ -26,7 +26,7 @@ use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
     ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, BackgroundTask, ClientToHub, CommandResult, SessionAwaiting,
-    SessionStatus, TranscriptBlock, TranscriptEntry, agent_speaker,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -86,15 +86,22 @@ pub(super) struct LiveTurn {
 
 /// Whether the conversation shows the work the open session runs in the background, in its latest turn (the Beta
 /// feature activity-while-working, `useBackgroundInConversation`): the list over the message box is not shown then,
-/// so that the same work does not show in two places.
-pub(super) fn background_in_conversation(live: &Live) -> bool {
-    let shown = |detail: &Detail| detail::latest_turn_shown(detail, Layout::of(live));
+/// so that the same work does not show in two places. `paged`: the conversation shows a turn at a time, the latest one
+/// on its page.
+pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
+    let shown = || {
+        if paged {
+            live.latest_page_in_card()
+        } else {
+            (live.detail.as_ref()).is_some_and(|detail| detail::latest_turn_shown(detail, Layout::of(live)))
+        }
+    };
     live.machines.beta_enabled(ACTIVITY_WHILE_WORKING)
         && live
             .open_session()
             .is_some_and(|(_, session)| !session.background.is_empty())
-        && live.detail.as_ref().is_some_and(shown)
         && cards_of(live).is_some()
+        && shown()
 }
 
 /// What the cards of the open session say, while the Beta feature ai-response-cards is on.
@@ -187,12 +194,13 @@ fn closing(closed_at: Option<&Instant>, now: Instant) -> bool {
     closed_at.is_some_and(|at| now.saturating_duration_since(*at) < closing_time())
 }
 
-/// A turn of the conversation, for its card.
+/// A turn of the conversation, or a page's, for its card.
 pub(super) struct Turn<'a> {
-    /// What its card is known by: the number of its first entry in the whole conversation.
+    /// What its card is known by: the number of its first entry in the whole conversation (a page's: `page-` and its
+    /// turn's index).
     pub(super) key: String,
-    /// Its items, the entries they show, and the number of the first of those in the whole conversation.
-    pub(super) items: &'a [Item],
+    /// What it is made of, the entries, and the number of the first of those in the whole conversation.
+    pub(super) of: Of<'a>,
     pub(super) entries: &'a [TranscriptEntry],
     pub(super) start: u64,
     /// The message it answers.
@@ -200,6 +208,20 @@ pub(super) struct Turn<'a> {
     /// It is the latest turn, and the session is at its work (`working`): it is being generated.
     pub(super) latest: bool,
     pub(super) at_work: bool,
+    /// What the header says in place of the status's own words, and at its right (a page's state, and when it ended).
+    pub(super) label: Option<&'static str>,
+    pub(super) timestamp: Option<String>,
+    /// The heading under the header (a page's).
+    pub(super) title: Option<&'a TurnTitle>,
+}
+
+/// What a card's turn is made of.
+pub(super) enum Of<'a> {
+    /// A turn of the conversation: its items, which index `entries`.
+    Items(&'a [Item]),
+    /// A page (`PageReplyCard`): `entries` whole, but `answers` (Claude's answers before a Stop hook kept it going),
+    /// which its body shows whole once it is done.
+    Page { answers: &'a [usize] },
 }
 
 impl Turn<'_> {
@@ -207,9 +229,25 @@ impl Turn<'_> {
         self.latest && self.at_work
     }
 
-    /// How the turn goes (`TurnCardOf`'s `replyStatus`).
+    /// How the turn goes (`TurnCardOf`'s and `PageReplyCard`'s `replyStatus`).
     fn status(&self) -> ReplyStatus {
-        reply_turns::reply_status(reply_turns::turn_entries(self.items, self.entries), self.generating())
+        match self.of {
+            Of::Items(items) => {
+                reply_turns::reply_status(reply_turns::turn_entries(items, self.entries), self.generating())
+            }
+            Of::Page { .. } => reply_turns::reply_status(self.entries, self.generating()),
+        }
+    }
+
+    /// Its steps (`replySteps`, `pageSteps`). `trailing`: Claude's texts after its last call too (while it works). A
+    /// page's answers are steps only then.
+    fn steps(&self, trailing: bool) -> Vec<TurnStep> {
+        match self.of {
+            Of::Items(items) => reply_turns::reply_steps(items, self.entries, trailing),
+            Of::Page { answers } => {
+                reply_turns::page_steps(self.entries, if trailing { &[] } else { answers }, trailing)
+            }
+        }
     }
 
     /// Whether it shows what the agent does in place of its card (`showsWorking`, with the Beta feature
@@ -226,15 +264,19 @@ impl Turn<'_> {
         }
     }
 
-    /// The entries its items show on rows of their own (`entriesOf`), by their numbers in the whole conversation.
+    /// The entries it copies Claude's texts of (`entriesOf`, a page's entries), by their numbers in the whole
+    /// conversation.
     fn numbers(&self) -> Vec<u64> {
-        self.items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Entry { entry, .. } => Some(self.start + *entry as u64),
-                _ => None,
-            })
-            .collect()
+        match self.of {
+            Of::Items(items) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Entry { entry, .. } => Some(self.start + *entry as u64),
+                    _ => None,
+                })
+                .collect(),
+            Of::Page { .. } => (self.start..).take(self.entries.len()).collect(),
+        }
     }
 }
 
@@ -329,7 +371,8 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .border_1()
                 .border_color(border()),
         )
-        .child(header(key, shown, spin, now, drawn, cx))
+        .child(header(turn, shown, spin, now, drawn, cx))
+        .children(turn.title.map(|title| heading(key, title, drawn.scale)))
         .children(activity.map(|activity| div().mt_3().child(agent_activity::render(activity, drawn.layer, cx))))
         .when(!body.is_empty(), |card| {
             card.child(
@@ -372,7 +415,8 @@ fn activity_of(
     drawn: &Drawn<'_>,
     now: Instant,
 ) -> Option<Activity> {
-    let steps = reply_turns::reply_steps(turn.items, turn.entries, false);
+    // A page's while Claude works: all of them, its answer not shown yet (`pageSteps(entries, generating)`).
+    let steps = turn.steps(matches!(turn.of, Of::Page { .. }) && generating);
     if steps.is_empty() && !generating {
         return None;
     }
@@ -585,17 +629,19 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
 
 /// The header (`AIResponseHeader`): the orb, who answers and the model; how the turn goes.
 fn header(
-    key: &str,
+    turn: &Turn<'_>,
     status: ReplyStatus,
     spin: Spin,
     now: Instant,
     drawn: &Drawn<'_>,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let key = turn.key.as_str();
     let scale = drawn.scale;
     let busy = status == ReplyStatus::Generating;
     let reduced = motion_reduced(cx);
-    let label = status_label(status);
+    // `statusLabel ?? STATUS_LABELS[status]`.
+    let label = turn.label.unwrap_or_else(|| status_label(status));
     let state = div()
         .debug_selector(|| "reply-card-status".into())
         .flex()
@@ -625,7 +671,14 @@ fn header(
             ReplyStatus::Error => div().text_color(rgb(DESTRUCTIVE)).child(label),
             ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
             ReplyStatus::Complete => div().child(label),
-        });
+        })
+        .children(turn.timestamp.clone().map(|at| {
+            div()
+                .debug_selector(|| "reply-card-time".into())
+                .whitespace_nowrap()
+                .tabular_nums()
+                .child(at)
+        }));
     div()
         .flex()
         .items_center()
@@ -673,6 +726,33 @@ fn header(
 }
 
 /// What the header says of how the turn goes (`STATUS_LABELS`).
+/// A page's heading in its card (`CardHeading`, `mt-2.5 text-[18px] leading-snug font-semibold`): ✦ before a heading
+/// Haiku made (`mr-1.5 text-[0.7em]`).
+fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<> {
+    div()
+        .debug_selector(|| "reply-card-heading".into())
+        .mt(px(10.))
+        .flex()
+        .items_baseline()
+        .gap(px(6.))
+        .text_size(chat_px(18., scale))
+        .line_height(gpui::relative(1.375))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(FOREGROUND))
+        .when(title.by == "haiku", |b| {
+            b.child(
+                div()
+                    .id(SharedString::from(format!("reply-haiku-{key}")))
+                    .flex_none()
+                    .text_size(chat_px(18. * 0.7, scale))
+                    .text_color(rgb(MUTED_FG))
+                    .tooltip(tooltip::text("Haiku が付けた見出し"))
+                    .child("✦"),
+            )
+        })
+        .child(div().min_w_0().child(title.text.clone()))
+}
+
 fn status_label(status: ReplyStatus) -> &'static str {
     match status {
         ReplyStatus::Generating => "生成中",

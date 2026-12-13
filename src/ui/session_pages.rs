@@ -9,7 +9,7 @@
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::state::{
     CLAUDE, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionStatus, SkillInfo, TranscriptBlock,
-    TranscriptEntry, TranscriptTurn,
+    TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::parse_iso;
@@ -28,6 +28,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::Look;
+use super::reply_card::{self, CardsOf};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Root, Route, Screen};
 
@@ -152,6 +153,31 @@ impl Live {
             return None;
         }
         self.detail.as_ref()?.transcript.turns.as_deref()
+    }
+
+    /// Whether the page shown is the latest turn's, its answer in a card (or what Claude does on it) where the Beta
+    /// feature ai-response-cards has them: not a slash or shell command's, its entries loaded.
+    pub(super) fn latest_page_in_card(&self) -> bool {
+        let (Some(turns), Some(detail)) = (self.shown_turns(), self.detail.as_ref()) else {
+            return false;
+        };
+        let Some(i) = turns
+            .len()
+            .checked_sub(1)
+            .filter(|&i| detail.paging.current(turns.len()) == i)
+        else {
+            return false;
+        };
+        let transcript = &detail.transcript;
+        let Some(range) = turns::turn_range(turns, i, transcript.start, transcript.entries.len()) else {
+            return false;
+        };
+        let entries = &transcript.entries[range];
+        let skills = detail.skills.as_deref().filter(|_| self.machines.skill_tags_enabled());
+        let typed = skills.and_then(|skills| typed_of(&turns[i], entries, skills));
+        turns::page_parts(entries, &turns[i].uuid, typed.is_some())
+            .prompt
+            .is_some()
     }
 
     /// What the message box shows for the pages: on the pages of a session started from Gasho.
@@ -457,7 +483,9 @@ impl Root {
     }
 }
 
-/// The conversation a turn at a time, with the ticks, the list and the pill over the message box.
+/// The conversation a turn at a time, with the ticks, the list and the pill over the message box. `cards`: the answers
+/// are in cards of Claude's replies (the Beta feature ai-response-cards). `wide`: the window is at least 640px wide
+/// (`sm:`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     live: &Live,
@@ -465,6 +493,8 @@ pub(super) fn render(
     turns: &[TranscriptTurn],
     query: Entity<TextInput>,
     files: detail::Files,
+    cards: Option<&CardsOf>,
+    wide: bool,
     layer: Option<&Slots>,
     scale: f32,
     clock: &Clock,
@@ -491,7 +521,15 @@ pub(super) fn render(
     let body = if turns.is_empty() {
         note("まだ会話がありません".into()).into_any_element()
     } else {
-        let page = page_view(detail, turns, cur, &states, skills, files, layer, scale, clock, cx);
+        let shown = Shown {
+            files,
+            cards,
+            wide,
+            layer,
+            scale,
+            clock,
+        };
+        let page = page_view(detail, turns, cur, &states, skills, &shown, cx);
         page_turn(page, paging, &turns[cur].uuid, cx.background_executor().now())
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
@@ -615,18 +653,32 @@ fn texts(entry: &TranscriptEntry) -> String {
 
 /// One turn's page. `skills`: the session's skills, while the pages show the skills used as tags.
 #[allow(clippy::too_many_arguments)]
+/// How a page is drawn besides its turn.
+struct Shown<'a> {
+    files: detail::Files,
+    cards: Option<&'a CardsOf>,
+    wide: bool,
+    layer: Option<&'a Slots>,
+    scale: f32,
+    clock: &'a Clock,
+}
+
 fn page_view(
     detail: &Detail,
     turns: &[TranscriptTurn],
     i: usize,
     states: &[TurnState],
     skills: Option<&[SkillInfo]>,
-    files: detail::Files,
-    layer: Option<&Slots>,
-    scale: f32,
-    clock: &Clock,
+    shown: &Shown<'_>,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let Shown {
+        files,
+        layer,
+        scale,
+        clock,
+        ..
+    } = *shown;
     let transcript = &detail.transcript;
     let turn = &turns[i];
     let next = turns.get(i + 1);
@@ -635,10 +687,9 @@ fn page_view(
     let entries = range.clone().map(|r| &transcript.entries[r]);
     let first = transcript.start + range.as_ref().map_or(0, |r| r.start as u64);
     // A skill typed after "/" is the page's instruction; a command not listed as a skill ("/model") shows as it is.
-    let typed = skills.zip(entries).and_then(|(skills, entries)| {
-        let first = entries.iter().find(|e| e.uuid == turn.uuid)?;
-        turns::typed_skill(first, skills)
-    });
+    let typed = skills
+        .zip(entries)
+        .and_then(|(skills, entries)| typed_of(turn, entries, skills));
     let parts = entries.map(|e| turns::page_parts(e, &turn.uuid, typed.is_some()));
     let uses = skills
         .zip(entries)
@@ -783,6 +834,22 @@ fn page_view(
                     )
                     .child(user("page-added", at))
             }));
+        if let Some(cards) = shown.cards {
+            let page_of = PageOf {
+                turns,
+                i,
+                state,
+                parts: &parts,
+                entries,
+                first,
+                uses: &uses,
+            };
+            // `leading-[1.8]` on the page, which the card's lines with none of their own take.
+            return page
+                .line_height(gpui::relative(1.8))
+                .children(page_card(&page_of, cards, detail, shown, cx))
+                .into_any_element();
+        }
         page = match state {
             TurnState::Work => page.child(working_view(&parts, entries, &uses, skills.is_some(), layer, scale)),
             TurnState::Wait => page.child(waiting_view(scale)),
@@ -795,13 +862,11 @@ fn page_view(
                         .gap(px(10.))
                         .mb_2()
                         .when(!state.label().is_empty(), |b| b.child(state_badge(state)))
-                        .children(timestamp(turn.end_ts.as_deref(), clock).map(|end| {
-                            div().text_size(chat_px(13., scale)).text_color(rgb(MUTED_FG)).child(
-                                match turns::minutes_of(turn) {
-                                    Some(minutes) => format!("{end} · {minutes} 分"),
-                                    None => end,
-                                },
-                            )
+                        .children(end_time(turn, clock).map(|end| {
+                            div()
+                                .text_size(chat_px(13., scale))
+                                .text_color(rgb(MUTED_FG))
+                                .child(end)
                         })),
                 )
                 .child(
@@ -828,37 +893,17 @@ fn page_view(
                         })
                         .child(turns::heading_of(turn).to_owned()),
                 )
-                .child(answers(&parts, entries, first, mark, detail, files, layer, scale, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(answers(&parts, entries, first, mark, detail, files, layer, scale, cx)),
+                )
                 .when(!uses.is_empty(), |b| {
                     b.child(div().mt_4().child(skill_trail(&uses, false, scale)))
                 })
                 .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
-                    b.child(
-                        div()
-                            .id("page-answer")
-                            .mt_4()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .max_w_full()
-                            .min_h(px(44.))
-                            .px(px(14.))
-                            .rounded(px(RADIUS_LG))
-                            .border_1()
-                            .border_color(rgb(SKY_900))
-                            .bg(alpha(SKY_950, 0x99))
-                            .text_size(chat_px(14., scale))
-                            .text_color(rgb(SKY_200))
-                            .cursor_pointer()
-                            .hover_now(|b| b.bg(rgb(SKY_950)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
-                            .child(div().min_w_0().truncate().child(format!(
-                                "この確認への答え: 「{}」（{} 件目）",
-                                next.prompt,
-                                i + 2
-                            )))
-                            .child(icon("chevron-right", 14., rgb(SKY_200))),
-                    )
+                    b.child(answer_link(next, i, scale, cx))
                 })
             }
         };
@@ -881,6 +926,7 @@ fn page_view(
                         .child(
                             div()
                                 .id("page-steps")
+                                .debug_selector(|| "page-steps".into())
                                 .px_1()
                                 .text_color(rgb(SKY_300))
                                 .cursor_pointer()
@@ -913,8 +959,143 @@ fn page_view(
     page.into_any_element()
 }
 
+/// The skill typed after "/" that began `turn`, of `entries`: the page's instruction.
+fn typed_of<'a>(turn: &TranscriptTurn, entries: &[TranscriptEntry], skills: &'a [SkillInfo]) -> Option<SkillUse<'a>> {
+    let first = entries.iter().find(|e| e.uuid == turn.uuid)?;
+    turns::typed_skill(first, skills)
+}
+
+/// When a turn ended, and how many minutes it took (`15:07 · 40 分`).
+fn end_time(turn: &TranscriptTurn, clock: &Clock) -> Option<String> {
+    timestamp(turn.end_ts.as_deref(), clock).map(|end| match turns::minutes_of(turn) {
+        Some(minutes) => format!("{end} · {minutes} 分"),
+        None => end,
+    })
+}
+
+/// The button to the page that answers what page `i` asks (`AnswerLink`).
+fn answer_link(next: &TranscriptTurn, i: usize, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id("page-answer")
+        .debug_selector(|| "page-answer".into())
+        .mt_4()
+        .flex()
+        .items_center()
+        .gap_2()
+        .max_w_full()
+        .min_h(px(44.))
+        .px(px(14.))
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(rgb(SKY_900))
+        .bg(alpha(SKY_950, 0x99))
+        .text_size(chat_px(14., scale))
+        .text_color(rgb(SKY_200))
+        .cursor_pointer()
+        .hover_now(|b| b.bg(rgb(SKY_950)))
+        .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(format!("この確認への答え: 「{}」（{} 件目）", next.prompt, i + 2)),
+        )
+        .child(icon("chevron-right", 14., rgb(SKY_200)))
+}
+
+/// A page's turn, its entries loaded.
+struct PageOf<'a> {
+    turns: &'a [TranscriptTurn],
+    i: usize,
+    state: TurnState,
+    parts: &'a PageParts,
+    entries: &'a [TranscriptEntry],
+    /// The number of the first of `entries` in the whole conversation.
+    first: u64,
+    uses: &'a [SkillUse<'a>],
+}
+
+/// A page's answer in a card of Claude's reply (`PageReplyCard`), or, with the Beta feature activity-while-working,
+/// what Claude does while it works on it; then the skills it used and the way to the page that answers what it asks.
+fn page_card(
+    page: &PageOf<'_>,
+    cards: &CardsOf,
+    detail: &Detail,
+    shown: &Shown<'_>,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    let PageOf {
+        turns,
+        i,
+        state,
+        parts,
+        entries,
+        first,
+        uses,
+    } = *page;
+    let turn = &turns[i];
+    let live = state.live();
+    let latest = i + 1 == turns.len();
+    let answered: Vec<usize> = parts.stops.iter().flatten().copied().collect();
+    let card = reply_card::Turn {
+        key: format!("page-{}", turn.index),
+        of: reply_card::Of::Page { answers: &answered },
+        entries,
+        start: first,
+        // A message the person wrote (not a skill or a command typed), sent again from the latest page.
+        prompt: (parts.prompt.map(|at| &entries[at])).filter(|entry| entry.role == TranscriptRole::User),
+        latest,
+        at_work: live,
+        label: Some(state.label()).filter(|label| !label.is_empty()),
+        timestamp: end_time(turn, shown.clock),
+        title: turn.title.as_ref(),
+    };
+    let working = card.shows_working(cards);
+    // What Claude answered is in the card (`InCard`); what it waits on is in the card or under what it does.
+    let files = if working {
+        shown.files
+    } else {
+        detail::Files {
+            in_card: true,
+            ..shown.files
+        }
+    };
+    let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
+    let body = match state {
+        TurnState::Wait => vec![waiting_view(shown.scale).into_any_element()],
+        _ if !live && !working => answers(parts, entries, first, mark, detail, files, shown.layer, shown.scale, cx),
+        _ => Vec::new(),
+    };
+    let drawn = reply_card::Drawn {
+        cards,
+        state: &detail.reply_cards,
+        copied: detail.copied.as_deref(),
+        wide: shown.wide,
+        layer: shown.layer,
+        scale: shown.scale,
+        clock: shown.clock,
+        detail,
+        files,
+    };
+    let awaiting = (cards.live.as_ref()).is_some_and(|live| live.awaiting.is_some()) && latest;
+    let skills = (!uses.is_empty() && !live && !awaiting).then(|| {
+        div()
+            .mt_4()
+            .child(skill_trail(uses, false, shown.scale))
+            .into_any_element()
+    });
+    let link = (turns.get(i + 1))
+        .filter(|_| state == TurnState::Ask)
+        .map(|next| answer_link(next, i, shown.scale, cx).into_any_element());
+    [Some(reply_card::render(&card, body, &drawn, cx)), skills, link]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// A page's answers, whole: Claude's answer before each place a Stop hook kept it going, then its last. `mark`: the
-/// title was taken from the last answer's first line, which is left out.
+/// title was taken from the last answer's first line, which is left out. In a card (`files.in_card`), Claude's texts
+/// are read as its cards read them.
 #[allow(clippy::too_many_arguments)]
 fn answers(
     parts: &PageParts,
@@ -926,14 +1107,19 @@ fn answers(
     layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Vec<AnyElement> {
     let answer = |at: usize, mark: bool| {
         let text = texts(&entries[at]);
         let text = if mark { turns::without_mark_line(&text) } else { &text };
+        let (blocks, look) = if files.in_card {
+            (detail.transcript_cache.card_markdown(text), Look::Card)
+        } else {
+            (detail.transcript_cache.markdown(text), Look::Text)
+        };
         div().text_size(chat_px(14., scale)).child(detail::reply_body(
             &format!("page-answer-{}", first + at as u64),
-            &detail.transcript_cache.markdown(text),
-            Look::Text,
+            &blocks,
+            look,
             detail,
             files,
             layer,
@@ -941,10 +1127,8 @@ fn answers(
             cx,
         ))
     };
-    div()
-        .flex()
-        .flex_col()
-        .children(parts.stops.iter().flat_map(|stop| {
+    (parts.stops.iter())
+        .flat_map(|stop| {
             [
                 stop.map(|at| answer(at, false).into_any_element()),
                 Some(
@@ -958,8 +1142,9 @@ fn answers(
             ]
             .into_iter()
             .flatten()
-        }))
-        .children(parts.answer.map(|at| answer(at, mark)))
+        })
+        .chain(parts.answer.map(|at| answer(at, mark).into_any_element()))
+        .collect()
 }
 
 /// A skill's name in a small purple box; `book` puts a book before it.
@@ -1790,5 +1975,134 @@ mod layer_tests {
         assert_eq!(laid_out(&root, cx), 1);
         let turned = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.turned);
         assert_eq!(turned, Some(PageTurn::Forward));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod card_tests {
+    use gasho_gpui::state::{ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS};
+    use gpui::{TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// A window on the pages of s1 of m1, `status`, started from Gasho and running a test in the background
+    /// (`background`), the Beta features `features` on besides session-paging: its one turn, in which Claude looked,
+    /// then answered, and which Haiku titled.
+    fn window<'a>(
+        app: &'a mut TestAppContext,
+        status: &str,
+        background: bool,
+        features: &[&str],
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let features: Vec<Value> = ["session-paging"]
+            .iter()
+            .chain(features)
+            .map(|id| {
+                json!({
+                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312", "status": "trial",
+                    "default": true, "on": true, "chosen": false, "enabled": true
+                })
+            })
+            .collect();
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let mut session = json!({"sessionId": "s1", "cwd": "/repo", "status": status, "managed": true});
+            if background {
+                session["background"] = json!([{"id": "b1", "kind": "shell", "title": "npm test"}]);
+            }
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [session]
+            }]))
+            .unwrap();
+            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).unwrap();
+            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            transcript.loaded = true;
+            transcript.entries = serde_json::from_value(json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+                {"uuid": "e1", "role": "assistant", "blocks": [
+                    {"type": "text", "text": "調べます。"},
+                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": "{\"command\":\"ls\"}"}
+                ]},
+                {"uuid": "e2", "role": "user", "blocks": [{"type": "tool_result", "toolUseId": "t1", "content": "a"}]},
+                {"uuid": "e3", "role": "assistant", "blocks": [{"type": "text", "text": "直しました。"}]}
+            ]))
+            .unwrap();
+            transcript.turns = serde_json::from_value(json!([{
+                "index": 0, "uuid": "e0", "prompt": "直して", "ts": "2026-12-13T03:00:00Z",
+                "endTs": "2026-12-13T03:40:00Z", "title": {"text": "直した", "state": "done", "by": "haiku"}
+            }]))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        cx.debug_bounds(selector).is_some()
+    }
+
+    // gasho-web's `TurnPage` with ai-response-cards: the answer in a `PageReplyCard`, under its heading in bold, with
+    // when it ended at the header's right, what Claude did on the way in its activity, and its button to send the
+    // message again; the line of what was left out is not there. Without the feature, the page as it was.
+    #[test]
+    fn with_cards_a_page_s_answer_is_in_a_card_with_its_heading_its_end_and_its_steps() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, "idle", false, &[AI_RESPONSE_CARDS]);
+        assert!(drawn(cx, "reply-card"));
+        let card = cx.debug_bounds("reply-card").expect("the card");
+        let heading = cx.debug_bounds("reply-card-heading").expect("its heading");
+        let speaker = cx.debug_bounds("reply-card-speaker").expect("its header");
+        assert!(card.contains(&heading.center()));
+        // `mt-2.5` under the header.
+        assert!(heading.top() >= speaker.bottom() + px(10.), "{heading:?} {speaker:?}");
+        assert!(drawn(cx, "reply-card-time"));
+        assert!(drawn(cx, "activity-toggle"), "what it did on the way");
+        assert!(drawn(cx, "reply-regenerate"), "the latest page's message, sent again");
+        assert!(!drawn(cx, "page-steps"));
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, "idle", false, &[]);
+        assert!(!drawn(cx, "reply-card"));
+        assert!(drawn(cx, "page-steps"), "途中の発言を見る");
+    }
+
+    // `PageReplyCard` with activity-while-working: while Claude works on the page, what it does, and the work in the
+    // background there and not over the message box.
+    #[test]
+    fn with_activity_while_working_the_page_claude_works_on_shows_what_it_does_and_its_work_in_the_background() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, "busy", true, &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING]);
+        assert!(drawn(cx, "working-turn"));
+        assert!(!drawn(cx, "reply-card"));
+        assert!(drawn(cx, "background-list"));
+        assert!(!drawn(cx, "background-tasks"));
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, "idle", true, &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING]);
+        assert!(drawn(cx, "reply-card"));
+        assert!(drawn(cx, "reply-agent"));
+        assert!(drawn(cx, "background-list"), "動き続けているもの");
+        assert!(!drawn(cx, "background-tasks"));
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, "busy", true, &[AI_RESPONSE_CARDS]);
+        assert!(
+            drawn(cx, "reply-card"),
+            "its card while Claude works, without activity-while-working"
+        );
+        assert!(!drawn(cx, "background-list"));
+        assert!(drawn(cx, "background-tasks"));
     }
 }

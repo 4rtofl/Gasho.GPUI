@@ -62,7 +62,8 @@ pub fn render(
     let near_end = detail.near_end() || pages.is_some();
     let carded = pages.is_some_and(|p| p.card.is_some());
     // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
-    let in_conversation = pages.is_none() && reply_card::background_in_conversation(live);
+    let paged = view.page_query.is_some() && live.shown_turns().is_some();
+    let in_conversation = reply_card::background_in_conversation(live, paged);
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
         None => div()
