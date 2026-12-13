@@ -3,6 +3,9 @@
 //! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, and a press on the
 //! track pages toward the pointer and goes on while held, a press with Shift or the middle button brings the thumb's
 //! middle under the pointer, and the thumb is dragged.
+//!
+//! A scroller is a [`Stateful<Div>`] that scrolls on its own ([`ScrollbarsExt::scrollbars`]), or a list that makes only
+//! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,8 +15,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     AbsoluteLength, Along, AnyElement, App, Axis, Bounds, CursorStyle, Div, Edges, Element, ElementId, EntityId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow, Pixels, Point, ScrollHandle, Stateful,
-    StatefulInteractiveElement, Styled, Window, fill, point, px, rgb, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow, Pixels, Point, ScrollHandle, Size, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, fill, point, px, rgb, size,
 };
 
 use super::anim::motion_reduced;
@@ -51,17 +54,83 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
     let id = scroller.id().expect("a scroller has an id");
     Scrollbars {
         id: ElementId::NamedChild(Arc::new(id), "scrollbars".into()),
-        scroller: Some(scroller),
+        scroller: Some(Scroller::Div(scroller)),
         handle: None,
         element: None,
         layout: Layout::default(),
     }
 }
 
+/// A list of rows made only while in view ([`gpui::list`]), as its bar scrolls it: in px of all its rows, which it
+/// knows the heights of without making them.
+pub(super) trait ListScroll: 'static {
+    /// How tall its rows are together.
+    fn height(&self) -> f32;
+    /// How far down it is scrolled.
+    fn scrolled(&self) -> f32;
+    /// Scrolls it `to` px down.
+    fn scroll_to(&self, to: f32);
+}
+
+/// A bar on the list in `frame`, which fills it and scrolls as `scroll` tells: the frame gives up the bar's 6px on its
+/// right while the list overflows. `id` names the bar's state.
+pub(super) fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListScroll) -> Scrollbars {
+    Scrollbars {
+        id: id.into(),
+        scroller: Some(Scroller::List(frame, Rc::new(scroll))),
+        handle: None,
+        element: None,
+        layout: Layout::default(),
+    }
+}
+
+/// What the bars are on.
+enum Scroller {
+    Div(Stateful<Div>),
+    List(Div, Rc<dyn ListScroll>),
+}
+
+/// What the bars scroll, and read how far it is scrolled from.
+#[derive(Clone)]
+enum Source {
+    Handle(ScrollHandle),
+    List(Rc<dyn ListScroll>),
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Source::Handle(ScrollHandle::default())
+    }
+}
+
+impl Source {
+    fn scrolled(&self, axis: Axis) -> f32 {
+        match self {
+            Source::Handle(handle) => -f32::from(handle.offset().along(axis)),
+            Source::List(list) => list.scrolled(),
+        }
+    }
+
+    fn scroll_to(&self, axis: Axis, to: f32) {
+        match self {
+            Source::Handle(handle) => handle.set_offset(handle.offset().apply_along(axis, |_| px(-to))),
+            Source::List(list) => list.scroll_to(to),
+        }
+    }
+
+    /// How far it scrolls on each axis, showing `shown` of it.
+    fn max(&self, shown: Size<Pixels>) -> Point<Pixels> {
+        match self {
+            Source::Handle(handle) => handle.max_offset(),
+            Source::List(list) => point(px(0.), (px(list.height()) - shown.height).max(px(0.))),
+        }
+    }
+}
+
 /// The scrollbars of a scroller, laid out as its own element. See [`ScrollbarsExt::scrollbars`].
 pub(super) struct Scrollbars {
     id: ElementId,
-    scroller: Option<Stateful<Div>>,
+    scroller: Option<Scroller>,
     handle: Option<ScrollHandle>,
     element: Option<AnyElement>,
     layout: Layout,
@@ -79,7 +148,7 @@ impl Scrollbars {
 #[derive(Default)]
 struct Layout {
     state: Rc<RefCell<State>>,
-    handle: ScrollHandle,
+    source: Source,
     /// The axes the scroller scrolls on.
     axes: Point<bool>,
     borders: Edges<AbsoluteLength>,
@@ -248,14 +317,6 @@ fn thumb_color(lit: bool) -> Hsla {
     }
 }
 
-fn scrolled(handle: &ScrollHandle, axis: Axis) -> f32 {
-    -f32::from(handle.offset().along(axis))
-}
-
-fn scroll_to(handle: &ScrollHandle, axis: Axis, to: f32) {
-    handle.set_offset(handle.offset().apply_along(axis, |_| px(-to)));
-}
-
 impl Element for Scrollbars {
     type RequestLayoutState = ();
     type PrepaintState = Drawn;
@@ -279,30 +340,48 @@ impl Element for Scrollbars {
             let state: Rc<RefCell<State>> = state.unwrap_or_default();
             (state.clone(), state)
         });
-        let mut scroller = self.scroller.take().expect("laid out once");
-        let handle = self.handle.clone().unwrap_or_else(|| state.borrow().own.clone());
-        let style = scroller.style();
-        let axes = point(
-            style.overflow.x == Some(Overflow::Scroll),
-            style.overflow.y == Some(Overflow::Scroll),
-        );
-        let borders = Edges {
+        let gutter = state.borrow().gutter;
+        let borders = |style: &StyleRefinement| Edges {
             top: style.border_widths.top.unwrap_or_default(),
             right: style.border_widths.right.unwrap_or_default(),
             bottom: style.border_widths.bottom.unwrap_or_default(),
             left: style.border_widths.left.unwrap_or_default(),
         };
-        let gutter = state.borrow().gutter;
-        // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
-        if gutter.x || gutter.y {
-            style.scrollbar_width = Some(px(THICKNESS).into());
-        }
-        let mut element = scroller.track_scroll(&handle).into_any_element();
+        let (mut element, source, axes, borders) = match self.scroller.take().expect("laid out once") {
+            Scroller::Div(mut scroller) => {
+                let handle = self.handle.clone().unwrap_or_else(|| state.borrow().own.clone());
+                let style = scroller.style();
+                let axes = point(
+                    style.overflow.x == Some(Overflow::Scroll),
+                    style.overflow.y == Some(Overflow::Scroll),
+                );
+                let borders = borders(style);
+                // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
+                if gutter.x || gutter.y {
+                    style.scrollbar_width = Some(px(THICKNESS).into());
+                }
+                let element = scroller.track_scroll(&handle).into_any_element();
+                (element, Source::Handle(handle), axes, borders)
+            }
+            Scroller::List(mut frame, list) => {
+                let style = frame.style();
+                let borders = borders(style);
+                if gutter.y {
+                    style.padding.right = Some(px(THICKNESS).into());
+                }
+                (
+                    frame.into_any_element(),
+                    Source::List(list),
+                    point(false, true),
+                    borders,
+                )
+            }
+        };
         let layout_id = element.request_layout(window, cx);
         self.element = Some(element);
         self.layout = Layout {
             state,
-            handle,
+            source,
             axes,
             borders,
         };
@@ -320,7 +399,7 @@ impl Element for Scrollbars {
     ) -> Drawn {
         let Layout {
             state,
-            handle,
+            source,
             axes,
             borders,
         } = &self.layout;
@@ -328,15 +407,15 @@ impl Element for Scrollbars {
         {
             let mut state = state.borrow_mut();
             // Before the scroller lays its content out at the offset they put.
-            let gliding = glide(&mut state, handle, now);
-            if paging(&mut state, handle, now, cx) || gliding {
+            let gliding = glide(&mut state, source, now);
+            if paging(&mut state, source, now, cx) || gliding {
                 window.request_animation_frame();
             }
         }
         self.element.as_mut().expect("laid out").prepaint(window, cx);
 
         let mut state = state.borrow_mut();
-        let max = handle.max_offset();
+        let max = source.max(bounds.size);
         let overflows = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
         let gutter = state.gutter;
         if overflows != gutter {
@@ -372,7 +451,7 @@ impl Element for Scrollbars {
             let length = f32::from(track.size.along(axis));
             let max = f32::from(max.along(axis));
             let content = max + f32::from(bounds.size.along(axis));
-            let Some(thumb) = Thumb::of(length, length, content, max, scrolled(handle, axis)) else {
+            let Some(thumb) = Thumb::of(length, length, content, max, source.scrolled(axis)) else {
                 continue;
             };
             bars.push(Bar {
@@ -422,22 +501,22 @@ impl Element for Scrollbars {
             }
         }
         let view = window.current_view();
-        listen(window, state, &self.layout.handle, bars, view);
+        listen(window, state, &self.layout.source, bars, view);
     }
 }
 
 /// Moves the glide on to `now`: whether it goes on.
-fn glide(state: &mut State, handle: &ScrollHandle, now: Instant) -> bool {
+fn glide(state: &mut State, source: &Source, now: Instant) -> bool {
     let Some(glide) = state.glide.as_mut() else {
         return false;
     };
-    if (scrolled(handle, glide.axis) - glide.put).abs() > 0.5 {
+    if (source.scrolled(glide.axis) - glide.put).abs() > 0.5 {
         state.glide = None;
         return false;
     }
     let (at, over) = glide.at(now);
     glide.put = at;
-    scroll_to(handle, glide.axis, at);
+    source.scroll_to(glide.axis, at);
     if over {
         state.glide = None;
     }
@@ -446,7 +525,7 @@ fn glide(state: &mut State, handle: &ScrollHandle, now: Instant) -> bool {
 
 /// Pages again if the track has been held long enough, unless the thumb has come under the pointer (where it will be
 /// once it has glided there, as Chromium's `ThumbWillBeUnderMouse`): whether it is still held where it pages.
-fn paging(state: &mut State, handle: &ScrollHandle, now: Instant, cx: &App) -> bool {
+fn paging(state: &mut State, source: &Source, now: Instant, cx: &App) -> bool {
     let Some(paging) = state.paging.as_ref() else {
         return false;
     };
@@ -457,14 +536,14 @@ fn paging(state: &mut State, handle: &ScrollHandle, now: Instant, cx: &App) -> b
         return true;
     }
     let (bar, at, forward) = (paging.bar.clone(), paging.at, paging.forward);
-    let target = state.glide.map_or_else(|| scrolled(handle, bar.axis), |glide| glide.to);
+    let target = state.glide.map_or_else(|| source.scrolled(bar.axis), |glide| glide.to);
     let track = f32::from(bar.track.size.along(bar.axis));
     let thumb = Thumb::of(track, bar.visible, bar.content, bar.max, target);
     if thumb.is_some_and(|thumb| (thumb.start..thumb.end()).contains(&at)) {
         state.paging = None;
         return false;
     }
-    step(state, handle, bar.axis, bar.page(target, forward), now, cx);
+    step(state, source, bar.axis, bar.page(target, forward), now, cx);
     if let Some(paging) = state.paging.as_mut() {
         paging.next += REPEAT;
     }
@@ -472,20 +551,20 @@ fn paging(state: &mut State, handle: &ScrollHandle, now: Instant, cx: &App) -> b
 }
 
 /// Scrolls to `to`: gliding there, or at once where the OS asks for less motion.
-fn step(state: &mut State, handle: &ScrollHandle, axis: Axis, to: f32, now: Instant, cx: &App) {
+fn step(state: &mut State, source: &Source, axis: Axis, to: f32, now: Instant, cx: &App) {
     if motion_reduced(cx) {
         state.glide = None;
-        scroll_to(handle, axis, to);
+        source.scroll_to(axis, to);
     } else {
-        state.glide = Some(Glide::new(axis, scrolled(handle, axis), to, now));
+        state.glide = Some(Glide::new(axis, source.scrolled(axis), to, now));
     }
 }
 
 /// Listens to the pointer on the bars, and while one is held, anywhere in the window.
-fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle, bars: &[Bar], view: EntityId) {
+fn listen(window: &mut Window, state: &Rc<RefCell<State>>, source: &Source, bars: &[Bar], view: EntityId) {
     let bars: Rc<[Bar]> = bars.into();
     window.on_mouse_event({
-        let (state, handle, bars) = (state.clone(), handle.clone(), bars.clone());
+        let (state, source, bars) = (state.clone(), source.clone(), bars.clone());
         move |event: &MouseDownEvent, phase, window, cx| {
             if !phase.bubble() {
                 return;
@@ -512,7 +591,7 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
                     if event.button == MouseButton::Middle || event.modifiers.shift =>
                 {
                     state.glide = None;
-                    scroll_to(&handle, axis, bar.scrolled_at(at - thumb.length / 2.));
+                    source.scroll_to(axis, bar.scrolled_at(at - thumb.length / 2.));
                     state.grab = Some(Grab {
                         axis,
                         at: thumb.length / 2.,
@@ -520,9 +599,9 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
                 }
                 MouseButton::Left => {
                     let forward = at >= thumb.end();
-                    let from = state.glide.map_or_else(|| scrolled(&handle, axis), |glide| glide.to);
+                    let from = state.glide.map_or_else(|| source.scrolled(axis), |glide| glide.to);
                     let now = cx.background_executor().now();
-                    step(&mut state, &handle, axis, bar.page(from, forward), now, cx);
+                    step(&mut state, &source, axis, bar.page(from, forward), now, cx);
                     state.paging = Some(Paging {
                         bar: bar.clone(),
                         at,
@@ -538,7 +617,7 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
         }
     });
     window.on_mouse_event({
-        let (state, handle, bars) = (state.clone(), handle.clone(), bars.clone());
+        let (state, source, bars) = (state.clone(), source.clone(), bars.clone());
         move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.bubble() {
                 return;
@@ -546,7 +625,7 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, handle: &ScrollHandle
             let mut state = state.borrow_mut();
             if let Some(grab) = state.grab.as_ref() {
                 if let Some(bar) = bars.iter().find(|bar| bar.axis == grab.axis) {
-                    scroll_to(&handle, bar.axis, bar.scrolled_at(bar.along(event.position) - grab.at));
+                    source.scroll_to(bar.axis, bar.scrolled_at(bar.along(event.position) - grab.at));
                     cx.notify(view);
                 }
                 return;
@@ -591,38 +670,89 @@ thread_local! {
     static PAINTED: RefCell<Vec<(Bounds<Pixels>, Hsla)>> = RefCell::default();
 }
 
+/// Where the thumbs of the scroller painted last are.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
+    PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, div, prelude::*, rgba};
+    use gpui::{
+        Context, Entity, ListAlignment, ListOffset, ListState, Modifiers, Render, TestAppContext, VisualTestContext,
+        div, prelude::*, rgba,
+    };
 
     use super::super::anim::set_motion_reduced;
     use super::*;
 
-    /// A 300×400 scroller with bars, of `content` px of content, scrolled with `handle`.
+    /// A list's row, in [`Probe`].
+    const ROW: f32 = 20.;
+
+    /// A 300×400 scroller with bars, of `content` px of content: a div scrolled with `handle`, or a list of rows
+    /// [`ROW`] tall.
     struct Probe {
         content: f32,
         handle: ScrollHandle,
+        list: Option<ListState>,
+    }
+
+    /// The probe's list, by its rows.
+    struct Rows(ListState);
+
+    impl ListScroll for Rows {
+        fn height(&self) -> f32 {
+            self.0.item_count() as f32 * ROW
+        }
+
+        fn scrolled(&self) -> f32 {
+            let top = self.0.logical_scroll_top();
+            top.item_ix as f32 * ROW + f32::from(top.offset_in_item)
+        }
+
+        fn scroll_to(&self, to: f32) {
+            let row = (to / ROW).floor();
+            self.0.scroll_to(ListOffset {
+                item_ix: row as usize,
+                offset_in_item: px(to - row * ROW),
+            });
+        }
     }
 
     impl Render for Probe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let scroller = div()
-                .id("probe")
-                .w(px(300.))
-                .h(px(400.))
-                .overflow_y_scroll()
-                .child(div().debug_selector(|| "content".into()).w_full().h(px(self.content)));
-            div()
-                .size_full()
-                .child(scroller.track_scroll(&self.handle).scrollbars().handle(&self.handle))
+            let probe = div().size_full();
+            let Some(list) = &self.list else {
+                let scroller = div()
+                    .id("probe")
+                    .w(px(300.))
+                    .h(px(400.))
+                    .overflow_y_scroll()
+                    .child(div().debug_selector(|| "content".into()).w_full().h(px(self.content)));
+                return probe.child(scroller.track_scroll(&self.handle).scrollbars().handle(&self.handle));
+            };
+            let rows = (self.content / ROW) as usize;
+            if list.item_count() != rows {
+                list.reset(rows);
+            }
+            let list_element = gpui::list(list.clone(), |row, _, _| {
+                div()
+                    .h(px(ROW))
+                    .when(row == 0, |b| b.debug_selector(|| "content".into()))
+                    .into_any_element()
+            })
+            .flex_1();
+            let frame = div().w(px(300.)).h(px(400.)).flex().flex_col().child(list_element);
+            probe.child(list_scrollbars("probe", frame, Rows(list.clone())))
         }
     }
 
-    /// The probe drawn as it settles: once more after it finds whether it overflows.
-    fn probe(app: &mut TestAppContext, content: f32) -> (Entity<Probe>, &mut VisualTestContext) {
+    /// The probe drawn as it settles: once more after it finds whether it overflows. A list's with `list`.
+    fn probe(app: &mut TestAppContext, content: f32, list: bool) -> (Entity<Probe>, &mut VisualTestContext) {
         let (probe, cx) = app.add_window_view(|_, _| Probe {
             content,
             handle: ScrollHandle::new(),
+            list: list.then(|| ListState::new(0, ListAlignment::Top, px(0.))),
         });
         cx.update(|_, cx| set_motion_reduced(cx, true));
         redraw(&probe, cx);
@@ -635,7 +765,10 @@ mod tests {
     }
 
     fn scrolled(probe: &Entity<Probe>, cx: &mut VisualTestContext) -> f32 {
-        probe.read_with(cx, |probe, _| -f32::from(probe.handle.offset().y))
+        probe.read_with(cx, |probe, _| match &probe.list {
+            Some(list) => Rows(list.clone()).scrolled(),
+            None => -f32::from(probe.handle.offset().y),
+        })
     }
 
     /// The thumb painted last: its top, its length, and whether it is lit.
@@ -722,76 +855,88 @@ mod tests {
 
     #[test]
     fn the_content_gives_up_the_bar_s_6px_only_while_it_overflows() {
-        let mut app = TestAppContext::single();
-        let (probe, cx) = probe(&mut app, 1000.);
-        assert_eq!(cx.debug_bounds("content").unwrap().size.width, px(294.));
-        assert_eq!(painted(), (0., 160., false));
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 1000., list);
+            assert_eq!(cx.debug_bounds("content").unwrap().size.width, px(294.));
+            assert_eq!(painted(), (0., 160., false));
 
-        probe.update(cx, |probe, cx| {
-            probe.content = 300.;
-            cx.notify()
-        });
-        cx.run_until_parked();
-        redraw(&probe, cx);
-        assert_eq!(cx.debug_bounds("content").unwrap().size.width, px(300.));
-        assert!(PAINTED.with_borrow(Vec::is_empty), "no thumb");
+            probe.update(cx, |probe, cx| {
+                probe.content = 300.;
+                cx.notify()
+            });
+            cx.run_until_parked();
+            redraw(&probe, cx);
+            assert_eq!(cx.debug_bounds("content").unwrap().size.width, px(300.));
+            assert!(PAINTED.with_borrow(Vec::is_empty), "no thumb");
+        }
     }
 
     #[test]
     fn a_thumb_is_lit_under_the_pointer_and_while_held_and_dragged_along() {
-        let mut app = TestAppContext::single();
-        let (probe, cx) = probe(&mut app, 1000.);
-        cx.simulate_mouse_move(at(80.), None, Modifiers::none());
-        assert_eq!(painted(), (0., 160., true));
-        cx.simulate_mouse_move(at(300.), None, Modifiers::none());
-        assert_eq!(painted(), (0., 160., false), "not over the track");
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 1000., list);
+            cx.simulate_mouse_move(at(80.), None, Modifiers::none());
+            assert_eq!(painted(), (0., 160., true));
+            cx.simulate_mouse_move(at(300.), None, Modifiers::none());
+            assert_eq!(painted(), (0., 160., false), "not over the track");
 
-        cx.simulate_mouse_down(at(80.), MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_move(point(px(100.), px(140.)), Some(MouseButton::Left), Modifiers::none());
-        assert_eq!(scrolled(&probe, cx), 150., "60px of the 240 it moves in, of 600");
-        assert_eq!(painted(), (60., 160., true), "held, off the bar");
-        cx.simulate_mouse_move(at(900.), Some(MouseButton::Left), Modifiers::none());
-        assert_eq!(scrolled(&probe, cx), 600.);
-        cx.simulate_mouse_up(at(900.), MouseButton::Left, Modifiers::none());
-        assert_eq!(painted(), (240., 160., false));
+            cx.simulate_mouse_down(at(80.), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(point(px(100.), px(140.)), Some(MouseButton::Left), Modifiers::none());
+            assert_eq!(scrolled(&probe, cx), 150., "60px of the 240 it moves in, of 600");
+            assert_eq!(painted(), (60., 160., true), "held, off the bar");
+            cx.simulate_mouse_move(at(900.), Some(MouseButton::Left), Modifiers::none());
+            assert_eq!(scrolled(&probe, cx), 600.);
+            cx.simulate_mouse_up(at(900.), MouseButton::Left, Modifiers::none());
+            assert_eq!(painted(), (240., 160., false));
+        }
     }
 
     #[test]
     fn a_press_on_the_track_pages_toward_it_and_with_shift_or_the_middle_button_brings_the_thumb_under_it() {
-        let mut app = TestAppContext::single();
-        let (probe, cx) = probe(&mut app, 3000.);
-        cx.simulate_click(at(380.), Modifiers::none());
-        assert_eq!(scrolled(&probe, cx), 350., "0.875 of the 400 that shows");
-        cx.simulate_click(at(380.), Modifiers::none());
-        assert_eq!(scrolled(&probe, cx), 700.);
-        cx.simulate_click(at(10.), Modifiers::none());
-        assert_eq!(scrolled(&probe, cx), 350.);
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 3000., list);
+            cx.simulate_click(at(380.), Modifiers::none());
+            assert_eq!(scrolled(&probe, cx), 350., "0.875 of the 400 that shows");
+            cx.simulate_click(at(380.), Modifiers::none());
+            assert_eq!(scrolled(&probe, cx), 700.);
+            cx.simulate_click(at(10.), Modifiers::none());
+            assert_eq!(scrolled(&probe, cx), 350.);
 
-        // The thumb is 53px long, in 347px, at a whole pixel.
-        cx.simulate_click(at(300.), Modifiers::shift());
-        assert_eq!(painted().0, (300_f32 - 26.5).trunc());
-        cx.simulate_mouse_down(at(30.), MouseButton::Middle, Modifiers::none());
-        assert_eq!(painted().0, 3.);
-        cx.simulate_mouse_move(at(130.), Some(MouseButton::Middle), Modifiers::none());
-        assert_eq!(painted(), (103., 53., true), "and held there");
-        cx.simulate_mouse_up(at(130.), MouseButton::Middle, Modifiers::none());
+            // The thumb is 53px long, in 347px, at a whole pixel.
+            cx.simulate_click(at(300.), Modifiers::shift());
+            assert_eq!(painted().0, (300_f32 - 26.5).trunc());
+            cx.simulate_mouse_down(at(30.), MouseButton::Middle, Modifiers::none());
+            assert_eq!(painted().0, 3.);
+            cx.simulate_mouse_move(at(130.), Some(MouseButton::Middle), Modifiers::none());
+            assert_eq!(painted(), (103., 53., true), "and held there");
+            cx.simulate_mouse_up(at(130.), MouseButton::Middle, Modifiers::none());
+        }
     }
 
     #[test]
     fn a_held_track_pages_again_after_250ms_until_the_thumb_comes_under_the_pointer() {
-        let mut app = TestAppContext::single();
-        let (probe, cx) = probe(&mut app, 3000.);
-        // The thumb, 53px long, comes under 130 at 700: from 93 to 146.
-        cx.simulate_mouse_down(at(130.), MouseButton::Left, Modifiers::none());
-        redraw(&probe, cx);
-        assert_eq!(scrolled(&probe, cx), 350.);
-        cx.simulate_mouse_move(at(131.), Some(MouseButton::Left), Modifiers::none());
-        cx.executor().advance_clock(Duration::from_millis(260));
-        redraw(&probe, cx);
-        assert_eq!(scrolled(&probe, cx), 700.);
-        cx.executor().advance_clock(Duration::from_millis(60));
-        redraw(&probe, cx);
-        assert_eq!(scrolled(&probe, cx), 700., "it stops with the thumb under the pointer");
-        cx.simulate_mouse_up(at(130.), MouseButton::Left, Modifiers::none());
+        // The bar on a div, and on a list.
+        for list in [false, true] {
+            let mut app = TestAppContext::single();
+            let (probe, cx) = probe(&mut app, 3000., list);
+            // The thumb, 53px long, comes under 130 at 700: from 93 to 146.
+            cx.simulate_mouse_down(at(130.), MouseButton::Left, Modifiers::none());
+            redraw(&probe, cx);
+            assert_eq!(scrolled(&probe, cx), 350.);
+            cx.simulate_mouse_move(at(131.), Some(MouseButton::Left), Modifiers::none());
+            cx.executor().advance_clock(Duration::from_millis(260));
+            redraw(&probe, cx);
+            assert_eq!(scrolled(&probe, cx), 700.);
+            cx.executor().advance_clock(Duration::from_millis(60));
+            redraw(&probe, cx);
+            assert_eq!(scrolled(&probe, cx), 700., "it stops with the thumb under the pointer");
+            cx.simulate_mouse_up(at(130.), MouseButton::Left, Modifiers::none());
+        }
     }
 }

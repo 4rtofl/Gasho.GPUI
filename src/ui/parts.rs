@@ -1622,6 +1622,38 @@ mod tests {
         }
     }
 
+    // gasho-web's palette list scrolls with `::-webkit-scrollbar`'s 6px thumb, and gives up its room only while it
+    // overflows: its rows and their highlight are 6px narrower then.
+    #[test]
+    fn the_palette_s_list_gives_up_the_bar_s_6px_to_its_thumb_only_while_it_overflows() {
+        // All that can be done, the pages, s1's worktree and s1 go past the list's 26rem; those "repo" finds do not.
+        for (query, overflows) in [("", true), ("repo", false)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, 1400., |root| {
+                serving(root, idle());
+                root.palette = Some(0);
+            });
+            root.update(cx, |root, cx| root.set_value(PALETTE, query, cx));
+            // Drawn once more, as it finds whether it overflows.
+            palette_now(&root, cx, "palette-row-0");
+            let (row, highlight) = palette_now(&root, cx, "palette-row-0");
+            let frame = cx.debug_bounds("palette-frame").expect("drawn");
+            // Inside the border, `p-1.5` on each side, and the bar's room.
+            let gutter = if overflows { 6. } else { 0. };
+            assert_eq!(row.size.width, frame.size.width - px(2. + 12. + gutter), "{query:?}");
+            assert_eq!(highlight.size.width, row.size.width);
+            let thumbs = super::super::scrollbar::painted_thumbs();
+            if overflows {
+                let [thumb] = thumbs[..] else {
+                    panic!("one thumb, not {thumbs:?}")
+                };
+                assert_eq!((thumb.right(), thumb.size.width), (frame.right() - px(1.), px(6.)));
+            } else {
+                assert_eq!(thumbs, []);
+            }
+        }
+    }
+
     // gasho-web's palette scrolls as little as brings the row ↑↓ go to into view, 4px from the list's edge.
     #[test]
     fn the_palette_scrolls_the_row_picked_into_view_4px_from_the_list_s_edge() {

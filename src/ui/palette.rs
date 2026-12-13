@@ -21,6 +21,7 @@ use super::dialogs::BACKDROP;
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
+use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwText, border, status_dot,
 };
@@ -241,15 +242,20 @@ pub fn render(
         .h(px(height))
         .min_h_0()
         .w_full();
-        Highlighted {
-            list: list.into_any_element(),
+        let scrolled = Scrolled {
             scroll: scroll.clone(),
             entries: entries.clone(),
             shown: shown.clone(),
+        };
+        let highlighted = Highlighted {
+            list: list.into_any_element(),
+            scrolled: scrolled.clone(),
             to: [highlight.0, highlight.1],
             reduced: motion_reduced(cx),
-        }
-        .into_any_element()
+        };
+        // The list scrolls inside the frame (`overflow-y-auto`), which the bar is on.
+        let frame = div().min_h_0().w_full().flex().flex_col().child(highlighted);
+        list_scrollbars("palette-scrollbar", frame, scrolled).into_any_element()
     };
     let card = div()
         .id("palette")
@@ -469,11 +475,41 @@ fn keycaps(keys: &[&'static str]) -> impl IntoElement + use<> {
 /// scrolls under them, as gasho-web's highlight lies in the list it scrolls with.
 struct Highlighted {
     list: AnyElement,
+    scrolled: Scrolled,
+    to: [f32; 2],
+    reduced: bool,
+}
+
+/// The list `scroll` of the rows `shown` of `entries`, scrolled in px of its rows as they lie ([`Rows`]).
+#[derive(Clone)]
+struct Scrolled {
     scroll: ListState,
     entries: Rc<Vec<PaletteEntry>>,
     shown: Rc<Vec<usize>>,
-    to: [f32; 2],
-    reduced: bool,
+}
+
+impl Scrolled {
+    fn rows(&self) -> Rows<'_> {
+        Rows {
+            entries: &self.entries,
+            shown: &self.shown,
+        }
+    }
+}
+
+impl ListScroll for Scrolled {
+    fn height(&self) -> f32 {
+        let rows = self.rows();
+        rows.top(rows.len())
+    }
+
+    fn scrolled(&self) -> f32 {
+        self.rows().scrolled(self.scroll.logical_scroll_top())
+    }
+
+    fn scroll_to(&self, to: f32) {
+        self.scroll.scroll_to(self.rows().offset(to));
+    }
 }
 
 /// The highlight's top and height as the active row lies at `to`, by `timing` from where they were going: there at
@@ -523,11 +559,7 @@ impl Element for Highlighted {
     ) -> Bounds<Pixels> {
         // The list puts its scroll where it can be as it lays its rows out.
         self.list.prepaint(window, cx);
-        let rows = Rows {
-            entries: &self.entries,
-            shown: &self.shown,
-        };
-        let scrolled = rows.scrolled(self.scroll.logical_scroll_top());
+        let scrolled = self.scrolled.scrolled();
         let now = cx.background_executor().now();
         let timing: Timing = if self.reduced {
             Tween::TRANSITION.lasting(0).into()
