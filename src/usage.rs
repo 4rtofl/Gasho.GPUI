@@ -163,8 +163,9 @@ pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Op
 }
 
 /// The usage of an account of the agent in a line, as its row in the account list and the launch's account picker
-/// show it ("5時間 12% · 週 40%"): Claude.ai's 5-hour and weekly limits, Codex's windows. `None` when none is known.
-pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str) -> Option<String> {
+/// show it ("5時間 12% · 週 40%"): Claude.ai's 5-hour and weekly limits, Codex's windows. `None` when none is known, or
+/// each has been reset by `now` (ms) since it was read, as gasho-web's `accountUsageLine` (`shownPercent`) leaves out.
+pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -> Option<String> {
     let known = known?;
     let rows = match agent {
         CLAUDE => limit_rows(known.usage.as_ref(), None)?
@@ -174,6 +175,7 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str) -> Option<S
         CODEX => codex_limit_rows(known.codex.as_ref()),
         _ => vec![],
     };
+    let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
         rows.iter()
             .map(|r| format!("{} {}%", r.short, clamp_percent(r.percent)))

@@ -115,6 +115,7 @@ use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::file_text::{decode_base64, is_svg};
+use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
@@ -514,8 +515,10 @@ struct Live {
     worktree_history: History,
     /// The places back and forward go to.
     trail: trail::Trail,
-    /// The active launch form shares the same input entities in both placements.
+    /// The launch form open, on the home or as a dialog.
     launcher: Option<Launcher>,
+    /// The home's form, put away while a dialog is open over it ([`Root::keep_home_launcher`]).
+    home_kept: Option<Launcher>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -552,22 +555,21 @@ enum LaunchPlacement {
     Modal,
 }
 
-/// The form that starts a session on a machine, or opens one of its past conversations again.
+/// The form that starts a session on a working server.
 struct Launcher {
     placement: LaunchPlacement,
+    /// The working server picked: the form shows the first that can start a session while this one cannot.
     machine: String,
     agent: Option<&'static str>,
     /// The account picked for the agent; its default until one is.
     account: Option<String>,
+    /// The folder picked from the list on the working server it was picked on; `None` for one typed in (gasho-web's
+    /// `picked`).
+    folder: (String, Option<String>),
     flow: LaunchFlow,
-    /// Whether `session.history` also reads the folders inside the one given.
-    subfolders: bool,
-    /// The `requestId` and the folder of the `session.history` not answered yet.
-    reading: Option<(String, String)>,
-    /// The last history read, with the folder it was read for.
-    history: Option<(String, Vec<PastConversation>)>,
-    /// The `requestId` of the `session.resume` not answered yet.
-    resuming: Option<String>,
+    /// A session that started with something to tell, shown before it opens: its working server, its id, and what it
+    /// tells (gasho-web's `started`).
+    started: Option<(String, String, SharedString)>,
     notice: Option<SharedString>,
     error: Option<SharedString>,
     /// The tool open under the folder.
@@ -575,8 +577,8 @@ struct Launcher {
     /// The tool that waits for its answer, with its `requestId`.
     working: Option<(Tool, String)>,
     tool_error: Option<SharedString>,
-    /// Folders made here, offered until the working server lists them itself.
-    made: Vec<String>,
+    /// Folders made here, by working server, offered until the working server lists them itself.
+    made: Vec<(String, String)>,
     /// What the last tool made: what to say, the folder, and whether to offer picking it (a clone).
     made_notice: Option<(SharedString, String, bool)>,
 }
@@ -588,11 +590,9 @@ impl Launcher {
             machine: machine.into(),
             agent: None,
             account: None,
+            folder: (machine.into(), None),
             flow: LaunchFlow::Idle,
-            subfolders: true,
-            reading: None,
-            history: None,
-            resuming: None,
+            started: None,
             notice: None,
             error: None,
             tool: None,
@@ -601,6 +601,15 @@ impl Launcher {
             made: vec![],
             made_notice: None,
         }
+    }
+
+    /// The folders made here on `machine`.
+    fn made_on(&self, machine: &str) -> Vec<String> {
+        self.made
+            .iter()
+            .filter(|(on, _)| on == machine)
+            .map(|(_, path)| path.clone())
+            .collect()
     }
 
     fn effective_agent<'a>(&self, machine: &MachineInfo, live: &'a Live) -> &'a str {
@@ -616,14 +625,11 @@ impl Launcher {
 
     /// Whether a launch, a resume or a tool waits for its answer: the form stays open to show it.
     fn busy(&self) -> bool {
-        self.flow.is_sending() || self.resuming.is_some() || self.working.is_some()
+        self.flow.is_sending() || self.working.is_some()
     }
 
     fn connection_lost(&mut self) {
-        let waited = self.flow.connection_lost()
-            | self.reading.take().is_some()
-            | self.resuming.take().is_some()
-            | self.working.take().is_some();
+        let waited = self.flow.connection_lost() | self.working.take().is_some();
         if waited {
             self.notice = None;
             self.error =
@@ -631,42 +637,25 @@ impl Launcher {
         }
     }
 
-    /// What a `command.result` changes here: the session to open once one was started or resumed, with the result's
-    /// warning.
-    fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<(String, String, Option<String>)> {
-        let warning = result.warning.clone();
-        if let Some(outcome) = self.flow.result(request_id, result) {
-            self.notice = None;
-            self.error = None;
-            match outcome {
-                LaunchOutcome::Started {
-                    machine,
-                    session_id: Some(session_id),
-                } => return Some((machine, session_id, warning)),
-                LaunchOutcome::Started { session_id: None, .. } => {
-                    self.notice = Some(with_warning("起動しました", &warning))
-                }
-                LaunchOutcome::NeedsTrust => {}
-                LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
+    /// What a `command.result` changes here: the session to open once one was started. One that started with something
+    /// to tell stays in the form, which tells it, until 「セッションを開く」 is pressed (gasho-web's `started`).
+    fn result(&mut self, request_id: &str, result: &CommandResult) -> Option<(String, String)> {
+        let outcome = self.flow.result(request_id, result)?;
+        self.notice = None;
+        self.error = None;
+        match outcome {
+            LaunchOutcome::Started {
+                machine,
+                session_id: Some(session_id),
+            } => match result.warning.clone() {
+                Some(warning) => self.started = Some((machine, session_id, warning.into())),
+                None => return Some((machine, session_id)),
+            },
+            LaunchOutcome::Started { session_id: None, .. } => {
+                self.notice = Some(with_warning("起動しました", &result.warning))
             }
-        } else if let Some((_, cwd)) = self.reading.take_if(|(r, _)| r == request_id) {
-            self.notice = None;
-            self.error = None;
-            if result.ok {
-                self.history = Some((cwd, result.history.clone().unwrap_or_default()));
-            } else {
-                self.error = Some(failed("履歴を読めませんでした", result));
-            }
-        } else if self.resuming.take_if(|r| r == request_id).is_some() {
-            self.notice = None;
-            self.error = None;
-            if !result.ok {
-                self.error = Some(failed("再開できませんでした", result));
-            } else if let Some(session_id) = &result.session_id {
-                return Some((self.machine.clone(), session_id.clone(), warning));
-            } else {
-                self.notice = Some(with_warning("再開しました", &warning));
-            }
+            LaunchOutcome::NeedsTrust => {}
+            LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
         }
         None
     }
@@ -1991,6 +1980,8 @@ const FOLDER_NAME: usize = 8;
 /// The repository to clone and the folder to clone it as, in the launcher and the clone dialog.
 const CLONE_REPO: usize = 9;
 const CLONE_AS: usize = 10;
+/// The fields of the launch form, which the home's form keeps while a dialog is open over it.
+const LAUNCH_FIELDS: [usize; 5] = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS];
 /// The folder to register a repository by, in the repositories' dialog.
 const REPO_PATH: usize = 11;
 const WORKTREE_NAME: usize = 12;
@@ -2008,8 +1999,10 @@ const PAGE_QUERY: usize = 18;
 const SETTINGS_QUERY: usize = 19;
 /// 「名前や ID で探す」, on the 「Beta 機能」 screen of the Beta feature beta-screen-columns.
 const BETA_QUERY: usize = 20;
+/// The name of a fork, in its dialog.
+const FORK_NAME: usize = 21;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 21;
+pub(crate) const SESSION_NAME: usize = 22;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2027,9 +2020,12 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`] and
-    /// [`SESSION_NAME`].
-    inputs: [Entity<TextInput>; 22],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
+    /// [`FORK_NAME`] and [`SESSION_NAME`].
+    inputs: [Entity<TextInput>; 23],
+    /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
+    /// else spares for that dialog.
+    home_inputs: [Entity<TextInput>; 5],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     /// The buttons of the message box's toolbar that take the focus.
@@ -2179,13 +2175,13 @@ impl Root {
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_chars(60)),
             cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code().upper()),
             cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
-            cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
-            cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
+            cx.new(|cx| launch_field(FOLDER, cx)),
+            cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
-            cx.new(|cx| TextInput::new(false, "", "例：my-workspace", cx)),
-            cx.new(|cx| TextInput::new(false, "", "owner/name か GitHub の URL", cx)),
-            cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
+            cx.new(|cx| launch_field(FOLDER_NAME, cx)),
+            cx.new(|cx| launch_field(CLONE_REPO, cx)),
+            cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
@@ -2196,6 +2192,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         for (index, input) in inputs.iter().enumerate() {
@@ -2204,6 +2201,14 @@ impl Root {
             })
             .detach();
         }
+        let home_inputs = LAUNCH_FIELDS.map(|index| {
+            let input = cx.new(|cx| launch_field(index, cx));
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                this.input_event(index, event, window, cx)
+            })
+            .detach();
+            input
+        });
         // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
         let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
         cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
@@ -2213,6 +2218,20 @@ impl Root {
         })
         .detach();
         anim::read_reduced_motion(cx);
+        // Closed while a file is not saved, the window asks first, as gasho-web's `beforeunload` has the browser ask.
+        let root = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let Some(root) = root.upgrade() else {
+                return true;
+            };
+            if !root.read(cx).unsaved_files(cx) {
+                return true;
+            }
+            root.update(cx, |root, cx| {
+                root.leave_unsaved(window, cx, |_, window, _| window.remove_window());
+            });
+            false
+        });
         window.focus(&inputs[CODE].read(cx).focus_handle(cx), cx);
         cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
@@ -2221,6 +2240,7 @@ impl Root {
             path,
             screen: Screen::Connecting,
             inputs,
+            home_inputs,
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
@@ -2519,6 +2539,7 @@ impl Root {
             worktree_history: History::default(),
             trail: trail::Trail::default(),
             launcher: None,
+            home_kept: None,
             removing: Vec::new(),
             tab_launch: None,
             heading_launch: None,
@@ -2905,11 +2926,8 @@ impl Root {
                         }
                     }
                 }
-                if let Some((machine, session_id, warning)) = open {
+                if let Some((machine, session_id)) = open {
                     self.open_session(&machine, &session_id, cx);
-                    if let (Some(warning), Some(detail)) = (warning, self.detail_mut()) {
-                        detail.notice = Some(warning.into());
-                    }
                 }
                 if !resent.is_empty() {
                     after.media = true;
@@ -3168,6 +3186,8 @@ impl Root {
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
+            // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
+            InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
@@ -3226,6 +3246,7 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
+                FORK_NAME => self.send_fork(cx),
                 DEVICE_NAME => self.save_device_name(cx),
                 SESSION_NAME => self.save_session_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
@@ -4744,6 +4765,7 @@ impl Render for Root {
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         self.release_images(cx);
+        self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
         self.sync_sent_page();
         self.sync_dialog_focus(cx);
@@ -4810,6 +4832,7 @@ impl Render for Root {
         }
         self.sync_slash(cx);
         self.sync_placeholder(cx);
+        self.sync_launch_placeholders(cx);
         let idle = self.task.is_none();
         let query = self.inputs[PALETTE].read(cx).text();
         if query != self.palette_query {
@@ -4992,6 +5015,7 @@ impl Render for Root {
                 live,
                 launcher,
                 &self.inputs,
+                &self.dialog_focus,
                 &self.parts.modal_motion,
                 cx,
             )),
@@ -5622,6 +5646,10 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        // The home's own form goes with the home, as gasho-web's goes once another page shows in its place.
+        if route != Route::Home || live.route != Route::Home {
+            live.home_kept = None;
+        }
         live.launcher = None;
         let hid = live.hide_detail();
         live.sync_watch();
@@ -6471,8 +6499,59 @@ impl Root {
     }
 }
 
-/// Starting and resuming sessions.
+/// A field of [`LAUNCH_FIELDS`], as gasho-web's launch form has it: the name takes 60 characters at most. What the
+/// fields say while empty follows the form ([`Root::sync_launch_placeholders`]).
+fn launch_field(index: usize, cx: &mut Context<TextInput>) -> TextInput {
+    let field = TextInput::new(false, "", launch_placeholder(index), cx);
+    if index == LAUNCH_NAME {
+        field.max_chars(launcher::NAME_MAX)
+    } else {
+        field
+    }
+}
+
+/// What a field of [`LAUNCH_FIELDS`] says while empty, while no launch form is open (the clone dialog uses some of
+/// them).
+fn launch_placeholder(index: usize) -> &'static str {
+    match index {
+        FOLDER => "/home/me/project",
+        FOLDER_NAME => "例：my-workspace",
+        CLONE_REPO => "owner/name か GitHub の URL",
+        CLONE_AS => "空ならリポジトリの名前",
+        _ => "",
+    }
+}
+
+/// Starting sessions.
 impl Root {
+    /// What the launch form's fields say while empty, as gasho-web's: the name's who names a session started without
+    /// one; the folder's and the repository's gasho-web's own; the clone's folder the name the repository gives.
+    pub(super) fn sync_launch_placeholders(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let shown = live.launcher.as_ref().and_then(|launcher| {
+            let machine = launcher::selected_machine(live, launcher)?;
+            Some(launcher::name_placeholder(
+                machine,
+                launcher.effective_agent(machine, live),
+            ))
+        });
+        let repo = self.inputs[CLONE_REPO].read(cx).text().trim().to_owned();
+        let placeholders: [(usize, String); 4] = match shown {
+            Some(name) => [
+                (LAUNCH_NAME, name.into()),
+                (FOLDER, launcher::FOLDER_PLACEHOLDER.into()),
+                (CLONE_REPO, launcher::REPO_PLACEHOLDER.into()),
+                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default()),
+            ],
+            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i).to_owned())),
+        };
+        for (i, placeholder) in placeholders {
+            self.inputs[i].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        }
+    }
+
     fn home_launch_busy(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.launcher_at(LaunchPlacement::Home).is_some_and(Launcher::busy))
@@ -6485,7 +6564,9 @@ impl Root {
         }
     }
 
-    /// Opens the launcher for `machine`, with `folder` in its field.
+    /// Opens the launcher for `machine`, with `folder` picked: one of its list, else typed in (gasho-web's `opened`);
+    /// none given, its first folder, or one to type in where it lists none. The home's form, open under a dialog the
+    /// launcher opens as, is kept until the dialog closes (gasho-web's are two forms).
     fn open_launcher(&mut self, machine: &str, folder: &str, placement: LaunchPlacement, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -6493,18 +6574,29 @@ impl Root {
         if live.modal_busy() {
             return;
         }
-        // Without one given, the working server's first folder, as gasho-web picks it.
-        let folder = match folder {
-            "" => live
-                .machines
-                .list
-                .iter()
-                .find(|m| m.id == machine)
-                .and_then(|m| m.folders.first().cloned())
-                .unwrap_or_default(),
-            folder => folder.to_owned(),
+        if placement == LaunchPlacement::Modal {
+            self.keep_home_launcher(cx);
+        }
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
         };
-        live.launcher = Some(Launcher::new(machine, placement));
+        let mut launcher = Launcher::new(machine, placement);
+        let typed = match live.machines.list.iter().find(|m| m.id == machine) {
+            Some(m) if folder.is_empty() => {
+                launcher.folder.1 = m.folders.first().cloned();
+                String::new()
+            }
+            Some(m)
+                if folder_choices(&m.folders, &[], daemon_at_least(m.daemon_version.as_deref(), 0, 10))
+                    .iter()
+                    .any(|f| f == folder) =>
+            {
+                launcher.folder.1 = Some(folder.to_owned());
+                String::new()
+            }
+            _ => folder.to_owned(),
+        };
+        live.launcher = Some(launcher);
         live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
@@ -6512,23 +6604,75 @@ impl Root {
             detail.attached = None;
         }
         self.menu = None;
-        self.set_value(FOLDER, &folder, cx);
+        self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
+        self.set_value(FOLDER, &typed, cx);
         for field in [LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS] {
             self.set_value(field, "", cx);
         }
         cx.notify();
     }
 
-    /// Picks another machine in the open launcher.
+    /// Puts the home's form away while a dialog is open over it, with what its fields hold: their fields stay with it,
+    /// and the dialog gets fields of its own.
+    pub(super) fn keep_home_launcher(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if live
+            .launcher
+            .as_ref()
+            .is_none_or(|l| l.placement != LaunchPlacement::Home || l.busy())
+        {
+            return;
+        }
+        live.home_kept = live.launcher.take();
+        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
+            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
+        }
+        for i in LAUNCH_FIELDS {
+            self.set_value(i, "", cx);
+        }
+    }
+
+    /// The fields the home's form is drawn with while it is kept under a dialog.
+    pub(super) fn kept_home_inputs(&self) -> Vec<Entity<TextInput>> {
+        let mut inputs = self.inputs.to_vec();
+        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
+            inputs[i] = self.home_inputs[k].clone();
+        }
+        inputs
+    }
+
+    /// The home's form back, once the dialog over it has closed, while the home is still the screen: gone with it
+    /// once another screen opened, as gasho-web's home and its form are.
+    pub(super) fn restore_home_launcher(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if live.home_kept.is_none() || live.launcher.is_some() || live.dialog.is_some() {
+            return;
+        }
+        let kept = live.home_kept.take();
+        if live.route != Route::Home {
+            return;
+        }
+        live.launcher = kept;
+        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
+            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
+        }
+        cx.notify();
+    }
+
+    /// Picks another machine in the open launcher: its first folder, and the default agent there.
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
         let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
             return;
         };
-        let agent = launcher.agent;
         let placement = launcher.placement;
+        let made = std::mem::take(&mut launcher.made);
         self.open_launcher(machine, "", placement, cx);
         if let Some(launcher) = self.launcher_mut() {
-            launcher.agent = agent;
+            launcher.made = made;
         }
     }
 
@@ -6539,12 +6683,32 @@ impl Root {
         {
             live.launcher = None;
         }
+        self.restore_home_launcher(cx);
         cx.notify();
     }
 
     fn pick_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
         self.set_value(FOLDER, folder, cx);
         cx.notify();
+    }
+
+    /// A folder typed anew in the launcher: Claude Code's question for the one before goes.
+    fn folder_typed(&mut self, cx: &mut Context<Self>) {
+        if self.clone_dialog_open() {
+            return;
+        }
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.flow.cancel();
+        }
+        cx.notify();
+    }
+
+    /// 「セッションを開く」 of a session that started with something to tell.
+    fn open_started(&mut self, cx: &mut Context<Self>) {
+        let Some((machine, session_id, _)) = self.launcher_mut().and_then(|l| l.started.take()) else {
+            return;
+        };
+        self.open_session(&machine, &session_id, cx);
     }
 
     /// Sends what `build` makes of a new `requestId` for the launcher: the `requestId`, once sent.
@@ -6575,48 +6739,52 @@ impl Root {
         }
     }
 
-    /// The folder in its field, or `None` with the error said when there is none (or the IME is converting).
-    fn launch_folder(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    /// The working server and the folder to start in, or `None` with the error said when there is no folder (or the
+    /// IME is converting).
+    fn launch_folder(&mut self, cx: &mut Context<Self>) -> Option<(String, String)> {
         if self.composing(&[FOLDER, LAUNCH_NAME], cx) {
             return None;
         }
-        let cwd = self.value(FOLDER, cx);
+        let (machine, cwd) = self.launcher_cwd(cx)?;
         if cwd.is_empty() {
             let launcher = self.launcher_mut()?;
             launcher.error = Some("フォルダーを入力してください".into());
             cx.notify();
             return None;
         }
-        Some(cwd)
+        Some((machine, cwd))
     }
 
     fn launch(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(launcher) = live
-            .launcher
-            .as_ref()
-            .filter(|l| l.flow == LaunchFlow::Idle && !l.busy())
-        else {
+        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy() && l.started.is_none()) else {
             return;
         };
         let Some(machine) = launcher::selected_machine(live, launcher) else {
             return;
         };
+        // Claude Code's question on another working server is gone (gasho-web's `trustAsk` of the one shown).
+        if matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, .. } if launch.machine == machine.id) {
+            return;
+        }
         let agent = launcher.effective_agent(machine, live);
         let account = launch_account(machine, agent, launcher.account.as_deref());
         let agent = Some(agent.to_owned());
-        let Some(cwd) = self.launch_folder(cx) else {
+        let Some((machine, cwd)) = self.launch_folder(cx) else {
             return;
         };
         let name = Some(self.value(LAUNCH_NAME, cx)).filter(|n| !n.is_empty());
+        if let Some(launcher) = self.launcher_mut() {
+            launcher.flow.cancel();
+        }
         let mut launch = None;
         let sent = self.send_for_launcher(
             "起動できませんでした",
-            |request_id, launcher| {
+            |request_id, _| {
                 let made = Launch {
-                    machine: launcher.machine.clone(),
+                    machine,
                     cwd,
                     name,
                     agent,
@@ -6652,78 +6820,14 @@ impl Root {
         }
     }
 
+    /// 「やめる」 on Claude Code's question: 「起動する」 is back in its place, with the focus it had (gasho-web's
+    /// `cancelled`).
     fn cancel_trust(&mut self, cx: &mut Context<Self>) {
         if let Some(launcher) = self.launcher_mut() {
             launcher.flow.cancel();
         }
+        self.dialog_focus.launch_cancelled = true;
         cx.notify();
-    }
-
-    fn toggle_subfolders(&mut self, cx: &mut Context<Self>) {
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.subfolders = !launcher.subfolders;
-        }
-        cx.notify();
-    }
-
-    fn read_history(&mut self, cx: &mut Context<Self>) {
-        if self.launcher_mut().is_none_or(|l| l.reading.is_some()) {
-            return;
-        }
-        let Some(cwd) = self.launch_folder(cx) else {
-            return;
-        };
-        let folder = cwd.clone();
-        let sent = self.send_for_launcher(
-            "履歴を読めませんでした",
-            |request_id, launcher| ClientToHub::SessionHistory {
-                request_id: request_id.into(),
-                machine: launcher.machine.clone(),
-                cwd,
-                subfolders: launcher.subfolders.then_some(true),
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
-            launcher.reading = Some((request_id, folder));
-            // Not the folder asked for now: its conversations must not be resumed meanwhile, nor after a failure.
-            launcher.history = None;
-        }
-    }
-
-    fn resume(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy()) else {
-            return;
-        };
-        // The account picked, for a conversation of the agent it was picked for; else the one it was recorded with.
-        let account = launcher::selected_machine(live, launcher).and_then(|machine| {
-            let agent = launcher.effective_agent(machine, live);
-            let past = launcher
-                .history
-                .as_ref()?
-                .1
-                .iter()
-                .find(|p| p.session_id == session_id)?;
-            (agent_of(past.agent.as_deref()) == agent)
-                .then(|| launch_account(machine, agent, launcher.account.as_deref()))
-                .flatten()
-        });
-        let sent = self.send_for_launcher(
-            "再開できませんでした",
-            |request_id, launcher| ClientToHub::SessionResume {
-                request_id: request_id.into(),
-                machine: launcher.machine.clone(),
-                session_id: session_id.into(),
-                account,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
-            launcher.resuming = Some(request_id);
-        }
     }
 }
 
@@ -7409,26 +7513,6 @@ impl Root {
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
-    }
-
-    fn fork(&mut self, cx: &mut Context<Self>) {
-        if self.detail_ref().is_none_or(|d| d.forking.is_some()) {
-            return;
-        }
-        let sent = self.send_for_session(
-            "フォークできませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionFork {
-                request_id,
-                machine,
-                session_id,
-                name: None,
-                account: None,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.forking = Some(request_id);
-        }
     }
 
     /// Stops a background task of the open session, or all of them.
@@ -8383,6 +8467,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
         ];
         let connected = Connected {
@@ -8413,6 +8498,7 @@ mod tests {
             worktree_history: History::default(),
             trail: trail::Trail::default(),
             launcher: None,
+            home_kept: None,
             removing: Vec::new(),
             tab_launch: None,
             heading_launch: None,
@@ -8429,6 +8515,7 @@ mod tests {
             path: Err("test".into()),
             screen: Screen::Connected(Box::new(live)),
             inputs,
+            home_inputs: LAUNCH_FIELDS.map(|index| cx.new(|cx| launch_field(index, cx))),
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
@@ -10305,9 +10392,233 @@ mod tests {
                 assert!(root.modal_open());
                 assert!(root.launcher_mut().unwrap().placement == LaunchPlacement::Modal);
                 assert!(root.value(LAUNCH_NAME, cx).is_empty());
+                // gasho-web's home form is its own: back as it was once the dialog closes.
                 root.close_modal(cx);
-                assert!(root.launcher_mut().is_none());
+                let launcher = root.launcher_mut().unwrap();
+                assert!(launcher.placement == LaunchPlacement::Home);
+                assert_eq!(root.value(LAUNCH_NAME, cx), "ホームから");
                 assert_eq!(route_of(root), Route::Home);
+
+                // …and gone with the home, once another screen opened meanwhile.
+                root.new_session(LaunchPlacement::Modal, cx);
+                root.go(Route::Devices, cx);
+                root.go(Route::Home, cx);
+                root.restore_home_launcher(cx);
+                assert!(root.launcher_mut().is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    /// A working server m1 that starts sessions in /a or /b (gasho-daemon 0.10.0), and m2 that also can.
+    fn launchable() -> ws::Event {
+        ws::Event::Message(
+            serde_json::from_value(serde_json::json!({
+                "type": "snapshot",
+                "machines": [
+                    {"id": "m1", "name": "box", "connected": true, "canLaunch": true, "folders": ["/a", "/b"],
+                     "daemonVersion": "0.10.0", "sessions": []},
+                    {"id": "m2", "name": "other", "connected": true, "canLaunch": true, "folders": ["/c"],
+                     "daemonVersion": "0.10.0", "sessions": []}
+                ]
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn asked_trust(root: &mut Root, machine: &str, cwd: &str) {
+        root.launcher_mut().unwrap().flow = LaunchFlow::NeedsTrust {
+            launch: Launch {
+                machine: machine.into(),
+                cwd: cwd.into(),
+                name: None,
+                agent: None,
+                account: None,
+            },
+            warnings: vec![],
+        };
+    }
+
+    // gasho-web's `onChange` of the folder: picked anew or typed anew, Claude Code's question goes and 「起動する」 is
+    // back; the folder is picked from the list, the last choice typed in.
+    #[test]
+    fn picking_or_typing_another_folder_takes_the_trust_question_away() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(launchable(), cx);
+                root.new_session(LaunchPlacement::Modal, cx);
+                assert_eq!(root.launcher_cwd(cx), Some(("m1".into(), "/a".into())));
+                asked_trust(root, "m1", "/a");
+                root.pick_launch_folder(Some("/b".into()), cx);
+                assert_eq!(root.launcher_mut().unwrap().flow, LaunchFlow::Idle);
+                assert_eq!(root.launcher_cwd(cx), Some(("m1".into(), "/b".into())));
+
+                root.pick_launch_folder(None, cx);
+                assert_eq!(root.launcher_cwd(cx), Some(("m1".into(), String::new())));
+                assert_eq!(root.visible_fields(cx), &[LAUNCH_NAME, FOLDER]);
+                asked_trust(root, "m1", "/x");
+                root.set_value(FOLDER, "/x/y", cx);
+                root.folder_typed(cx);
+                assert_eq!(root.launcher_mut().unwrap().flow, LaunchFlow::Idle);
+                assert_eq!(root.launcher_cwd(cx), Some(("m1".into(), "/x/y".into())));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `machine`: the working server picked, while it can start one; else the first that can, with its first
+    // folder, and Claude Code's question asked on the one before is gone.
+    #[test]
+    fn the_launcher_moves_to_another_working_server_when_the_one_picked_goes() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(launchable(), cx);
+                root.new_session(LaunchPlacement::Home, cx);
+                root.launcher_machine("m2", cx);
+                assert_eq!(root.launcher_cwd(cx), Some(("m2".into(), "/c".into())));
+                asked_trust(root, "m2", "/c");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[1].connected = false;
+                }
+                assert_eq!(root.launcher_cwd(cx), Some(("m1".into(), "/a".into())));
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                let launcher = live.launcher.as_ref().unwrap();
+                let stops = launcher::stops(live, launcher, &root.inputs, cx);
+                assert!(stops.contains(&(dialogs::Stop::Control(dialogs::Control::Launch), true)));
+                assert!(
+                    !stops
+                        .iter()
+                        .any(|(s, _)| *s == dialogs::Stop::Control(dialogs::Control::Trust))
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's form is all HTML controls: Tab goes through each, in the order they show, past those disabled.
+    #[test]
+    fn tab_goes_through_every_control_of_the_launcher_in_order() {
+        use dialogs::{Control, Stop};
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(launchable(), cx);
+                root.new_session(LaunchPlacement::Modal, cx);
+                let order = |root: &Root, cx: &App| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    launcher::stops(live, live.launcher.as_ref().unwrap(), &root.inputs, cx)
+                };
+                assert_eq!(
+                    order(root, cx),
+                    [
+                        (Stop::Control(Control::Close), true),
+                        (Stop::Control(Control::LaunchMachine), true),
+                        (Stop::Field(LAUNCH_NAME), true),
+                        (Stop::Control(Control::LaunchFolder), true),
+                        (Stop::Control(Control::ToolFolder), true),
+                        (Stop::Control(Control::ToolClone), true),
+                        (Stop::Control(Control::Launch), true),
+                    ]
+                );
+                root.pick_launch_folder(None, cx);
+                asked_trust(root, "m1", "/a");
+                assert_eq!(
+                    order(root, cx)[3..],
+                    [
+                        (Stop::Control(Control::LaunchFolder), true),
+                        (Stop::Field(FOLDER), true),
+                        (Stop::Control(Control::ToolFolder), false),
+                        (Stop::Control(Control::ToolClone), false),
+                        (Stop::Control(Control::TrustCancel), true),
+                        (Stop::Control(Control::Trust), true),
+                    ]
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `started`: a session that started with a warning is not opened until 「セッションを開く」.
+    #[test]
+    fn a_launch_with_a_warning_tells_it_before_the_session_opens() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(snapshot_of_m1(true), cx);
+                root.new_session(LaunchPlacement::Modal, cx);
+                root.launcher_mut().unwrap().flow.sent(
+                    Launch {
+                        machine: "m1".into(),
+                        cwd: "/repo".into(),
+                        name: None,
+                        agent: None,
+                        account: None,
+                    },
+                    "launch".into(),
+                    false,
+                );
+                root.ws_event(
+                    ws::Event::Message(HubToClient::CommandResult {
+                        request_id: "launch".into(),
+                        machine: "m1".into(),
+                        result: CommandResult {
+                            ok: true,
+                            session_id: Some("s1".into()),
+                            warning: Some("Codex は使えないため、Claude Code で起動しました。".into()),
+                            ..CommandResult::default()
+                        },
+                    }),
+                    cx,
+                );
+                assert_eq!(route_of(root), Route::Home);
+                assert!(root.modal_open());
+                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+                root.open_started(cx);
+                assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
+                assert!(root.launcher_mut().is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `maxLength={60}` and its placeholders: who names a session started without a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_launcher_s_name_takes_60_characters_and_says_who_names_it() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| restoring_root(None, cx));
+            root.update(cx, |root, cx| {
+                root.ws_event(launchable(), cx);
+                root.new_session(LaunchPlacement::Modal, cx);
+                root.inputs[LAUNCH_NAME].update(cx, |field, cx| {
+                    field.set_text("", cx);
+                });
+                root.sync_launch_placeholders(cx);
+                assert_eq!(
+                    root.inputs[LAUNCH_NAME].read(cx).placeholder(),
+                    "空なら、最初のメッセージから付けます"
+                );
+                assert_eq!(
+                    root.inputs[FOLDER].read(cx).placeholder(),
+                    "/home/rg/repos/…（絶対パス）"
+                );
+                root.set_value(CLONE_REPO, "https://github.com/owner/tool.git", cx);
+                root.sync_launch_placeholders(cx);
+                assert_eq!(root.inputs[CLONE_AS].read(cx).placeholder(), "tool");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].daemon_version = Some("0.9.0".into());
+                }
+                root.sync_launch_placeholders(cx);
+                assert_eq!(root.inputs[LAUNCH_NAME].read(cx).placeholder(), "例：Bobert の調査");
+                root.close_modal(cx);
+                root.sync_launch_placeholders(cx);
+                assert_eq!(root.inputs[FOLDER].read(cx).placeholder(), "/home/me/project");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

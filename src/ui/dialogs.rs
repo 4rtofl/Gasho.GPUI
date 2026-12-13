@@ -30,21 +30,24 @@ use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
+use super::launcher;
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH,
+    REPO_PATH, Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 mod bulk_remove;
 mod repo_unregister;
+pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
 mod stable_confirm;
 use bulk_remove::BulkRemove;
 pub use repo_unregister::RepoUnregister;
+pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 pub use session_rename::SessionRename;
 pub use stable_confirm::StableConfirm;
@@ -80,6 +83,7 @@ pub enum Dialog {
     DeviceRevoke(DeviceDialog),
     RepoUnregister(RepoUnregister),
     SessionRemove(SessionRemove),
+    SessionFork(SessionFork),
     SessionRename(SessionRename),
     /// 「Beta を Off にしますか？」 of the settings.
     StableConfirm(StableConfirm),
@@ -398,6 +402,7 @@ impl Dialog {
             Self::DeviceRename(_) => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
+            Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
             _ => &[],
         }
     }
@@ -409,6 +414,7 @@ impl Dialog {
             Self::Clone(d) => d.running.is_some(),
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
+            Self::SessionFork(d) => d.busy.is_some(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
@@ -464,6 +470,7 @@ impl Dialog {
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
+            Self::SessionFork(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
         }
@@ -476,6 +483,26 @@ impl Dialog {
 pub enum Control {
     /// The ✕ at the top.
     Close,
+    /// The launch form's fields that pick: the working server, the agent, the account and the folder.
+    LaunchMachine,
+    LaunchAgent,
+    LaunchAccount,
+    LaunchFolder,
+    /// The launch form's 「新しいフォルダー」 and 「GitHub から clone」.
+    ToolFolder,
+    ToolClone,
+    /// 「作る」 and 「clone する」 of the launch form's tools.
+    MakeFolder,
+    CloneHere,
+    /// 「このフォルダーを選ぶ」 of a clone the launch form made.
+    PickMade,
+    /// 「やめる」 and 「信頼して起動する」 of Claude Code's question in the launch form.
+    TrustCancel,
+    Trust,
+    /// The launch form's 「起動する」.
+    Launch,
+    /// 「セッションを開く」 of a session that started with something to tell.
+    LaunchOpen,
     /// 「解除」 of a registered repository: the working server and the repository's folder.
     Unregister(String, String),
     /// 「一覧に無いフォルダーを登録する…」 of a working server.
@@ -513,6 +540,11 @@ pub struct DialogFocus {
     pub(super) controls: HashMap<Control, ScrollFocus>,
     /// A dialog asking to confirm has opened, and its cancel is to get the focus as it is drawn.
     opened: bool,
+    /// The launch form has opened as a dialog, and its first field is to get the focus as it is drawn (gasho-web's
+    /// `onOpenAutoFocus`).
+    pub(super) launch_opened: bool,
+    /// 「やめる」 was pressed on Claude Code's question: 「起動する」, back in its place, is to get the focus.
+    pub(super) launch_cancelled: bool,
     /// The list of the repositories offered to register, by working server.
     lists: HashMap<String, OfferList>,
     /// The dialog's panel.
@@ -524,6 +556,8 @@ impl Default for DialogFocus {
         Self {
             controls: HashMap::new(),
             opened: false,
+            launch_opened: false,
+            launch_cancelled: false,
             lists: HashMap::new(),
             panel: ScrollHandle::new(),
         }
@@ -718,6 +752,19 @@ impl Dialog {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
+            }
+            Self::SessionFork(d) if d.notice.is_some() => stops.push(control(Control::Confirm, true)),
+            Self::SessionFork(d) => {
+                let free = d.busy.is_none();
+                stops.push((Stop::Field(FORK_NAME), free));
+                if !d.accounts.is_empty() {
+                    stops.push(control(Control::LaunchAccount, free));
+                }
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(
+                    Control::Confirm,
+                    session_fork::ready(d, inputs[FORK_NAME].read(cx)),
+                ));
             }
             Self::SessionRemove(d) => {
                 let free = d.busy.is_none();
@@ -1143,6 +1190,13 @@ pub fn render(
             "worktree-name",
             448.,
             render_worktree_name(d, inputs, focus, cx),
+            None,
+            cx,
+        ),
+        Dialog::SessionFork(d) => modal(
+            "session-fork",
+            448.,
+            session_fork::render(d, &inputs[FORK_NAME], focus, cx),
             None,
             cx,
         ),
@@ -2762,14 +2816,15 @@ impl Root {
     }
 
     pub(super) fn open_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
-        if self.home_launch_busy() {
+        if self.home_launch_busy() || !matches!(self.screen, Screen::Connected(_)) {
             return;
         }
+        self.dialog_opener = None;
+        self.dialog_focus.opened = dialog.confirms();
+        self.keep_home_launcher(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        self.dialog_opener = None;
-        self.dialog_focus.opened = dialog.confirms();
         live.launcher = None;
         live.dialog = Some(dialog);
         if let Some(detail) = &mut live.detail {
@@ -2823,7 +2878,11 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        live.dialog.as_ref()?.stops(live, &self.inputs, cx)
+        match (&live.dialog, &live.launcher) {
+            (Some(dialog), _) => dialog.stops(live, &self.inputs, cx),
+            (None, Some(launcher)) => Some(launcher::stops(live, launcher, &self.inputs, cx)),
+            (None, None) => None,
+        }
     }
 
     /// Gives each control of the registering or the clone dialog open its focus, keeping the focus of those it shows
@@ -2885,6 +2944,20 @@ impl Root {
     /// As gasho-web's `AlertDialog` opens, the focus goes to its cancel (as a script's `focus()`: the ring shows only
     /// where a key was pressed last), and back to what had it once it closes (`lib/focus-back.ts`).
     pub(super) fn focus_opened_dialog(&mut self, window: &mut Window, cx: &mut App) {
+        for (flag, control) in [
+            (
+                std::mem::take(&mut self.dialog_focus.launch_opened),
+                Control::LaunchMachine,
+            ),
+            (std::mem::take(&mut self.dialog_focus.launch_cancelled), Control::Launch),
+        ] {
+            if flag && let Some(focus) = self.dialog_focus.get(&control).map(|f| f.handle.clone()) {
+                if control == Control::LaunchMachine {
+                    self.dialog_opener = window.focused(cx);
+                }
+                window.focus(&focus, cx);
+            }
+        }
         if !std::mem::take(&mut self.dialog_focus.opened) {
             return;
         }
@@ -2920,6 +2993,10 @@ impl Root {
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
         });
+        // The home's form takes Tab only from its own controls: the rest of the home is the page's.
+        if at.is_none() && !self.modal_open() {
+            return false;
+        }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
         match next_stop(&usable, at, back).map(|next| &stops[next].0) {
             Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx), cx),
@@ -3646,10 +3723,8 @@ impl Root {
         match action {
             SessionAction::Remove => self.ask_remove(machine, session_id, cx),
             SessionAction::Rename => self.ask_rename(machine, session_id, window, cx),
-            SessionAction::Fork => {
-                self.open_session(machine, session_id, cx);
-                self.fork(cx);
-            }
+            // gasho-web asks over the page open, without opening the session.
+            SessionAction::Fork => self.ask_fork(machine, session_id, window, cx),
         }
     }
 
@@ -3732,6 +3807,14 @@ impl Root {
                 }
                 None => return,
             },
+            Dialog::SessionFork(d) => {
+                let Some((opened, close)) = d.answered(request_id, result) else {
+                    return;
+                };
+                let machine = d.machine.clone();
+                self.forked(&machine, opened, close, cx);
+                return;
+            }
             Dialog::WorktreeName(d) => {
                 if d.busy.take_if(|r| r == request_id).is_none() {
                     return;

@@ -5,7 +5,7 @@ use gasho_gpui::state::{
     ACCOUNT_USAGE, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
     Machines, SessionStatus, agent_name, display_name,
 };
-use gasho_gpui::usage::account_usage_line;
+use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription,
     Window, div, prelude::*, px, rgb,
@@ -1054,7 +1054,7 @@ fn render_agent(
 /// An account's usage under its name, as gasho-web's `AccountUsage`: its share of each limit, else that it has none,
 /// is being read, or why it was not (in amber).
 fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> Option<Div> {
-    let line = account_usage_line(known, agent);
+    let line = account_usage_line(known, agent, now_ms());
     let none = agent == CLAUDE && known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available);
     let reading = known.is_some_and(|k| k.reading);
     let text = match &line {
