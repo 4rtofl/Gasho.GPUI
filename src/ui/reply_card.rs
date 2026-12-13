@@ -37,7 +37,7 @@ use gpui::{
 };
 
 use super::agent_activity::{self, Activity, Look, Part, Status, Title};
-use super::anim::{self, HoverColorsExt, Motion, Slots, mix_oklab, motion_reduced};
+use super::anim::{self, HoverColorsExt, Motion, PressExt, Slots, mix_oklab, motion_reduced, pressed_icon};
 use super::clock::Clock;
 use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
 use super::icons::icon;
@@ -1007,6 +1007,8 @@ fn actions(
         .cursor_pointer()
         .tooltip(tooltip::text("コピー"))
         .on_click(cx.listener(move |this, _, _, cx| this.copy_reply(&copied_key, &numbers, cx)))
+        // `iconBtn`'s `active:scale-[0.94]`, over its `duration-150`.
+        .press(0.94, Tween::TRANSITION)
         .hover_along(move |b, along| {
             let color = if copied {
                 rgb(EMERALD).into()
@@ -1014,7 +1016,11 @@ fn actions(
                 mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along)
             };
             b.bg(mix_oklab(Hsla::transparent_black(), rgb(SURFACE_HOVER).into(), along))
-                .child(icon(if copied { "code-check" } else { "code-copy" }, 15., color))
+                .child(pressed_icon(icon(
+                    if copied { "code-check" } else { "code-copy" },
+                    15.,
+                    color,
+                )))
         });
     let regenerate = prompt.map(|text| {
         let card = key.clone();
@@ -1036,13 +1042,15 @@ fn actions(
                 b.cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.regenerate(&card, text.clone(), cx)))
             })
+            // Not while it is disabled (`disabled:pointer-events-none`).
+            .press(if busy { 1. } else { 0.94 }, Tween::TRANSITION)
             .hover_along(move |b, along| {
                 if busy {
                     return b.children(spinner);
                 }
                 let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along);
                 b.bg(mix_oklab(Hsla::transparent_black(), rgb(SURFACE_HOVER).into(), along))
-                    .child(icon("reply-retry", 15., color))
+                    .child(pressed_icon(icon("reply-retry", 15., color)))
             })
     });
     div()

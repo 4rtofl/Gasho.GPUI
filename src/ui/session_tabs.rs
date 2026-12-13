@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use gasho_gpui::hub;
 use gasho_gpui::launch::{launch_menu, launch_title};
+use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
 };
@@ -19,7 +20,7 @@ use gpui::{
 };
 
 use super::accounts::account_name;
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, mix_oklab};
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon};
 use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::dialogs::Menu;
@@ -210,7 +211,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
         .text_color(rgb(MUTED_FG))
         .child(div().flex_1().min_w_0().child(text))
         .child(if is_notice {
-            icon_button("outside-notice-close", "x", 24., 14.)
+            dismiss_button("outside-notice-close")
                 .on_click(cx.listener(move |this, _, _, cx| this.clear_outside_notice(&worktree_key_clear, cx)))
                 .into_any_element()
         } else {
@@ -243,7 +244,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
                         .child("Gasho に移す"),
                 )
                 .child(
-                    icon_button("outside-dismiss", "x", 24., 14.).on_click(cx.listener(move |this, _, _, cx| {
+                    dismiss_button("outside-dismiss").on_click(cx.listener(move |this, _, _, cx| {
                         this.dismiss_outside(&worktree_key_dismiss, outside_ids.clone(), cx)
                     })),
                 )
@@ -263,6 +264,20 @@ pub fn icon_button(
 
 /// [`icon_button`] without its icon.
 fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
+    icon_face(id, box_px).hover_now(lit_icon_box)
+}
+
+/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): an [`icon_button`] that shrinks to 95% while
+/// pressed (`active:scale-95` over `transition`).
+fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
+    icon_face(id, 24.)
+        .press(0.95, Tween::TRANSITION)
+        .hover_now(lit_icon_box)
+        .child(pressed_icon(icon("x", 14., rgb(MUTED_FG))))
+}
+
+/// [`icon_box`] at rest.
+fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_none()
@@ -273,7 +288,11 @@ fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Statef
         .rounded(px(RADIUS_MD))
         .text_color(rgb(MUTED_FG))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND)))
+}
+
+/// [`icon_box`] under the pointer.
+fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.

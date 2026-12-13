@@ -23,8 +23,8 @@ use gpui::{
 };
 
 use super::anim::{
-    HoverColorsExt, Hovered, Listeners, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height, part_height,
-    pinging_dot, presence, presence_list, spinner,
+    HoverColorsExt, Hovered, Listeners, PressExt, Slots, Timing, TransitionExt as _, Turn, chevron, fit_height,
+    motion_reduced, part_height, pinging_dot, presence, presence_list, pressed_icon, spinner,
 };
 use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
 use super::fonts::mono_text;
@@ -1693,7 +1693,8 @@ fn render_prompt(
         .as_ref()
         .is_some_and(|e| Some(e) != session.effort.as_ref())
         || picks.ultracode.is_some_and(|u| u != session.ultracode);
-    let tool = |id: &'static str, enabled: bool| {
+    // gasho-web's `softBtn`, which shrinks while pressed where it `shrinks` (`active:scale-[0.94]`).
+    let tool = |id: &'static str, enabled: bool, shrinks: bool| {
         div()
             .id(id)
             .relative()
@@ -1708,6 +1709,7 @@ fn render_prompt(
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(NEUTRAL_500))
             .when(enabled, |b| b.cursor_pointer())
+            .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
             .hover_now(move |b| {
                 if enabled {
                     b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5))
@@ -1819,17 +1821,19 @@ fn render_prompt(
                                         .items_center()
                                         .justify_center()
                                         .rounded(px(12.))
+                                        // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
+                                        .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
                                         .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
                                         .when(can_attach, |b| {
                                             b.cursor_pointer()
                                                 .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
                                         })
                                         .when(!can_attach, |b| b.opacity(0.4))
-                                        .child(icon(
+                                        .child(pressed_icon(icon(
                                             "paperclip",
                                             18.,
                                             rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                        )),
+                                        ))),
                                 )
                             })
                             .when(offers_model, |b| {
@@ -1837,7 +1841,7 @@ fn render_prompt(
                                     div()
                                         .relative()
                                         .child(
-                                            tool("pick-model", can_model)
+                                            tool("pick-model", can_model, true)
                                                 .child(
                                                     div()
                                                         .max_w(px(152.))
@@ -1871,7 +1875,8 @@ fn render_prompt(
                                     div()
                                         .relative()
                                         .child(
-                                            tool("pick-effort", can_effort)
+                                            // gasho-web's `EffortPicker`, which does not shrink.
+                                            tool("pick-effort", can_effort, false)
                                                 .child(icon("gauge", 16., rgb(NEUTRAL_500)))
                                                 .child(effort_name.unwrap_or("Effort"))
                                                 .child(icon("chevron-down", 14., rgb(NEUTRAL_500)))
@@ -1895,7 +1900,8 @@ fn render_prompt(
                                     && toolbar.background,
                                 |b| {
                                     b.child(
-                                        tool("toggle-background", true)
+                                        // The background tasks' button (`views/session.tsx`): it does not shrink.
+                                        tool("toggle-background", true, false)
                                             .debug_selector(|| "toggle-background".into())
                                             .tabular_nums()
                                             .child(
@@ -1955,7 +1961,9 @@ fn send_button(
 ) -> impl IntoElement + use<> {
     let lit = stop || ready;
     let hovered = stop && detail.send_hovered;
-    let pressed = lit && detail.send_pressed;
+    // Neither grows nor shrinks where the OS asks for less motion (`!reduce`).
+    let still = motion_reduced(cx);
+    let pressed = lit && detail.send_pressed && !still;
     let layer = layer.clone();
     let colors = Timing::from(Tween::TRANSITION.lasting(200));
     div()
@@ -1987,7 +1995,7 @@ fn send_button(
         .with_transitions(
             "send-look",
             [
-                if hovered { 1.08 } else { 1. },
+                if hovered && !still { 1.08 } else { 1. },
                 if pressed { 0.92 } else { 1. },
                 if stop { 14. } else { 20. },
                 if lit { 1. } else { 0. },
@@ -2679,9 +2687,11 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .justify_center()
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
+                // `softBtn`'s `active:scale-[0.94]`.
+                .press(0.94, Tween::TRANSITION)
                 .hover_now(|b| b.bg(rgba(0xffffff14)))
                 .on_click(on.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
-                .child(icon("x", 14., rgb(NEUTRAL_500))),
+                .child(pressed_icon(icon("x", 14., rgb(NEUTRAL_500)))),
         )
         .into_any_element()
 }
@@ -2752,6 +2762,54 @@ mod send_tests {
             "a"
         );
         assert!(hovered(cx), "a key leaves it");
+    }
+
+    // gasho-web's `whileTap={reduce ? undefined : { scale: 0.92 }}`.
+    #[test]
+    fn pressed_the_send_button_shrinks_to_92_percent_but_not_where_the_os_asks_for_less_motion() {
+        use gpui::{Modifiers, MouseButton, TestAppContext};
+
+        use super::super::anim::set_motion_reduced;
+        use super::super::parts::window_for_test;
+        use super::super::{INPUT, Screen};
+
+        for (reduce, side) in [(false, 36.8), (true, 40.)] {
+            let mut cx = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut cx, |cx| {
+                set_motion_reduced(cx, reduce);
+                let mut root = root_for_test("m1", "s1", cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                    }))
+                    .expect("a machine"),
+                ]
+                .into();
+                root
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+            cx.simulate_keystrokes("a");
+            cx.run_until_parked();
+            let send = cx.debug_bounds("send").expect("the send button is drawn");
+            cx.simulate_mouse_move(send.center(), None, Modifiers::none());
+            cx.simulate_mouse_down(send.center(), MouseButton::Left, Modifiers::none());
+            // Once the spring has come to rest.
+            cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let face = cx.debug_bounds("send-face").expect("its face is drawn");
+            // gpui draws it on whole pixels.
+            assert!(
+                (face.size.width.as_f32() - side).abs() <= 0.5,
+                "reduced {reduce}: {face:?}"
+            );
+            assert_eq!(face.center(), send.center(), "about its middle");
+        }
     }
 
     #[test]

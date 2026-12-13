@@ -10,7 +10,7 @@ use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
 use gpui::{AnyElement, ClickEvent, FontWeight, Transformation, Window, div, percentage, prelude::*, px, rgb, rgba};
 
-use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, TransitionExt as _};
+use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, PressExt, Pressed, TransitionExt as _};
 use super::composer::{EFFORTS, ModelRow, render_models};
 use super::effort_slider::{self, Change, Level, Slider};
 use super::icons::icon;
@@ -245,7 +245,7 @@ pub(super) fn render(
             div()
                 .relative()
                 .child(
-                    button("pick-model", enabled, false, wide)
+                    button("pick-model", enabled, false, wide, true)
                         .pl_3()
                         .pr_2()
                         .child(
@@ -273,7 +273,8 @@ pub(super) fn render(
             div()
                 .relative()
                 .child(
-                    button("pick-effort", enabled, open, wide)
+                    // gasho-web's `EffortPicker`, which does not shrink.
+                    button("pick-effort", enabled, open, wide, false)
                         .px(px(if wide { 10. } else { 8. }))
                         .tooltip(super::tooltip::text(if pending {
                             "送るときに切り替えます"
@@ -302,8 +303,14 @@ pub(super) fn render(
 }
 
 /// A button of the message box (gasho-web's `softBtn`): gray, lit under the pointer, and while what it opens is
-/// `open`.
-fn button(id: &'static str, enabled: bool, open: bool, wide: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
+/// `open`; shrinking while pressed where it `shrinks` (`active:scale-[0.94]`).
+fn button(
+    id: &'static str,
+    enabled: bool,
+    open: bool,
+    wide: bool,
+    shrinks: bool,
+) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
     let lit = |b: gpui::StyleRefinement| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5));
     div()
         .id(id)
@@ -321,6 +328,7 @@ fn button(id: &'static str, enabled: bool, open: bool, wide: bool) -> Hovered<gp
         .when(open, |b| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5)))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.4))
+        .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
         .hover_group(id)
         .hover_now(move |b| if enabled { lit(b) } else { b })
 }

@@ -49,6 +49,7 @@ mod focus;
 mod hover;
 mod layout;
 mod presence;
+mod press;
 
 pub(super) use focus::{FocusAlong, focus_along};
 #[cfg(all(test, target_os = "linux"))]
@@ -58,6 +59,7 @@ pub(super) use hover::seen as hover_seen;
 pub(super) use hover::{GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, mix_oklab};
 pub(super) use layout::{Slide, fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list, swap};
+pub(super) use press::{PressExt, Pressed, pressed_icon};
 
 /// Whether the OS asks for less motion, as read last ([`read_reduced_motion`]).
 #[derive(Clone, Copy, Debug, Default)]
