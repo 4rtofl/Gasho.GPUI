@@ -888,7 +888,7 @@ mod tests {
             (Category::Notify, &[Section::Notify, Section::Home]),
             (Category::Claude, &[Section::Agent, Section::Model, Section::Effort]),
             (Category::Codex, &[Section::Agent, Section::Codex]),
-            (Category::Antigravity, &[Section::Antigravity]),
+            (Category::Antigravity, &[Section::Agent, Section::Antigravity]),
             (Category::Sidebar, &[Section::Headings]),
             (Category::About, &[Section::Versions, Section::Channel]),
         ];
@@ -965,7 +965,7 @@ mod tests {
                             (ANTIGRAVITY, Section::Antigravity)
                         };
                         let body = body(cx, section);
-                        for group in ["model", "effort"] {
+                        for group in ["model-field", "effort"] {
                             let choices = bounds(cx, format!("{agent}-{group}"));
                             assert!(
                                 choices.right() <= body.right(),

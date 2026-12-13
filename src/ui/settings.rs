@@ -1,33 +1,43 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
 use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE, STABLE_CONFIRM_LINES};
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, SETTINGS_SIDEBAR, TranscriptEntry, WorktreeHeading, agent_name,
 };
+use gasho_gpui::transcript_group;
+use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, PromptButton, PromptLevel, SharedString,
-    Stateful, Task, Window, div, prelude::*, px, relative, rgb, rgba,
+    Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::accordion::{unfold_body, unfold_title};
-use super::anim::{HoverColorsExt, Hovered, PressExt, pressed_icon};
+use super::anim::{HoverColorsExt, PressExt, pressed_icon};
+use super::clock::Clock;
 use super::composer::EFFORTS;
+use super::detail::{Files, chat_scale, render_item};
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
 use super::icons::icon;
 use super::input::TextInput;
+use super::range::{OnChange, range};
 use super::scrollbar::ScrollbarsExt;
+use super::select::{OnPick, SelectOption, labelled, select};
+use super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
-use super::{HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
+use super::tooltip;
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
 mod nav;
 
@@ -35,12 +45,6 @@ use nav::Category;
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
-const MODELS: [(&str, &str); 4] = [
-    ("opus", "Opus"),
-    ("sonnet", "Sonnet"),
-    ("haiku", "Haiku"),
-    ("fable", "Fable"),
-];
 
 fn trim_heading_title(title: &str) -> &str {
     // Match JavaScript's trim(), which gasho-web and gasho-hub use for heading names.
@@ -63,54 +67,81 @@ enum Section {
 }
 
 impl Section {
-    fn heading(self) -> (&'static str, &'static str, &'static str) {
+    const ALL: [Self; 11] = [
+        Self::Text,
+        Self::Agent,
+        Self::Model,
+        Self::Effort,
+        Self::Versions,
+        Self::Notify,
+        Self::Codex,
+        Self::Headings,
+        Self::Home,
+        Self::Antigravity,
+        Self::Channel,
+    ];
+
+    /// What it is known by among the sections left open: gasho-web's key (`useSettingsSectionOpen`).
+    fn key(self) -> &'static str {
         match self {
+            Self::Text => "chat-text",
+            Self::Agent => "default-agent",
+            Self::Model => "default-model",
+            Self::Effort => "default-effort",
+            Self::Codex => "codex-defaults",
+            Self::Antigravity => "antigravity-defaults",
+            Self::Headings => "worktree-headings",
+            Self::Home => "home-notifications",
+            Self::Notify => "push",
+            Self::Channel => "release-channel",
+            Self::Versions => "versions",
+        }
+    }
+
+    /// Its icon (none for the default agent's, as gasho-web's), title and description.
+    fn heading(self) -> (Option<&'static str>, &'static str, &'static str) {
+        let (glyph, title, description) = match self {
             Self::Text => (
                 "type",
                 "会話の文字の大きさ",
                 "セッション画面の会話の文字です。入力欄の文字は変わりません。",
             ),
-            Self::Agent => (
-                "bot",
-                "既定のエージェント",
-                concat!(
-                    "新しく起動するセッションのエージェントです。どの端末でも同じです。",
-                    "選んだエージェントを使えない working server では、Claude Code を起動します。"
-                ),
-            ),
+            // Said by `agent_description`, by the agents to pick from.
+            Self::Agent => return (None, "既定のエージェント", ""),
             Self::Model => (
                 "cpu",
-                "既定のモデル",
+                "Claude Code の既定のモデル",
                 concat!(
                     "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。",
-                    "どの端末でも同じです。起動後は、入力欄でそのセッションだけ切り替えられます。",
-                    "Codex のセッションと、開き直し・フォークには使いません。"
+                    "どの端末でも同じです。起動したあとは、入力欄でそのセッションだけ切り替えられます。",
+                    "開き直し・フォークには使いません。"
                 ),
             ),
             Self::Effort => (
                 "gauge",
-                "既定の Effort",
+                "Claude Code の既定の Effort",
                 concat!(
                     "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）の Effort です。",
-                    "どの端末でも同じです。その Effort が使えないモデルでは、使える中で近い Effort で起動します。",
-                    "Codex のセッションと、開き直し・フォークには使いません。"
+                    "どの端末でも同じです。モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。",
+                    "開き直し・フォークには使いません。"
                 ),
             ),
             Self::Codex => (
                 "cpu",
                 "Codex の既定のモデルと Effort",
                 concat!(
-                    "新しく起動する Codex のセッションのモデルと Effort です。どの端末でも同じです。",
-                    "「Codex の既定」を選ぶと、working server の Codex の設定で起動します。"
+                    "新しく起動する Codex のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。",
+                    "どの端末でも同じです。working server の Codex に無いモデルや Effort は使わずに起動し、",
+                    "そのことを画面に出します。開き直し・フォークには使いません。"
                 ),
             ),
             Self::Antigravity => (
                 "cpu",
                 "Antigravity の既定のモデルと Effort",
                 concat!(
-                    "新しく起動する Antigravity のセッションのモデルと Effort です。どの端末でも同じです。",
-                    "working server に指定したモデルがなければ、Antigravity の既定のモデルで起動します。",
-                    "選んだモデルにない Effort は、起動時に近い Effort に調整されます。"
+                    "新しく起動する Antigravity のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと ",
+                    "Effort です。どの端末でも同じです。working server の Antigravity に無いモデルは使わずに起動し、",
+                    "そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。"
                 ),
             ),
             Self::Notify => (
@@ -147,7 +178,8 @@ impl Section {
                 "バージョン",
                 "いま動いている Gasho のバージョンです。不具合を伝えるときは、まとめてコピーして貼ってください。",
             ),
-        }
+        };
+        (Some(glyph), title, description)
     }
 }
 
@@ -183,9 +215,55 @@ pub(super) struct Settings {
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen of the Beta feature settings-sidebar is.
     pub(super) nav: nav::Nav,
+    /// The focus of each control the keys come to.
+    stops: Stops,
+    /// The conversation the size of its text is seen by, made as it is first drawn.
+    sample: OnceCell<Box<Detail>>,
 }
 
 impl Settings {
+    /// With the sections of `keys` open, as they were left, and the rest folded.
+    pub(super) fn opened(keys: &[String]) -> Self {
+        let open = Section::ALL.map(|section| keys.iter().any(|key| key == section.key()));
+        Self {
+            open,
+            drawn: open,
+            ..Self::default()
+        }
+    }
+
+    /// The conversation the size of its text is seen by.
+    fn sample(&self) -> &Detail {
+        self.sample.get_or_init(|| {
+            let entries = sample_entries();
+            let total = entries.len() as u64;
+            let mut detail = Detail::new("", "sample", false);
+            detail
+                .transcript
+                .apply_page("", "sample", entries, 0, total, None, false);
+            Box::new(detail)
+        })
+    }
+
+    /// The sample's conversation, for its folds to open and close, once it is drawn.
+    pub(super) fn sample_mut(&mut self) -> Option<&mut Detail> {
+        self.sample.get_mut().map(|detail| &mut **detail)
+    }
+
+    /// Whether one of the controls of the screen has the focus.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.stops.focused(window)
+    }
+
+    /// Afresh for another connection, with the sections open as they are.
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            open: self.open,
+            drawn: self.open,
+            ..Self::default()
+        };
+    }
+
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
         self.finish(id, (!result.ok).then(|| failed("設定を変更できませんでした", result)))
             .is_some_and(|pending| result.ok && pending.reset_codex_effort)
@@ -253,6 +331,22 @@ impl Root {
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
             .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+        cx.notify();
+    }
+
+    /// Opens or folds `section`, and keeps which are open for the next run.
+    fn toggle_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        let index = section as usize;
+        let open = !self.settings.open[index];
+        self.settings.open[index] = open;
+        self.settings.drawn[index] |= open;
+        let keys = Section::ALL
+            .into_iter()
+            .filter(|section| self.settings.open[*section as usize])
+            .map(|section| section.key().to_owned())
+            .collect();
+        // Where it cannot be written, it is kept for this run only, as gasho-web's is where storage is blocked.
+        let _ = self.save_config(|saved| saved.settings_open = keys);
         cx.notify();
     }
 
@@ -599,7 +693,8 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
                                 .text_size(px(13.))
                                 .line_height(px(20.))
                                 .text_color(rgb(MUTED_FG))
-                                .child("この端末で使う設定です。"),
+                                // gasho-web's 「スマホと PC で別々に」: this app is on a computer, of which each has its own.
+                                .child("この端末で使う設定です。端末ごとに別々に決められます。"),
                         ),
                 )
                 .children(sections(page, None, cx)),
@@ -629,13 +724,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
     let offers_fable = offers_fable(machines);
     let (model, model_name) = selected_model(server.and_then(|s| s.default_model.as_deref()), offers_fable);
     let effort = server.and_then(|s| s.default_effort.as_deref());
-    let default_agent = server.and_then(|s| s.default_agent.as_deref());
-    // Offered once an agent besides Claude Code can be started somewhere.
-    let offers_codex = machines.iter().any(|m| m.offers(CODEX));
-    let agent_choices: Vec<&str> = std::iter::once(CLAUDE)
-        .chain((offers_codex || default_agent == Some(CODEX)).then_some(CODEX))
-        .collect();
-    let show_agent = shows_default_agent(live);
+    let (default_agent, agents) = default_agent(live);
 
     let mut shown = Vec::new();
     if wanted(Category::Display) {
@@ -647,55 +736,33 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .items_center()
                 .gap_3()
-                .tabular_nums()
-                .child(format!(
-                    "{size}px{}",
-                    if size == CHAT_TEXT_DEFAULT { "（標準）" } else { "" }
-                ))
-                .when(size != CHAT_TEXT_DEFAULT, |b| {
-                    b.child(
-                        quiet_button("chat-text-reset", "標準に戻す", true)
-                            .on_click(cx.listener(|this, _, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
-                    )
-                })
+                .tw_text_sm()
+                .child(
+                    div()
+                        .tabular_nums()
+                        .child(format!("{size}px"))
+                        .when(size == CHAT_TEXT_DEFAULT, |b| {
+                            b.child(div().text_color(rgb(MUTED_FG)).child("（標準）"))
+                        })
+                        .flex(),
+                )
+                .when(size != CHAT_TEXT_DEFAULT, |b| b.child(text_size_reset(settings, cx)))
                 .into_any_element(),
-            || text_size(size, cx).children(error(settings.text_error.as_ref())),
+            || text_size(size, settings, cx).children(error(settings.text_error.as_ref())),
             cx,
         ));
-    }
-    if wanted(Category::Notify) {
-        shown.push(accordion(
-            settings,
-            flat,
-            Section::Notify,
-            div()
-                .child(if notify.enabled { "オン" } else { "オフ" })
-                .into_any_element(),
-            || notify_choices(notify, settings, cx),
-            cx,
-        ));
-        // Not shown with an older gasho-hub, which shows them all.
-        shown.extend(server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
-            accordion(
-                settings,
-                flat,
-                Section::Home,
-                div().child(home_kinds_summary(kinds)).into_any_element(),
-                || home_kinds(kinds, &settings.home, cx),
-                cx,
-            )
-        }));
     }
     // On the page of them all, once with Claude Code's; in categories, at the top of each agent's it picks.
-    if show_agent && (wanted(Category::Claude) || only == Some(Category::Codex)) {
-        shown.push(accordion(
+    if let Some(current) = default_agent
+        && (wanted(Category::Claude) || matches!(only, Some(Category::Codex | Category::Antigravity)))
+    {
+        shown.push(accordion_described(
             settings,
             flat,
             Section::Agent,
-            div()
-                .child(default_agent.map_or("", agent_name).to_owned())
-                .into_any_element(),
-            || agent_choices_view(&agent_choices, default_agent, &settings.agent, cx),
+            agent_description(&agents).into(),
+            div().child(agent_name(current).to_owned()).into_any_element(),
+            || agent_choices_view(&agents, current, settings, cx),
             cx,
         ));
     }
@@ -705,7 +772,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
             flat,
             Section::Model,
             div().child(model_name).into_any_element(),
-            || model_choices(model, offers_fable, has_pro, &settings.model, cx),
+            || model_choices(model, offers_fable, has_pro, settings, cx),
             cx,
         ));
         shown.push(accordion(
@@ -720,7 +787,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                         .map_or(CLAUDE_DEFAULT, |(_, name, _)| *name),
                 )
                 .into_any_element(),
-            || effort_gauge(effort, flat, &settings.effort, cx),
+            || effort_gauge(effort, flat, settings, cx),
             cx,
         ));
     }
@@ -750,6 +817,37 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
             || heading_list(headings, inputs, settings, cx),
             cx,
         ));
+    }
+    if wanted(Category::Notify) {
+        let desktop = accordion(
+            settings,
+            flat,
+            Section::Notify,
+            div()
+                .child(if notify.enabled { "オン" } else { "オフ" })
+                .into_any_element(),
+            || notify_choices(notify, settings, cx),
+            cx,
+        );
+        // Not shown with an older gasho-hub, which shows them all.
+        let home = server.and_then(|s| s.home_notification_kinds.as_deref()).map(|kinds| {
+            accordion(
+                settings,
+                flat,
+                Section::Home,
+                div().child(home_kinds_summary(kinds)).into_any_element(),
+                || home_kinds(kinds, &settings.home, cx),
+                cx,
+            )
+        });
+        // The category puts this device's first (gasho-web's `views/settings-nav.tsx`), the page of them all the home's.
+        if flat {
+            shown.push(desktop);
+            shown.extend(home);
+        } else {
+            shown.extend(home);
+            shown.push(desktop);
+        }
     }
     if wanted(Category::About) {
         let channel = release_channel_section(live, settings, flat, cx);
@@ -785,8 +883,37 @@ fn offers_fable(machines: &[MachineInfo]) -> bool {
 
 /// Whether the default agent can be picked: once an agent besides Claude Code can be started somewhere.
 fn shows_default_agent(live: &Live) -> bool {
-    let default_agent = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-    default_agent.is_some() && live.machines.list.iter().any(|m| m.offers(CODEX))
+    default_agent(live).0.is_some()
+}
+
+/// The agent a new session starts with, and the agents to pick it from: Claude Code, those some working server can
+/// start, and the default even where none can now (gasho-web's `useDefaultAgent`). None to pick while no agent besides
+/// Claude Code can be started anywhere, or with a gasho-hub that keeps none.
+fn default_agent(live: &Live) -> (Option<&str>, Vec<&'static str>) {
+    let told = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
+    let machines = &live.machines.list;
+    let offers_choice = machines
+        .iter()
+        .any(|m| OTHER_AGENTS.iter().any(|agent| m.offers(agent)));
+    let agents = std::iter::once(CLAUDE)
+        .chain(
+            OTHER_AGENTS
+                .into_iter()
+                .filter(|&agent| told == Some(agent) || offers(machines, agent)),
+        )
+        .collect();
+    (told.filter(|_| offers_choice), agents)
+}
+
+/// What the default agent's section says, by the agents to pick from: which one a working server without it starts.
+fn agent_description(agents: &[&str]) -> String {
+    let which = match agents {
+        [_, other] => format!("{} を", agent_name(other)),
+        _ => "選んだエージェントを".to_owned(),
+    };
+    format!(
+        "「＋」で起動するエージェントです。どの端末でも同じです。{which}使えない working server では、Claude Code を起動します。"
+    )
 }
 
 /// Whether a working server can start `agent`, so that its defaults are shown.
@@ -802,7 +929,22 @@ fn accordion(
     body_of: impl FnOnce() -> Div,
     cx: &Context<Root>,
 ) -> Div {
-    let (glyph, title, description) = section.heading();
+    let description = section.heading().2.into();
+    accordion_described(settings, flat, section, description, action, body_of, cx)
+}
+
+/// A section of the settings that says `description`: folded as it was left on the page of them all, and always open
+/// in a category (`flat`), `action` beside its title.
+fn accordion_described(
+    settings: &Settings,
+    flat: bool,
+    section: Section,
+    description: SharedString,
+    action: AnyElement,
+    body_of: impl FnOnce() -> Div,
+    cx: &Context<Root>,
+) -> Div {
+    let (glyph, title, _) = section.heading();
     let index = section as usize;
     // Always open in a category: nothing to fold (gasho-web's `SettingsCard`).
     let open = flat || settings.open[index];
@@ -819,7 +961,7 @@ fn accordion(
                     .gap_y_1()
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(icon(glyph, 16., rgb(FOREGROUND)))
+                    .children(glyph.map(|glyph| icon(glyph, 16., rgb(FOREGROUND))))
                     .child(title),
             )
             .child(
@@ -831,21 +973,12 @@ fn accordion(
             )
             .into_any_element()
     } else {
-        unfold_title(
-            ("settings-section", index),
-            open,
-            glyph,
-            title.into(),
-            description.into(),
-            cx,
+        pressable(
+            unfold_title(("settings-section", index), open, glyph, title.into(), description, cx),
+            &settings.stops.get(section.key(), cx),
+            BUTTON_KEYS,
+            Some(act(cx, move |this, _, cx| this.toggle_section(section, cx))),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let open = !this.settings.open[index];
-            this.settings.open[index] = open;
-            this.settings.drawn[index] |= open;
-            cx.notify();
-        }))
-        .into_any_element()
     };
     // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
     // so the rows were squeezed or ran out of the card.
@@ -1123,134 +1256,315 @@ fn home_kinds_summary(kinds: &[String]) -> String {
     }
 }
 
-fn text_size(size: u16, cx: &Context<Root>) -> Div {
-    let step = |label, next, can_change| {
-        quiet_button(("chat-text-step", usize::from(next)), label, can_change).when_else(
-            can_change,
-            |b| b.on_click(cx.listener(move |this, _, _, cx| this.set_text_size(next, cx))),
-            |b| b.opacity(0.4),
-        )
+/// A step of the size of the conversation's text, `A` in `glyph` px (`STEP`: `grid size-9 place-items-center rounded-lg
+/// border hover:border-border-hover disabled:opacity-40`), with what it does as its tooltip (`title`). Taken to an end,
+/// it is disabled, and the keys do not come to it.
+fn text_step(
+    id: &'static str,
+    title: &'static str,
+    glyph: (f32, f32),
+    next: Option<u16>,
+    settings: &Settings,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let step = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .size_9()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tooltip(tooltip::text(title))
+        .child(
+            div()
+                .text_size(px(glyph.0))
+                .line_height(px(glyph.1))
+                .font_weight(FontWeight::MEDIUM)
+                .child("A"),
+        );
+    match next {
+        Some(next) => pressable(
+            step.cursor_pointer()
+                .hover_now(|step| step.border_color(border_hover())),
+            &settings.stops.get(id, cx),
+            BUTTON_KEYS,
+            Some(act(cx, move |this, _, cx| this.set_text_size(next, cx))),
+        ),
+        None => step.opacity(0.4).into_any_element(),
+    }
+}
+
+/// 「標準に戻す」, beside the size while it is not the standard one (`rounded-lg border px-2.5 py-1 text-xs`, RotateCcw).
+fn text_size_reset(settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    pressable(
+        div()
+            .id("chat-text-reset")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_color(border())
+            .px(px(10.))
+            .py_1()
+            .tw_text_xs()
+            .cursor_pointer()
+            .hover_now(|b| b.border_color(border_hover()))
+            .child(icon("rotate-ccw", 14., rgb(FOREGROUND)))
+            .child("標準に戻す"),
+        &settings.stops.get("chat-text-reset", cx),
+        BUTTON_KEYS,
+        Some(act(cx, |this, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
+    )
+}
+
+/// The size of the conversation's text: a step smaller, a slider and a step larger, over a sample of a conversation
+/// drawn at the size as the session screen draws one (gasho-web's `ChatTextSection`).
+fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
+    let change: OnChange = {
+        let listener = cx.listener(|this, &size: &u16, _, cx| this.set_text_size(size, cx));
+        Rc::new(move |size, window, cx| listener(&size, window, cx))
     };
-    div().flex().flex_col().gap_3()
-        .child(div().flex().items_center().gap_2()
-            .child(step("−", size - 1, size > CHAT_TEXT_MIN))
-            .child(div().flex_1().flex().gap_1().children((CHAT_TEXT_MIN..=CHAT_TEXT_MAX).map(|value| {
-                div().id(("chat-text-size", usize::from(value))).flex_1().h(px(24.)).flex().items_center()
-                    .justify_center().cursor_pointer().rounded(px(RADIUS_SM))
-                    .bg(rgb(if value == size { PRIMARY } else { SURFACE_RAISED }))
-                    .text_color(rgb(if value == size { PRIMARY_FG } else { MUTED_FG })).tw_text_xs().child(value.to_string())
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(value, cx)))
-            })))
-            .child(step("+", size + 1, size < CHAT_TEXT_MAX)))
-        .child(div().bg(rgb(BACKGROUND)).rounded(px(RADIUS_XL)).border_1().border_color(border()).p_4()
-            // leading-relaxed, as gasho-web's conversation and its sample
-            .flex().flex_col().gap_3().text_size(px(f32::from(size))).leading_relaxed()
-            .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
-            .child(
-                div()
-                    .w_full()
-                    .pl(relative(0.15))
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .child(
-                        div()
-                            .max_w_full()
-                            .bg(soft(PRIMARY))
-                            .rounded(px(RADIUS_XL))
-                            .px_3()
-                            .py_2()
-                            .child("ログインのボタンが押せないことがある。原因を調べて直して"),
-                    ),
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(text_step(
+                    "chat-text-smaller",
+                    "小さくする",
+                    (12., 16.),
+                    (size > CHAT_TEXT_MIN).then(|| size - 1),
+                    settings,
+                    cx,
+                ))
+                .child(range(
+                    "chat-text-size",
+                    &settings.stops.get("chat-text-size", cx),
+                    size,
+                    CHAT_TEXT_MIN,
+                    CHAT_TEXT_MAX,
+                    change,
+                ))
+                .child(text_step(
+                    "chat-text-larger",
+                    "大きくする",
+                    (18., 28.),
+                    (size < CHAT_TEXT_MAX).then(|| size + 1),
+                    settings,
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(BACKGROUND))
+                .p_4()
+                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
+                .child(sample(settings.sample(), size, cx)),
+        )
+}
+
+/// A request, the tools Claude used for it (Read and Edit, in one fold, as in a session), and its answer, in bold, a
+/// block of code and a list (gasho-web's `SAMPLE`, `views/settings.tsx`).
+fn sample_entries() -> Vec<TranscriptEntry> {
+    let answer = [
+        "原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。",
+        "",
+        "```ts",
+        "const valid = EMAIL.test(email.trim());",
+        "```",
+        "",
+        "- 前後の空白を除いてから判定するように直しました",
+        "- `LoginForm` のテストを1件足しました",
+    ]
+    .join("\n");
+    let read = serde_json::json!({ "file_path": "src/LoginForm.tsx" }).to_string();
+    let edit = serde_json::json!({
+        "file_path": "src/LoginForm.tsx",
+        "old_string": "EMAIL.test(email)",
+        "new_string": "EMAIL.test(email.trim())",
+    })
+    .to_string();
+    serde_json::from_value(serde_json::json!([
+        {
+            "uuid": "sample-request",
+            "ts": "2026-11-14T00:41:00.000Z",
+            "role": "user",
+            "blocks": [{ "type": "text", "text": "ログインのボタンが押せないことがある。原因を調べて直して" }],
+        },
+        {
+            "uuid": "sample-tools",
+            "role": "assistant",
+            "blocks": [
+                { "type": "tool_use", "id": "sample-read", "name": "Read", "input": read },
+                { "type": "tool_use", "id": "sample-edit", "name": "Edit", "input": edit },
+            ],
+        },
+        {
+            "uuid": "sample-results",
+            "role": "user",
+            "blocks": [
+                { "type": "tool_result", "toolUseId": "sample-read", "content": "export function LoginForm() { … }", "isError": false },
+                {
+                    "type": "tool_result",
+                    "toolUseId": "sample-edit",
+                    "content": "The file src/LoginForm.tsx has been updated successfully.",
+                    "isError": false,
+                },
+            ],
+        },
+        {
+            "uuid": "sample-answer",
+            "role": "assistant",
+            "blocks": [{ "type": "text", "text": answer }],
+        },
+    ]))
+    .expect("the sample is a transcript")
+}
+
+/// The sample's transcript, at `size`, drawn as the session screen draws its conversation (gasho-web's
+/// `TranscriptSample`: `chat-text flex flex-col gap-4`). It is not a session's: what it shows reads nothing.
+fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
+    let entries = &detail.transcript.entries;
+    let files = Files {
+        online: false,
+        thumbnails: false,
+        at_work: false,
+        narrow: false,
+        pictures: false,
+        window_height: px(0.),
+        in_card: false,
+    };
+    let clock = Clock::new(now_ms());
+    let scale = chat_scale(size);
+    div()
+        .debug_selector(|| "chat-text-sample".into())
+        .flex()
+        .flex_col()
+        .gap_4()
+        .children(transcript_group::group(entries).iter().map(|item| {
+            render_item(
+                item,
+                item.entry() as u64,
+                entries,
+                0,
+                &clock,
+                detail,
+                files,
+                None,
+                scale,
+                cx,
             )
-            .child("メールアドレスの前後に空白があると、形式が正しくないと判定されていました。前後の空白を除いてから判定するように直しました。"))
+        }))
 }
 
 fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
-    MODELS
+    model::MODELS
         .into_iter()
-        .find(|(id, _)| Some(*id) == current && (*id != "fable" || offers_fable))
-        .map_or((None, CLAUDE_DEFAULT), |(id, name)| (Some(id), name))
+        .find(|&(id, ..)| id != "default" && Some(id) == current && (id != "fable" || offers_fable))
+        .map_or((None, CLAUDE_DEFAULT), |(id, name, _)| (Some(id), name))
 }
 
-fn model_choices(current: Option<&str>, offers_fable: bool, has_pro: bool, change: &Change, cx: &Context<Root>) -> Div {
+/// The options of the field of the model a new session of Claude Code starts with, each with what it is for: Fable only
+/// while some working server may have it, and a saved Fable that none can have shown first, but not picked. With them,
+/// the one shown, and the model each gives (none for Claude Code's own).
+fn model_options(current: Option<&str>, offers_fable: bool) -> (Vec<SelectOption>, usize, Vec<Option<&'static str>>) {
+    let models: Vec<_> = model::MODELS
+        .into_iter()
+        .filter(|&(id, ..)| offers_fable || id != "fable")
+        .collect();
+    let at = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
+    let unshown = at
+        .is_none()
+        .then(|| (SelectOption::new("Fable（Pro プランでは使えません）").disabled(), None));
+    let (options, values): (Vec<_>, Vec<_>) = unshown
+        .into_iter()
+        .chain(models.iter().map(|&(id, name, description)| {
+            let label = if id == "default" {
+                format!("{CLAUDE_DEFAULT}（working server の Claude Code の設定のまま）")
+            } else {
+                format!("{name}（{description}）")
+            };
+            (SelectOption::new(label), (id != "default").then_some(id))
+        }))
+        .unzip();
+    (options, at.unwrap_or(0), values)
+}
+
+/// The model a new session of Claude Code starts with, picked from a field (gasho-web's `DefaultModelSection`).
+fn model_choices(
+    current: Option<&str>,
+    offers_fable: bool,
+    has_pro: bool,
+    settings: &Settings,
+    cx: &Context<Root>,
+) -> Div {
+    let (options, at, values) = model_options(current, offers_fable);
+    let pick = settings.model.pending.is_none().then(|| {
+        let listener = cx.listener(move |this, &i: &usize, _, cx| this.set_default(Section::Model, values[i], cx));
+        Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
+    });
+    let field = select(
+        "settings-model",
+        settings.stops.get("settings-model", cx),
+        options,
+        Some(at),
+        pick,
+    );
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .child(
-            div().flex().flex_wrap().gap_2().children(
-                std::iter::once((None, CLAUDE_DEFAULT))
-                    .chain(MODELS.into_iter().map(|(id, label)| (Some(id), label)))
-                    .enumerate()
-                    .map(|(index, (id, label))| {
-                        if id == Some("fable") && !offers_fable {
-                            return quiet_button(("settings-model", index), "Fable（Pro プランでは使えません）", false);
-                        }
-                        choice(
-                            ("settings-model", index),
-                            label,
-                            id == current,
-                            change,
-                            move |this, cx| this.set_default(Section::Model, id, cx),
-                            cx,
-                        )
-                    }),
-            ),
-        )
+        .gap_3()
+        .child(labelled("Claude Code の既定のモデル", field))
         .when(has_pro, |b| {
-            b.child(
-                div().tw_text_xs().text_color(rgb(MUTED_FG)).child(
-                    "Pro プランの working server では Fable の代わりに Claude Code の既定のモデルで起動します。",
-                ),
-            )
+            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+                "Pro プランの working server では Fable を使えません。",
+                "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
+            )))
         })
-        .children(error(change.error.as_ref()))
+        .children(error(settings.model.error.as_ref()))
 }
 
-fn agent_choices_view(agents: &[&'static str], current: Option<&str>, change: &Change, cx: &Context<Root>) -> Div {
+/// The agents a new session can start with, `current` picked (gasho-web's radios of `DefaultAgentSection`).
+fn agent_choices_view(agents: &[&'static str], current: &str, settings: &Settings, cx: &Context<Root>) -> Div {
+    let enabled = settings.agent.pending.is_none();
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .children(agents.iter().enumerate().map(|(index, agent)| {
-                    choice(
-                        ("settings-agent", index),
-                        agent_name(agent),
-                        Some(*agent) == current,
-                        change,
-                        {
-                            let agent = *agent;
-                            move |this, cx| this.set_default(Section::Agent, Some(agent), cx)
-                        },
-                        cx,
+                .children(agents.iter().enumerate().map(|(index, &agent)| {
+                    pressable(
+                        gauge_radio(
+                            ("settings-agent", index),
+                            agent_name(agent).to_owned(),
+                            agent == current,
+                        ),
+                        &settings.stops.get(format!("settings-agent-{agent}"), cx),
+                        BUTTON_KEYS,
+                        enabled.then(|| act(cx, move |this, _, cx| this.set_default(Section::Agent, Some(agent), cx))),
                     )
                 })),
         )
-        .children(error(change.error.as_ref()))
-}
-
-fn choice(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    change: &Change,
-    pick: impl Fn(&mut Root, &mut Context<Root>) + 'static,
-    cx: &Context<Root>,
-) -> Hovered<Stateful<Div>> {
-    (if selected {
-        button(id, label, change.pending.is_none())
-    } else {
-        quiet_button(id, label, change.pending.is_none())
-    })
-    .when(change.pending.is_none(), |b| {
-        b.on_click(cx.listener(move |this, _, _, cx| pick(this, cx)))
-    })
+        .children(error(settings.agent.error.as_ref()))
 }
 
 fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentModel> {
@@ -1314,45 +1628,23 @@ fn agent_defaults(
     let models = agent_models(machines, agent);
     let model = saved.and_then(|saved| saved.model.as_deref());
     let effort = saved.and_then(|saved| saved.effort.as_deref());
-    let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
-    let levels = agent_efforts(&models, model);
-    let unlisted_model = model.filter(|_| listed.is_none());
-    let unlisted_effort = effort.filter(|effort| !levels.contains(effort));
-    let no_efforts = listed.filter(|m| m.efforts.is_empty());
-    let show_efforts = agent == CODEX || no_efforts.is_none() && (!levels.is_empty() || effort.is_some());
+    let listed = models.iter().copied().find(|m| Some(m.id.as_str()) == model);
+    let levels = agent_efforts(&models, listed.map(|m| m.id.as_str()));
+    // A model without effort levels (Antigravity's Orchestrator ones) offers none, and the saved one is not used on it.
+    let no_efforts = listed.is_some_and(|m| m.efforts.is_empty());
+    let steps: Vec<&str> = match effort {
+        Some(effort) if !no_efforts && !levels.contains(&effort) => levels.into_iter().chain([effort]).collect(),
+        _ => levels,
+    };
     let model_name = listed.map(|m| m.name.as_str()).or(model).unwrap_or(&own);
-    let effort_name = if no_efforts.is_some() && (agent == ANTIGRAVITY || effort.is_none()) {
+    let effort_name = if no_efforts {
         "Effort なし"
     } else {
-        effort.map_or(own.as_str(), agent_effort_name)
+        effort
+            .filter(|effort| steps.contains(effort))
+            .map_or(own.as_str(), agent_effort_name)
     };
-    let pick = |field, group, options: Vec<(Option<&str>, SharedString)>, current| {
-        let group = SharedString::from(format!("{agent}-{group}"));
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .debug_selector({
-                let group = group.clone();
-                move || group.to_string()
-            })
-            .children(options.into_iter().enumerate().map(|(index, (value, label))| {
-                let selected = value == current;
-                let value = value.map(str::to_owned);
-                choice(
-                    (group.clone(), index),
-                    label,
-                    selected,
-                    change,
-                    move |this, cx| {
-                        if !selected {
-                            this.set_agent_default(agent, field, value.as_deref(), cx);
-                        }
-                    },
-                    cx,
-                )
-            }))
-    };
+    let problems = agent_default_problems(agent, &models, saved);
     accordion(
         settings,
         flat,
@@ -1363,63 +1655,112 @@ fn agent_defaults(
             .child(format!("{model_name}・{effort_name}"))
             .into_any_element(),
         || {
-            let model_options = std::iter::once((None, own.clone().into()))
-                .chain(unlisted_model.map(|id| (Some(id), format!("{id}（一覧にありません）").into())))
-                .chain(models.iter().map(|m| (Some(m.id.as_str()), m.name.clone().into())))
+            let unlisted = model.filter(|_| listed.is_none());
+            let values: Vec<Option<String>> = std::iter::once(None)
+                .chain(unlisted.map(|id| Some(id.to_owned())))
+                .chain(models.iter().map(|m| Some(m.id.clone())))
                 .collect();
-            let steps: Vec<&str> = levels.into_iter().chain(unlisted_effort).collect();
-            let effort_options = std::iter::once((None, own.clone().into()))
-                .chain(
-                    steps
-                        .iter()
-                        .map(|&id| (Some(id), agent_effort_name(id).to_owned().into())),
-                )
-                .collect();
+            let options = std::iter::once(SelectOption::new(format!(
+                "{own}（working server の {name} の設定のまま）"
+            )))
+            .chain(unlisted.map(|id| SelectOption::new(format!("{id}（一覧にありません）"))))
+            .chain(models.iter().map(|m| SelectOption::new(m.name.clone())))
+            .collect();
+            let selected = values.iter().position(|value| value.as_deref() == model);
+            let pick = change.pending.is_none().then(|| {
+                let listener = cx.listener(move |this, &i: &usize, _, cx| {
+                    this.set_agent_default(agent, AgentDefaultField::Model, values[i].as_deref(), cx);
+                });
+                Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
+            });
+            let id = format!("{agent}-model");
+            let field = select(id.clone(), settings.stops.get(id, cx), options, selected, pick);
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(div().tw_text_sm().child(format!("{own}のモデル")))
-                .child(pick(AgentDefaultField::Model, "model", model_options, model))
+                .gap_3()
+                .child(labelled(format!("{name} の既定のモデル"), field))
                 .when(models.is_empty(), |b| {
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG))
-                        .child(format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。")))
-                })
-                .when(show_efforts, |b| {
-                    b.child(div().tw_text_sm().child(format!("{own}の Effort"))).child(if steps.is_empty() {
-                        pick(AgentDefaultField::Effort, "effort", effort_options, effort)
-                    } else {
-                        agent_effort_picker(agent, &own, &steps, effort, flat, change, cx)
-                            .debug_selector(move || format!("{agent}-effort"))
-                    })
-                })
-                .when_some(no_efforts.filter(|_| agent == ANTIGRAVITY && effort.is_none()), |b, model| {
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!("{} には Effort がありません。", model.name)))
-                })
-                .when_some(unlisted_model.filter(|_| !models.is_empty()), |b, id| {
                     b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
-                        "既定のモデル「{id}」は、どの working server の {name} の一覧にもありません。起動時は {name} の既定のモデルを使います。"
+                        "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
                     )))
                 })
-                .when_some(unlisted_effort.filter(|_| !models.is_empty()), |b, id| {
-                    let message = match (agent, listed) {
-                        (ANTIGRAVITY, Some(model)) if model.efforts.is_empty() => format!(
-                            "{} には Effort がありません。既定の Effort「{id}」は使わずに起動します。", model.name
-                        ),
-                        (ANTIGRAVITY, Some(model)) if models.iter().any(|m| m.efforts.iter().any(|effort| effort == id)) => format!(
-                            "既定の Effort「{id}」は、{} にはありません。起動時は近い Effort に調整されます。", model.name
-                        ),
-                        _ => {
-                            let on = listed.map_or_else(|| format!("{name} のどのモデルでも"), |m| format!("{} では", m.name));
-                            format!("既定の Effort「{id}」は、{on}選べません。起動時は {name} の既定の Effort を使います。")
-                        }
-                    };
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(message))
+                .when(!steps.is_empty(), |b| {
+                    b.child(
+                        agent_effort_picker(agent, &own, &steps, effort, flat, change, settings, cx)
+                            .debug_selector(move || format!("{agent}-effort")),
+                    )
                 })
+                .when_some(listed.filter(|_| no_efforts && effort.is_none()), |b, model| {
+                    b.child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(rgb(MUTED_FG))
+                            .child(format!("{} には Effort がありません。", model.name)),
+                    )
+                })
+                .children(problems.into_iter().enumerate().map(move |(i, problem)| {
+                    // `flex items-start gap-1.5 text-xs text-amber-400`, CircleAlert `mt-0.5 size-3.5 shrink-0`.
+                    div()
+                        .debug_selector(move || format!("{agent}-problem-{i}"))
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .tw_text_xs()
+                        .text_color(rgb(AMBER_400))
+                        .child(
+                            div()
+                                .mt(px(2.))
+                                .flex_none()
+                                .child(icon("circle-alert", 14., rgb(AMBER_400))),
+                        )
+                        .child(div().min_w_0().child(problem))
+                }))
                 .children(error(change.error.as_ref()))
         },
         cx,
     )
+}
+
+/// Why a saved default of `agent` will not be used as it is (gasho-web's `agentDefaultProblems`, `lib/agents.ts`):
+/// gasho-daemon starts the session without one the working server's agent does not offer, or, Antigravity's, with a
+/// near effort level the model has. Nothing is said while no working server lists the agent's models.
+fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&AgentDefault>) -> Vec<String> {
+    let Some(saved) = saved.filter(|_| !models.is_empty()) else {
+        return Vec::new();
+    };
+    let name = agent_name(agent);
+    let listed = models.iter().find(|m| Some(m.id.as_str()) == saved.model.as_deref());
+    let mut problems = Vec::new();
+    if let Some(model) = saved.model.as_deref().filter(|_| listed.is_none()) {
+        problems.push(format!(
+            "既定のモデル「{model}」は、どの working server の {name} の一覧にもありません。起動では使わず、{name} の既定のモデルで始めます。"
+        ));
+    }
+    let Some(effort) = saved
+        .effort
+        .as_deref()
+        .filter(|effort| !agent_efforts(models, listed.map(|m| m.id.as_str())).contains(effort))
+    else {
+        return problems;
+    };
+    // Antigravity's gasho-daemon moves an effort level the model does not have to a near one it has (`adjustsEffort`).
+    let adjusts = agent == ANTIGRAVITY;
+    problems.push(match listed {
+        Some(model) if adjusts && model.efforts.is_empty() => format!(
+            "{} には Effort がありません。既定の Effort「{effort}」は使わずに起動します。",
+            model.name
+        ),
+        Some(model) if adjusts && agent_efforts(models, None).contains(&effort) => format!(
+            "既定の Effort「{effort}」は、{0} にはありません。起動では、{0} の近い Effort に寄せます。",
+            model.name
+        ),
+        _ => {
+            let on = listed.map_or_else(|| format!("{name} のどのモデルでも"), |m| format!("{} では", m.name));
+            format!("既定の Effort「{effort}」は、{on}選べません。起動では使わず、{name} の既定の Effort で始めます。")
+        }
+    });
+    problems
 }
 
 /// What is done with an effort level picked from tabs: a step by its index, or none for `既定`.
@@ -1456,7 +1797,8 @@ fn effort_tabs(
         .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
 }
 
-fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context<Root>) -> Div {
+fn effort_gauge(current: Option<&str>, flat: bool, settings: &Settings, cx: &Context<Root>) -> Div {
+    let change = &settings.effort;
     let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == current);
     let steps = EFFORTS
         .iter()
@@ -1465,10 +1807,6 @@ fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context
             description: (*description).into(),
         })
         .collect();
-    let empty = GaugeStep {
-        name: CLAUDE_DEFAULT.into(),
-        description: "working server の Claude Code の設定を使います。".into(),
-    };
     let enabled = change.pending.is_none();
     if flat {
         let pick = enabled.then(|| {
@@ -1476,24 +1814,34 @@ fn effort_gauge(current: Option<&str>, flat: bool, change: &Change, cx: &Context
                 this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
             })) as PickOrOwn
         });
-        return effort_tabs("effort", steps, at, empty.description, pick).children(error(change.error.as_ref()));
+        let own = "working server の Claude Code の設定を使います。".into();
+        return effort_tabs("effort", steps, at, own, pick).children(error(change.error.as_ref()));
     }
+    let empty = GaugeStep {
+        name: "既定".into(),
+        description: "working server の Claude Code の設定（effortLevel）のまま起動します".into(),
+    };
     let pick = enabled.then(|| {
         Rc::new(cx.listener(|this, &i: &usize, _, cx| {
             this.set_default(Section::Effort, Some(EFFORTS[i].0), cx);
         })) as Pick
     });
-    semi_gauge("effort", steps, at, empty, pick, cx)
-        .child(
-            gauge_radio("effort-default", CLAUDE_DEFAULT, at.is_none()).when(enabled && at.is_some(), |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.set_default(Section::Effort, None, cx)))
-            }),
-        )
+    let focus = (0..EFFORTS.len())
+        .map(|i| settings.stops.get(format!("effort-{i}"), cx))
+        .collect();
+    semi_gauge("effort", steps, at, empty, pick, focus, cx)
+        .child(pressable(
+            gauge_radio("effort-default", CLAUDE_DEFAULT, at.is_none()),
+            &settings.stops.get("effort-default", cx),
+            BUTTON_KEYS,
+            (enabled && at.is_some()).then(|| act(cx, |this, _, cx| this.set_default(Section::Effort, None, cx))),
+        ))
         .children(error(change.error.as_ref()))
 }
 
 /// The effort level a new session of `agent` starts with, one of `steps`: on a gauge on gasho-web's settings of one
 /// page, and from tabs on its settings in categories (`flat`).
+#[allow(clippy::too_many_arguments)]
 fn agent_effort_picker(
     agent: &'static str,
     own: &str,
@@ -1501,6 +1849,7 @@ fn agent_effort_picker(
     effort: Option<&str>,
     flat: bool,
     change: &Change,
+    settings: &Settings,
     cx: &Context<Root>,
 ) -> Div {
     let name = agent_name(agent);
@@ -1536,13 +1885,20 @@ fn agent_effort_picker(
             this.set_agent_default(agent, AgentDefaultField::Effort, Some(&ids[i]), cx);
         })) as Pick
     });
-    semi_gauge("agent-effort", gauge_steps, at, empty, pick, cx).child(
-        gauge_radio("agent-effort-default", own.to_owned(), effort.is_none()).when(enabled && effort.is_some(), |b| {
-            b.on_click(cx.listener(move |this, _, _, cx| {
-                this.set_agent_default(agent, AgentDefaultField::Effort, None, cx);
-            }))
+    let focus = steps
+        .iter()
+        .map(|step| settings.stops.get(format!("{agent}-effort-{step}"), cx))
+        .collect();
+    semi_gauge("agent-effort", gauge_steps, at, empty, pick, focus, cx).child(pressable(
+        gauge_radio("agent-effort-default", own.to_owned(), effort.is_none()),
+        &settings.stops.get(format!("{agent}-effort-default"), cx),
+        BUTTON_KEYS,
+        (enabled && effort.is_some()).then(|| {
+            act(cx, move |this, _, cx| {
+                this.set_agent_default(agent, AgentDefaultField::Effort, None, cx)
+            })
         }),
-    )
+    ))
 }
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
@@ -2441,5 +2797,522 @@ mod tests {
         assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
         assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
         assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod screen_tests {
+    use std::path::PathBuf;
+
+    use gpui::{Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::anim::set_motion_reduced;
+    use super::super::input::InputEvent;
+    use super::super::{Route, SETTINGS_QUERY, parts::window_for_test, tests::root_for_test};
+    use super::*;
+
+    /// A working server that can start `agents` besides Claude Code, Codex's and Antigravity's listing `models`.
+    fn machine(agents: &[&str], models: &Value) -> Value {
+        let agents: serde_json::Map<String, Value> = agents
+            .iter()
+            .map(|&agent| (agent.to_owned(), json!({"canLaunch": true, "models": models})))
+            .collect();
+        json!({"id": "m1", "name": "作業用", "connected": true, "agents": agents})
+    }
+
+    /// The settings on a page of them all, gasho-hub keeping `server`, its working server `machine`.
+    fn screen(app: &mut TestAppContext, server: Value, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server = Some(serde_json::from_value(server).unwrap());
+            live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+            root.go(Route::Settings, cx);
+            root
+        });
+        // The sections open at once, to be pressed in.
+        cx.update(|_, cx| set_motion_reduced(cx, true));
+        cx.simulate_resize(size(px(1280.), px(4000.)));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+        cx.debug_bounds(selector.to_owned().leak())
+            .unwrap_or_else(|| panic!("{selector} is not drawn"))
+    }
+
+    fn card(section: Section) -> String {
+        format!("settings-card-{}", section as usize)
+    }
+
+    fn open(root: &Entity<Root>, cx: &mut VisualTestContext, section: Section) {
+        root.update(cx, |root, cx| root.toggle_section(section, cx));
+        cx.run_until_parked();
+    }
+
+    /// The control the keys are at, by its id among the screen's.
+    fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
+    }
+
+    fn stop(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> FocusHandle {
+        let id = id.to_owned();
+        cx.update(|_, cx| root.read(cx).settings.stops.get(id, cx))
+    }
+
+    fn live_of<T>(root: &Entity<Root>, cx: &mut VisualTestContext, f: impl FnOnce(&Live) -> T) -> T {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            f(live)
+        })
+    }
+
+    /// A `gpui.json` with gasho-hub's URL alone, for a test to read what is written into it.
+    fn config_path() -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gasho-gpui-settings-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gpui.json");
+        std::fs::write(&path, r#"{"server":"http://127.0.0.1:7742"}"#).unwrap();
+        path
+    }
+
+    // gasho-web's `useDefaultAgent`: the section shows once an agent besides Claude Code can be started somewhere, with
+    // Claude Code and those agents to pick from; its description names the one other agent, or says 「選んだエージェント」.
+    #[gpui::test]
+    fn the_default_agent_offers_antigravity_where_a_working_server_can_start_it(app: &mut TestAppContext) {
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude"});
+        let (root, cx) = screen(app, server.clone(), machine(&[ANTIGRAVITY], &json!([])));
+        at(cx, &card(Section::Agent));
+        assert_eq!(
+            live_of(&root, cx, |live| default_agent(live).0.map(str::to_owned)),
+            Some(CLAUDE.to_owned())
+        );
+        assert_eq!(live_of(&root, cx, |live| default_agent(live).1), [CLAUDE, ANTIGRAVITY]);
+        assert_eq!(
+            agent_description(&[CLAUDE, ANTIGRAVITY]),
+            "「＋」で起動するエージェントです。どの端末でも同じです。Antigravity を使えない working server では、Claude Code を起動します。"
+        );
+        assert!(
+            agent_description(&[CLAUDE, CODEX, ANTIGRAVITY]).contains("。選んだエージェントを使えない working server")
+        );
+        for (agents, offered) in [
+            (&[CODEX, ANTIGRAVITY][..], Some(vec![CLAUDE, CODEX, ANTIGRAVITY])),
+            (&[CODEX], Some(vec![CLAUDE, CODEX])),
+            (&[], None),
+        ] {
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([machine(agents, &json!([]))])).unwrap();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let (current, listed) = live_of(&root, cx, |live| {
+                let (current, listed) = default_agent(live);
+                (current.is_some(), listed)
+            });
+            assert_eq!(current.then_some(listed), offered, "{agents:?}");
+            assert_eq!(
+                cx.debug_bounds(card(Section::Agent).leak()).is_some(),
+                offered.is_some(),
+                "{agents:?}"
+            );
+        }
+        // Where none can start it, the default stays among them.
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server = Some(serde_json::from_value(json!({"defaultAgent": "antigravity"})).unwrap());
+            live.machines.list = serde_json::from_value(json!([machine(&[CODEX], &json!([]))])).unwrap();
+        });
+        assert_eq!(
+            live_of(&root, cx, |live| default_agent(live).1),
+            [CLAUDE, CODEX, ANTIGRAVITY]
+        );
+    }
+
+    // `views/settings.tsx`: 既定・Opus・Fable・Sonnet・Haiku with what each is for (`MODELS`); Fable left out where no
+    // working server can have it, but for a saved Fable, shown first and not picked.
+    #[test]
+    fn the_models_are_listed_with_what_they_are_for_and_fable_only_where_it_can_be_had() {
+        let labels = |options: &[SelectOption]| -> Vec<(String, bool)> {
+            options.iter().map(|o| (o.label.to_string(), o.enabled)).collect()
+        };
+        let all = [
+            (
+                "Claude Code の既定（working server の Claude Code の設定のまま）".to_owned(),
+                true,
+            ),
+            ("Opus（複雑な作業にも、普段の作業にも）".to_owned(), true),
+            ("Fable（いちばん難しい課題に）".to_owned(), true),
+            ("Sonnet（簡単な作業を効率よく）".to_owned(), true),
+            ("Haiku（短い質問に、いちばん速く答える）".to_owned(), true),
+        ];
+        let (options, at, values) = model_options(Some("fable"), true);
+        assert_eq!((labels(&options), at), (all.to_vec(), 2));
+        assert_eq!(
+            values,
+            [None, Some("opus"), Some("fable"), Some("sonnet"), Some("haiku")]
+        );
+        let (options, at, _) = model_options(None, false);
+        let without_fable: Vec<_> = all
+            .iter()
+            .filter(|(label, _)| !label.starts_with("Fable"))
+            .cloned()
+            .collect();
+        assert_eq!((labels(&options), at), (without_fable.clone(), 0));
+        let (options, at, values) = model_options(Some("fable"), false);
+        let unshown = ("Fable（Pro プランでは使えません）".to_owned(), false);
+        assert_eq!(labels(&options), [vec![unshown], without_fable].concat());
+        assert_eq!((at, values[0]), (0, None));
+        assert_eq!(model_options(Some("sonnet"), false).1, 2);
+    }
+
+    // A browser's select: Space opens its list, ↓ and Enter pick the next; closed, ↑ picks the one before at once.
+    #[gpui::test]
+    fn the_model_is_picked_from_its_field_with_the_keys(app: &mut TestAppContext) {
+        let server = json!({"version": "1.0.0", "defaultModel": "opus"});
+        let (root, cx) = screen(app, server, machine(&[], &json!([])));
+        open(&root, cx, Section::Model);
+        let field = stop(&root, cx, "settings-model");
+        cx.update(|window, cx| window.focus(&field, cx));
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        let list = at(cx, "settings-model-list");
+        assert!(list.top() >= at(cx, "settings-model-field").bottom(), "under the field");
+        for i in 0..5 {
+            at(cx, &format!("settings-model-option-{i}"));
+        }
+        cx.simulate_keystrokes("down enter");
+        redraw(&root, cx);
+        assert!(
+            cx.debug_bounds("settings-model-list").is_none(),
+            "closed as one is picked"
+        );
+        // Not connected, the change is said to fail: it was asked for.
+        let failed = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.settings.model.error.clone())
+        };
+        assert!(failed(&root, cx).is_some_and(|error| error.starts_with("設定を変更できませんでした")));
+        root.update(cx, |root, _| root.settings.model.error = None);
+        cx.simulate_keystrokes("up");
+        redraw(&root, cx);
+        assert!(failed(&root, cx).is_some(), "↑ picks the model before at once");
+        assert!(
+            cx.update(|window, _| field.is_focused(window)),
+            "the keys stay in the field"
+        );
+    }
+
+    // `<input type="range" min={12} max={20} step={1}>` between the steps `A` smaller and larger (`STEP`), which are
+    // disabled at the ends.
+    #[gpui::test]
+    fn the_text_size_moves_by_its_slider_s_keys_and_its_steps(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        open(&root, cx, Section::Text);
+        let size = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.chat_text_size);
+        let slider = stop(&root, cx, "chat-text-size");
+        cx.update(|window, cx| window.focus(&slider, cx));
+        for (key, want) in [
+            ("right", 15),
+            ("up", 16),
+            ("left", 15),
+            ("down", 14),
+            ("end", 20),
+            ("home", 12),
+            ("pageup", 13),
+        ] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            assert_eq!(size(&root, cx), want, "{key}");
+        }
+        let (smaller, larger, track) = (
+            at(cx, "chat-text-smaller"),
+            at(cx, "chat-text-larger"),
+            at(cx, "chat-text-size"),
+        );
+        assert_eq!((smaller.size, larger.size), (size_of(36.), size_of(36.)), "`size-9`");
+        assert_eq!(track.left(), smaller.right() + px(12.), "`gap-3`");
+        assert_eq!(larger.left(), track.right() + px(12.));
+        assert_eq!(track.size.height, px(24.), "`h-6`");
+        cx.simulate_click(larger.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(size(&root, cx), 14);
+        cx.simulate_click(smaller.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(size(&root, cx), 13);
+        // The thumb sits a part of the way along, the way the size is between 12 and 20.
+        let thumb = at(cx, "chat-text-size-thumb");
+        let along = (thumb.center().x - track.left() - px(8.)) / (track.size.width - px(16.));
+        assert!((along - 1. / 8.).abs() < 0.01, "{along}");
+        root.update(cx, |root, cx| root.set_text_size(CHAT_TEXT_MIN, cx));
+        redraw(&root, cx);
+        let smaller = stop(&root, cx, "chat-text-smaller");
+        let step = at(cx, "chat-text-smaller").center();
+        cx.simulate_click(step, gpui::Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(size(&root, cx), CHAT_TEXT_MIN, "disabled at the end");
+        assert!(
+            !cx.update(|window, _| smaller.is_focused(window)),
+            "nor are the keys taken to it"
+        );
+    }
+
+    fn size_of(side: f32) -> gpui::Size<Pixels> {
+        size(px(side), px(side))
+    }
+
+    // gasho-web's `TranscriptSample`: the request, Read and Edit in one fold, and the answer, drawn as the session screen
+    // draws them; its fold opens and closes on its own, not the open session's.
+    #[gpui::test]
+    fn the_sample_is_a_conversation_drawn_as_a_session_s_with_its_own_folds(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        open(&root, cx, Section::Text);
+        let sample = at(cx, "chat-text-sample");
+        let fold = at(cx, "tools-line");
+        assert!(
+            sample.contains(&fold.center()),
+            "the tools are in one fold of the sample"
+        );
+        let entries = root.update(cx, |root, _| root.settings.sample().transcript.entries.len());
+        assert_eq!(entries, 4);
+        assert_eq!(
+            transcript_group::group(&sample_entries()).len(),
+            3,
+            "the request, the fold, the answer"
+        );
+        let opened = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                let sample = root.settings.sample_mut().map(|sample| sample.toggled.len());
+                let session = root.detail_mut().map(|session| session.toggled.len());
+                (sample, session)
+            })
+        };
+        let before = opened(&root, cx);
+        cx.simulate_click(fold.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        let after = opened(&root, cx);
+        assert_eq!(after.0, before.0.map(|n| n + 1), "the sample's fold");
+        assert_eq!(after.1, before.1, "not the session's");
+    }
+
+    // gasho-web's `gasho.settingsOpen`: the sections left open are kept, by their keys, as other settings are saved.
+    #[gpui::test]
+    fn the_sections_left_open_are_kept_as_settings_are_saved(app: &mut TestAppContext) {
+        let path = config_path();
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        root.update(cx, |root, _| root.path = Ok(path.clone()));
+        open(&root, cx, Section::Model);
+        open(&root, cx, Section::Text);
+        let kept = || config::load(&path).unwrap().expect("written");
+        assert_eq!(kept().settings_open, ["chat-text", "default-model"]);
+        root.update(cx, |root, cx| root.set_text_size(16, cx));
+        let saved = kept();
+        assert_eq!((saved.chat_text_size, saved.settings_open.len()), (Some(16), 2));
+        open(&root, cx, Section::Text);
+        assert_eq!(kept().settings_open, ["default-model"]);
+        // Opened again, and connected again.
+        let mut settings = Settings::opened(&kept().settings_open);
+        assert_eq!(settings.open.iter().filter(|&&open| open).count(), 1);
+        assert!(settings.open[Section::Model as usize] && settings.drawn[Section::Model as usize]);
+        settings.reset();
+        assert!(settings.open[Section::Model as usize]);
+    }
+
+    // `views/settings.tsx`: 文字の大きさ → 既定のエージェント → モデル → Effort → Codex → Antigravity → worktree の見出し →
+    // ホームに出す通知 → この端末に通知する → Beta を有効にする → バージョン.
+    #[gpui::test]
+    fn the_sections_are_in_gasho_web_s_order(app: &mut TestAppContext) {
+        let server = json!({
+            "version": "1.0.0", "defaultAgent": "claude", "headings": [], "homeNotificationKinds": ["done"],
+            "agentDefaults": {}, "releaseChannel": "beta"
+        });
+        let (_, cx) = screen(app, server, machine(&[CODEX, ANTIGRAVITY], &json!([])));
+        let order = [
+            Section::Text,
+            Section::Agent,
+            Section::Model,
+            Section::Effort,
+            Section::Codex,
+            Section::Antigravity,
+            Section::Headings,
+            Section::Home,
+            Section::Notify,
+            Section::Channel,
+            Section::Versions,
+        ];
+        let tops: Vec<Pixels> = order.iter().map(|&section| at(cx, &card(section)).top()).collect();
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    }
+
+    // A browser's Tab: from each section's title to what it holds once it is open, Enter or Space opening it.
+    #[gpui::test]
+    fn tab_goes_through_the_titles_and_what_the_open_sections_hold(app: &mut TestAppContext) {
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude"});
+        let (root, cx) = screen(app, server, machine(&[CODEX], &json!([])));
+        cx.update(|window, _| window.activate_window());
+        let tab = |root: &Entity<Root>, cx: &mut VisualTestContext, key: &str| {
+            cx.simulate_keystrokes(key);
+            redraw(root, cx);
+            focused_stop(root, cx)
+        };
+        assert_eq!(tab(&root, cx, "tab").as_deref(), Some("chat-text"));
+        assert_eq!(tab(&root, cx, "tab").as_deref(), Some("default-agent"));
+        assert_eq!(tab(&root, cx, "shift-tab").as_deref(), Some("chat-text"));
+        // Opened with Enter, its controls come next: the steps and the slider.
+        tab(&root, cx, "enter");
+        assert!(root.read_with(cx, |root, _| root.settings.open[Section::Text as usize]));
+        for want in [
+            "chat-text-smaller",
+            "chat-text-size",
+            "chat-text-larger",
+            "default-agent",
+        ] {
+            assert_eq!(tab(&root, cx, "tab").as_deref(), Some(want));
+        }
+        tab(&root, cx, "space");
+        for want in [
+            &format!("settings-agent-{CLAUDE}")[..],
+            &format!("settings-agent-{CODEX}"),
+            "default-model",
+            "default-effort",
+        ] {
+            assert_eq!(tab(&root, cx, "tab").as_deref(), Some(want));
+        }
+        tab(&root, cx, "enter");
+        for i in 0..EFFORTS.len() {
+            assert_eq!(tab(&root, cx, "tab"), Some(format!("effort-{i}")));
+        }
+        assert_eq!(tab(&root, cx, "tab").as_deref(), Some("effort-default"));
+    }
+
+    // The search field and the heading's fields are among the controls Tab goes through, as a browser's.
+    #[gpui::test]
+    fn tab_goes_from_the_fields_to_the_controls_beside_them(app: &mut TestAppContext) {
+        let server = json!({"version": "1.0.0", "headings": []});
+        let (root, cx) = screen(app, server, machine(&[], &json!([])));
+        let in_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
+            cx.update(|window, cx| root.read(cx).focus(index, cx).is_focused(window))
+        };
+        let to_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
+            cx.update(|window, cx| window.focus(&root.read(cx).focus(index, cx), cx));
+        };
+        // The field's own Tab, as the window's subscription to it takes it.
+        let tab_from = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize, back: bool| {
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.input_event(index, &InputEvent::Tab { back }, window, cx)
+                })
+            });
+            redraw(root, cx);
+            focused_stop(root, cx)
+        };
+        open(&root, cx, Section::Headings);
+        to_field(&root, cx, HEADING_NEW);
+        assert_eq!(
+            tab_from(&root, cx, HEADING_NEW, true).as_deref(),
+            Some("worktree-headings")
+        );
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        assert!(
+            in_field(&root, cx, HEADING_NEW),
+            "the field comes after the section's title"
+        );
+        assert_eq!(tab_from(&root, cx, HEADING_NEW, false).as_deref(), Some("push"));
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": SETTINGS_SIDEBAR, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
+                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
+                }]
+            }))
+            .unwrap();
+            root.go(Route::Settings, cx);
+        });
+        redraw(&root, cx);
+        to_field(&root, cx, SETTINGS_QUERY);
+        assert_eq!(
+            tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
+            Some("chat-text-smaller"),
+            "the sidebar's search, then the page's first control"
+        );
+        cx.simulate_keystrokes("shift-tab");
+        redraw(&root, cx);
+        assert!(in_field(&root, cx, SETTINGS_QUERY));
+    }
+
+    // gasho-web's `agentDefaultProblems`: why a saved default is not used as it is, in amber with CircleAlert.
+    #[gpui::test]
+    fn why_an_agent_s_default_is_not_used_is_said_in_amber(app: &mut TestAppContext) {
+        let models = json!([
+            {"id": "neon", "name": "Neon", "efforts": ["low", "high"]},
+            {"id": "flash", "name": "Flash", "efforts": []}
+        ]);
+        let server = json!({
+            "version": "1.0.0",
+            "agentDefaults": {"codex": {"model": "gone", "effort": "max"}, "antigravity": {"model": "neon", "effort": "max"}}
+        });
+        let (root, cx) = screen(app, server, machine(&[CODEX, ANTIGRAVITY], &models));
+        open(&root, cx, Section::Codex);
+        open(&root, cx, Section::Antigravity);
+        for problem in ["codex-problem-0", "codex-problem-1", "antigravity-problem-0"] {
+            at(cx, problem);
+        }
+        assert!(cx.debug_bounds("antigravity-problem-1").is_none());
+        let models: Vec<AgentModel> = serde_json::from_value(models).unwrap();
+        let models: Vec<&AgentModel> = models.iter().collect();
+        let saved = |model: Option<&str>, effort: Option<&str>| AgentDefault {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        assert_eq!(
+            agent_default_problems(CODEX, &models, Some(&saved(Some("gone"), Some("max")))),
+            [
+                "既定のモデル「gone」は、どの working server の Codex の一覧にもありません。起動では使わず、Codex の既定のモデルで始めます。",
+                "既定の Effort「max」は、Codex のどのモデルでも選べません。起動では使わず、Codex の既定の Effort で始めます。",
+            ]
+        );
+        assert_eq!(
+            agent_default_problems(CODEX, &models, Some(&saved(Some("neon"), Some("max")))),
+            ["既定の Effort「max」は、Neon では選べません。起動では使わず、Codex の既定の Effort で始めます。"]
+        );
+        assert_eq!(
+            agent_default_problems(ANTIGRAVITY, &models, Some(&saved(Some("flash"), Some("low")))),
+            ["Flash には Effort がありません。既定の Effort「low」は使わずに起動します。"]
+        );
+        let mut more = models.clone();
+        let wide: AgentModel = serde_json::from_value(json!({"id": "pro", "name": "Pro", "efforts": ["max"]})).unwrap();
+        more.push(&wide);
+        assert_eq!(
+            agent_default_problems(ANTIGRAVITY, &more, Some(&saved(Some("neon"), Some("max")))),
+            ["既定の Effort「max」は、Neon にはありません。起動では、Neon の近い Effort に寄せます。"]
+        );
+        assert!(agent_default_problems(CODEX, &[], Some(&saved(Some("gone"), None))).is_empty());
     }
 }
