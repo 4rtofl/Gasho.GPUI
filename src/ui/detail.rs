@@ -635,7 +635,11 @@ pub(super) fn render_transcript_area(
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.clone().zip(live.shown_turns()) {
         Some((query, turns)) => {
-            session_pages::render(live, detail, turns, query, files, view.layer, scale, clock, cx).into_any_element()
+            let cards = view.cards.as_ref();
+            session_pages::render(
+                live, detail, turns, query, files, cards, view.wide, view.layer, scale, clock, cx,
+            )
+            .into_any_element()
         }
         None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
     }
@@ -926,12 +930,15 @@ fn render_transcript(
                     let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
                     let turn = reply_card::Turn {
                         key: (transcript.start + first as u64).to_string(),
-                        items: turn_items,
+                        of: reply_card::Of::Items(turn_items),
                         entries,
                         start: transcript.start,
                         prompt: prompt.map(|p| &entries[p]),
                         latest: *latest,
                         at_work: files.at_work,
+                        label: None,
+                        timestamp: None,
+                        title: None,
                     };
                     // While the agent works on it, the rows that are not steps, as rows of the conversation
                     // (`WorkingTurn`); in its card, those under its activity (`InCard`).

@@ -215,12 +215,19 @@ fn steps_of(units: &[Unit], entries: &[TranscriptEntry], trailing: bool) -> Vec<
 }
 
 /// The steps of a page's entries (`pageSteps`), as [`reply_steps`] reads a turn's items, but entry by entry: those the
-/// conversation shows otherwise (a compaction's) included. `trailing`: the texts after the last call are steps too (a
-/// page while Claude works, whose answer is not shown yet).
-pub fn page_steps(entries: &[TranscriptEntry], trailing: bool) -> Vec<Step> {
+/// conversation shows otherwise (a compaction's) included. `answers` are left out (Claude's answers before a Stop hook
+/// kept it going, which the page shows whole). `trailing`: the texts after the last call are steps too (a page while
+/// Claude works, whose answer is not shown yet).
+pub fn page_steps(entries: &[TranscriptEntry], answers: &[usize], trailing: bool) -> Vec<Step> {
     let calls = transcript_group::calls(entries);
     let units: Vec<Unit> = (0..entries.len())
         .map(|e| {
+            if answers.contains(&e) {
+                return Unit {
+                    pieces: Vec::new(),
+                    own: false,
+                };
+            }
             unit_of_entry(e, entries, |b| {
                 let at = calls.binary_search_by_key(&(e, b), |c| (c.at.entry, c.at.block));
                 at.ok().map(|i| calls[i])
@@ -1013,13 +1020,15 @@ mod tests {
             result("a"),
             said(Assistant, "答えです。"),
         ];
-        assert_eq!(names(&page_steps(&entries, false), &entries), ["調べます。", "a"]);
+        assert_eq!(names(&page_steps(&entries, &[], false), &entries), ["調べます。", "a"]);
         assert_eq!(
-            names(&page_steps(&entries, true), &entries),
+            names(&page_steps(&entries, &[], true), &entries),
             ["調べます。", "a", "答えです。"]
         );
+        // An answer before a Stop hook kept Claude going is shown whole, not as a step.
+        assert_eq!(names(&page_steps(&entries, &[0], false), &entries), ["a"]);
         // A call's state comes with it.
-        let Step::Call(a) = page_steps(&entries, false)[1] else {
+        let Step::Call(a) = page_steps(&entries, &[], false)[1] else {
             panic!("a call")
         };
         assert_eq!(a.result, Some(At { entry: 2, block: 0 }));
@@ -1027,7 +1036,7 @@ mod tests {
         let mut summary = said(Assistant, "要約");
         summary.compaction = Some("summary".to_owned());
         let entries = [summary, entry(Assistant, vec![call("b")])];
-        assert_eq!(names(&page_steps(&entries, false), &entries), ["要約", "b"]);
+        assert_eq!(names(&page_steps(&entries, &[], false), &entries), ["要約", "b"]);
         assert!(
             reply_steps(&group(&entries), &entries, false)
                 .iter()

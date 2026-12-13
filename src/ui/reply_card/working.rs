@@ -34,7 +34,7 @@ pub(super) fn render(
     let generating = turn.generating();
     // What the latest turn's agent waits for (`useAwaiting`).
     let awaiting = live.awaiting.as_ref().filter(|_| turn.latest);
-    let steps = reply_turns::working_steps(&reply_turns::reply_steps(turn.items, turn.entries, true), turn.entries);
+    let steps = reply_turns::working_steps(&turn.steps(true), turn.entries);
     let (activity, told_open) = {
         let mut states = drawn.state.states.borrow_mut();
         let state = states.entry(turn.key.clone()).or_default();
