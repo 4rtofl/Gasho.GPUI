@@ -18,6 +18,7 @@ use super::super::Root;
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
 use super::super::enter;
 use super::super::icons::icon;
+use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
     FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwText, border,
 };
@@ -149,6 +150,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_repo(Some(&key), cx)))
             }))
+            .scrollbars()
     });
     let groupings = [
         (Grouping::Flat, "group-flat", "分けない"),
@@ -219,7 +221,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                     this.open_repos(window, cx);
                 })),
             ),
-        );
+        )
+        .scrollbars();
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {
