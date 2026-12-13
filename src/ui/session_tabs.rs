@@ -1536,6 +1536,7 @@ mod dragging {
             tab_order,
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
         };
         config::save(&path, &config).unwrap();
         path

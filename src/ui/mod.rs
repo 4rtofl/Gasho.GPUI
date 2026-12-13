@@ -10,6 +10,7 @@ mod auth;
 mod badge;
 mod beta;
 mod builtin_plugins;
+mod cleared;
 mod clock;
 mod combobox;
 mod composer;
@@ -908,6 +909,9 @@ pub struct Pending {
     at: f64,
 }
 
+/// How long the error of files not attached stays (gasho-web's `flashError`).
+const ATTACH_ERROR_FOR: Duration = Duration::from_secs(5);
+
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
 const SENT_GRACE: Duration = Duration::from_secs(20);
 
@@ -1064,6 +1068,13 @@ struct Detail {
     skills_at: Option<Instant>,
     /// The `requestId` of the `session.skills` not answered yet.
     skills_request: Option<String>,
+    /// Why the last read of `skills` failed; none once one did not.
+    skills_error: Option<String>,
+    /// Takes the error of files not attached away after [`ATTACH_ERROR_FOR`].
+    attach_error_timer: Option<Task<()>>,
+    /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
+    /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
+    left_box: bool,
     /// The row of the "/" list Enter picks.
     slash_active: usize,
     slash_scroll: ScrollHandle,
@@ -1166,6 +1177,9 @@ impl Detail {
             skills: None,
             skills_at: None,
             skills_request: None,
+            skills_error: None,
+            attach_error_timer: None,
+            left_box: false,
             send_failed: None,
             slash_active: 0,
             slash_scroll: ScrollHandle::new(),
@@ -1736,6 +1750,8 @@ impl Live {
                         detail.skills = Some(result.skills.clone().unwrap_or_default());
                     }
                     detail.skills_at = result.ok.then(Instant::now);
+                    detail.skills_error =
+                        (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
                 } else if detail.forking.take_if(|r| *r == request_id).is_some() {
                     detail.result(&result, "");
                     if let (true, Some(session_id)) = (result.ok, &result.session_id) {
@@ -2006,6 +2022,9 @@ pub struct Root {
     panel_focus: FocusHandle,
     /// The width the panel beside the conversation was given; none, 40% of the window.
     panel_width: Option<f32>,
+    /// Whether the list of the work running in the background shows above the message box: hidden with its button, it
+    /// is for every session, and next time too (gasho-web's `useBackgroundListOpen`).
+    background_open: bool,
     /// The panel's left edge, dragged to change its width.
     panel_edge: resize_edge::Edge,
     edge_focus: resize_edge::EdgeFocus,
@@ -2042,6 +2061,7 @@ impl Root {
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
+        let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
@@ -2139,6 +2159,7 @@ impl Root {
             terminal_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
             panel_width,
+            background_open,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             replace_moves: false,
@@ -2712,6 +2733,9 @@ impl Root {
                 if let Some(route) = leave_to {
                     self.replacing(cx, |this, cx| this.go(route, cx));
                 }
+                if after.machines_changed {
+                    self.follow_cleared(cx);
+                }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.kept_picks.remove(&key);
@@ -3011,13 +3035,18 @@ impl Root {
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
-            InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if index == INPUT => {
+                self.history_edited();
+                self.back_in_box(cx);
+            }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
+            InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
+            InputEvent::PastePaths(_) => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
@@ -3182,6 +3211,7 @@ impl Root {
         live.launcher = None;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
+        opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
@@ -4039,20 +4069,17 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         if self
             .detail_ref()
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into());
-                cx.notify();
-            }
+            self.flash_attach_error(
+                Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into()),
+                cx,
+            );
             return;
         }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -4115,10 +4142,7 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         let svg_renderer = cx.svg_renderer();
@@ -4161,10 +4185,7 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         let svg_renderer = cx.svg_renderer();
@@ -4251,24 +4272,25 @@ impl Root {
     ) {
         let can_attach = self.can_attach_open();
         let shell = self.shell_input_open(cx);
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        if !detail.transcript.is_for(machine, session_id) {
+        if !self
+            .detail_ref()
+            .is_some_and(|d| d.transcript.is_for(machine, session_id))
+        {
             return;
         }
         if !can_attach {
-            detail.error = Some("このセッションではファイルを添付できません。".into());
-            cx.notify();
+            self.flash_attach_error(Some("このセッションではファイルを添付できません。".into()), cx);
             return;
         }
+        if shell {
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
+            return;
+        }
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
         let mut new_thumbs = Vec::new();
         let mut combined_errors = pre_errors;
-        if shell {
-            detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-            cx.notify();
-            return;
-        }
         for (file, thumb) in loaded {
             let outcome = detail.attachments.add_incoming(vec![file], Vec::new(), false);
             if let Some(id) = outcome.added_ids.first().copied()
@@ -4281,8 +4303,51 @@ impl Root {
                 combined_errors.push(err);
             }
         }
-        detail.error = attachment::summarize_problems(&combined_errors).map(Into::into);
         self.images.extend(new_thumbs);
+        self.flash_attach_error(attachment::summarize_problems(&combined_errors).map(Into::into), cx);
+    }
+
+    /// The conversation was clicked: the message box is left ([`Detail::left_box`]).
+    fn leave_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && !detail.left_box
+        {
+            detail.left_box = true;
+            cx.notify();
+        }
+    }
+
+    /// The message box was clicked or typed in again.
+    fn back_in_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.left_box
+        {
+            detail.left_box = false;
+            cx.notify();
+        }
+    }
+
+    /// Says why files were not attached (`None`: all were), for 5 seconds unless something says otherwise meanwhile
+    /// (gasho-web's `flashError`).
+    fn flash_attach_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.error = error.clone();
+        detail.attach_error_timer = error.map(|error| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ATTACH_ERROR_FOR).await;
+                this.update(cx, |this, cx| {
+                    if let Some(detail) = this.detail_mut()
+                        && detail.error.as_ref() == Some(&error)
+                    {
+                        detail.error = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+        });
         cx.notify();
     }
 
@@ -4590,14 +4655,17 @@ impl Render for Root {
                     let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
                     self.outside_banner_for(live, &m.id, folder)
                 });
+                let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
                 let view = detail::View {
                     header_open: self.header_open,
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
-                    slash: self.slash_matches(cx),
+                    // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
+                    slash: self.slash_matches(cx).filter(|_| typing),
                     emoji: self
                         .emoji_matches()
-                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len())),
+                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len()))
+                        .filter(|_| typing),
                     pending,
                     sending,
                     outside_banner,
@@ -4608,6 +4676,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    typing,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -7068,8 +7137,13 @@ impl Root {
     }
 
     fn toggle_background(&mut self, cx: &mut Context<Self>) {
+        self.background_open = !self.background_open;
+        let open = self.background_open;
         if let Some(detail) = self.detail_mut() {
-            detail.background_open = !detail.background_open;
+            detail.background_open = open;
+        }
+        if let Err(e) = self.save_config(|saved| saved.background_hidden = !open) {
+            self.notice = Some(format!("バックグラウンドの一覧の開閉を保存できませんでした。{e}").into());
         }
         cx.notify();
     }
@@ -7314,34 +7388,49 @@ impl Root {
         true
     }
 
-    /// The skills the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query,
-    /// the session takes no input, or Esc closed it.
-    fn slash_matches(&self, cx: &App) -> Option<Vec<SkillInfo>> {
+    /// What the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query, the
+    /// session takes no input or lists no skills, Esc closed it, or no skill has the name and there is nothing to say
+    /// (gasho-web's `slashShown`, but for the focus, which [`Self::render`] looks at).
+    fn slash_matches(&self, cx: &App) -> Option<detail::SlashView> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
+        let (machine, session) = live.open_session()?;
         // gasho-web's MessageInput, a chat's box, lists no skills after "/".
-        if live
-            .open_session()
-            .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat))
-        {
+        if session.profile == Some(SessionProfile::Chat) || !machine.can_do(session.agent(), "skills") {
             return None;
         }
         let detail = live.detail.as_ref()?;
         let text = self.inputs[INPUT].read(cx).text();
         let query = slash::query(text)?;
-        if detail.slash_closed.as_deref() == Some(text) || detail.skills_request.is_none() && detail.skills.is_none() {
+        if detail.slash_closed.as_deref() == Some(text) {
             return None;
         }
-        let Some(skills) = detail.skills.as_deref() else {
-            // Shown with the note that they are being read.
-            return Some(vec![]);
-        };
-        let found: Vec<SkillInfo> = slash::matches(skills, query)
+        let skills = detail.skills.as_deref().filter(|_| machine.can_list_skills);
+        let found: Vec<(SkillInfo, usize)> = slash::matches(skills.unwrap_or_default(), query)
             .into_iter()
-            .map(|m| m.skill.clone())
+            .map(|m| (m.skill.clone(), m.at))
             .collect();
-        (!found.is_empty()).then_some(found)
+        // gasho-web's `commandsNote`: said while no skill is listed at all.
+        let note: Option<SharedString> = if !machine.can_list_skills {
+            Some(
+                "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
+                    .into(),
+            )
+        } else if skills.is_some_and(|s| !s.is_empty()) {
+            None
+        } else if let Some(error) = &detail.skills_error {
+            Some(format!("スキルを読み込めませんでした：{error}").into())
+        } else if detail.skills_request.is_some() || skills.is_none() {
+            Some("スキルを読み込んでいます…".into())
+        } else {
+            None
+        };
+        (!found.is_empty() || note.is_some()).then_some(detail::SlashView {
+            found,
+            typed: query.len(),
+            note,
+        })
     }
 
     /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
@@ -7349,6 +7438,14 @@ impl Root {
     fn sync_slash(&mut self, cx: &mut Context<Self>) {
         let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
         if query != self.slash_query {
+            // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
+            // `onCommandsOpen`).
+            if self.slash_query.is_none()
+                && query.is_some()
+                && let Screen::Connected(live) = &mut self.screen
+            {
+                live.read_skills();
+            }
             self.slash_query = query;
             if let Some(detail) = self.detail_mut() {
                 detail.slash_active = 0;
@@ -7356,7 +7453,7 @@ impl Root {
             }
         }
         self.sync_emoji(cx);
-        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
+        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
         // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
         let shell = self.shell_input_open(cx);
         self.inputs[INPUT].update(cx, |input, cx| {
@@ -7462,7 +7559,7 @@ impl Root {
     }
 
     fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.slash_matches(cx) else {
+        let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
             return;
         };
         let text = self.inputs[INPUT].read(cx).text().to_owned();
@@ -7478,7 +7575,7 @@ impl Root {
             }
             Nav::Pick => {
                 let at = detail.slash_active.min(len.saturating_sub(1));
-                if let Some(skill) = found.get(at) {
+                if let Some((skill, _)) = found.get(at) {
                     self.pick_skill(skill, cx);
                     return;
                 }
@@ -7734,6 +7831,7 @@ mod tests {
                             tab_order: Default::default(),
                             panel_width: None,
                             settings_open: Vec::new(),
+                            background_hidden: false,
                         },
                     )
                     .unwrap();
@@ -8018,6 +8116,7 @@ mod tests {
             terminal_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
             panel_width: None,
+            background_open: true,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             replace_moves: false,

@@ -1,0 +1,196 @@
+//! After /clear, Claude Code goes on in the same process under a new session ID (the session's
+//! `previous_session_ids`): what its message box holds goes with it, as gasho-web's `moveDrafts` (`lib/store.ts`)
+//! moves the draft, the messages sent that are not typed yet and the texts sent before, and the page open on the old
+//! ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s `moveDraft`).
+
+use super::{INPUT, Live, PendingState, Root, Route, Screen};
+use gpui::Context;
+
+/// A session's key: its machine's id and its session ID.
+type Key = (String, String);
+
+impl Live {
+    /// Each ID a session had before /clear that its working server no longer lists, with the ID it goes on under
+    /// (gasho-web's `movedSession`).
+    pub(super) fn cleared_sessions(&self) -> Vec<(Key, Key)> {
+        let mut moved: Vec<(Key, Key)> = vec![];
+        for machine in self.machines.list.iter() {
+            for session in &machine.sessions {
+                for old in &session.previous_session_ids {
+                    let from = (machine.id.clone(), old.clone());
+                    if machine.sessions.iter().any(|s| s.session_id == *old) || moved.iter().any(|(f, _)| *f == from) {
+                        continue;
+                    }
+                    moved.push((from, (machine.id.clone(), session.session_id.clone())));
+                }
+            }
+        }
+        moved
+    }
+}
+
+impl Root {
+    /// Moves what was kept under the IDs /clear replaced to the new ones, and the page open on one of them to its new
+    /// ID, with what its box holds as it was being typed.
+    pub(super) fn follow_cleared(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let moved = live.cleared_sessions();
+        if moved.is_empty() {
+            return;
+        }
+        let open = match &live.route {
+            Route::Session { machine, session_id } => Some((machine.clone(), session_id.clone())),
+            _ => None,
+        };
+        for (from, to) in moved {
+            let shown = open.as_ref() == Some(&from)
+                && self.detail_ref().is_some_and(|d| d.transcript.is_for(&from.0, &from.1));
+            let kept = shown.then(|| {
+                let cursor = self.inputs[INPUT].read(cx).selected_range().end;
+                let picks = self.detail_ref().map(|d| d.picks.clone()).unwrap_or_default();
+                // The box's text and files, kept under the old ID to go with the rest.
+                self.keep_draft(cx);
+                (cursor, picks)
+            });
+            self.move_session_state(&from, &to);
+            if let Some((cursor, picks)) = kept {
+                self.replacing(cx, |this, cx| this.open_session(&to.0, &to.1, cx));
+                // Leaving the old page kept its text again under its ID.
+                self.drafts.remove(&from);
+                self.inputs[INPUT].update(cx, |input, cx| {
+                    let text = input.text().to_owned();
+                    input.set_text_at(&text, cursor.min(text.len()), cx);
+                });
+                if let Some(detail) = self.detail_mut() {
+                    detail.picks = picks;
+                }
+            }
+        }
+    }
+
+    /// What is kept by session under `from`, put under `to`: what was there is of a session that ended (whose
+    /// conversation the new one opened again), and gives way (gasho-web's `moveDraft` and `movePending`).
+    fn move_session_state(&mut self, from: &Key, to: &Key) {
+        if let Some(draft) = self.drafts.remove(from) {
+            self.drafts.insert(to.clone(), draft);
+        }
+        if let Some(history) = self.prompt_histories.remove(from) {
+            self.prompt_histories.insert(to.clone(), history);
+        }
+        if let Some(sending) = self.sending_inputs.remove(from) {
+            self.sending_inputs.insert(to.clone(), sending);
+        }
+        if let Some(list) = self.pending_inputs.remove(from) {
+            // One typed in already is not looked for in the new conversation; the others are, from its first entry.
+            let moving: Vec<_> = list
+                .into_iter()
+                .filter(|p| p.state != PendingState::Sent)
+                .map(|mut p| {
+                    p.after = 0;
+                    p
+                })
+                .collect();
+            if !moving.is_empty() {
+                self.pending_inputs.entry(to.clone()).or_default().extend(moving);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::root_for_test;
+    use super::super::{Draft, Pending, PromptHistory};
+    use super::*;
+    use gasho_gpui::attachment::AttachmentQueue;
+    use gpui::AppContext as _;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    fn key(session: &str) -> Key {
+        ("m1".to_owned(), session.to_owned())
+    }
+
+    fn pending(state: PendingState, after: u64) -> Pending {
+        Pending {
+            text: "続き".into(),
+            files: vec![],
+            state,
+            request_id: format!("r{after}"),
+            after,
+            while_working: false,
+            sent_at: None,
+            page: false,
+            at: 0.,
+        }
+    }
+
+    // gasho-web's moveDrafts: after /clear (s1 goes on as s2, s3 as s4), the open page goes to s2 with the text being
+    // typed and its cursor, and what the other one kept goes under s4.
+    #[test]
+    fn a_cleared_session_takes_its_box_and_page_to_its_new_id() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": true, "sessions": [
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "managed": true, "previousSessionIds": ["s1"]},
+                        {"sessionId": "s4", "cwd": "/repo", "status": "idle", "managed": true, "previousSessionIds": ["s0", "s3"]},
+                        {"sessionId": "s0", "cwd": "/repo", "status": "idle", "managed": true}
+                    ]
+                }]))
+                .unwrap();
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text_at("書きかけの指示", 6, cx));
+                root.detail_mut().unwrap().picks.ultracode = Some(true);
+                root.prompt_histories.entry(key("s1")).or_default().push("前に送った文");
+                root.pending_inputs.insert(
+                    key("s1"),
+                    vec![pending(PendingState::Sent, 3), pending(PendingState::Queued, 4)],
+                );
+                root.drafts.insert(
+                    key("s3"),
+                    Draft {
+                        text: "s3 の下書き".into(),
+                        attachments: AttachmentQueue::default(),
+                        thumbs: HashMap::new(),
+                    },
+                );
+
+                root.follow_cleared(cx);
+
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2"));
+                assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s2"));
+                let input = root.inputs[INPUT].read(cx);
+                assert_eq!(input.text(), "書きかけの指示");
+                assert_eq!(input.selected_range(), 6..6);
+                assert_eq!(root.detail_ref().unwrap().picks.ultracode, Some(true));
+                assert!(!root.drafts.contains_key(&key("s1")));
+                assert_eq!(
+                    root.prompt_histories.get(&key("s2")).map(PromptHistory::entries),
+                    Some(&["前に送った文".to_owned()][..])
+                );
+                // The one typed in already is not looked for again; the one waiting is, from the first entry.
+                let moved = &root.pending_inputs[&key("s2")];
+                assert_eq!(moved.len(), 1);
+                assert_eq!((moved[0].state, moved[0].after), (PendingState::Queued, 0));
+                assert!(!root.pending_inputs.contains_key(&key("s1")));
+                // s0 is still listed: it is not s4's to take.
+                assert_eq!(root.drafts.get(&key("s4")).map(|d| d.text.as_str()), Some("s3 の下書き"));
+                assert!(!root.drafts.contains_key(&key("s3")));
+
+                // Nothing is left to move: it changes nothing again.
+                root.follow_cleared(cx);
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "書きかけの指示");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+}
