@@ -639,11 +639,11 @@ pub(super) fn render_transcript_area(
         ..Files::of(live)
     };
     let scale = chat_scale(view.chat_text_size);
-    match view.page_query.as_ref().and(live.shown_turns()) {
-        Some(turns) => {
+    match view.page_query.as_ref().and_then(|_| live.pages()) {
+        Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, turns, files, cards, view.wide, view.layer, scale, clock, cx,
+                live, detail, &pages, files, cards, view.wide, view.layer, scale, clock, cx,
             )
             .into_any_element()
         }
@@ -3962,6 +3962,8 @@ mod history_tests {
             after: 0,
             while_working: true,
             sent_at: None,
+            page: false,
+            at: 0.,
         };
         assert_eq!(
             pending_state(&pending, false),

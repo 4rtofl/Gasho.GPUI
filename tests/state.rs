@@ -1062,6 +1062,14 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
     }
 }
 
+/// An entry recorded at `ts`.
+fn entry_at(uuid: &str, ts: &str) -> TranscriptEntry {
+    TranscriptEntry {
+        ts: Some(ts.into()),
+        ..entry(uuid, uuid)
+    }
+}
+
 fn uuids(transcript: &Transcript) -> Vec<&str> {
     transcript.entries.iter().map(|e| e.uuid.as_str()).collect()
 }
@@ -1251,10 +1259,82 @@ fn the_first_page_replaces_the_entries_without_duplicates() {
     assert_eq!(uuids(&t), ["a", "b"]);
     assert_eq!((t.start, t.total, t.loaded), (40, 42, true));
     assert_eq!(t.entries[0], entry("a", "1"));
-    // Far past the entries shown: they do not reach it, so they go.
-    t.apply_page("m1", "s1", vec![entry("c", "3")], 50, 51, None, false);
+}
+
+#[test]
+fn a_latest_page_far_past_the_entries_shown_takes_their_place() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![
+            entry_at("a", "2026-01-02T03:00:00Z"),
+            entry_at("b", "2026-01-02T03:01:00Z"),
+        ],
+        40,
+        42,
+        None,
+        false,
+    );
+    // They do not reach it, and were recorded before its last entry: they go.
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![entry_at("c", "2026-01-02T04:00:00Z")],
+        50,
+        51,
+        None,
+        false,
+    );
     assert_eq!(uuids(&t), ["c"]);
     assert_eq!((t.start, t.total), (50, 51));
+}
+
+// gasho-web's `takePage`: the latest page read again (as the session is opened again, or the connection comes back)
+// holds the entries as they were when it was read; those told meanwhile, recorded since its last one, stay below it.
+#[test]
+fn the_latest_page_read_again_keeps_what_came_while_it_was_read() {
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![entry_at("a", "2026-01-02T03:00:00Z")],
+        0,
+        1,
+        None,
+        false,
+    );
+    t.apply_append(
+        "m1",
+        "s1",
+        vec![
+            entry_at("b", "2026-01-02T03:01:00Z"),
+            entry_at("c", "2026-01-02T03:02:00Z"),
+        ],
+    );
+    // Read before c was recorded.
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![
+            entry_at("a", "2026-01-02T03:00:00Z"),
+            entry_at("b", "2026-01-02T03:01:00Z"),
+        ],
+        0,
+        2,
+        None,
+        false,
+    );
+    assert_eq!(uuids(&t), ["a", "b", "c"]);
+    assert_eq!((t.start, t.total), (0, 3));
+
+    // An empty page, a brand-new session's: what was told is newer than it.
+    let mut t = Transcript::new("m1", "s1");
+    t.apply_page("m1", "s1", Vec::new(), 0, 0, None, false);
+    t.apply_append("m1", "s1", vec![entry_at("a", "2026-01-02T03:00:00Z")]);
+    t.apply_page("m1", "s1", Vec::new(), 0, 0, None, false);
+    assert_eq!(uuids(&t), ["a"]);
+    assert_eq!((t.start, t.total), (0, 1));
 }
 
 #[test]
@@ -1278,8 +1358,17 @@ fn the_latest_page_read_again_keeps_the_older_pages_above_it_when_they_reach_it(
     t.apply_page("m1", "s1", vec![entry("g", "7")], 6, 7, None, false);
     assert_eq!(uuids(&t), ["a", "b", "c", "d", "e", "f", "g"]);
     assert_eq!((t.start, t.total), (0, 7));
-    // Not reaching it (more than a page was added): the older ones are not put above a gap.
-    t.apply_page("m1", "s1", vec![entry("z", "26")], 25, 26, None, false);
+    // Not reaching it (more than a page was added): the older ones are not put above a gap, nor below it, as they
+    // were recorded before it.
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![entry_at("z", "9999-01-01T00:00:00Z")],
+        25,
+        26,
+        None,
+        false,
+    );
     assert_eq!(uuids(&t), ["z"]);
     assert_eq!((t.start, t.total), (25, 26));
 }
@@ -1403,20 +1492,70 @@ fn entries_appended_before_the_first_page_stay_after_it() {
 
 #[test]
 fn the_entries_shown_are_known_by_their_uuids_through_pages_and_appends() {
+    // Each recorded a minute after the one before: an entry no page holds any more was recorded before its last.
     let mut t = Transcript::new("m1", "s1");
-    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("d", "4")], 2, 4, None, false);
-    t.apply_page("m1", "s1", vec![entry("a", "1"), entry("b", "2")], 0, 4, None, true);
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![
+            entry_at("c", "2026-01-02T03:02:00Z"),
+            entry_at("d", "2026-01-02T03:03:00Z"),
+        ],
+        2,
+        4,
+        None,
+        false,
+    );
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![
+            entry_at("a", "2026-01-02T03:00:00Z"),
+            entry_at("b", "2026-01-02T03:01:00Z"),
+        ],
+        0,
+        4,
+        None,
+        true,
+    );
     assert!(["a", "b", "c", "d"].iter().all(|uuid| t.shows(uuid)));
     assert!(!t.shows("e"));
     // The latest page read again keeps the older ones that reach it.
-    t.apply_page("m1", "s1", vec![entry("c", "3"), entry("e", "5")], 2, 5, None, false);
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![
+            entry_at("c", "2026-01-02T03:02:00Z"),
+            entry_at("e", "2026-01-02T03:04:00Z"),
+        ],
+        2,
+        5,
+        None,
+        false,
+    );
     assert_eq!(uuids(&t), ["a", "b", "c", "e"]);
     assert!(["a", "b", "c", "e"].iter().all(|uuid| t.shows(uuid)));
     assert!(!t.shows("d"));
     // One that does not: those it leaves out are no longer shown, and come again when appended.
-    t.apply_page("m1", "s1", vec![entry("x", "9")], 9, 10, None, false);
+    t.apply_page(
+        "m1",
+        "s1",
+        vec![entry_at("x", "2026-01-02T03:09:00Z")],
+        9,
+        10,
+        None,
+        false,
+    );
     assert!(t.shows("x") && !t.shows("a") && !t.shows("e"));
-    t.apply_append("m1", "s1", vec![entry("e", "5"), entry("x", "9"), entry("", "10")]);
+    t.apply_append(
+        "m1",
+        "s1",
+        vec![
+            entry_at("e", "2026-01-02T03:04:00Z"),
+            entry_at("x", "2026-01-02T03:09:00Z"),
+            entry("", "10"),
+        ],
+    );
     assert_eq!(uuids(&t), ["x", "e", ""]);
     // One without a uuid is never taken for one shown.
     assert!(t.shows("e") && !t.shows(""));

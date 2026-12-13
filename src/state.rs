@@ -2936,7 +2936,9 @@ impl Transcript {
             self.total = total;
         } else {
             let mut seen = HashSet::new();
+            let last_ts = entries.last().and_then(|e| e.ts.clone());
             let mut last: Vec<TranscriptEntry> = entries.into_iter().filter(|e| unseen(&mut seen, e)).collect();
+            let mut total = total;
             // Appended before the first page came: newer than it, unless it has them too.
             if !self.loaded {
                 last.extend(self.entries.drain(..).filter(|e| unseen(&mut seen, e)));
@@ -2944,14 +2946,29 @@ impl Transcript {
             } else {
                 // The older pages read stay above the latest one read again, when they reach it.
                 let above = start.saturating_sub(self.start) as usize;
+                let mut kept = Vec::new();
                 if self.start < start && above <= self.entries.len() {
-                    let mut kept: Vec<TranscriptEntry> =
-                        self.entries.drain(..above).filter(|e| unseen(&mut seen, e)).collect();
-                    kept.append(&mut last);
-                    last = kept;
+                    kept = self.entries.drain(..above).filter(|e| unseen(&mut seen, e)).collect();
                 } else {
                     self.start = start;
                 }
+                // What came while it was read stays below it (gasho-web's `takePage`): recorded since its last entry
+                // (with an empty page, a brand-new session's, all of it), and not in it.
+                let tail: Vec<TranscriptEntry> = self
+                    .entries
+                    .drain(..)
+                    .filter(|e| {
+                        !e.uuid.is_empty()
+                            && last_ts
+                                .as_ref()
+                                .is_none_or(|last| e.ts.as_ref().is_some_and(|ts| ts >= last))
+                            && unseen(&mut seen, e)
+                    })
+                    .collect();
+                total += tail.len() as u64;
+                kept.append(&mut last);
+                kept.extend(tail);
+                last = kept;
             }
             self.entries = last;
             self.seen = seen;

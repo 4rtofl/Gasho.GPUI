@@ -4,7 +4,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::{
     LimitKind, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning,
-    elapsed_time, elapsed_time_changes, footer_rows, limit_rows, memory_amount, memory_percent, parse_iso,
+    elapsed_time, elapsed_time_changes, footer_rows, iso_time, limit_rows, memory_amount, memory_percent, parse_iso,
     relative_time, relative_time_changes, reset_label, session_limit_rows, short_tokens, span_name, tone,
 };
 
@@ -93,6 +93,18 @@ fn reads_iso_times() {
     assert_eq!(parse_iso("2026-01-02T03:04:05.5Z"), Some(1_767_323_045_500.));
     assert_eq!(parse_iso("2026-01-02T12:04:05+09:00"), Some(1_767_323_045_000.));
     assert_eq!(parse_iso("nope"), None);
+}
+
+// The page of an instruction just sent has the time it was sent, as gasho-web's `new Date(at).toISOString()`.
+#[test]
+fn writes_iso_times_as_javascript_does() {
+    assert_eq!(iso_time(0.), "1970-01-01T00:00:00.000Z");
+    assert_eq!(iso_time(1_767_323_045_500.), "2026-01-02T03:04:05.500Z");
+    assert_eq!(iso_time(951_782_400_000.), "2000-02-29T00:00:00.000Z");
+    assert_eq!(iso_time(-1.), "1969-12-31T23:59:59.999Z");
+    for at in [0., 1_767_323_045_500., 951_782_400_000., 4_102_444_799_999.] {
+        assert_eq!(parse_iso(&iso_time(at)), Some(at));
+    }
 }
 
 #[test]

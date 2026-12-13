@@ -458,7 +458,8 @@ pub(super) fn waiting_rows(
         .iter()
         .filter_map(|p| {
             let (note, uncancellable) = match p.state {
-                PendingState::Sending => ("送っています…", false),
+                // One that begins a turn shows as its page meanwhile.
+                PendingState::Sending if !p.page => ("送っています…", false),
                 PendingState::Queued if queued.is_none() => ("作業が終わったら送ります", false),
                 PendingState::Sent if p.while_working => ("今の手順が終わったら届きます · 取り消せません", true),
                 _ => return None,
